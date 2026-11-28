@@ -19,6 +19,7 @@ from quartermaster.tracker import BLE, BT, WIFI
 
 from . import enginefit
 from .locate import Locator, bearing_distance
+from .prefs import PATH as PREFS_PATH, Prefs
 
 enginefit.apply()
 
@@ -64,6 +65,7 @@ class Controller:
         self.logs_dir = self.root / "logs"
         self.config_path = config_path
         self.cfg = cfg if cfg is not None else config.load(config_path or config.PATH)
+        self.prefs = Prefs(None if demo else PREFS_PATH)
         self.player = tones.Player()
         self.nodes = None
         self.cap = None

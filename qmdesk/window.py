@@ -15,13 +15,14 @@ from .boot import ASSETS, BootScreen
 from .pages import AboutPage, HardwarePage, LogsPage, NodesPage, UploadsPage
 from .skypage import AircraftPage
 from .foxhunt import FoxhuntPage
+from .plans import PlanPage
 from .reconpage import ReconPage
 from .settingspage import SettingsPage
 from .wardrive import WardrivePage
 from .widgets import Banner, Chip, label
 
 NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "⌖", FoxhuntPage),
-       ("Aircraft", "✈", AircraftPage),
+       ("Aircraft", "✈", AircraftPage), ("Plan", "⤳", PlanPage),
        ("Logs", "≡", LogsPage), ("Uploads", "⇪", UploadsPage), ("Hardware", "⌁", HardwarePage),
        ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage), ("About", "ⓘ", AboutPage))
 
@@ -76,7 +77,8 @@ class MainWindow(QMainWindow):
             group.addButton(b)
             self.navs[name] = b
             sl.addWidget(b)
-            QShortcut(QKeySequence("Alt+%d" % ((i + 1) % 10)), self, activated=lambda n=name: self.open_page(n))
+            if i < 10:
+                QShortcut(QKeySequence("Alt+%d" % ((i + 1) % 10)), self, activated=lambda n=name: self.open_page(n))
         sl.addStretch(1)
         self.rec = label("", None, 9, QFont.Weight.Bold)
         sl.addWidget(self.rec)

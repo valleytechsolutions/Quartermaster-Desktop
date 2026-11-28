@@ -177,9 +177,38 @@ def test_aircraft_page_maps_planes(app, tmp_path):
 
 
 def test_maximum_coverage_profile(app, tmp_path):
-    from qmdesk.settingspage import MAXIMUM, SettingsPage
+    from qmdesk.settingspage import MAXIMUM
+    from qmdesk.window import MainWindow
     ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
-    page = SettingsPage(ctl)
-    page._profile(MAXIMUM) if False else [ctl.change(k, v) for k, v in MAXIMUM.items()]
+    window = MainWindow(ctl, splash=False)
+    window.pages["Settings"]._profile(MAXIMUM)
     assert ctl.cfg["deep_scan"] is True and ctl.cfg["wifi_pause"] == 0.0 and ctl.cfg["min_rssi"] == -100
+    ctl.close()
+
+
+def test_plan_a_drive(app, tmp_path):
+    from qmdesk.plans import covered, export_gpx, load_plan, save_plan
+    from qmdesk.window import MainWindow
+    plan = [(40.0, -105.0), (40.0, -104.99), (40.005, -104.99)]
+    path = save_plan(tmp_path, "Main St / loop", plan)
+    assert path.name == "Main St  loop.geojson" and load_plan(path) == plan
+    export_gpx(tmp_path / "p.gpx", "a<b", plan)
+    assert "a&lt;b" in (tmp_path / "p.gpx").read_text()
+    # Driving the first leg only covers a little over half of the plan.
+    route = [(40.0, -105.0 + i * 0.0001) for i in range(101)]
+    share = covered(plan, route)
+    assert 0.5 < share < 0.7 and covered(plan, []) == 0.0
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    window = MainWindow(ctl, splash=False)
+    window.show()
+    window.open_page("Plan")
+    page = window.pages["Plan"]
+    for lat, lon in plan:
+        page._add(lat, lon)
+    page.name.setText("Test drive")
+    page._save()
+    page._use()
+    assert ctl.prefs["plan"].endswith("Test drive.geojson") and ctl.prefs["show_plan"] is True
+    window.open_page("Wardrive")
+    assert window.pages["Wardrive"]._plan_points() == plan
     ctl.close()

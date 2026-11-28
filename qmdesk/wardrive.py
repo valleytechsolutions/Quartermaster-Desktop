@@ -1,6 +1,9 @@
 """The Wardrive page: live counters on top, the map of where you have been with its heat in the middle, and what is
 being found right now underneath."""
 
+import time
+from pathlib import Path
+
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLineEdit, QSplitter, QTableView,
@@ -106,6 +109,7 @@ class WardrivePage(Page):
     def __init__(self, ctl, parent=None):
         super().__init__(ctl, parent)
         self._points_from = None
+        self._covered_at, self._covered = 0.0, 0.0
         self.filter = SCREEN_KINDS.get(ctl.cfg.get("live_list", "all"), "Wi-Fi + BLE")
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
@@ -147,9 +151,13 @@ class WardrivePage(Page):
         self.b_route.setChecked(True)
         self.b_points = button("Networks", "filter", self._layers, checkable=True)
         self.b_points.setChecked(True)
+        self.b_plan = button("Plan", "filter", self._plan_toggle, checkable=True)
+        self.b_plan.setChecked(bool(ctl.prefs.get("show_plan")))
+        self.b_plan.setToolTip("Show the planned drive chosen on the Plan a drive page")
+        self._plan = (None, [])
         col = QVBoxLayout()
         row = QHBoxLayout()
-        for b in (self.b_follow, self.b_heat, self.b_route, self.b_points):
+        for b in (self.b_follow, self.b_heat, self.b_route, self.b_points, self.b_plan):
             row.addWidget(b)
         row.addSpacing(10)
         for band in ("2.4", "5", "6"):
@@ -245,6 +253,27 @@ class WardrivePage(Page):
         self.map.show_points = self.b_points.isChecked()
         self.map.update()
 
+    def _plan_toggle(self, on):
+        self.ctl.prefs.set("show_plan", bool(on))
+        self.refresh()
+
+    def _plan_points(self):
+        from .plans import load_plan
+        path = self.ctl.prefs.get("plan")
+        if not path:
+            return []
+        try:
+            stamp = (path, Path(path).stat().st_mtime)
+        except OSError:
+            return []
+        if self._plan[0] != stamp:
+            try:
+                self._plan = (stamp, load_plan(path))
+            except (OSError, ValueError, KeyError):
+                self._plan = (stamp, [])
+            self._covered_at = 0.0
+        return self._plan[1]
+
     def _set_filter(self, name):
         self.filter = name
         for n, b in self.filters.items():
@@ -291,6 +320,21 @@ class WardrivePage(Page):
         else:
             self.gps_chip.set("No GPS", "bad" if running else "")
         self.map.set_route(ctl.route_heat())
+        shown = bool(ctl.prefs.get("show_plan"))
+        if self.b_plan.isChecked() != shown:
+            self.b_plan.blockSignals(True)
+            self.b_plan.setChecked(shown)
+            self.b_plan.blockSignals(False)
+        plan = self._plan_points() if shown else []
+        self.map.overlays = [(plan, "#c38bff", True)] if plan else []
+        if plan and running:
+            from .plans import covered
+            now = time.monotonic()
+            if now - self._covered_at > 10:
+                self._covered_at, self._covered = now, covered(plan, ctl.route)
+            self.b_plan.setText("Plan %d%%" % round(self._covered * 100))
+        else:
+            self.b_plan.setText("Plan")
         self.map.set_heat(ctl.heat)
         if ctl.points is not self._points_from:
             self._points_from = ctl.points

@@ -1,0 +1,494 @@
+"""A light slippy map drawn with QPainter: OpenStreetMap tiles, the route driven as a heat line, a density heat map
+of what was found, and markers.
+
+No browser engine is needed, so it runs well on small x86 and ARM laptops. Tiles are kept on disk and a tile seen
+once works offline afterwards. The tile server can be changed, as the OpenStreetMap tile policy asks heavy users to.
+"""
+
+from collections import OrderedDict
+import math
+import os
+from pathlib import Path
+
+from PySide6.QtCore import QPointF, QRectF, Qt, QUrl, Signal
+from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxyFactory, QNetworkReply, QNetworkRequest
+from PySide6.QtWidgets import QWidget
+
+from . import theme
+
+TILE = 256
+MIN_ZOOM, MAX_ZOOM = 2, 19
+DEFAULT_SERVER = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+ATTRIBUTION = "© OpenStreetMap contributors"
+USER_AGENT = "QuartermasterDesktop/0.1 (+https://github.com/valleytechsolutions/Quartermaster)"
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "quartermaster-desktop" / "tiles"
+MEMORY_TILES = 256
+# Where map pictures come from: "auto" (offline region files first, then the tile server), "offline" (never the
+# network) or "online". Shared by every map; Settings changes it.
+SOURCE = {"mode": os.environ.get("QMDESK_MAP_SOURCE", "auto")}
+_renderer = None
+
+
+def renderer():
+    """The one offline tile renderer every map shares."""
+    global _renderer
+    if _renderer is None:
+        from .offline import Library
+        from .vector import TileRenderer
+        _renderer = TileRenderer(Library())
+    return _renderer
+
+
+def set_source(mode):
+    SOURCE["mode"] = mode if mode in ("auto", "offline", "online") else "auto"
+HEAT_CELL = 22          # pixels per heat map cell
+# Cold to hot, for the heat line and the heat map.
+RAMP = [(0.0, (40, 110, 255)), (0.35, (40, 220, 200)), (0.6, (120, 230, 60)), (0.8, (255, 200, 0)),
+        (1.0, (255, 60, 60))]
+
+
+def ramp(t):
+    t = max(0.0, min(1.0, t))
+    for (t0, c0), (t1, c1) in zip(RAMP, RAMP[1:]):
+        if t <= t1:
+            k = (t - t0) / (t1 - t0) if t1 > t0 else 0
+            return QColor(*(int(a + (b - a) * k) for a, b in zip(c0, c1)))
+    return QColor(*RAMP[-1][1])
+
+
+def world_px(lat, lon, zoom):
+    """Web Mercator pixel position of a point at a zoom level."""
+    lat = max(-85.0511, min(85.0511, lat))
+    n = TILE * (2 ** zoom)
+    x = (lon + 180.0) / 360.0 * n
+    s = math.sin(math.radians(lat))
+    y = (0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * n
+    return x, y
+
+
+def latlon(x, y, zoom):
+    n = TILE * (2 ** zoom)
+    lon = x / n * 360.0 - 180.0
+    lat = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / n))))
+    return lat, lon
+
+
+class TileMap(QWidget):
+    """Pan with the mouse, zoom with the wheel. Follows the GPS until the map is dragged; follow() turns it back on."""
+
+    followChanged = Signal(bool)
+    clicked = Signal(float, float)
+
+    def __init__(self, parent=None, server=None, cache=CACHE, online=True):
+        super().__init__(parent)
+        self.setMinimumSize(200, 160)
+        self.setMouseTracking(True)
+        self.server = server or os.environ.get("QMDESK_TILES", DEFAULT_SERVER)
+        self.cache = Path(cache)
+        self.online = online and os.environ.get("QMDESK_OFFLINE") != "1"
+        self.zoom = 16
+        self.center = (39.8283, -98.5795)  # until the first fix
+        self.following = True
+        self.route = []           # [(lat, lon, heat 0..1)]
+        self.heat = []            # [(lat, lon, weight)]
+        self.markers = []         # [(lat, lon, color, label)]
+        self.points = []          # [(lat, lon, color, radius)]: every network and device found
+        self.show_points = True
+        self.circle = None        # (lat, lon, metres): how sure an estimate is
+        self.overlays = []        # [(points [(lat, lon)], color, dashed)]: a planned drive, and the like
+        self.position = None      # (lat, lon, heading or None)
+        self.show_heat = True
+        self.show_route = True
+        self._tiles = OrderedDict()
+        self._pending = set()
+        self._failed = set()
+        self._drag = None
+        self._vector_shown = False
+        renderer().ready.connect(self.update)
+        # Use the proxy the system or the environment sets, as browsers on the same computer do.
+        QNetworkProxyFactory.setUseSystemConfiguration(True)
+        self._net = QNetworkAccessManager(self) if self.online else None
+        if self._net is not None:
+            self._net.finished.connect(self._arrived)
+
+    # The picture
+    def set_position(self, lat, lon, heading=None, center=True):
+        self.position = (lat, lon, heading)
+        if self.following and center:
+            self.center = (lat, lon)
+        self.update()
+
+    def follow(self, on=True):
+        self.following = on
+        if on and self.position:
+            self.center = self.position[:2]
+        self.followChanged.emit(on)
+        self.update()
+
+    def set_route(self, points):
+        self.route = points
+        self.update()
+
+    def set_heat(self, points):
+        self.heat = points
+        self.update()
+
+    def set_points(self, points):
+        self.points = points
+        self.update()
+
+    def set_markers(self, markers):
+        self.markers = markers
+        self.update()
+
+    def zoom_by(self, step, anchor=None):
+        new = max(MIN_ZOOM, min(MAX_ZOOM, self.zoom + step))
+        if new == self.zoom:
+            return
+        if anchor is not None and not self.following:
+            # Keep the place under the mouse where it is.
+            lat, lon = self.to_latlon(anchor)
+            self.zoom = new
+            px, py = world_px(lat, lon, self.zoom)
+            self.center = latlon(px - (anchor.x() - self.width() / 2), py - (anchor.y() - self.height() / 2),
+                                 self.zoom)
+        else:
+            self.zoom = new
+        self.update()
+
+    def fit(self, points, margin=60, max_zoom=18):
+        """Centre and zoom so that every (lat, lon) is in view. Leaves following as it is."""
+        if not points:
+            return
+        lats, lons = [p[0] for p in points], [p[1] for p in points]
+        self.center = ((min(lats) + max(lats)) / 2, (min(lons) + max(lons)) / 2)
+        for zoom in range(max_zoom, MIN_ZOOM - 1, -1):
+            x0, y0 = world_px(max(lats), min(lons), zoom)
+            x1, y1 = world_px(min(lats), max(lons), zoom)
+            if x1 - x0 <= self.width() - 2 * margin and y1 - y0 <= self.height() - 2 * margin:
+                break
+        self.zoom = zoom
+        self.update()
+
+    def to_screen(self, lat, lon):
+        cx, cy = world_px(*self.center, self.zoom)
+        x, y = world_px(lat, lon, self.zoom)
+        return QPointF(x - cx + self.width() / 2, y - cy + self.height() / 2)
+
+    def to_latlon(self, point):
+        cx, cy = world_px(*self.center, self.zoom)
+        return latlon(cx + point.x() - self.width() / 2, cy + point.y() - self.height() / 2, self.zoom)
+
+    # Tiles
+    def _tile_path(self, z, x, y):
+        return self.cache / str(z) / str(x) / ("%d.png" % y)
+
+    def _tile(self, z, x, y):
+        key = (z, x, y)
+        mode = SOURCE["mode"]
+        if mode != "online":
+            drawn = renderer().get(z, x, y, self._scale())
+            if drawn is None:
+                return None          # being drawn: a coarser tile stands in meanwhile
+            if drawn is not False:
+                return drawn
+        image = self._tiles.get(key)
+        if image is not None:
+            self._tiles.move_to_end(key)
+            return image
+        path = self._tile_path(z, x, y)
+        if path.exists():
+            image = QImage(str(path))
+            if not image.isNull():
+                self._keep(key, image)
+                return image
+        if self._net is not None and mode != "offline" and key not in self._pending and key not in self._failed:
+            self._pending.add(key)
+            url = self.server.format(z=z, x=x, y=y, s="abc"[(x + y) % 3])
+            request = QNetworkRequest(QUrl(url))
+            request.setHeader(QNetworkRequest.KnownHeaders.UserAgentHeader, USER_AGENT)
+            request.setAttribute(QNetworkRequest.Attribute.User, key)
+            self._net.get(request)
+        return None
+
+    def _scale(self):
+        return 2.0 if self.devicePixelRatioF() > 1.2 else 1.0
+
+    def _keep(self, key, image):
+        self._tiles[key] = image
+        while len(self._tiles) > MEMORY_TILES:
+            self._tiles.popitem(last=False)
+
+    def _arrived(self, reply):
+        key = reply.request().attribute(QNetworkRequest.Attribute.User)
+        self._pending.discard(key)
+        if reply.error() != QNetworkReply.NetworkError.NoError:
+            self._failed.add(key)
+            reply.deleteLater()
+            return
+        data = bytes(reply.readAll())
+        reply.deleteLater()
+        image = QImage.fromData(data)
+        if image.isNull():
+            self._failed.add(key)
+            return
+        try:
+            path = self._tile_path(*key)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".part")
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+        except OSError:
+            pass
+        self._keep(key, image)
+        self.update()
+
+    # Drawing
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(self.rect(), QColor("#0e1118"))
+        self._vector_shown = False
+        self._draw_tiles(p)
+        if self.show_heat:
+            self._draw_heat(p)
+        if self.show_route:
+            self._draw_route(p)
+        if self.show_points:
+            self._draw_points(p)
+        self._draw_overlays(p)
+        self._draw_circle(p)
+        self._draw_markers(p)
+        self._draw_position(p)
+        self._draw_overlay(p)
+        p.end()
+
+    def _draw_tiles(self, p):
+        cx, cy = world_px(*self.center, self.zoom)
+        left, top = cx - self.width() / 2, cy - self.height() / 2
+        n = 2 ** self.zoom
+        x0, y0 = int(left // TILE), int(top // TILE)
+        x1, y1 = int((left + self.width()) // TILE), int((top + self.height()) // TILE)
+        for ty in range(y0, y1 + 1):
+            if ty < 0 or ty >= n:
+                continue
+            for tx in range(x0, x1 + 1):
+                image = self._tile(self.zoom, tx % n, ty)
+                target = QRectF(tx * TILE - left, ty * TILE - top, TILE, TILE)
+                if image is not None:
+                    self._put(p, target, image)
+                else:
+                    self._draw_parent(p, tx % n, ty, target)
+
+    def _put(self, p, target, image, source=None):
+        if source is None:
+            p.drawImage(target, image)
+        else:
+            k = image.width() / TILE
+            p.drawImage(target, image, QRectF(source.x() * k, source.y() * k, source.width() * k,
+                                              source.height() * k))
+        if image.text("vector"):
+            self._vector_shown = True
+        else:
+            # Darken the light OSM style so it sits in a dark console, and the heat stands out.
+            p.fillRect(target, QColor(8, 10, 16, 120))
+
+    def _draw_parent(self, p, x, y, target):
+        """While a tile loads, a stretched piece of a coarser one it is part of; else a plain grid."""
+        for up in range(1, 5):
+            z = self.zoom - up
+            if z < 0:
+                break
+            key = (z, x >> up, y >> up)
+            image = renderer().cached(key + (self._scale(),)) if SOURCE["mode"] != "online" else None
+            if image is None:
+                image = self._tiles.get(key)
+            if image is None:
+                path = self._tile_path(*key)
+                if path.exists():
+                    image = QImage(str(path))
+                    if not image.isNull():
+                        self._keep(key, image)
+                    else:
+                        image = None
+            if image is not None:
+                size = TILE >> up
+                sx, sy = (x - ((x >> up) << up)) * size, (y - ((y >> up) << up)) * size
+                self._put(p, target, image, QRectF(sx, sy, size, size))
+                return
+        p.fillRect(target, QColor("#10141c"))
+        p.setPen(QPen(QColor("#1a1f2b"), 1))
+        p.drawRect(target)
+
+    def _draw_heat(self, p):
+        if not self.heat:
+            return
+        cells = {}
+        w, h = self.width(), self.height()
+        for lat, lon, weight in self.heat:
+            pt = self.to_screen(lat, lon)
+            if -HEAT_CELL < pt.x() < w + HEAT_CELL and -HEAT_CELL < pt.y() < h + HEAT_CELL:
+                key = (int(pt.x() // HEAT_CELL), int(pt.y() // HEAT_CELL))
+                cells[key] = cells.get(key, 0.0) + weight
+        if not cells:
+            return
+        top = max(cells.values())
+        scale = math.log1p(top)
+        radius = HEAT_CELL * 1.6
+        p.setPen(Qt.PenStyle.NoPen)
+        for (cx, cy), value in cells.items():
+            t = math.log1p(value) / scale if scale else 1.0
+            color = ramp(t)
+            center = QPointF(cx * HEAT_CELL + HEAT_CELL / 2, cy * HEAT_CELL + HEAT_CELL / 2)
+            grad = QRadialGradient(center, radius)
+            inner = QColor(color)
+            inner.setAlpha(int(70 + 110 * t))
+            outer = QColor(color)
+            outer.setAlpha(0)
+            grad.setColorAt(0.0, inner)
+            grad.setColorAt(1.0, outer)
+            p.setBrush(QBrush(grad))
+            p.drawEllipse(center, radius, radius)
+
+    def _draw_route(self, p):
+        if len(self.route) < 2:
+            return
+        pts = [(self.to_screen(lat, lon), heat) for lat, lon, heat in self.route]
+        # A dark casing first, so the line reads on any street colour.
+        casing = QPainterPath(pts[0][0])
+        for pt, _ in pts[1:]:
+            casing.lineTo(pt)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(0, 0, 0, 170), 9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                      Qt.PenJoinStyle.RoundJoin))
+        p.drawPath(casing)
+        for (a, ha), (b, hb) in zip(pts, pts[1:]):
+            p.setPen(QPen(ramp((ha + hb) / 2), 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(a, b)
+
+    def _draw_points(self, p):
+        if not self.points:
+            return
+        w, h = self.width(), self.height()
+        # Small dots when zoomed out, so a city of networks stays readable; bigger as you zoom in.
+        grow = 0.6 if self.zoom <= 13 else (0.85 if self.zoom <= 15 else 1.0)
+        p.setPen(QPen(QColor(0, 0, 0, 170), 1.2))
+        for lat, lon, color, radius in self.points:
+            pt = self.to_screen(lat, lon)
+            if -10 < pt.x() < w + 10 and -10 < pt.y() < h + 10:
+                p.setBrush(color)
+                r = radius * grow
+                p.drawEllipse(pt, r, r)
+
+    def metres_per_px(self, lat):
+        return 156543.03392 * math.cos(math.radians(lat)) / (2 ** self.zoom)
+
+    def _draw_circle(self, p):
+        if not self.circle:
+            return
+        lat, lon, metres = self.circle
+        pt = self.to_screen(lat, lon)
+        r = metres / self.metres_per_px(lat)
+        p.setPen(QPen(theme.qcolor(theme.RED, 200), 2, Qt.PenStyle.DashLine))
+        p.setBrush(theme.qcolor(theme.RED, 45))
+        p.drawEllipse(pt, r, r)
+
+    def _draw_overlays(self, p):
+        for points, color, dashed in self.overlays:
+            if len(points) < 2:
+                continue
+            path = QPainterPath(self.to_screen(*points[0]))
+            for lat, lon in points[1:]:
+                path.lineTo(self.to_screen(lat, lon))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(0, 0, 0, 160), 7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                          Qt.PenJoinStyle.RoundJoin))
+            p.drawPath(path)
+            p.setPen(QPen(QColor(color), 4, Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine,
+                          Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.drawPath(path)
+            p.setPen(QPen(QColor(0, 0, 0, 200), 2))
+            p.setBrush(QColor(color))
+            for lat, lon in points:
+                p.drawEllipse(self.to_screen(lat, lon), 5, 5)
+
+    def _draw_markers(self, p):
+        for lat, lon, color, _label in self.markers:
+            pt = self.to_screen(lat, lon)
+            p.setPen(QPen(QColor(0, 0, 0, 200), 2))
+            p.setBrush(QColor(color))
+            p.drawEllipse(pt, 5, 5)
+
+    def _draw_position(self, p):
+        if not self.position:
+            return
+        lat, lon, heading = self.position
+        pt = self.to_screen(lat, lon)
+        halo = QRadialGradient(pt, 26)
+        halo.setColorAt(0, theme.qcolor(theme.GOLD, 110))
+        halo.setColorAt(1, theme.qcolor(theme.GOLD, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(halo))
+        p.drawEllipse(pt, 26, 26)
+        if heading is not None:
+            p.save()
+            p.translate(pt)
+            p.rotate(heading)
+            arrow = QPainterPath(QPointF(0, -14))
+            arrow.lineTo(9, 9)
+            arrow.lineTo(0, 4)
+            arrow.lineTo(-9, 9)
+            arrow.closeSubpath()
+            p.setPen(QPen(QColor("#1a1300"), 2))
+            p.setBrush(QColor(theme.GOLD))
+            p.drawPath(arrow)
+            p.restore()
+        else:
+            p.setPen(QPen(QColor("#1a1300"), 3))
+            p.setBrush(QColor(theme.GOLD))
+            p.drawEllipse(pt, 8, 8)
+
+    def _draw_overlay(self, p):
+        p.setFont(theme.ui_font(8))
+        text = ATTRIBUTION + (" · Protomaps" if self._vector_shown else "")
+        rect = p.fontMetrics().boundingRect(text)
+        box = QRectF(self.width() - rect.width() - 14, self.height() - rect.height() - 8, rect.width() + 10,
+                     rect.height() + 4)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 150))
+        p.drawRoundedRect(box, 4, 4)
+        p.setPen(QColor(theme.MUTED))
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+
+    # Mouse
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag = (event.position(), self.center, False)
+
+    def mouseMoveEvent(self, event):
+        if self._drag is None:
+            return
+        start, center, moved = self._drag
+        delta = event.position() - start
+        if not moved and abs(delta.x()) + abs(delta.y()) < 4:
+            return
+        if self.following:
+            self.follow(False)
+        cx, cy = world_px(*center, self.zoom)
+        self.center = latlon(cx - delta.x(), cy - delta.y(), self.zoom)
+        self._drag = (start, center, True)
+        self.update()
+
+    def mouseReleaseEvent(self, event):
+        if self._drag is not None and not self._drag[2]:
+            self.clicked.emit(*self.to_latlon(event.position()))
+        self._drag = None
+
+    def mouseDoubleClickEvent(self, event):
+        self.zoom_by(1, event.position())
+
+    def wheelEvent(self, event):
+        steps = event.angleDelta().y() / 120
+        if steps:
+            self.zoom_by(1 if steps > 0 else -1, event.position())

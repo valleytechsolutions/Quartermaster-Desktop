@@ -1,0 +1,47 @@
+"""The few places where the desktop app tells the engine it is not a CardputerZero or a Pi.
+
+Kept in one file so an engine sync (tools/sync-engine.sh) never has to be edited by hand."""
+
+from pathlib import Path
+
+from quartermaster import wigle
+from quartermaster.names import one_line
+
+from . import __version__
+
+DMI = Path("/sys/class/dmi/id")
+DEVICE_TREE_MODEL = Path("/proc/device-tree/model")
+PROFILE = "desktop"
+
+
+def machine():
+    """What the computer is: "LENOVO 82XX" on a laptop, the board name on an ARM cyberdeck."""
+    try:
+        vendor = one_line((DMI / "sys_vendor").read_text(errors="replace")).strip()
+        product = one_line((DMI / "product_name").read_text(errors="replace")).strip()
+        found = " ".join(part for part in (vendor, product) if part and part.lower() not in ("default string",
+                                                                                              "to be filled by o.e.m."))
+        if found:
+            return found
+    except OSError:
+        pass
+    try:
+        return one_line(DEVICE_TREE_MODEL.read_text(errors="replace")).strip() or "Linux computer"
+    except OSError:
+        return "Linux computer"
+
+
+def pre_header(os_version="", *, display_profile="cardputer", _original=wigle.pre_header):
+    """The first line of a WiGLE log names the app and the computer it ran on."""
+    if display_profile != PROFILE:
+        return _original(os_version, display_profile=display_profile)
+    model = machine()
+    return ["WigleWifi-1.6", "appRelease=Quartermaster Desktop %s" % __version__, "model=%s" % model,
+            "release=%s" % (os_version or "unknown"), "device=Quartermaster Desktop", "display=desktop",
+            "board=%s" % model, "brand=Valleytech Solutions", "star=Sol", "body=3", "subBody=0"]
+
+
+def apply():
+    wigle.DISPLAY_SIZES.setdefault(PROFILE, "desktop")
+    if wigle.pre_header is not pre_header:
+        wigle.pre_header = pre_header

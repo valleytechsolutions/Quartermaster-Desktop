@@ -1,0 +1,315 @@
+"""Settings: built from Quartermaster's own settings list, so the sections, settings, choices and defaults are those
+of the release the engine comes from."""
+
+import time
+
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLineEdit,
+                               QListWidget, QScrollArea, QVBoxLayout, QWidget)
+
+from quartermaster import config, drive_watch, hardware, radio_helper, recon, tones
+
+from . import __version__, theme
+from .mapsettings import MapsCard
+from .widgets import Page, button, card, label
+
+# CardputerZero only: the Cap LoRa-1262 and the power of the Cap and Grove port.
+DEVICE_ONLY = {"lora", "gps_power"}
+LOCKED_WHILE_SCANNING = {key for section, entries in config.SECTIONS
+                         if section in ("SCANNING", "DEEP SCAN", "LOGGING", "GPS")
+                         for key, _, _, _ in entries} - {"ignore"}
+DESKTOP_HELP = {"gps_source": "Auto finds a USB receiver or uses gpsd.",
+                "auto_upload": "Automatic sends finished logs whenever this computer is online.",
+                "check_updates": "Checks GitHub for a newer desktop release.",
+                "alert_place": "Where wardrive and Recon alerts appear on the Wardrive page."}
+LISTS = {"ignore": ("Ignored networks", "Names or addresses that are shown but never logged.", config.MAX_IGNORED, 64),
+         "drive_watch": ("My alerts", "Names, patterns or addresses that always alert.", config.MAX_WATCH,
+                         config.WATCH_LENGTH),
+         "drive_alert_skip": ("No alerts for", "Devices silenced from alerts. They are still logged.",
+                              config.MAX_SKIP, config.SKIP_LENGTH)}
+
+
+def same(a, b):
+    """Setting values compare by kind too: False is not 0 and True is not 1."""
+    return isinstance(a, bool) == isinstance(b, bool) and a == b
+
+
+def choices_for(key, choices):
+    if key == "gps_source":
+        return [(v, n) for v, n in choices if v != "/dev/ttyS0"]
+    if key == "deep_scan_adapter":
+        try:
+            usb = [a for a in hardware.wifi_adapters() if a.get("external")]
+        except OSError:
+            usb = []
+        return list(choices) + [(a["interface"], "%s (%s)" % (a["interface"], a.get("label", ""))) for a in usb]
+    return choices
+
+
+MAXIMUM = {"wifi_adapters": "all", "wifi_bands": "all", "wifi_pause": 0.0, "min_rssi": -100, "ble": True,
+           "ble_random": True, "ble_interval": 0.5, "adsb": "auto", "deep_scan": True, "deep_scan_plan": "balanced",
+           "deep_scan_all": "auto", "deep_scan_adapter": "auto", "direct_scan": True, "radio_tuning": True,
+           "log_hidden": True, "power_guard": True}
+DEFAULTS = {key: config.DEFAULTS[key] for key in MAXIMUM if key in config.DEFAULTS}
+
+
+class ListEditor(QDialog):
+    """Add and remove the entries of a list setting."""
+
+    def __init__(self, title, help_text, items, limit, length, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setMinimumSize(460, 420)
+        self.limit = limit
+        lay = QVBoxLayout(self)
+        lay.addWidget(label(help_text, "help", 9.5, wrap=True))
+        self.list = QListWidget()
+        self.list.addItems(list(items))
+        lay.addWidget(self.list, 1)
+        row = QHBoxLayout()
+        self.entry = QLineEdit()
+        self.entry.setMaxLength(length)
+        self.entry.setPlaceholderText("Name or address")
+        self.entry.returnPressed.connect(self._add)
+        row.addWidget(self.entry, 1)
+        row.addWidget(button("Add", None, self._add))
+        row.addWidget(button("Remove", "danger", self._remove))
+        lay.addLayout(row)
+        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def _add(self):
+        text = self.entry.text().strip()
+        if text and text not in self.items() and self.list.count() < self.limit:
+            self.list.addItem(text)
+        self.entry.clear()
+
+    def _remove(self):
+        for item in self.list.selectedItems():
+            self.list.takeItem(self.list.row(item))
+
+    def items(self):
+        return [self.list.item(i).text() for i in range(self.list.count())]
+
+
+class CheckEditor(QDialog):
+    """Turn kinds on or off, with a tone each for Drive Alerts."""
+
+    def __init__(self, title, kinds, chosen, parent=None, sounds=None, muted=None, player=None, volume="medium"):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setMinimumSize(560, 520)
+        self.player, self.volume = player, volume
+        lay = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        inner = QWidget()
+        grid = QGridLayout(inner)
+        grid.setColumnStretch(0, 1)
+        self.checks, self.tones, self.tone_on = {}, {}, {}
+        for i, (kind, name) in enumerate(kinds):
+            check = QCheckBox(name)
+            check.setChecked(kind in chosen)
+            self.checks[kind] = check
+            grid.addWidget(check, i, 0)
+            if sounds is not None:
+                on = QCheckBox("Tone")
+                on.setChecked(kind not in (muted or ()))
+                self.tone_on[kind] = on
+                grid.addWidget(on, i, 1)
+                combo = QComboBox()
+                combo.addItems(list(tones.ORDER))
+                combo.setCurrentText(sounds.get(kind, drive_watch.DEFAULT_TONES.get(kind, "blip")))
+                self.tones[kind] = combo
+                grid.addWidget(combo, i, 2)
+                grid.addWidget(button("▶", None, lambda _=False, c=combo: self._preview(c.currentText())), i, 3)
+        scroll.setWidget(inner)
+        lay.addWidget(scroll, 1)
+        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def _preview(self, tone):
+        if self.player is not None:
+            self.player.play(tone, self.volume, preview=True)
+
+    def chosen(self):
+        return [k for k, c in self.checks.items() if c.isChecked()]
+
+
+class SettingsPage(Page):
+    title = "Settings"
+
+    def __init__(self, ctl, parent=None):
+        super().__init__(ctl, parent)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        outer.addWidget(scroll)
+        body = QWidget()
+        scroll.setWidget(body)
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(16, 14, 16, 24)
+        lay.setSpacing(12)
+        self.lock_note = label("Stop the wardrive to change scanning, Deep scan, logging and GPS settings.", None,
+                               9.5)
+        self.lock_note.setStyleSheet("color: %s;" % theme.AMBER)
+        lay.addWidget(self.lock_note)
+
+        # Scan profiles: one click to the most thorough scanning the hardware can do.
+        prof, pl = card(QGridLayout, spacing=10)
+        pl.setColumnStretch(1, 1)
+        pl.addWidget(label("SCAN PROFILE", "section", 9.5), 0, 0, 1, 3)
+        pl.addWidget(label("Maximum coverage", None, 10.5, QFont.Weight.DemiBold), 1, 0)
+        pl.addWidget(label("Every adapter on every band with no pause, the weakest signals kept, Bluetooth checked "
+                           "twice a second, and Deep scan listening with every spare USB adapter that can, with "
+                           "direct scans and radio tuning through the radio helper. Nothing is filtered out.", "help",
+                           9, wrap=True), 1, 1)
+        self.b_max = button("Use Maximum coverage", "primary", lambda: self._profile(MAXIMUM))
+        pl.addWidget(self.b_max, 1, 2)
+        pl.addWidget(label("Quartermaster defaults", None, 10.5, QFont.Weight.DemiBold), 2, 0)
+        pl.addWidget(label("The settings Quartermaster ships with: lighter on power and battery.", "help", 9,
+                           wrap=True), 2, 1)
+        pl.addWidget(button("Use defaults", None, lambda: self._profile(DEFAULTS)), 2, 2)
+        self.helper = label("", "help", 9, wrap=True)
+        pl.addWidget(self.helper, 3, 0, 1, 3)
+        lay.addWidget(prof)
+        self.maps = MapsCard(ctl)
+        lay.addWidget(self.maps)
+        self._helper_at = 0.0
+        self.combos, self.values, self.rows = {}, {}, {}
+        for section, entries in config.SECTIONS:
+            box, bl = card(QGridLayout, spacing=10)
+            bl.setColumnStretch(1, 1)
+            bl.addWidget(label(section, "section", 9.5), 0, 0, 1, 3)
+            row = 1
+            for key, name, choices, help_text in entries:
+                if key in DEVICE_ONLY:
+                    continue
+                bl.addWidget(label(name, None, 10.5, QFont.Weight.DemiBold), row, 0)
+                bl.addWidget(label(DESKTOP_HELP.get(key, help_text), "help", 9, wrap=True), row, 1)
+                if choices is not None:
+                    combo = QComboBox()
+                    combo.setMinimumWidth(190)
+                    found = choices_for(key, choices)
+                    for value, text in found:
+                        combo.addItem(text)
+                    combo.values = [value for value, _ in found]
+                    combo.currentIndexChanged.connect(lambda _i, k=key, c=combo: self._changed(k, c))
+                    self.combos[key] = combo
+                    bl.addWidget(combo, row, 2)
+                else:
+                    holder = QHBoxLayout()
+                    value = label("", "muted", 9.5)
+                    self.values[key] = value
+                    holder.addWidget(value)
+                    holder.addWidget(button("Open", None, lambda _=False, k=key: self._open(k)))
+                    w = QWidget()
+                    w.setLayout(holder)
+                    bl.addWidget(w, row, 2)
+                self.rows[key] = row
+                row += 1
+            lay.addWidget(box)
+        lay.addStretch(1)
+        self._loading = False
+
+    def _profile(self, values):
+        if self.ctl.wardriving:
+            self.window().toast("Stop the wardrive first", theme.AMBER)
+            return
+        for key, value in values.items():
+            self.ctl.change(key, value)
+        self._helper_at = 0.0
+        self.refresh()
+        self.window().toast("Maximum coverage is on" if values is MAXIMUM else "Quartermaster defaults are back")
+
+    def _changed(self, key, combo):
+        if self._loading:
+            return
+        value = combo.values[combo.currentIndex()] if combo.currentIndex() >= 0 else None
+        if self.ctl.wardriving and key in LOCKED_WHILE_SCANNING:
+            self.refresh()
+            return
+        if not self.ctl.change(key, value):
+            self.window().toast("The settings could not be saved", theme.RED)
+
+    def _open(self, key):
+        cfg = self.ctl.cfg
+        if key in LISTS:
+            title, help_text, limit, length = LISTS[key]
+            dlg = ListEditor(title, help_text, cfg.get(key, []), limit, length, self)
+            if dlg.exec():
+                self.ctl.change(key, dlg.items())
+        elif key == "recon_categories":
+            dlg = CheckEditor("Watch list", list(recon.CATEGORY_LABELS.items()), cfg.get(key, []), self)
+            if dlg.exec():
+                self.ctl.change(key, dlg.chosen())
+        elif key == "drive_alert_types":
+            kinds = [(k, drive_watch.NAMES.get(k, k)) for k in drive_watch.TYPES]
+            sounds = dict(cfg.get("drive_alert_sounds", {}))
+            dlg = CheckEditor("Alert me about", kinds, cfg.get(key, []), self, sounds=sounds,
+                              muted=cfg.get("drive_alert_mute", []), player=self.ctl.player,
+                              volume=cfg.get("drive_alert_volume", "medium"))
+            if dlg.exec():
+                self.ctl.change(key, dlg.chosen())
+                self.ctl.change("drive_alert_sounds", {k: c.currentText() for k, c in dlg.tones.items()})
+                self.ctl.change("drive_alert_mute", [k for k, c in dlg.tone_on.items() if not c.isChecked()])
+        elif key == "check_updates":
+            self.window().toast("Quartermaster Desktop %s. Release checks arrive with the first GitHub release."
+                                % __version__)
+        else:
+            self.window().open_page("Nodes" if key in ("nodes", "flash_node", "biscuit_node") else "Settings")
+        self.refresh()
+
+    def refresh(self):
+        cfg = self.ctl.cfg
+        self.maps.refresh()
+        now = time.monotonic()
+        if now - self._helper_at > 5:
+            self._helper_at = now
+            maxed = all(config.shown(k, cfg.get(k)) == config.shown(k, v) for k, v in MAXIMUM.items())
+            self.b_max.setText("Maximum coverage is on" if maxed else "Use Maximum coverage")
+            if radio_helper.wanted(cfg):
+                state, words = radio_helper.state(cfg, diy=True)
+                if state == "missing":
+                    words = "Radio helper not installed. Run ./install.sh again to add it."
+                self.helper.setText("Radio helper: " + words)
+                self.helper.setStyleSheet("color: %s;" % (theme.GREEN if state == "ready" else theme.AMBER))
+            else:
+                self.helper.setText("")
+        locked = self.ctl.wardriving
+        self.lock_note.setVisible(locked)
+        self._loading = True
+        for key, combo in self.combos.items():
+            index = next((i for i, v in enumerate(combo.values) if same(v, cfg.get(key))), -1)
+            if index < 0 and combo.count():
+                index = 0
+            if combo.currentIndex() != index:
+                combo.setCurrentIndex(index)
+            combo.setEnabled(not (locked and key in LOCKED_WHILE_SCANNING))
+        self._loading = False
+        for key, value in self.values.items():
+            if key in ("ignore", "drive_alert_skip"):
+                text = "%d entries" % len(cfg.get(key, ()))
+            elif key == "drive_watch":
+                text = "%d of %d" % (len(cfg.get(key, ())), config.MAX_WATCH)
+            elif key == "recon_categories":
+                text = "%d of %d" % (len(cfg.get(key, ())), len(recon.CATEGORIES))
+            elif key == "drive_alert_types":
+                text = "%d of %d" % (len(cfg.get(key, ())), len(drive_watch.TYPES))
+            elif key == "nodes":
+                text = "%d node%s" % (len(cfg.get("nodes", ())), "" if len(cfg.get("nodes", ())) == 1 else "s")
+            elif key == "check_updates":
+                text = "v" + __version__
+            else:
+                text = ""
+            value.setText(text)
+
+    def shown(self):
+        self.refresh()
+
+

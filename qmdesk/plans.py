@@ -1,0 +1,219 @@
+"""Plan a drive: click the streets you mean to cover, save the plan, and see it on the Wardrive map while you drive,
+with how much of it you have covered. Optional: nothing changes unless a plan is shown."""
+
+import json
+import re
+import time
+from pathlib import Path
+
+from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout
+
+from . import theme
+from .core import distance_m
+from .tilemap import TileMap
+from .widgets import Page, button, card, label
+
+PLAN_COLOR = "#c38bff"
+COVERED_M = 40.0
+
+
+def plans_dir(root):
+    path = Path(root) / "plans"
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return path
+
+
+def safe_name(name):
+    return re.sub(r"[^A-Za-z0-9 _.-]", "", name).strip()[:60] or time.strftime("Plan %Y-%m-%d %H%M")
+
+
+def save_plan(root, name, points):
+    """A GeoJSON LineString, which other map apps open too."""
+    path = plans_dir(root) / (safe_name(name) + ".geojson")
+    data = {"type": "Feature", "properties": {"name": name, "app": "Quartermaster Desktop"},
+            "geometry": {"type": "LineString", "coordinates": [[lon, lat] for lat, lon in points]}}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def load_plan(path):
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    return [(lat, lon) for lon, lat in data["geometry"]["coordinates"]]
+
+
+def export_gpx(path, name, points):
+    rows = "".join('<rtept lat="%.7f" lon="%.7f"/>' % (lat, lon) for lat, lon in points)
+    Path(path).write_text('<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Quartermaster Desktop" '
+                          'xmlns="http://www.topografix.com/GPX/1/1"><rte><name>%s</name>%s</rte></gpx>\n'
+                          % (name.replace("&", "&amp;").replace("<", "&lt;"), rows), encoding="utf-8")
+
+
+def densify(points, step=20.0):
+    """Points every `step` metres along the plan, to measure how much of it was driven."""
+    out = []
+    for a, b in zip(points, points[1:]):
+        n = max(1, int(distance_m(a, b) // step))
+        out += [(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n) for i in range(n)]
+    return out + points[-1:]
+
+
+def covered(plan, route):
+    """Share of the plan driven: its points that have a route point within COVERED_M."""
+    if len(plan) < 2 or not route:
+        return 0.0
+    dense = densify(plan)
+    near = 0
+    for p in dense:
+        if any(abs(p[0] - r[0]) < 0.0006 and abs(p[1] - r[1]) < 0.0008 and distance_m(p, r[:2]) < COVERED_M
+               for r in route):
+            near += 1
+    return near / len(dense)
+
+
+def length_km(points):
+    return sum(distance_m(a, b) for a, b in zip(points, points[1:])) / 1000.0
+
+
+class PlanPage(Page):
+    title = "Plan a drive"
+
+    def __init__(self, ctl, parent=None):
+        super().__init__(ctl, parent)
+        self.points = []
+        root = QHBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(12)
+        side, sl = card()
+        side.setFixedWidth(290)
+        sl.addWidget(label("YOUR PLANS", "section", 9))
+        self.list = QListWidget()
+        self.list.itemClicked.connect(self._open)
+        sl.addWidget(self.list, 1)
+        sl.addWidget(label("Click the map to add stops along the streets you want to cover. The plan shows on the "
+                           "Wardrive map when you turn on Plan there.", "help", 9, wrap=True))
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Name this plan")
+        sl.addWidget(self.name)
+        row = QHBoxLayout()
+        row.addWidget(button("Undo", None, self._undo))
+        row.addWidget(button("Clear", None, self._clear))
+        sl.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(button("Save", "primary", self._save))
+        row.addWidget(button("Use on Wardrive", None, self._use))
+        sl.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(button("Export GPX", None, self._gpx))
+        row.addWidget(button("Delete", "danger", self._delete))
+        sl.addLayout(row)
+        self.info = label("", "muted", 9.5)
+        sl.addWidget(self.info)
+        root.addWidget(side)
+        body = QVBoxLayout()
+        self.map = TileMap()
+        self.map.follow(False)
+        self.map.clicked.connect(self._add)
+        body.addWidget(self.map)
+        root.addLayout(body, 1)
+        self._listed = None
+        self._centered = False
+
+    def _paths(self):
+        return sorted(plans_dir(self.ctl.root).glob("*.geojson"))
+
+    def _fill(self):
+        paths = self._paths()
+        if paths == self._listed:
+            return
+        self._listed = paths
+        self.list.clear()
+        active = self.ctl.prefs.get("plan")
+        for path in paths:
+            item = QListWidgetItem(("● " if str(path) == active else "") + path.stem)
+            item.setData(256, str(path))
+            self.list.addItem(item)
+
+    def _show(self):
+        self.map.overlays = [(self.points, PLAN_COLOR, True)]
+        self.map.update()
+        self.info.setText("%d stops  ·  %.1f km" % (len(self.points), length_km(self.points)) if self.points else "")
+
+    def _add(self, lat, lon):
+        self.points.append((lat, lon))
+        self._show()
+
+    def _undo(self):
+        if self.points:
+            self.points.pop()
+            self._show()
+
+    def _clear(self):
+        self.points = []
+        self.name.clear()
+        self._show()
+
+    def _save(self):
+        if len(self.points) < 2:
+            return self.window().toast("Add at least two stops first", theme.AMBER)
+        path = save_plan(self.ctl.root, self.name.text() or "", self.points)
+        self.name.setText(path.stem)
+        self._listed = None
+        self._fill()
+        for i in range(self.list.count()):
+            if self.list.item(i).data(256) == str(path):
+                self.list.setCurrentRow(i)
+        self.window().toast("Plan saved")
+
+    def _open(self, item):
+        path = item.data(256)
+        try:
+            self.points = load_plan(path)
+        except (OSError, ValueError, KeyError):
+            return self.window().toast("That plan could not be read", theme.RED)
+        self.name.setText(Path(path).stem)
+        if self.points:
+            self.map.fit(self.points)
+        self._show()
+
+    def _current_path(self):
+        item = self.list.currentItem()
+        return item.data(256) if item is not None else None
+
+    def _use(self):
+        path = self._current_path()
+        if path is None:
+            return self.window().toast("Save or pick a plan first", theme.AMBER)
+        self.ctl.prefs.set("plan", path)
+        self.ctl.prefs.set("show_plan", True)
+        self._listed = None
+        self._fill()
+        self.window().toast("The plan shows on the Wardrive map. Turn it off there with Plan.")
+
+    def _gpx(self):
+        if len(self.points) < 2:
+            return
+        name = self.name.text() or "plan"
+        path = plans_dir(self.ctl.root) / (safe_name(name) + ".gpx")
+        export_gpx(path, name, self.points)
+        self.window().toast("Saved %s" % path)
+
+    def _delete(self):
+        path = self._current_path()
+        if path is None:
+            return
+        Path(path).unlink(missing_ok=True)
+        if self.ctl.prefs.get("plan") == path:
+            self.ctl.prefs.set("plan", "")
+        self._clear()
+        self._listed = None
+        self._fill()
+
+    def refresh(self):
+        self._fill()
+        fix = self.ctl.gps_fix()
+        if fix.get("valid"):
+            self.map.set_position(fix["latitude"], fix["longitude"], self.ctl.heading(), center=False)
+            if not self._centered and not self.points:
+                self._centered = True
+                self.map.center = (fix["latitude"], fix["longitude"])
+                self.map.zoom = 15

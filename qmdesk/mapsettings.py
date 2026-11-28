@@ -1,0 +1,263 @@
+"""The Offline maps card in Settings: where map pictures come from, a one-click region download, and the map files
+on this computer."""
+
+import shutil
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLineEdit, QListWidget,
+                               QListWidgetItem, QProgressBar, QWidget)
+
+from . import offline, theme, tilemap
+from .widgets import button, card, fmt_size, label
+
+SOURCES = (("auto", "Offline files first, then online"), ("offline", "Offline files only"),
+           ("online", "Online only"))
+AREAS = ((5, "Around me, 5 km"), (10, "Around me, 10 km"), (25, "Around me, 25 km"), (50, "Around me, 50 km"),
+         ("view", "What the Wardrive map shows"))
+DETAIL = ((15, "Streets and buildings"), (14, "Streets only, smaller file"))
+BYTES_PER_TILE = 9000    # a rough average for a mix of town and country
+MAX_TILES = 90000
+
+
+def tile_count(bbox, maxzoom):
+    total = 0
+    for z in range(maxzoom + 1):
+        x0, y0, x1, y1 = offline.tile_range(offline.grow(bbox, 4.0) if z <= offline.LOW_ZOOM else bbox, z)
+        total += (x1 - x0 + 1) * (y1 - y0 + 1)
+    return total
+
+
+def combo(items, width=230):
+    box = QComboBox()
+    box.setMinimumWidth(width)
+    for _, text in items:
+        box.addItem(text)
+    box.values = [value for value, _ in items]
+    return box
+
+
+class MapsCard(QWidget):
+    def __init__(self, ctl, parent=None):
+        super().__init__(parent)
+        self.ctl = ctl
+        self.job = None
+        self._note_until = 0.0
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        box, g = card(QGridLayout, spacing=10)
+        outer.addWidget(box)
+        g.setColumnStretch(1, 1)
+        g.addWidget(label("OFFLINE MAPS", "section", 9.5), 0, 0, 1, 3)
+
+        g.addWidget(label("Map source", None, 10.5, QFont.Weight.DemiBold), 1, 0)
+        g.addWidget(label("Offline files only never uses the network for maps, for drives out of signal. Places "
+                          "with no file fall back to tiles you have seen before.", "help", 9, wrap=True), 1, 1)
+        self.source = combo(SOURCES)
+        mode = ctl.prefs.get("map_source") or "auto"
+        self.source.setCurrentIndex(self.source.values.index(mode) if mode in self.source.values else 0)
+        self.source.currentIndexChanged.connect(self._source)
+        g.addWidget(self.source, 1, 2)
+
+        g.addWidget(label("Download maps", None, 10.5, QFont.Weight.DemiBold), 2, 0)
+        g.addWidget(label("Saves the streets of an area from OpenStreetMap so the maps work with no connection. "
+                          "Only that area is fetched, from the free Protomaps builds, and kept as one file.",
+                          "help", 9, wrap=True), 2, 1)
+        form = QHBoxLayout()
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Name, like Home or Denver")
+        self.name.setMinimumWidth(170)
+        form.addWidget(self.name)
+        self.area = combo(AREAS, 200)
+        self.area.setCurrentIndex(1)
+        self.detail = combo(DETAIL, 190)
+        form.addWidget(self.area)
+        form.addWidget(self.detail)
+        self.area.currentIndexChanged.connect(lambda _i: self._estimate())
+        self.detail.currentIndexChanged.connect(lambda _i: self._estimate())
+        self.b_get = button("Download", "primary", self._download)
+        form.addWidget(self.b_get)
+        holder = QWidget()
+        holder.setLayout(form)
+        g.addWidget(holder, 3, 1, 1, 2)
+        row = QHBoxLayout()
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(8)
+        self.progress.setVisible(False)
+        row.addWidget(self.progress, 1)
+        self.status = label("", "muted", 9.5)
+        row.addWidget(self.status)
+        self.b_cancel = button("Cancel", "danger", self._cancel)
+        self.b_cancel.setVisible(False)
+        row.addWidget(self.b_cancel)
+        holder = QWidget()
+        holder.setLayout(row)
+        g.addWidget(holder, 4, 1, 1, 2)
+
+        g.addWidget(label("On this computer", None, 10.5, QFont.Weight.DemiBold), 5, 0)
+        self.files = QListWidget()
+        self.files.setMaximumHeight(130)
+        g.addWidget(self.files, 5, 1)
+        side = QHBoxLayout()
+        side.addWidget(button("Add a file…", None, self._add))
+        side.addWidget(button("Open folder", None, self._folder))
+        side.addWidget(button("Delete", "danger", self._delete))
+        holder = QWidget()
+        holder.setLayout(side)
+        g.addWidget(holder, 6, 1, 1, 2)
+        self._listed = None
+        tilemap.set_source(mode)
+
+    # Where the area comes from
+    def _bbox(self):
+        choice = self.area.values[self.area.currentIndex()]
+        window = self.window()
+        if choice == "view":
+            m = window.pages["Wardrive"].map if hasattr(window, "pages") else None
+            if m is None:
+                return None
+            from PySide6.QtCore import QPointF
+            north, west = m.to_latlon(QPointF(0, 0))
+            south, east = m.to_latlon(QPointF(m.width(), m.height()))
+            return (west, south, east, north)
+        fix = self.ctl.gps_fix()
+        if fix.get("valid"):
+            here = (fix["latitude"], fix["longitude"])
+        elif hasattr(window, "pages"):
+            here = window.pages["Wardrive"].map.center
+        else:
+            return None
+        return offline.area_around(here[0], here[1], choice)
+
+    def _estimate(self):
+        if self.job is not None and not self.job.state["finished"] or time.monotonic() < self._note_until:
+            return
+        bbox = self._bbox()
+        if bbox is None:
+            self.status.setText("")
+            return
+        n = tile_count(bbox, self.detail.values[self.detail.currentIndex()])
+        self.status.setText("About %s tiles, roughly %s" % ("{:,}".format(n), fmt_size(n * BYTES_PER_TILE))
+                            if n <= MAX_TILES else "That area is too big for one file. Pick a smaller one.")
+
+    def _download(self):
+        if self.job is not None and not self.job.state["finished"]:
+            return
+        bbox = self._bbox()
+        if bbox is None:
+            return self.window().toast("No position yet: wait for a GPS fix, or use the Wardrive map", theme.AMBER)
+        maxzoom = self.detail.values[self.detail.currentIndex()]
+        if tile_count(bbox, maxzoom) > MAX_TILES:
+            return self.window().toast("That area is too big for one file. Pick a smaller one.", theme.AMBER)
+        name = self.name.text().strip() or time.strftime("Region %Y-%m-%d %H%M")
+        self.job = offline.Download(name, bbox, maxzoom, folder=self._library().folder).start()
+        self.progress.setVisible(True)
+        self.progress.setValue(0)
+        self.b_cancel.setVisible(True)
+        self.b_get.setEnabled(False)
+        self.refresh()
+
+    def _cancel(self):
+        if self.job is not None:
+            self.job.cancel.set()
+
+    # Files
+    def _library(self):
+        return tilemap.renderer().library
+
+    def _fill(self):
+        lib = self._library()
+        files = lib.scan()
+        listed = [(str(f.path), f.size) for f in files] + sorted(lib.errors.items())
+        if listed == self._listed:
+            return
+        self._listed = listed
+        self.files.clear()
+        for f in files:
+            item = QListWidgetItem("%s   ·   %s   ·   %s, zoom %d to %d" % (
+                f.path.stem, fmt_size(f.size), "streets" if f.vector else "pictures", f.minzoom, f.maxzoom))
+            item.setData(256, str(f.path))
+            self.files.addItem(item)
+        for name, err in sorted(lib.errors.items()):
+            item = QListWidgetItem("%s   ·   cannot be read: %s" % (name, err))
+            item.setData(256, str(lib.folder / name))
+            item.setForeground(QColor(theme.RED))
+            self.files.addItem(item)
+        if not files and not lib.errors:
+            self.files.addItem("No map files yet. Download an area above, or add a .mbtiles or .pmtiles file.")
+
+    def _changed_files(self):
+        lib = self._library()
+        lib.scan(force=True)
+        tilemap.renderer().clear()
+        self._listed = None
+        self._fill()
+
+    def _add(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Add a map file", str(Path.home()), "Map files (*.mbtiles "
+                                              "*.pmtiles)")
+        if not path:
+            return
+        lib = self._library()
+        lib.folder.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copy2(path, lib.folder / Path(path).name)
+        except OSError as exc:
+            return self.window().toast("Could not copy it: %s" % exc, theme.RED)
+        self._changed_files()
+
+    def _folder(self):
+        lib = self._library()
+        lib.folder.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(lib.folder)))
+
+    def _delete(self):
+        item = self.files.currentItem()
+        path = item.data(256) if item is not None else None
+        if not path:
+            return
+        lib = self._library()
+        for f in lib.files:
+            if str(f.path) == path:
+                f.close()
+        Path(path).unlink(missing_ok=True)
+        self._changed_files()
+
+    def _source(self, index):
+        mode = self.source.values[index]
+        self.ctl.prefs.set("map_source", mode)
+        tilemap.set_source(mode)
+        tilemap.renderer().clear()
+
+    def refresh(self):
+        self._fill()
+        job = self.job
+        if job is None:
+            self._estimate()
+            return
+        st = job.state
+        if not st["finished"]:
+            total = st["total"]
+            self.progress.setRange(0, total or 0)
+            self.progress.setValue(st["done"])
+            self.status.setText("%s  %s" % (st["stage"], "%d of %d tiles · %s" % (st["done"], total, fmt_size(
+                st["bytes"])) if total else ""))
+            return
+        self.job = None
+        self._note_until = time.monotonic() + 30
+        self.progress.setVisible(False)
+        self.b_cancel.setVisible(False)
+        self.b_get.setEnabled(True)
+        if st["error"]:
+            words = st["error"]
+            if words != "Cancelled":
+                words = "The download stopped: %s" % words
+            self.status.setText(words)
+            self.window().toast(words, theme.AMBER)
+        else:
+            self.status.setText("Saved %s (%s)" % (Path(st["path"]).name, fmt_size(Path(st["path"]).stat().st_size)))
+            self.window().toast("Map saved. It works with no connection now.")
+        self._changed_files()

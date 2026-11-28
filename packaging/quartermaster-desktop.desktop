@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Quartermaster Desktop
+GenericName=Wardriving and counter-surveillance
+Comment=Wi-Fi, Bluetooth, aircraft and mesh wardriver with Recon and Drive Alerts
+Exec=quartermaster-desktop
+Icon=quartermaster-desktop
+Terminal=false
+Categories=Network;Security;Utility;
+Keywords=wardrive;wigle;wifi;bluetooth;recon;flock;adsb;

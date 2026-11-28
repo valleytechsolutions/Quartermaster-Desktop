@@ -5,6 +5,7 @@ Pi run. The windows only read from here and call into here, so a new engine feat
 as the windows show it.
 """
 
+from collections import deque
 import math
 from pathlib import Path
 import random
@@ -12,18 +13,20 @@ import tempfile
 import threading
 import time
 
-from quartermaster import accounts, adsb, config, mesh, tones, uploads, wigle
+from quartermaster import accounts, adsb, config, flasher, mesh, tones, uploads, wigle
 from quartermaster.engine import DEFAULT_ROOT, Wardrive
 from quartermaster.recon_engine import AlertSound, Recon
 from quartermaster.tracker import BLE, BT, WIFI
 
 from . import enginefit
+from .devices import FlashJob, HardwareWatch, flash_targets
 from .locate import Locator, bearing_distance
 from .prefs import PATH as PREFS_PATH, Prefs
 
 enginefit.apply()
 
 ROUTE_EVERY_M = 6.0          # a new route point once the car has moved this far
+MOVING_MPS = 1.0             # m/s: slower than this, the GPS course is noise
 HEAT_EVERY = 3.0             # seconds between heat map rebuilds
 LIVE_LIMIT = 400             # rows in the live list
 
@@ -69,6 +72,8 @@ class Controller:
         self.player = tones.Player()
         self.nodes = None
         self.cap = None
+        self._calls = deque()
+        self.flash_job = None
         if demo:
             self.cfg.update(auto_upload=False, adsb=False, lora=False, power_guard=False, deep_scan=False,
                             country_set=True)
@@ -85,11 +90,22 @@ class Controller:
             self.world = None
             try:
                 self.nodes = NodeManager(self.cfg)
+                # The node thread reports changes; they are saved on the window's thread.
+                self.nodes.on_change = lambda entries: self.later(lambda: self.change("nodes", self.nodes.entries()))
+                self.nodes.on_key = lambda key: self.later(lambda: self.change("cluster_key", key))
             except Exception:
                 self.nodes = None
             self._factory = lambda: Wardrive(self.cfg, self.gps, root=self.root, nodes=self.nodes, cap=self.cap,
                                              player=self.player, display_profile="desktop")
             self.recon = Recon(self.cfg, self.gps, root=self.root, nodes=self.nodes, sound=AlertSound(self.player))
+        if demo:
+            from .demohw import DemoFlasher, DemoNodes, demo_hardware
+            self.nodes = DemoNodes()
+            self.flasher_class = DemoFlasher
+            self.hw = HardwareWatch(reader=lambda: demo_hardware(DEMO_ADAPTERS))
+        else:
+            self.flasher_class = flasher.Flasher
+            self.hw = HardwareWatch()
         self.uploader = uploads.Uploader(self.root, self.cfg, active=self.active_log)
         self.drive = None
         self.sky = None
@@ -100,14 +116,22 @@ class Controller:
         self._heat_at = 0.0
         self._last_total = 0
         self._heading = None
+        self._trail = deque(maxlen=64)     # (wall time, lat, lon): where you were, to place each reading
         self._ticked = 0.0
         self.locator = Locator()
         self._lock = threading.Lock()
 
     # Life
     def start(self):
+        self.hw.start()
+        if self.nodes is not None:
+            self.nodes.start()
         if not self.demo:
             self.uploader.start()
+
+    def later(self, call):
+        """Run call on the window's thread, at the next tick."""
+        self._calls.append(call)
 
     def close(self):
         if self.sky is not None:
@@ -116,6 +140,9 @@ class Controller:
         self.stop_wardrive(upload=False)
         self.stop_recon()
         self.uploader.stop()
+        self.hw.stop()
+        if self.nodes is not None:
+            self.nodes.stop()
         if self.world is not None:
             self.world.stop()
 
@@ -161,6 +188,30 @@ class Controller:
             self.uploader.kick()
         self.recon.cfg = dict(self.cfg)
         return saved
+
+    # Nodes and flashing
+    def flash_blocked(self):
+        if self.wardriving:
+            return "Stop the wardrive first"
+        if self.recon_running:
+            return "Stop Recon first"
+        return ""
+
+    def flashing(self):
+        return self.flash_job is not None and self.flash_job.state in ("starting", "writing")
+
+    def flash_targets(self):
+        return flash_targets(self.nodes, self.hw, self.cfg.get("gps_source", "auto"))
+
+    def flash(self, target, mode):
+        """Start flashing a board. Returns the job, or words saying why not."""
+        blocked = self.flash_blocked()
+        if blocked:
+            return blocked + ". Flashing restarts the board."
+        if self.flashing():
+            return "Another board is being flashed"
+        self.flash_job = FlashJob(self.nodes, target, mode, self.flasher_class).start()
+        return self.flash_job
 
     # Wardrive
     def start_wardrive(self):
@@ -210,6 +261,8 @@ class Controller:
 
     def tick(self):
         """Grow the route, the heat map and the device locations. Called by the window's timer, once a second."""
+        while self._calls:
+            self._calls.popleft()()
         now = time.monotonic()
         if now - self._ticked < 0.8:
             return
@@ -218,6 +271,11 @@ class Controller:
         if not fix.get("valid"):
             return
         here = (fix["latitude"], fix["longitude"])
+        speed = fix.get("speed")
+        track = fix.get("track")
+        if isinstance(track, (int, float)) and isinstance(speed, (int, float)) and speed >= MOVING_MPS:
+            self._heading = float(track)
+        self._trail.append((time.time(), here[0], here[1]))
         self._feed_locator(here)
         if not self.wardriving:
             return
@@ -242,38 +300,67 @@ class Controller:
                 lat, lon = d.best[1], d.best[2]
                 if d.kind == WIFI:
                     # An access point does not move: show where it most likely is, once that is known.
-                    spot = self.locator.locate((d.kind, d.mac))
+                    spot = self.locator.known((d.kind, d.mac))
                     if spot is not None and spot["fixed"] and spot["radius"] < 80:
                         lat, lon = spot["lat"], spot["lon"]
                 points.append((lat, lon, d.kind, d.band or ""))
             self.points = points
 
+    def place_at(self, when):
+        """Where you were at a moment of the last minute: between the two fixes around it."""
+        trail = self._trail
+        if not trail:
+            return None
+        if when >= trail[-1][0]:
+            return trail[-1][1:]
+        for (t0, a0, b0), (t1, a1, b1) in zip(reversed(list(trail)[:-1]), reversed(trail)):
+            if t0 <= when <= t1:
+                k = (when - t0) / (t1 - t0) if t1 > t0 else 1.0
+                return a0 + (a1 - a0) * k, b0 + (b1 - b0) * k
+        return trail[0][1:]
+
     def _feed_locator(self, here):
-        """Every device heard in the last moments gives a reading at the current place."""
+        """Every device heard in the last moments gives a reading where you were when it was heard."""
         wall = time.time()
         if self.wardriving:
             for d in self.drive.tracker.recent(3000):
                 if wall - d.last_seen > 2.5:
                     break
-                self.locator.add((d.kind, d.mac), d.kind, here[0], here[1], d.rssi, d.last_seen)
+                at = self.place_at(d.last_seen) or here
+                self.locator.add((d.kind, d.mac), d.kind, at[0], at[1], d.rssi, d.last_seen)
         if self.recon_running:
             for d in self.recon.device_list(show_all=True, sort="recent"):
                 if wall - d["last_seen"] > 2.5:
                     break
-                self.locator.add((d["transport"], d["address"]), d["transport"], here[0], here[1], d.get("rssi"),
+                at = self.place_at(d["last_seen"]) or here
+                self.locator.add((d["transport"], d["address"]), d["transport"], at[0], at[1], d.get("rssi"),
                                  d["last_seen"])
 
-    def where(self, key):
+    def where(self, key, urgent=False):
         """The estimated place of a device, with its bearing and distance from here: None until heard."""
-        spot = self.locator.locate(key)
+        spot = self.locator.locate(key, urgent)
         if spot is None:
             return None
         fix = self.gps_fix()
         if fix.get("valid"):
+            here = (fix["latitude"], fix["longitude"])
             spot = dict(spot)
-            spot["bearing"], spot["distance"] = bearing_distance((fix["latitude"], fix["longitude"]),
-                                                                 (spot["lat"], spot["lon"]))
+            spot["bearing"], spot["distance"] = bearing_distance(here, (spot["lat"], spot["lon"]))
+            if spot.get("sides"):
+                spot["sides"] = [dict(side, **dict(zip(("bearing", "distance"),
+                                                       bearing_distance(here, (side["lat"], side["lon"])))))
+                                 for side in spot["sides"]]
         return spot
+
+    def signal(self, key, rssi=None):
+        """The signal of a device steadied over its last readings: the middle of the last five."""
+        recent = self.locator.recent(key)
+        if rssi is not None and not recent:
+            recent = [rssi]
+        if not recent:
+            return None
+        recent.sort()
+        return recent[len(recent) // 2]
 
     # Aircraft: the engine's viewer, which shares the wardrive's receiver or runs rtl_adsb itself
     def sky_open(self):
@@ -323,9 +410,13 @@ class Controller:
         return None, None
 
     def heading(self):
+        """Which way you face: the GPS course while you move. Standing still, the course is noise, so the last one
+        from moving is kept; None until you have moved."""
         fix = self.gps_fix()
-        track = fix.get("track")
-        return track if isinstance(track, (int, float)) else self._heading
+        track, speed = fix.get("track"), fix.get("speed")
+        if isinstance(track, (int, float)) and isinstance(speed, (int, float)) and speed >= MOVING_MPS:
+            return float(track)
+        return self._heading
 
     def route_heat(self):
         """The route with each point's share of finds, 0 to 1, smoothed over its neighbours."""

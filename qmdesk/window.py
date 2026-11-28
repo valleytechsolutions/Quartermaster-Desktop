@@ -12,7 +12,8 @@ from quartermaster import drive_watch, recon
 
 from . import theme
 from .boot import ASSETS, BootScreen
-from .pages import AboutPage, HardwarePage, LogsPage, NodesPage, UploadsPage
+from .hwpages import HardwarePage, NodesPage
+from .pages import AboutPage, LogsPage, UploadsPage
 from .skypage import AircraftPage
 from .foxhunt import FoxhuntPage
 from .plans import PlanPage
@@ -246,6 +247,13 @@ class MainWindow(QMainWindow):
 
     def refresh(self):
         ctl = self.ctl
+        changes = ctl.hw.take_changes()
+        added = [name for kind, name in changes if kind == "added"]
+        gone = [name for kind, name in changes if kind == "removed"]
+        if added:
+            self.toast("Found %s. It is used automatically." % ", ".join(added), theme.GREEN, 5)
+        elif gone:
+            self.toast("Unplugged: %s" % ", ".join(gone), theme.AMBER, 4)
         fix = ctl.gps_fix()
         if fix.get("valid"):
             self.chip_gps.set("GPS  %s sats" % fix.get("satellites", "?") if fix.get("satellites") else "GPS fix",

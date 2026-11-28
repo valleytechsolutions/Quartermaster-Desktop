@@ -42,8 +42,8 @@ is uploaded. It is the quickest way to learn the pages.
 | Plan | Draw a drive to cover. |
 | Logs | Every log and where it has been uploaded. |
 | Uploads | Your keys for WiGLE, WDGWars and Wardrift, and Upload now. |
-| Hardware | The GPS fix, and every Wi-Fi adapter with its bands, driver and whether it can monitor. |
-| Nodes | Quartermaster Nodes in use. |
+| Hardware | Everything plugged in: Wi-Fi, Bluetooth, GPS, RTL-SDR and ESP32 boards, and the fix for any adapter that does not start. |
+| Nodes | Quartermaster Nodes: add, pair and flash ESP32 boards. See [Hardware and nodes](Hardware-and-nodes.md). |
 | Settings | Every Quartermaster setting, scan profiles and offline maps. |
 | About | Version, engine version and credits. |
 

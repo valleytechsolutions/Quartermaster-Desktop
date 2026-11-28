@@ -309,3 +309,180 @@ def test_settings_downloads_a_region(app, tmp_path, monkeypatch):
         tilemap.set_source("auto")
         renderer.library = Library()
         ctl.close()
+
+
+def test_hardware_watch_reports_what_comes_and_goes():
+    from qmdesk.devices import HardwareWatch
+    found = {"adapters": [{"interface": "wlan1", "label": "ALFA"}], "bluetooth": [], "gps_ports": [],
+             "serial_ports": [], "sdr": [], "decoder": "",
+             "stalled": [{"usb_id": "0bda:8812", "label": "RTL8812AU", "port": "1-4", "plugged": "7"}],
+             "explain": lambda item: dict(item, why="firmware", package="firmware-realtek")}
+    watch = HardwareWatch(reader=lambda: {k: (list(v) if isinstance(v, list) else v) for k, v in found.items()})
+    watch.refresh()
+    assert watch.take_changes() == []
+    assert watch.stalled == []          # a driver gets a few seconds before it is called stuck
+    watch._since = {k: v - 60 for k, v in watch._since.items()}
+    found["sdr"] = [{"usb_id": "0bda:2838", "label": "RTL-SDR"}]
+    found["adapters"] = []
+    watch.refresh()
+    assert ("added", "SDR RTL-SDR") in watch.take_changes()
+    assert watch.stalled[0]["package"] == "firmware-realtek"
+    assert watch.take_changes() == []
+
+
+def test_hardware_watch_changes_are_listed_once():
+    from qmdesk.devices import HardwareWatch
+    found = {"adapters": [], "sdr": []}
+    watch = HardwareWatch(reader=lambda: dict(found, adapters=list(found["adapters"]), sdr=list(found["sdr"])))
+    watch.refresh()
+    found["sdr"] = [{"label": "RTL-SDR Blog V4"}]
+    watch.refresh()
+    assert watch.take_changes() == [("added", "SDR RTL-SDR Blog V4")]
+    found["sdr"] = []
+    watch.refresh()
+    assert watch.take_changes() == [("removed", "SDR RTL-SDR Blog V4")]
+
+
+def test_nodes_page_names_pairs_and_flashes(app, tmp_path):
+    from qmdesk.window import MainWindow
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    w = MainWindow(ctl, splash=False)
+    page = w.pages["Nodes"]
+    page.confirm = lambda *a: True
+    w.open_page("Nodes")
+    ctl.hw.refresh()
+    w.refresh()
+    assert len(ctl.nodes.known()) == 3 and len(ctl.nodes.found()) == 1
+    # Pairing a wireless node through the hub.
+    page._pair()
+    run(app, 0.3, w)
+    w.refresh()
+    assert ctl.nodes.joining()
+    page._admit(0)
+    assert any(n["id"] == "c3e5b00d05" for n in ctl.nodes.known())
+    # Flashing the board on old firmware brings it up to date.
+    targets = ctl.flash_targets()
+    old = next(t for t in targets if t["node"] == "c5d4c00d04")
+    job = ctl.flash(old, old["mode"])
+    job.wait(10)
+    assert job.state == "done", job.error
+    assert ctl.nodes.node("c5d4c00d04")["updating"] is False
+    # Flashing is refused while a wardrive runs, because it restarts the board.
+    ctl.start_wardrive()
+    assert isinstance(ctl.flash(old, "update"), str)
+    ctl.stop_wardrive()
+    ctl.close()
+
+
+def test_new_install_watches_for_everything():
+    from quartermaster import drive_watch, recon
+    from qmdesk.settingspage import EVERYTHING, watching_everything
+    cfg = dict(config.DEFAULTS)
+    cfg.update(EVERYTHING)
+    assert watching_everything(cfg)
+    for kind in ("flock", "axon", "hacker", "airtag", "skimmer", "drone"):
+        assert kind in cfg["recon_categories"] and kind in recon.CATEGORIES
+    for kind in ("deauth", "eviltwin"):
+        assert kind in cfg["drive_alert_types"] and kind in drive_watch.TYPES
+
+
+def drive_past(path, seed, trials=60):
+    """Devices at random spots in a block; readings as a car hears them, noisy and down to -95 dBm."""
+    import math
+    import random
+    from qmdesk.locate import Locator, to_latlon
+    rnd = random.Random(seed)
+    lat0, lon0 = 39.96, -82.99
+    for _ in range(trials):
+        dx, dy = rnd.uniform(-80, 80), rnd.uniform(25, 90)
+        power = rnd.uniform(-45, -32)
+        locator = Locator()
+        for i, (x, y) in enumerate(path):
+            rssi = power - 27 * math.log10(max(math.hypot(x - dx, y - dy), 1)) + rnd.gauss(0, 4)
+            if rssi >= -95:
+                locator.add("d", "WIFI", *to_latlon(x, y, lat0, lon0), rssi, i * 2)
+        yield to_latlon(dx, dy, lat0, lon0), locator.locate("d")
+
+
+def test_locator_circle_holds_the_device():
+    """Around a block: a place shown as found must hold the device in its circle, and be close."""
+    from qmdesk.locate import bearing_distance
+    path = [(x, 0) for x in range(-200, 201, 8)] + [(200, y) for y in range(8, 121, 8)] + \
+        [(x, 120) for x in range(192, -201, -8)]
+    fixed = inside = far = 0
+    for device, spot in drive_past(path, 7):
+        if spot and spot["fixed"]:
+            miss = bearing_distance(device, (spot["lat"], spot["lon"]))[1]
+            fixed += 1
+            inside += miss <= spot["radius"]
+            far += miss > 30
+    assert fixed >= 12
+    assert inside / fixed >= 0.85
+    assert far == 0
+
+
+def test_locator_straight_pass_gives_both_sides():
+    """Past in a straight line, the device could be either side: both places are offered, never one claimed."""
+    from qmdesk.locate import bearing_distance
+    path = [(x, 0) for x in range(-200, 201, 8)]
+    sides = held = 0
+    for device, spot in drive_past(path, 7):
+        assert not (spot and spot["fixed"])
+        if spot and spot.get("sides"):
+            sides += 1
+            held += any(bearing_distance(device, (s["lat"], s["lon"]))[1] <= s["radius"] for s in spot["sides"])
+    assert sides >= 15
+    assert held / sides >= 0.85
+
+
+def test_locator_keeps_to_its_time_budget():
+    import random
+    from qmdesk.locate import Locator, SOLVE_BUDGET_S, to_latlon
+    clock = [0.0]
+    locator = Locator(clock=lambda: clock[0])
+    rnd = random.Random(3)
+    for key in range(200):
+        for i in range(30):
+            locator.add(key, "WIFI", *to_latlon(rnd.uniform(-150, 150), rnd.uniform(-60, 60), 39.96, -82.99),
+                        rnd.uniform(-90, -50), i)
+    import time as _time
+    start = _time.perf_counter()
+    solved = sum(locator.locate(key) is not None for key in range(200))
+    spent = _time.perf_counter() - start
+    assert 0 < solved < 200
+    assert spent < SOLVE_BUDGET_S + 0.2
+    assert locator.locate(199, urgent=True) is not None   # the hunted device never waits
+
+
+def test_recon_list_bar_follows_the_signal(app):
+    from qmdesk.reconpage import SignalList, closeness
+    assert closeness(-100) == 0 and closeness(-30) == 1 and closeness(-20) == 1
+    assert closeness(-50) > closeness(-70) > closeness(-90)
+    bars = SignalList()
+    bars.set_level("a", closeness(-45))
+    for _ in range(60):
+        bars._glide()
+    assert abs(bars.level("a") - closeness(-45)) < 0.01
+    bars.set_level("a", closeness(-85))
+    bars._glide()
+    assert closeness(-85) < bars.level("a") < closeness(-45)     # glides down, does not jump
+    bars.forget(set())
+    assert bars.level("a") == 0.0
+
+
+def test_radar_marks_each_device_honestly(app, tmp_path):
+    from qmdesk.reconpage import radar_items
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    ctl.start_recon()
+    run(app, 8)
+    ctl.tick()
+    items = radar_items(ctl, ctl.recon.device_list(show_all=True))
+    assert items
+    for item in items:
+        assert item["kind"] in ("fixed", "sides", "ring")
+        assert item["distance"] > 0
+        if item["kind"] == "fixed":
+            assert item["bearing"] is not None and item["radius"]
+        if item["kind"] == "sides":
+            assert len(item["sides"]) == 2
+    ctl.close()

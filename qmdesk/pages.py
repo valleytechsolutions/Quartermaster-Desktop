@@ -1,4 +1,4 @@
-"""Logs, Uploads and keys, Hardware, Nodes, Aircraft and About."""
+"""Logs, Uploads and keys, and About. Shared table helpers."""
 
 import subprocess
 import time
@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QTableWidget,
                                QTableWidgetItem, QVBoxLayout)
 
-from quartermaster import accounts, hardware
+from quartermaster import accounts
 
 from . import __version__, theme
 from .widgets import Chip, Page, StatCard, button, card, fmt_size, label
@@ -171,85 +171,6 @@ class UploadsPage(Page):
         else:
             text = "Everything is sent." if st["keys"] else "Add a key below to start sending logs."
         self.state.setText(text)
-
-
-class HardwarePage(Page):
-    title = "Hardware"
-
-    def __init__(self, ctl, parent=None):
-        super().__init__(ctl, parent)
-        lay = page_layout(self)
-        gps_card, gl = card()
-        gl.addWidget(label("GPS", "section", 9.5))
-        self.gps = label("", None, 10.5)
-        gl.addWidget(self.gps)
-        lay.addWidget(gps_card)
-        lay.addWidget(label("RADIOS", "section", 9.5))
-        self.table = table(("Radio", "Interface", "Bands", "Driver", "USB", "Monitor", "State"))
-        lay.addWidget(self.table, 1)
-        self._at = 0
-
-    def refresh(self):
-        fix = self.ctl.gps_fix()
-        if fix.get("valid"):
-            self.gps.setText("Fix from %s  ·  %.5f, %.5f  ·  %s satellites  ·  HDOP %s" % (
-                fix.get("source"), fix["latitude"], fix["longitude"], fix.get("satellites", "?"), fix.get("hdop", "?")))
-        else:
-            self.gps.setText("No fix yet. Source: %s" % (fix.get("source") or "searching"))
-        now = time.monotonic()
-        if now - self._at < 5 and self.table.rowCount():
-            return
-        self._at = now
-        running = {r.get("interface"): r for r in (self.ctl.drive.radio_status() if self.ctl.wardriving else [])}
-        try:
-            adapters = hardware.wifi_adapters() if not self.ctl.demo else __import__(
-                "qmdesk.core", fromlist=["DEMO_ADAPTERS"]).DEMO_ADAPTERS
-        except OSError:
-            adapters = []
-        self.table.setRowCount(len(adapters))
-        for i, a in enumerate(adapters):
-            r = running.get(a["interface"])
-            state = ("Scanning · %s sweeps" % r.get("sweeps", 0)) if r and not r.get("error") else (
-                r.get("error") if r else "Ready")
-            self.table.setItem(i, 0, cell(a.get("label", "")))
-            self.table.setItem(i, 1, cell(a["interface"], mono=True))
-            self.table.setItem(i, 2, cell(" · ".join(a.get("bands", []))))
-            self.table.setItem(i, 3, cell(a.get("driver", "")))
-            self.table.setItem(i, 4, cell(a.get("usb_id") or "built-in", mono=True))
-            self.table.setItem(i, 5, cell("yes" if a.get("monitor") else "no",
-                                          theme.GREEN if a.get("monitor") else theme.MUTED))
-            self.table.setItem(i, 6, cell(state, theme.GREEN if r and not r.get("error") else None))
-
-
-class NodesPage(Page):
-    title = "Nodes"
-
-    def __init__(self, ctl, parent=None):
-        super().__init__(ctl, parent)
-        lay = page_layout(self)
-        lay.addWidget(label("ESP32-C5, C3, C6 and S3 boards scan beside your adapters, on USB or wireless through one "
-                            "hub node. Up to 20 nodes.", "help", 9.5, wrap=True))
-        self.table = table(("Node", "Chip", "Link", "Bands", "Firmware", "State"))
-        lay.addWidget(self.table, 1)
-        lay.addWidget(label("Pairing, naming and flashing nodes from this page arrive in the next update. Nodes "
-                            "already set up on this computer are used during a wardrive.", "help", 9, wrap=True))
-
-    def refresh(self):
-        nodes = self.ctl.nodes
-        entries = []
-        if nodes is not None:
-            try:
-                entries = nodes.adapters() if self.ctl.wardriving else []
-            except Exception:
-                entries = []
-        self.table.setRowCount(len(entries))
-        for i, n in enumerate(entries):
-            self.table.setItem(i, 0, cell(n.get("label", "")))
-            self.table.setItem(i, 1, cell(n.get("chip", "")))
-            self.table.setItem(i, 2, cell(n.get("method", "")))
-            self.table.setItem(i, 3, cell(" · ".join(n.get("bands", []))))
-            self.table.setItem(i, 4, cell(n.get("version", "")))
-            self.table.setItem(i, 5, cell(n.get("error") or "Scanning"))
 
 
 class AboutPage(Page):

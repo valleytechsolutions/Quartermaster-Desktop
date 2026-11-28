@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 from quartermaster import config, drive_watch, hardware, radio_helper, recon, tones
 
 from . import __version__, theme
+from .mapsettings import MapsCard
 from .widgets import Page, button, card, label
 
 # CardputerZero only: the Cap LoRa-1262 and the power of the Cap and Grove port.
@@ -177,6 +178,8 @@ class SettingsPage(Page):
         self.helper = label("", "help", 9, wrap=True)
         pl.addWidget(self.helper, 3, 0, 1, 3)
         lay.addWidget(prof)
+        self.maps = MapsCard(ctl)
+        lay.addWidget(self.maps)
         self._helper_at = 0.0
         self.combos, self.values, self.rows = {}, {}, {}
         for section, entries in config.SECTIONS:
@@ -264,6 +267,7 @@ class SettingsPage(Page):
 
     def refresh(self):
         cfg = self.ctl.cfg
+        self.maps.refresh()
         now = time.monotonic()
         if now - self._helper_at > 5:
             self._helper_at = now

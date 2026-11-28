@@ -24,6 +24,24 @@ ATTRIBUTION = "© OpenStreetMap contributors"
 USER_AGENT = "QuartermasterDesktop/0.1 (+https://github.com/valleytechsolutions/Quartermaster)"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "quartermaster-desktop" / "tiles"
 MEMORY_TILES = 256
+# Where map pictures come from: "auto" (offline region files first, then the tile server), "offline" (never the
+# network) or "online". Shared by every map; Settings changes it.
+SOURCE = {"mode": os.environ.get("QMDESK_MAP_SOURCE", "auto")}
+_renderer = None
+
+
+def renderer():
+    """The one offline tile renderer every map shares."""
+    global _renderer
+    if _renderer is None:
+        from .offline import Library
+        from .vector import TileRenderer
+        _renderer = TileRenderer(Library())
+    return _renderer
+
+
+def set_source(mode):
+    SOURCE["mode"] = mode if mode in ("auto", "offline", "online") else "auto"
 HEAT_CELL = 22          # pixels per heat map cell
 # Cold to hot, for the heat line and the heat map.
 RAMP = [(0.0, (40, 110, 255)), (0.35, (40, 220, 200)), (0.6, (120, 230, 60)), (0.8, (255, 200, 0)),
@@ -86,6 +104,8 @@ class TileMap(QWidget):
         self._pending = set()
         self._failed = set()
         self._drag = None
+        self._vector_shown = False
+        renderer().ready.connect(self.update)
         # Use the proxy the system or the environment sets, as browsers on the same computer do.
         QNetworkProxyFactory.setUseSystemConfiguration(True)
         self._net = QNetworkAccessManager(self) if self.online else None
@@ -166,6 +186,13 @@ class TileMap(QWidget):
 
     def _tile(self, z, x, y):
         key = (z, x, y)
+        mode = SOURCE["mode"]
+        if mode != "online":
+            drawn = renderer().get(z, x, y, self._scale())
+            if drawn is None:
+                return None          # being drawn: a coarser tile stands in meanwhile
+            if drawn is not False:
+                return drawn
         image = self._tiles.get(key)
         if image is not None:
             self._tiles.move_to_end(key)
@@ -176,7 +203,7 @@ class TileMap(QWidget):
             if not image.isNull():
                 self._keep(key, image)
                 return image
-        if self._net is not None and key not in self._pending and key not in self._failed:
+        if self._net is not None and mode != "offline" and key not in self._pending and key not in self._failed:
             self._pending.add(key)
             url = self.server.format(z=z, x=x, y=y, s="abc"[(x + y) % 3])
             request = QNetworkRequest(QUrl(url))
@@ -184,6 +211,9 @@ class TileMap(QWidget):
             request.setAttribute(QNetworkRequest.Attribute.User, key)
             self._net.get(request)
         return None
+
+    def _scale(self):
+        return 2.0 if self.devicePixelRatioF() > 1.2 else 1.0
 
     def _keep(self, key, image):
         self._tiles[key] = image
@@ -219,9 +249,8 @@ class TileMap(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(self.rect(), QColor("#0e1118"))
+        self._vector_shown = False
         self._draw_tiles(p)
-        # Darken the light OSM style so it sits in a dark console, and the heat stands out.
-        p.fillRect(self.rect(), QColor(8, 10, 16, 120))
         if self.show_heat:
             self._draw_heat(p)
         if self.show_route:
@@ -248,9 +277,22 @@ class TileMap(QWidget):
                 image = self._tile(self.zoom, tx % n, ty)
                 target = QRectF(tx * TILE - left, ty * TILE - top, TILE, TILE)
                 if image is not None:
-                    p.drawImage(target, image)
+                    self._put(p, target, image)
                 else:
                     self._draw_parent(p, tx % n, ty, target)
+
+    def _put(self, p, target, image, source=None):
+        if source is None:
+            p.drawImage(target, image)
+        else:
+            k = image.width() / TILE
+            p.drawImage(target, image, QRectF(source.x() * k, source.y() * k, source.width() * k,
+                                              source.height() * k))
+        if image.text("vector"):
+            self._vector_shown = True
+        else:
+            # Darken the light OSM style so it sits in a dark console, and the heat stands out.
+            p.fillRect(target, QColor(8, 10, 16, 120))
 
     def _draw_parent(self, p, x, y, target):
         """While a tile loads, a stretched piece of a coarser one it is part of; else a plain grid."""
@@ -259,7 +301,9 @@ class TileMap(QWidget):
             if z < 0:
                 break
             key = (z, x >> up, y >> up)
-            image = self._tiles.get(key)
+            image = renderer().cached(key + (self._scale(),)) if SOURCE["mode"] != "online" else None
+            if image is None:
+                image = self._tiles.get(key)
             if image is None:
                 path = self._tile_path(*key)
                 if path.exists():
@@ -271,7 +315,7 @@ class TileMap(QWidget):
             if image is not None:
                 size = TILE >> up
                 sx, sy = (x - ((x >> up) << up)) * size, (y - ((y >> up) << up)) * size
-                p.drawImage(target, image, QRectF(sx, sy, size, size))
+                self._put(p, target, image, QRectF(sx, sy, size, size))
                 return
         p.fillRect(target, QColor("#10141c"))
         p.setPen(QPen(QColor("#1a1f2b"), 1))
@@ -407,7 +451,7 @@ class TileMap(QWidget):
 
     def _draw_overlay(self, p):
         p.setFont(theme.ui_font(8))
-        text = ATTRIBUTION
+        text = ATTRIBUTION + (" · Protomaps" if self._vector_shown else "")
         rect = p.fontMetrics().boundingRect(text)
         box = QRectF(self.width() - rect.width() - 14, self.height() - rect.height() - 8, rect.width() + 10,
                      rect.height() + 4)

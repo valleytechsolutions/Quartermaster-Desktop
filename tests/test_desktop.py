@@ -212,3 +212,100 @@ def test_plan_a_drive(app, tmp_path):
     window.open_page("Wardrive")
     assert window.pages["Wardrive"]._plan_points() == plan
     ctl.close()
+
+
+def test_tile_numbers_round_trip():
+    from qmdesk.offline import tileid_to_zxy, zxy_to_tileid
+    assert zxy_to_tileid(0, 0, 0) == 0 and zxy_to_tileid(1, 0, 0) == 1 and zxy_to_tileid(2, 0, 0) == 5
+    for z, x, y in ((1, 1, 0), (5, 17, 9), (14, 3410, 6200), (15, 9000, 12000)):
+        assert tileid_to_zxy(zxy_to_tileid(z, x, y)) == (z, x, y)
+
+
+def test_offline_region_download_and_drawing(app, tmp_path):
+    from PySide6.QtGui import QColor
+    from mapfixture import RangeServer, make_town
+    from qmdesk import tilemap, vector
+    from qmdesk.offline import Download, Library, area_around, tile_range
+    from qmdesk.tilemap import TileMap
+    build = tmp_path / "build.pmtiles"
+    make_town(build, area_around(40.0, -105.0, 8), maxzoom=14)
+    server = RangeServer(build)
+    try:
+        job = Download("Testville", area_around(40.0, -105.0, 2), maxzoom=14, folder=tmp_path / "maps",
+                       source=server.url).start()
+        job.wait(60)
+    finally:
+        server.close()
+    st = job.state
+    assert st["error"] is None and st["finished"], st
+    want = sum((x1 - x0 + 1) * (y1 - y0 + 1) for x0, y0, x1, y1 in
+               (tile_range(area_around(40.0, -105.0, 2), z) for z in range(10, 15)))
+    assert st["done"] >= want and server.requests < st["done"] / 4  # close tiles come in one request
+    library = Library(tmp_path / "maps")
+    files = library.scan(force=True)
+    assert [f.path.name for f in files] == ["Testville.mbtiles"] and files[0].vector and files[0].maxzoom == 14
+    x0, y0, _, _ = tile_range(area_around(40.0, -105.0, 1), 14)
+    layers = vector.decode(files[0].tile(14, x0, y0))
+    assert {"roads", "water", "landuse", "buildings", "places"} <= set(layers)
+    assert files[0].covers(17, x0 * 8, y0 * 8) and not files[0].covers(14, 0, 0)
+    image = vector.render(layers, 16, 0, 0, 1)
+    colors = {image.pixelColor(px, py).name() for px in range(0, 256, 4) for py in range(0, 256, 4)}
+    assert vector.STYLE["water"] in colors and vector.STYLE["green"] in colors
+    # The map draws from the file, also deeper than the file goes, and never asks the network for it.
+    renderer = tilemap.renderer()
+    renderer.library = library
+    renderer.clear()
+    tilemap.set_source("offline")
+    try:
+        m = TileMap()
+        m.resize(600, 400)
+        m.center, m.zoom = (40.0, -105.0), 17
+        m.show()
+        end = time.time() + 10
+        while time.time() < end:
+            app.processEvents()
+            m.repaint()
+            if m._vector_shown and not renderer._queue:
+                break
+            time.sleep(0.05)
+        assert m._vector_shown and not m._pending
+        shot = m.grab().toImage()
+        assert shot.pixelColor(300, 200) != QColor("#10141c")
+    finally:
+        tilemap.set_source("auto")
+        renderer.library = Library()
+        renderer.clear()
+
+
+def test_settings_downloads_a_region(app, tmp_path, monkeypatch):
+    from mapfixture import make_town
+    from qmdesk import tilemap
+    from qmdesk.offline import Library, area_around
+    from qmdesk.window import MainWindow
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    window = MainWindow(ctl, splash=False)
+    run(app, 1.5, window)
+    fix = ctl.gps_fix()
+    make_town(tmp_path / "build.pmtiles", area_around(fix["latitude"], fix["longitude"], 12), maxzoom=13)
+    monkeypatch.setenv("QMDESK_PMTILES", str(tmp_path / "build.pmtiles"))
+    renderer = tilemap.renderer()
+    renderer.library = Library(tmp_path / "maps")
+    try:
+        card = window.pages["Settings"].maps
+        card.name.setText("Home")
+        card._download()
+        end = time.time() + 30
+        while card.job is not None and time.time() < end:
+            run(app, 0.2)
+            card.refresh()
+        assert (tmp_path / "maps" / "Home.mbtiles").exists() and "Saved Home.mbtiles" in card.status.text()
+        assert card.files.count() == 1 and "Home" in card.files.item(0).text()
+        card.source.setCurrentIndex(1)
+        assert tilemap.SOURCE["mode"] == "offline" and ctl.prefs["map_source"] == "offline"
+        card.files.setCurrentRow(0)
+        card._delete()
+        assert not (tmp_path / "maps" / "Home.mbtiles").exists()
+    finally:
+        tilemap.set_source("auto")
+        renderer.library = Library()
+        ctl.close()

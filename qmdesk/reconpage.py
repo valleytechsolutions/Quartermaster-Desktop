@@ -1,23 +1,23 @@
 """The Recon page: a radar of what is around you, the flagged devices beside it, and the same alerts and tones as
 Quartermaster's Recon.
 
-A Wi-Fi or Bluetooth radio cannot tell direction, so a device's place round the scope only keeps it apart from the
-others. Its distance from the middle is its signal: the stronger, the closer."""
+A Wi-Fi or Bluetooth radio cannot tell direction by itself. As you move, each device is heard from different places,
+and qmdesk.locate works out where it most likely is: the radar then shows its true bearing and distance from you."""
 
 import hashlib
 import math
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QConicalGradient, QFont, QPainter, QPen, QRadialGradient
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QConicalGradient, QFont, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QHBoxLayout, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 
 from quartermaster import recon
 
 from . import theme
-from .widgets import Banner, Page, StatCard, button, card, fmt_time, label
+from .locate import rssi_distance
+from .widgets import Page, StatCard, button, card, fmt_time, label
 
-STRONGEST, WEAKEST = -35, -100
 
 
 def place(address):
@@ -33,13 +33,26 @@ def threat_color(device):
     return theme.BLE_COLOR if device.get("transport") == "ble" else theme.WIFI_COLOR
 
 
+RANGES = (25, 50, 100, 200, 400)
+
+
 class Radar(QWidget):
+    """You are in the middle, facing up when your heading is known. A device whose place has been worked out from
+    your readings sits at its bearing and distance, with a halo as wide as the doubt. A device known only by its
+    signal sits on its distance ring as a hollow mark, its angle only keeping it apart from the others."""
+
+    picked = Signal(object)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(320, 320)
-        self.devices = []
+        self.items = []
+        self.heading = None
+        self.range_m = 100
         self.angle = 0.0
         self.running = False
+        self.target = None
+        self._hits = []
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._turn)
         self.timer.start(33)
@@ -49,15 +62,25 @@ class Radar(QWidget):
             self.angle = (self.angle + 3.0) % 360
             self.update()
 
-    def set_devices(self, devices):
-        self.devices = devices
+    def set_items(self, items, heading=None):
+        self.items = items
+        self.heading = heading
+        far = sorted(i["distance"] for i in items if i.get("distance") is not None)
+        reach = far[int(len(far) * 0.85)] if far else 50
+        self.range_m = next((r for r in RANGES if r >= reach), RANGES[-1])
         self.update()
+
+    def mousePressEvent(self, event):
+        pos = event.position()
+        near = min(self._hits, key=lambda h: (h[0].x() - pos.x()) ** 2 + (h[0].y() - pos.y()) ** 2, default=None)
+        if near is not None and (near[0].x() - pos.x()) ** 2 + (near[0].y() - pos.y()) ** 2 < 18 ** 2:
+            self.picked.emit(near[1])
 
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        r = min(w, h) / 2 - 18
+        r = min(w, h) / 2 - 22
         c = QPointF(w / 2, h / 2)
         back = QRadialGradient(c, r)
         back.setColorAt(0, QColor("#141a12"))
@@ -67,15 +90,22 @@ class Radar(QWidget):
         p.drawEllipse(c, r, r)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setFont(theme.ui_font(7.5))
-        for k, dbm in ((0.25, -50), (0.5, -65), (0.75, -80), (1.0, -100)):
+        for k in (0.25, 0.5, 0.75, 1.0):
             p.setPen(QPen(theme.qcolor(theme.GOLD, 45), 1))
             p.drawEllipse(c, r * k, r * k)
-            p.setPen(theme.qcolor(theme.GOLD, 110))
-            p.drawText(QPointF(c.x() + 4, c.y() - r * k + 12), "%d dBm" % dbm)
+            p.setPen(theme.qcolor(theme.GOLD, 120))
+            p.drawText(QPointF(c.x() + 4, c.y() - r * k + 12), "%d m" % round(self.range_m * k))
         p.setPen(QPen(theme.qcolor(theme.GOLD, 30), 1))
         for a in range(0, 360, 30):
             rad = math.radians(a)
             p.drawLine(c, QPointF(c.x() + math.cos(rad) * r, c.y() + math.sin(rad) * r))
+        # Which way is north on the scope.
+        up = self.heading or 0.0
+        north = math.radians(-up - 90)
+        p.setPen(QColor(theme.GOLD))
+        p.setFont(theme.ui_font(9, QFont.Weight.Bold))
+        p.drawText(QRectF(c.x() + math.cos(north) * (r + 11) - 10, c.y() + math.sin(north) * (r + 11) - 9, 20, 18),
+                   Qt.AlignmentFlag.AlignCenter, "N")
         if self.running:
             cone = QConicalGradient(c, -self.angle)
             cone.setColorAt(0.0, theme.qcolor(theme.GOLD, 110))
@@ -84,46 +114,90 @@ class Radar(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(cone)
             p.drawEllipse(c, r, r)
-        now = time.time()
-        # Name only the most pressing flagged devices, so the labels stay readable.
-        named = {id(d) for d in sorted((d for d in self.devices if d.get("category") and d.get("rssi") is not None),
-                                       key=lambda d: (d.get("follow", False), d.get("confidence", 0), d["rssi"]),
-                                       reverse=True)[:8]}
-        for d in sorted(self.devices, key=lambda d: bool(d.get("category"))):
-            rssi = d.get("rssi")
-            if rssi is None:
-                continue
-            k = (STRONGEST - max(WEAKEST, min(STRONGEST, rssi))) / (STRONGEST - WEAKEST)
-            a = math.radians(place(d["address"]))
-            pt = QPointF(c.x() + math.cos(a) * r * (0.06 + 0.94 * k), c.y() + math.sin(a) * r * (0.06 + 0.94 * k))
-            color = threat_color(d)
-            age = now - d.get("last_seen", now)
-            alpha = 255 if age < 15 else 110
-            flagged = bool(d.get("category"))
-            size = 7 if flagged else 3.5
-            if flagged:
+        scale = r / float(self.range_m)
+        self._hits = []
+        placed = []
+        named = {id(i) for i in sorted((i for i in self.items if i["flagged"]),
+                                       key=lambda i: (i["strong"], -(i.get("distance") or 999)), reverse=True)[:8]}
+        for item in sorted(self.items, key=lambda i: (i["flagged"], i is self.target)):
+            dist = min(item["distance"], self.range_m * 1.04)
+            if item.get("bearing") is not None:
+                a = math.radians(item["bearing"] - up - 90)
+            else:
+                a = math.radians(place(item["address"]) - 90)
+            pt = QPointF(c.x() + math.cos(a) * dist * scale, c.y() + math.sin(a) * dist * scale)
+            self._hits.append((pt, item))
+            color = item["color"]
+            alpha = 255 if item["fresh"] else 110
+            size = 7 if item["flagged"] else 4
+            located = item.get("bearing") is not None
+            if located and (id(item) in named or item is self.target) and item.get("radius") and \
+                    item["radius"] < self.range_m * 0.35:
+                halo = min(r, item["radius"] * scale)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.qcolor(color, 40))
+                p.drawEllipse(pt, halo, halo)
+            if item["flagged"]:
                 glow = QRadialGradient(pt, size * 3)
                 glow.setColorAt(0, theme.qcolor(color, 120))
                 glow.setColorAt(1, theme.qcolor(color, 0))
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(glow)
                 p.drawEllipse(pt, size * 3, size * 3)
-            p.setPen(QPen(QColor(0, 0, 0, 200), 1.5) if flagged else Qt.PenStyle.NoPen)
-            p.setBrush(theme.qcolor(color, alpha))
+            if located:
+                p.setPen(QPen(QColor(0, 0, 0, 200), 1.5) if item["flagged"] else Qt.PenStyle.NoPen)
+                p.setBrush(theme.qcolor(color, alpha))
+            else:
+                p.setPen(QPen(theme.qcolor(color, alpha), 1.6))
+                p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(pt, size, size)
-            if id(d) in named:
+            if item is self.target:
+                p.setPen(QPen(QColor(theme.TEXT), 2))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(pt, size + 6, size + 6)
+            if (id(item) in named or item is self.target) and not any(
+                    abs(pt.x() - q.x()) < 120 and abs(pt.y() - q.y()) < 15 for q in placed):
+                placed.append(pt)
                 p.setPen(theme.qcolor(theme.TEXT, alpha))
                 p.setFont(theme.ui_font(8.5, QFont.Weight.DemiBold))
-                p.drawText(QPointF(pt.x() + 10, pt.y() + 4), d.get("label") or recon.CATEGORY_LABELS.get(
-                    d["category"], d["category"]))
-        p.setPen(QPen(QColor(theme.GOLD), 2))
+                p.drawText(QPointF(pt.x() + 11, pt.y() + 4), "%s · %d m" % (item["label"], round(item["distance"])))
+        p.setPen(QPen(QColor("#1a1300"), 2))
         p.setBrush(QColor(theme.GOLD))
-        p.drawEllipse(c, 4, 4)
+        me = QPainterPath(QPointF(c.x(), c.y() - 9))
+        me.lineTo(c.x() + 6, c.y() + 6)
+        me.lineTo(c.x(), c.y() + 2)
+        me.lineTo(c.x() - 6, c.y() + 6)
+        me.closeSubpath()
+        p.drawPath(me)
         if not self.running:
             p.setPen(QColor(theme.MUTED))
             p.setFont(theme.ui_font(11, QFont.Weight.DemiBold))
             p.drawText(QRectF(0, c.y() + 20, w, 30), Qt.AlignmentFlag.AlignHCenter, "Recon is off")
         p.end()
+
+
+def radar_items(ctl, devices):
+    """What the radar shows of Recon's devices: where each one probably is from here."""
+    now = time.time()
+    items = []
+    for d in devices:
+        rssi = d.get("rssi")
+        if rssi is None or now - d.get("last_seen", now) > 120:
+            continue
+        key = (d["transport"], d["address"])
+        spot = ctl.where(key)
+        flagged = bool(d.get("category"))
+        item = {"key": key, "address": d["address"], "flagged": flagged, "color": threat_color(d),
+                "strong": bool(d.get("follow") or d.get("confidence", 0) >= recon.STRONG),
+                "fresh": now - d.get("last_seen", now) < 15, "rssi": rssi, "device": d,
+                "label": d.get("label") or recon.CATEGORY_LABELS.get(d.get("category"), "") or d.get("name") or
+                d["address"]}
+        if spot is not None and spot.get("fixed") and "bearing" in spot:
+            item.update(bearing=spot["bearing"], distance=spot["distance"], radius=spot["radius"])
+        else:
+            item.update(bearing=None, distance=rssi_distance(rssi, d["transport"]), radius=None)
+        items.append(item)
+    return items
 
 
 class ReconPage(Page):
@@ -144,8 +218,6 @@ class ReconPage(Page):
         for s in (self.s_flag, self.s_strong, self.s_follow, self.s_wifi, self.s_ble, self.s_time):
             stats.addWidget(s, 1)
         root.addLayout(stats)
-        self.banner = Banner(quiet_button=False)
-        root.addWidget(self.banner)
         body = QHBoxLayout()
         body.setSpacing(12)
         radar_card, rl = card()
@@ -153,7 +225,8 @@ class ReconPage(Page):
         rl.addWidget(self.radar, 1)
         legend = QHBoxLayout()
         for color, text in ((theme.RED, "Strong / following"), (theme.AMBER, "Flagged"),
-                            (theme.WIFI_COLOR, "Wi-Fi"), (theme.BLE_COLOR, "Bluetooth")):
+                            (theme.WIFI_COLOR, "Wi-Fi"), (theme.BLE_COLOR, "Bluetooth"),
+                            (theme.MUTED, "Filled: place found  ·  Ring: distance only")):
             dot = label("●")
             dot.setStyleSheet("color: %s;" % color)
             legend.addWidget(dot)
@@ -171,12 +244,7 @@ class ReconPage(Page):
         sl.addWidget(self.alerts, 1)
         body.addWidget(side, 2)
         root.addLayout(body, 1)
-        self._hidden = None
-        self.banner.hidden_by_user.connect(self._hide_alert)
 
-    def _hide_alert(self):
-        alerts = self.ctl.recon.alerts
-        self._hidden = alerts[0] if alerts else None
 
     def actions(self):
         self.b_start = button("Start Recon", "primary", self.toggle)
@@ -207,7 +275,8 @@ class ReconPage(Page):
         self.s_time.set(fmt_time(r.elapsed() if running else 0), "%d radio%s" % (
             st.get("radios", 0), "" if st.get("radios") == 1 else "s"))
         devices = r.device_list(show_all=True) if running or r.devices else []
-        self.radar.set_devices(devices)
+        ctl.tick()
+        self.radar.set_items(radar_items(ctl, devices), ctl.heading())
         flagged = [d for d in devices if d.get("category")]
         self.flagged.clear()
         for d in flagged[:200]:
@@ -228,12 +297,3 @@ class ReconPage(Page):
             strong = a["confidence"] >= recon.STRONG or a.get("follow")
             item.setForeground(QColor(theme.RED if strong else theme.AMBER))
             self.alerts.addItem(item)
-        fresh = alerts[0] if running and alerts and r.clock() - alerts[0]["time"] <= 10 else None
-        if fresh is not None and fresh is not self._hidden:
-            strong = fresh["confidence"] >= recon.STRONG or fresh.get("follow")
-            self.banner.show_alert(("FOLLOWING?  " if fresh.get("follow") else "") + fresh["label"],
-                                   "%s  ·  %s" % (fresh.get("name") or fresh["address"],
-                                                  recon.CONFIDENCE_NAMES[fresh["confidence"]]),
-                                   fresh.get("rssi"), strong)
-        else:
-            self.banner.hide()

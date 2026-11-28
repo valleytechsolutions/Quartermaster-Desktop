@@ -108,3 +108,53 @@ def test_recon_finds_flagged_devices(app, tmp_path):
     summary = ctl.recon.summary()
     assert summary["wifi"] > 0
     ctl.close()
+
+
+def test_locator_finds_a_device_off_the_street():
+    import math
+    import random
+    from qmdesk.locate import Locator, bearing_distance, to_latlon
+    rnd = random.Random(1)
+    lat0, lon0 = 39.96, -82.99
+    device = to_latlon(40, 30, lat0, lon0)
+    path = [(x, 0) for x in range(-150, 151, 10)] + [(150, y) for y in range(10, 151, 10)]
+    locator, when = Locator(), 0
+    for x, y in path:
+        d = math.hypot(x - 40, y - 30)
+        rssi = -38 - 28 * math.log10(max(d, 1)) + rnd.gauss(0, 3)
+        lat, lon = to_latlon(x, y, lat0, lon0)
+        locator.add("ap", "WIFI", lat, lon, rssi, when)
+        when += 5
+    spot = locator.locate("ap")
+    assert spot["fixed"]
+    assert bearing_distance(device, (spot["lat"], spot["lon"]))[1] < 30
+
+
+def test_locator_gives_distance_only_when_standing_still():
+    from qmdesk.locate import Locator
+    locator = Locator()
+    for t in range(10):
+        locator.add("ap", "WIFI", 39.96, -82.99, -60, t * 5)
+    assert locator.locate("ap")["fixed"] is False
+
+
+def test_foxhunt_follows_a_device_from_the_radar(app, tmp_path):
+    from qmdesk.window import MainWindow
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    ctl.gps.speed = 30.0
+    window = MainWindow(ctl, splash=False)
+    window.show()
+    window.open_page("Recon")
+    window.pages["Recon"].toggle()
+    run(app, 6, window)
+    window.refresh()
+    items = window.pages["Recon"].radar.items
+    assert items
+    window._hunt_from_radar(items[0])
+    run(app, 3, window)
+    window.refresh()
+    page = window.pages["Foxhunt"]
+    assert page.target["key"] == items[0]["key"]
+    assert page.signal.text().endswith("dBm")
+    page.stop_hunt()
+    ctl.close()

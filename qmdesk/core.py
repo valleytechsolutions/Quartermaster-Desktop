@@ -18,6 +18,7 @@ from quartermaster.recon_engine import AlertSound, Recon
 from quartermaster.tracker import BLE, BT, WIFI
 
 from . import enginefit
+from .locate import Locator, bearing_distance
 
 enginefit.apply()
 
@@ -96,6 +97,8 @@ class Controller:
         self._heat_at = 0.0
         self._last_total = 0
         self._heading = None
+        self._ticked = 0.0
+        self.locator = Locator()
         self._lock = threading.Lock()
 
     # Life
@@ -161,6 +164,7 @@ class Controller:
             self.stop_recon()
         self.drive = self._factory()
         self.route, self.heat, self.points, self._last_total, self._heading = [], [], [], 0, None
+        self.locator = Locator()
         self.drive.start()
 
     def stop_wardrive(self, upload=True):
@@ -199,11 +203,18 @@ class Controller:
                 "security": {}, "sightings": 0, "rows": 0, "elapsed": 0}
 
     def tick(self):
-        """Grow the route and the heat map. Called by the window's timer."""
+        """Grow the route, the heat map and the device locations. Called by the window's timer, once a second."""
+        now = time.monotonic()
+        if now - self._ticked < 0.8:
+            return
+        self._ticked = now
         fix = self.gps_fix()
-        if not self.wardriving or not fix.get("valid"):
+        if not fix.get("valid"):
             return
         here = (fix["latitude"], fix["longitude"])
+        self._feed_locator(here)
+        if not self.wardriving:
+            return
         total = self.drive.tracker.summary()["total"]
         found, self._last_total = max(0, total - self._last_total), total
         if self.route:
@@ -216,12 +227,77 @@ class Controller:
                 self.route.append((here[0], here[1], found))
         else:
             self.route.append((here[0], here[1], found))
-        now = time.monotonic()
         if now - self._heat_at >= HEAT_EVERY:
             self._heat_at = now
             found = [d for d in self.drive.tracker.found() if d.best is not None and d.best[1] is not None]
             self.heat = [(d.best[1], d.best[2], 1.0) for d in found]
-            self.points = [(d.best[1], d.best[2], d.kind, d.band or "") for d in found]
+            points = []
+            for d in found:
+                lat, lon = d.best[1], d.best[2]
+                if d.kind == WIFI:
+                    # An access point does not move: show where it most likely is, once that is known.
+                    spot = self.locator.locate((d.kind, d.mac))
+                    if spot is not None and spot["fixed"] and spot["radius"] < 80:
+                        lat, lon = spot["lat"], spot["lon"]
+                points.append((lat, lon, d.kind, d.band or ""))
+            self.points = points
+
+    def _feed_locator(self, here):
+        """Every device heard in the last moments gives a reading at the current place."""
+        wall = time.time()
+        if self.wardriving:
+            for d in self.drive.tracker.recent(3000):
+                if wall - d.last_seen > 2.5:
+                    break
+                self.locator.add((d.kind, d.mac), d.kind, here[0], here[1], d.rssi, d.last_seen)
+        if self.recon_running:
+            for d in self.recon.device_list(show_all=True, sort="recent"):
+                if wall - d["last_seen"] > 2.5:
+                    break
+                self.locator.add((d["transport"], d["address"]), d["transport"], here[0], here[1], d.get("rssi"),
+                                 d["last_seen"])
+
+    def where(self, key):
+        """The estimated place of a device, with its bearing and distance from here: None until heard."""
+        spot = self.locator.locate(key)
+        if spot is None:
+            return None
+        fix = self.gps_fix()
+        if fix.get("valid"):
+            spot = dict(spot)
+            spot["bearing"], spot["distance"] = bearing_distance((fix["latitude"], fix["longitude"]),
+                                                                 (spot["lat"], spot["lon"]))
+        return spot
+
+    # Foxhunt
+    def hunt_candidates(self, limit=600):
+        """Everything heard lately that can be hunted, strongest first: Recon's devices, else the wardrive's."""
+        now, found = time.time(), []
+        if self.recon_running:
+            for d in self.recon.device_list(show_all=True, sort="signal")[:limit]:
+                found.append({"key": (d["transport"], d["address"]), "name": d.get("name") or "",
+                              "address": d["address"], "type": "Wi-Fi" if d["transport"] == "wifi" else "Bluetooth",
+                              "label": d.get("label") or "", "rssi": d.get("rssi"), "age": now - d["last_seen"],
+                              "band": "", "kind": d["transport"]})
+        elif self.wardriving:
+            for d in self.drive.tracker.recent(limit):
+                found.append({"key": (d.kind, d.mac), "name": d.name or "", "address": d.mac,
+                              "type": KIND_NAMES.get(d.kind, d.kind), "label": "", "rssi": d.rssi,
+                              "age": now - d.last_seen, "band": d.band or "", "kind": d.kind})
+            found.sort(key=lambda d: d["rssi"] if d["rssi"] is not None else -999, reverse=True)
+        return found
+
+    def hunt_reading(self, key):
+        """(signal, seconds since heard) of the hunted device, or (None, None)."""
+        if self.recon_running:
+            d = self.recon.device(*key)
+            if d is not None:
+                return d.get("rssi"), time.time() - d["last_seen"]
+        if self.wardriving:
+            d = self.drive.tracker.devices.get(key)
+            if d is not None:
+                return d.rssi, time.time() - d.last_seen
+        return None, None
 
     def heading(self):
         fix = self.gps_fix()

@@ -77,6 +77,8 @@ class TileMap(QWidget):
         self.markers = []         # [(lat, lon, color, label)]
         self.points = []          # [(lat, lon, color, radius)]: every network and device found
         self.show_points = True
+        self.circle = None        # (lat, lon, metres): how sure an estimate is
+        self.overlays = []        # [(points [(lat, lon)], color, dashed)]: a planned drive, and the like
         self.position = None      # (lat, lon, heading or None)
         self.show_heat = True
         self.show_route = True
@@ -91,9 +93,9 @@ class TileMap(QWidget):
             self._net.finished.connect(self._arrived)
 
     # The picture
-    def set_position(self, lat, lon, heading=None):
+    def set_position(self, lat, lon, heading=None, center=True):
         self.position = (lat, lon, heading)
-        if self.following:
+        if self.following and center:
             self.center = (lat, lon)
         self.update()
 
@@ -133,6 +135,20 @@ class TileMap(QWidget):
                                  self.zoom)
         else:
             self.zoom = new
+        self.update()
+
+    def fit(self, points, margin=60, max_zoom=18):
+        """Centre and zoom so that every (lat, lon) is in view. Leaves following as it is."""
+        if not points:
+            return
+        lats, lons = [p[0] for p in points], [p[1] for p in points]
+        self.center = ((min(lats) + max(lats)) / 2, (min(lons) + max(lons)) / 2)
+        for zoom in range(max_zoom, MIN_ZOOM - 1, -1):
+            x0, y0 = world_px(max(lats), min(lons), zoom)
+            x1, y1 = world_px(min(lats), max(lons), zoom)
+            if x1 - x0 <= self.width() - 2 * margin and y1 - y0 <= self.height() - 2 * margin:
+                break
+        self.zoom = zoom
         self.update()
 
     def to_screen(self, lat, lon):
@@ -212,6 +228,8 @@ class TileMap(QWidget):
             self._draw_route(p)
         if self.show_points:
             self._draw_points(p)
+        self._draw_overlays(p)
+        self._draw_circle(p)
         self._draw_markers(p)
         self._draw_position(p)
         self._draw_overlay(p)
@@ -318,6 +336,38 @@ class TileMap(QWidget):
                 p.setBrush(color)
                 r = radius * grow
                 p.drawEllipse(pt, r, r)
+
+    def metres_per_px(self, lat):
+        return 156543.03392 * math.cos(math.radians(lat)) / (2 ** self.zoom)
+
+    def _draw_circle(self, p):
+        if not self.circle:
+            return
+        lat, lon, metres = self.circle
+        pt = self.to_screen(lat, lon)
+        r = metres / self.metres_per_px(lat)
+        p.setPen(QPen(theme.qcolor(theme.RED, 200), 2, Qt.PenStyle.DashLine))
+        p.setBrush(theme.qcolor(theme.RED, 45))
+        p.drawEllipse(pt, r, r)
+
+    def _draw_overlays(self, p):
+        for points, color, dashed in self.overlays:
+            if len(points) < 2:
+                continue
+            path = QPainterPath(self.to_screen(*points[0]))
+            for lat, lon in points[1:]:
+                path.lineTo(self.to_screen(lat, lon))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(0, 0, 0, 160), 7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                          Qt.PenJoinStyle.RoundJoin))
+            p.drawPath(path)
+            p.setPen(QPen(QColor(color), 4, Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine,
+                          Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.drawPath(path)
+            p.setPen(QPen(QColor(0, 0, 0, 200), 2))
+            p.setBrush(QColor(color))
+            for lat, lon in points:
+                p.drawEllipse(self.to_screen(lat, lon), 5, 5)
 
     def _draw_markers(self, p):
         for lat, lon, color, _label in self.markers:

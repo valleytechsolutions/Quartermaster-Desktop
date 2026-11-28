@@ -6,13 +6,12 @@ from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLineEdit, QSplitter, QTableView,
                                QVBoxLayout, QWidget)
 
-from quartermaster import drive_watch, recon
 from quartermaster.tracker import BLE, BT, WIFI
 
 from . import theme
 from .core import distance_m
 from .tilemap import TileMap
-from .widgets import BandCard, Banner, Chip, Page, StatCard, button, fmt_time, label
+from .widgets import BandCard, Chip, Page, StatCard, button, fmt_time, label
 
 KINDS = {"Wi-Fi + BLE": None, "Wi-Fi": (WIFI,), "Bluetooth": (BLE, BT)}
 SCREEN_KINDS = {"all": "Wi-Fi + BLE", "wifi": "Wi-Fi", "ble": "Bluetooth"}
@@ -126,10 +125,6 @@ class WardrivePage(Page):
             stats.addWidget(s, 1)
         root.addLayout(stats)
 
-        self.banner = Banner()
-        self.banner.hidden_by_user.connect(self._banner_hidden)
-        self.banner.quiet.connect(self._quiet)
-        root.addWidget(self.banner)
 
         split = QSplitter(Qt.Orientation.Vertical)
         split.setChildrenCollapsible(False)
@@ -266,17 +261,6 @@ class WardrivePage(Page):
             self.map.center = (row["lat"], row["lon"])
             self.map.set_markers([(row["lat"], row["lon"], theme.GOLD, row["name"])])
 
-    def _banner_hidden(self):
-        watch = self.ctl.drive.watch if self.ctl.drive is not None else None
-        if watch is not None:
-            watch.hide()
-
-    def _quiet(self):
-        watch = self.ctl.drive.watch if self.ctl.drive is not None else None
-        if watch is not None:
-            watch.quiet()
-        self.banner.hide()
-
     def refresh(self):
         ctl = self.ctl
         ctl.tick()
@@ -314,24 +298,3 @@ class WardrivePage(Page):
                                  for lat, lon, kind, band in sorted(ctl.points, key=lambda p: p[2] == WIFI)])
 
         self.model.set_rows(ctl.live(KINDS[self.filter]))
-        self._banner()
-
-    def _banner(self):
-        view = self.ctl.drive_banner()
-        if view is None:
-            self.banner.hide()
-            return
-        shown, fold = view["alert"], view.get("fold", 1)
-        if view.get("summary"):
-            title = "%d new alerts" % fold
-            detail = ", ".join(drive_watch.NAMES.get(kind, kind) for kind in view["kinds"])
-        elif shown.get("flood"):
-            title, detail = shown["name"], shown["evidence"]
-        else:
-            title = shown["label"] + ("  ×%d" % fold if fold > 1 else "")
-            detail = "%s  ·  %s" % (shown.get("name") or shown.get("address") or "—",
-                                    recon.CONFIDENCE_NAMES.get(shown.get("confidence"), ""))
-        strong = view["category"] in ("flock", "axon", "alpr", "mine")
-        self.banner.show_alert(title, detail, view.get("rssi"), strong)
-
-

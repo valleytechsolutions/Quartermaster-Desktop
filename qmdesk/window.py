@@ -8,15 +8,19 @@ from PySide6.QtGui import QFont, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QStackedWidget,
                                QVBoxLayout, QWidget)
 
+from quartermaster import drive_watch, recon
+
 from . import theme
 from .boot import ASSETS, BootScreen
 from .pages import AboutPage, AircraftPage, HardwarePage, LogsPage, NodesPage, UploadsPage
+from .foxhunt import FoxhuntPage
 from .reconpage import ReconPage
 from .settingspage import SettingsPage
 from .wardrive import WardrivePage
-from .widgets import Chip, label
+from .widgets import Banner, Chip, label
 
-NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Aircraft", "✈", AircraftPage),
+NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "⌖", FoxhuntPage),
+       ("Aircraft", "✈", AircraftPage),
        ("Logs", "≡", LogsPage), ("Uploads", "⇪", UploadsPage), ("Hardware", "⌁", HardwarePage),
        ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage), ("About", "ⓘ", AboutPage))
 
@@ -71,7 +75,7 @@ class MainWindow(QMainWindow):
             group.addButton(b)
             self.navs[name] = b
             sl.addWidget(b)
-            QShortcut(QKeySequence("Alt+%d" % (i + 1)), self, activated=lambda n=name: self.open_page(n))
+            QShortcut(QKeySequence("Alt+%d" % ((i + 1) % 10)), self, activated=lambda n=name: self.open_page(n))
         sl.addStretch(1)
         self.rec = label("", None, 9, QFont.Weight.Bold)
         sl.addWidget(self.rec)
@@ -102,7 +106,16 @@ class MainWindow(QMainWindow):
         self.top.addSpacing(8)
         self.top.addLayout(self.action_box)
         main.addWidget(top)
+        # Wardrive and Recon alerts show over every page, with the same tones as Quartermaster.
+        self.alert = Banner()
+        self.alert.hidden_by_user.connect(self._hide_alert)
+        self.alert.quiet.connect(self._quiet_alerts)
+        alert_box = QHBoxLayout()
+        alert_box.setContentsMargins(16, 10, 16, 0)
+        alert_box.addWidget(self.alert)
+        main.addLayout(alert_box)
         main.addWidget(self.stack, 1)
+        self._recon_hidden = None
         holder = QWidget()
         holder.setLayout(main)
         outer.addWidget(holder, 1)
@@ -112,6 +125,7 @@ class MainWindow(QMainWindow):
         self.toast_label.hide()
         self._toast_until = 0.0
 
+        self.pages["Recon"].radar.picked.connect(self._hunt_from_radar)
         self._actions = {name: (page.actions() if hasattr(page, "actions") else []) for name, page in self.pages.items()}
         for widgets in self._actions.values():
             for w in widgets:
@@ -134,6 +148,54 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self.boot.start)
         else:
             QTimer.singleShot(0, self._booted)
+
+    def _hide_alert(self):
+        watch = self.ctl.drive.watch if self.ctl.wardriving else None
+        if watch is not None:
+            watch.hide()
+        alerts = self.ctl.recon.alerts
+        self._recon_hidden = alerts[0] if alerts else None
+
+    def _quiet_alerts(self):
+        watch = self.ctl.drive.watch if self.ctl.wardriving else None
+        if watch is not None:
+            on = watch.quiet()
+            self.toast("Alerts quiet for 10 minutes" if on else "Alerts back on")
+        self.alert.hide()
+
+    def show_alerts(self):
+        """The newest alert worth showing: a fresh Recon alert first, then the wardrive's banner."""
+        ctl = self.ctl
+        r = ctl.recon
+        if ctl.recon_running and r.alerts and r.clock() - r.alerts[0]["time"] <= 10 and \
+                r.alerts[0] is not self._recon_hidden:
+            a = r.alerts[0]
+            strong = a["confidence"] >= recon.STRONG or a.get("follow")
+            self.alert.show_alert(("FOLLOWING?  " if a.get("follow") else "") + a["label"],
+                                  "%s  ·  %s" % (a.get("name") or a["address"], recon.CONFIDENCE_NAMES[a["confidence"]]),
+                                  a.get("rssi"), strong)
+            return
+        view = ctl.drive_banner()
+        if view is None:
+            self.alert.hide()
+            return
+        shown, fold = view["alert"], view.get("fold", 1)
+        if view.get("summary"):
+            title = "%d new alerts" % fold
+            detail = ", ".join(drive_watch.NAMES.get(kind, kind) for kind in view["kinds"])
+        elif shown.get("flood"):
+            title, detail = shown["name"], shown["evidence"]
+        else:
+            title = shown["label"] + ("  ×%d" % fold if fold > 1 else "")
+            detail = "%s  ·  %s" % (shown.get("name") or shown.get("address") or "—",
+                                    recon.CONFIDENCE_NAMES.get(shown.get("confidence"), ""))
+            if shown.get("owner"):
+                detail += "  ·  " + shown["owner"]
+        self.alert.show_alert(title, detail, view.get("rssi"), view["category"] in ("flock", "axon", "alpr", "mine"))
+
+    def _hunt_from_radar(self, item):
+        self.pages["Foxhunt"].hunt(item["key"], item["device"].get("name") or item["label"])
+        self.open_page("Foxhunt")
 
     def _booted(self):
         self.boot = None
@@ -210,6 +272,7 @@ class MainWindow(QMainWindow):
         self.chip_clock.set(time.strftime("%H:%M"))
         page = self.stack.currentWidget()
         page.refresh()
+        self.show_alerts()
         if page is not self.pages["Wardrive"] and ctl.wardriving:
             self.pages["Wardrive"].ctl.tick()
 

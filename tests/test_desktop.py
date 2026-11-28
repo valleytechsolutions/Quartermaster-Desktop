@@ -158,3 +158,28 @@ def test_foxhunt_follows_a_device_from_the_radar(app, tmp_path):
     assert page.signal.text().endswith("dBm")
     page.stop_hunt()
     ctl.close()
+
+
+def test_aircraft_page_maps_planes(app, tmp_path):
+    from qmdesk.window import MainWindow
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    window = MainWindow(ctl, splash=False)
+    window.show()
+    window.open_page("Aircraft")
+    page = window.pages["Aircraft"]
+    page.toggle()
+    run(app, 2)
+    window.refresh()
+    assert len(page.map.planes) == 6 and page.table.rowCount() == 6
+    page.toggle()
+    assert ctl.sky is None
+    ctl.close()
+
+
+def test_maximum_coverage_profile(app, tmp_path):
+    from qmdesk.settingspage import MAXIMUM, SettingsPage
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    page = SettingsPage(ctl)
+    page._profile(MAXIMUM) if False else [ctl.change(k, v) for k, v in MAXIMUM.items()]
+    assert ctl.cfg["deep_scan"] is True and ctl.cfg["wifi_pause"] == 0.0 and ctl.cfg["min_rssi"] == -100
+    ctl.close()

@@ -1,11 +1,13 @@
 """Settings: built from Quartermaster's own settings list, so the sections, settings, choices and defaults are those
 of the release the engine comes from."""
 
+import time
+
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLineEdit,
                                QListWidget, QScrollArea, QVBoxLayout, QWidget)
 
-from quartermaster import config, drive_watch, hardware, recon, tones
+from quartermaster import config, drive_watch, hardware, radio_helper, recon, tones
 
 from . import __version__, theme
 from .widgets import Page, button, card, label
@@ -41,6 +43,13 @@ def choices_for(key, choices):
             usb = []
         return list(choices) + [(a["interface"], "%s (%s)" % (a["interface"], a.get("label", ""))) for a in usb]
     return choices
+
+
+MAXIMUM = {"wifi_adapters": "all", "wifi_bands": "all", "wifi_pause": 0.0, "min_rssi": -100, "ble": True,
+           "ble_random": True, "ble_interval": 0.5, "adsb": "auto", "deep_scan": True, "deep_scan_plan": "balanced",
+           "deep_scan_all": "auto", "deep_scan_adapter": "auto", "direct_scan": True, "radio_tuning": True,
+           "log_hidden": True, "power_guard": True}
+DEFAULTS = {key: config.DEFAULTS[key] for key in MAXIMUM if key in config.DEFAULTS}
 
 
 class ListEditor(QDialog):
@@ -149,6 +158,26 @@ class SettingsPage(Page):
                                9.5)
         self.lock_note.setStyleSheet("color: %s;" % theme.AMBER)
         lay.addWidget(self.lock_note)
+
+        # Scan profiles: one click to the most thorough scanning the hardware can do.
+        prof, pl = card(QGridLayout, spacing=10)
+        pl.setColumnStretch(1, 1)
+        pl.addWidget(label("SCAN PROFILE", "section", 9.5), 0, 0, 1, 3)
+        pl.addWidget(label("Maximum coverage", None, 10.5, QFont.Weight.DemiBold), 1, 0)
+        pl.addWidget(label("Every adapter on every band with no pause, the weakest signals kept, Bluetooth checked "
+                           "twice a second, and Deep scan listening with every spare USB adapter that can, with "
+                           "direct scans and radio tuning through the radio helper. Nothing is filtered out.", "help",
+                           9, wrap=True), 1, 1)
+        self.b_max = button("Use Maximum coverage", "primary", lambda: self._profile(MAXIMUM))
+        pl.addWidget(self.b_max, 1, 2)
+        pl.addWidget(label("Quartermaster defaults", None, 10.5, QFont.Weight.DemiBold), 2, 0)
+        pl.addWidget(label("The settings Quartermaster ships with: lighter on power and battery.", "help", 9,
+                           wrap=True), 2, 1)
+        pl.addWidget(button("Use defaults", None, lambda: self._profile(DEFAULTS)), 2, 2)
+        self.helper = label("", "help", 9, wrap=True)
+        pl.addWidget(self.helper, 3, 0, 1, 3)
+        lay.addWidget(prof)
+        self._helper_at = 0.0
         self.combos, self.values, self.rows = {}, {}, {}
         for section, entries in config.SECTIONS:
             box, bl = card(QGridLayout, spacing=10)
@@ -184,6 +213,16 @@ class SettingsPage(Page):
             lay.addWidget(box)
         lay.addStretch(1)
         self._loading = False
+
+    def _profile(self, values):
+        if self.ctl.wardriving:
+            self.window().toast("Stop the wardrive first", theme.AMBER)
+            return
+        for key, value in values.items():
+            self.ctl.change(key, value)
+        self._helper_at = 0.0
+        self.refresh()
+        self.window().toast("Maximum coverage is on" if values is MAXIMUM else "Quartermaster defaults are back")
 
     def _changed(self, key, combo):
         if self._loading:
@@ -225,6 +264,19 @@ class SettingsPage(Page):
 
     def refresh(self):
         cfg = self.ctl.cfg
+        now = time.monotonic()
+        if now - self._helper_at > 5:
+            self._helper_at = now
+            maxed = all(config.shown(k, cfg.get(k)) == config.shown(k, v) for k, v in MAXIMUM.items())
+            self.b_max.setText("Maximum coverage is on" if maxed else "Use Maximum coverage")
+            if radio_helper.wanted(cfg):
+                state, words = radio_helper.state(cfg, diy=True)
+                if state == "missing":
+                    words = "Radio helper not installed. Run ./install.sh again to add it."
+                self.helper.setText("Radio helper: " + words)
+                self.helper.setStyleSheet("color: %s;" % (theme.GREEN if state == "ready" else theme.AMBER))
+            else:
+                self.helper.setText("")
         locked = self.ctl.wardriving
         self.lock_note.setVisible(locked)
         self._loading = True

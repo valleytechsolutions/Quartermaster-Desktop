@@ -252,28 +252,6 @@ class NodesPage(Page):
             self.table.setItem(i, 5, cell(n.get("error") or "Scanning"))
 
 
-class AircraftPage(Page):
-    title = "Aircraft"
-
-    def __init__(self, ctl, parent=None):
-        super().__init__(ctl, parent)
-        lay = page_layout(self)
-        c, cl = card()
-        cl.addWidget(label("ADS-B", "section", 9.5))
-        self.state = label("", None, 11)
-        cl.addWidget(self.state)
-        cl.addWidget(label("With an RTL-SDR stick plugged in, aircraft are logged during a wardrive (Settings > "
-                           "Aircraft). The live sky map with planes turning on their heading comes in the ADS-B "
-                           "update.", "help", 9.5, wrap=True))
-        lay.addWidget(c)
-        lay.addStretch(1)
-
-    def refresh(self):
-        st = self.ctl.status()
-        count = st.get("aircraft")
-        self.state.setText("%d aircraft heard this drive" % count if count is not None else "Not listening")
-
-
 class AboutPage(Page):
     title = "About"
 

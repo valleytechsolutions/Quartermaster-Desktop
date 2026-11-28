@@ -12,7 +12,8 @@ from quartermaster import drive_watch, recon
 
 from . import theme
 from .boot import ASSETS, BootScreen
-from .pages import AboutPage, AircraftPage, HardwarePage, LogsPage, NodesPage, UploadsPage
+from .pages import AboutPage, HardwarePage, LogsPage, NodesPage, UploadsPage
+from .skypage import AircraftPage
 from .foxhunt import FoxhuntPage
 from .reconpage import ReconPage
 from .settingspage import SettingsPage

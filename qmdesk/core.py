@@ -74,9 +74,9 @@ class Controller:
             self.world = DemoWorld(self.gps)
             self._factory = lambda: Wardrive(self.cfg, self.gps, root=self.root, adapters=DEMO_ADAPTERS,
                                              ble=DemoBle(self.world), fleet=self.world.fleet, player=self.player,
-                                             display_profile="desktop")
+                                             deep=None, guard=None, display_profile="desktop")
             self.recon = Recon(self.cfg, self.gps, root=self.root, adapters=DEMO_ADAPTERS, ble=DemoBle(self.world),
-                               fleet=self.world.fleet, sound=AlertSound(self.player))
+                               fleet=self.world.fleet, sound=AlertSound(self.player), deep=None)
         else:
             from quartermaster.nodes import NodeManager
             self.gps = gps
@@ -90,6 +90,7 @@ class Controller:
             self.recon = Recon(self.cfg, self.gps, root=self.root, nodes=self.nodes, sound=AlertSound(self.player))
         self.uploader = uploads.Uploader(self.root, self.cfg, active=self.active_log)
         self.drive = None
+        self.sky = None
         self.last_summary = None
         self.route = []           # [(lat, lon, found_here)]
         self.heat = []            # [(lat, lon, weight)]
@@ -107,6 +108,9 @@ class Controller:
             self.uploader.start()
 
     def close(self):
+        if self.sky is not None:
+            self.sky.stop()
+            self.sky = None
         self.stop_wardrive(upload=False)
         self.stop_recon()
         self.uploader.stop()
@@ -268,6 +272,23 @@ class Controller:
             spot["bearing"], spot["distance"] = bearing_distance((fix["latitude"], fix["longitude"]),
                                                                  (spot["lat"], spot["lon"]))
         return spot
+
+    # Aircraft: the engine's viewer, which shares the wardrive's receiver or runs rtl_adsb itself
+    def sky_open(self):
+        if self.sky is None:
+            if self.demo:
+                self.sky = DemoSky(self.gps)
+            else:
+                from quartermaster import skyview
+                self.sky = skyview.Viewer(self.root, self.gps, drive=lambda: self.drive if self.wardriving else None,
+                                          diy=True)
+            self.sky.start()
+        return self.sky
+
+    def sky_close(self):
+        sky, self.sky = self.sky, None
+        if sky is not None:
+            threading.Thread(target=sky.stop, daemon=True, name="sky-stop").start()
 
     # Foxhunt
     def hunt_candidates(self, limit=600):
@@ -514,6 +535,75 @@ class DemoBle:
 
     def close(self):
         pass
+
+
+class DemoPlane:
+    """Stands in for skyview.Seen."""
+
+    def __init__(self, code, flight, lat, lon, heading, altitude, speed):
+        self.hex, self.flight, self.squawk = code, flight, "1200"
+        self.lat, self.lon, self.track, self.alt_baro, self.gs = lat, lon, heading, altitude, speed
+        self.baro_rate, self.points, self.pos_time = 0, [], time.monotonic()
+        self.category, self.rssi = "A3", -20.0
+
+    name = property(lambda self: self.flight)
+    altitude = property(lambda self: self.alt_baro)
+    heading = property(lambda self: self.track)
+    rate = property(lambda self: self.baro_rate)
+
+
+class DemoSky:
+    """A few airliners crossing the demo town."""
+
+    def __init__(self, gps):
+        self.gps = gps
+        lat, lon = DEMO_START
+        rnd = random.Random(5)
+        self.seen = {}
+        for i, flight in enumerate(("DAL1432", "SWA2218", "N172QM", "UAL587", "AAL902", "FDX3301")):
+            code = "a%05x" % rnd.randrange(1 << 20)
+            self.seen[code] = DemoPlane(code, flight, lat + rnd.uniform(-0.25, 0.25), lon + rnd.uniform(-0.3, 0.3),
+                                        rnd.uniform(0, 360), rnd.choice([3500, 11000, 24000, 36000, 41000, 1800]),
+                                        rnd.uniform(120, 470))
+        self._at = time.monotonic()
+
+    def start(self):
+        pass
+
+    def stop(self):
+        return ""
+
+    def _move(self):
+        now = time.monotonic()
+        dt, self._at = now - self._at, now
+        for plane in self.seen.values():
+            metres = plane.gs * 0.514 * dt
+            plane.lat += metres * math.cos(math.radians(plane.track)) / 111320.0
+            plane.lon += metres * math.sin(math.radians(plane.track)) / (111320.0 * math.cos(math.radians(plane.lat)))
+            plane.track = (plane.track + dt * (1.5 if plane.alt_baro < 5000 else 0.2)) % 360
+            plane.points.append((now, plane.lat, plane.lon, plane.alt_baro))
+            del plane.points[:-120]
+            plane.pos_time = now
+
+    def status(self):
+        return {"state": "running", "detail": "Demo sky", "aircraft": len(self.seen), "frames": 0,
+                "listening": True, "shared": False, "capture": None}
+
+    def planes(self, order="near", here=None):
+        self._move()
+        rows = []
+        for plane in self.seen.values():
+            km = angle = None
+            if here is not None:
+                b, d = bearing_distance(here, (plane.lat, plane.lon))
+                km, angle = d / 1000.0, b
+            rows.append((plane, km, angle))
+        rows.sort(key=lambda r: r[1] if r[1] is not None else 1e9)
+        return rows
+
+    def track(self, code):
+        plane = self.seen.get(code)
+        return list(plane.points) if plane else []
 
 
 def demo_root():

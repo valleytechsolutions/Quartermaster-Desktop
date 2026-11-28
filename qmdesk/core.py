@@ -1,0 +1,442 @@
+"""The desktop app's controller: the Quartermaster engine without any screen.
+
+The same Wardrive, Recon, Drive Alerts, tones, WiGLE logs, uploads, nodes and settings as the CardputerZero and the
+Pi run. The windows only read from here and call into here, so a new engine feature reaches the desktop app as soon
+as the windows show it.
+"""
+
+import math
+from pathlib import Path
+import random
+import tempfile
+import threading
+import time
+
+from quartermaster import accounts, adsb, config, mesh, tones, uploads, wigle
+from quartermaster.engine import DEFAULT_ROOT, Wardrive
+from quartermaster.recon_engine import AlertSound, Recon
+from quartermaster.tracker import BLE, BT, WIFI
+
+from . import enginefit
+
+enginefit.apply()
+
+ROUTE_EVERY_M = 6.0          # a new route point once the car has moved this far
+HEAT_EVERY = 3.0             # seconds between heat map rebuilds
+LIVE_LIMIT = 400             # rows in the live list
+
+
+def distance_m(a, b):
+    lat1, lon1 = map(math.radians, a)
+    lat2, lon2 = map(math.radians, b)
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 2 * 6371000 * math.asin(min(1.0, math.sqrt(h)))
+
+
+def bearing(a, b):
+    lat1, lon1 = map(math.radians, a)
+    lat2, lon2 = map(math.radians, b)
+    y = math.sin(lon2 - lon1) * math.cos(lat2)
+    x = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(lon2 - lon1)
+    return (math.degrees(math.atan2(y, x)) + 360) % 360
+
+
+KIND_NAMES = {WIFI: "Wi-Fi", BLE: "BLE", BT: "Bluetooth"}
+
+
+def device_row(device, now):
+    """What the live list shows of one tracker device."""
+    best = device.best
+    return {"kind": device.kind, "type": KIND_NAMES.get(device.kind, device.kind), "name": device.name or "",
+            "mac": device.mac, "channel": device.channel, "band": device.band or "", "security": device.security or "",
+            "rssi": device.rssi, "best": best[0] if best else None, "sightings": device.sightings,
+            "first": device.first_seen, "last": device.last_seen, "age": max(0.0, now - device.last_seen),
+            "lat": best[1] if best else None, "lon": best[2] if best else None, "ignored": device.ignored}
+
+
+class Controller:
+    """Owns the engine objects for one run of the app."""
+
+    def __init__(self, cfg=None, gps=None, root=DEFAULT_ROOT, demo=False, config_path=None):
+        self.demo = demo
+        self.root = Path(root)
+        self.logs_dir = self.root / "logs"
+        self.config_path = config_path
+        self.cfg = cfg if cfg is not None else config.load(config_path or config.PATH)
+        self.player = tones.Player()
+        self.nodes = None
+        self.cap = None
+        if demo:
+            self.cfg.update(auto_upload=False, adsb=False, lora=False, power_guard=False, deep_scan=False,
+                            country_set=True)
+            self.gps = gps or DemoGps()
+            self.world = DemoWorld(self.gps)
+            self._factory = lambda: Wardrive(self.cfg, self.gps, root=self.root, adapters=DEMO_ADAPTERS,
+                                             ble=DemoBle(self.world), fleet=self.world.fleet, player=self.player,
+                                             display_profile="desktop")
+            self.recon = Recon(self.cfg, self.gps, root=self.root, adapters=DEMO_ADAPTERS, ble=DemoBle(self.world),
+                               fleet=self.world.fleet, sound=AlertSound(self.player))
+        else:
+            from quartermaster.nodes import NodeManager
+            self.gps = gps
+            self.world = None
+            try:
+                self.nodes = NodeManager(self.cfg)
+            except Exception:
+                self.nodes = None
+            self._factory = lambda: Wardrive(self.cfg, self.gps, root=self.root, nodes=self.nodes, cap=self.cap,
+                                             player=self.player, display_profile="desktop")
+            self.recon = Recon(self.cfg, self.gps, root=self.root, nodes=self.nodes, sound=AlertSound(self.player))
+        self.uploader = uploads.Uploader(self.root, self.cfg, active=self.active_log)
+        self.drive = None
+        self.last_summary = None
+        self.route = []           # [(lat, lon, found_here)]
+        self.heat = []            # [(lat, lon, weight)]
+        self._heat_at = 0.0
+        self._last_total = 0
+        self._heading = None
+        self._lock = threading.Lock()
+
+    # Life
+    def start(self):
+        if not self.demo:
+            self.uploader.start()
+
+    def close(self):
+        self.stop_wardrive(upload=False)
+        self.stop_recon()
+        self.uploader.stop()
+        if self.world is not None:
+            self.world.stop()
+
+    @property
+    def wardriving(self):
+        return self.drive is not None and self.drive.state == "running"
+
+    @property
+    def recon_running(self):
+        return self.recon.state == "running"
+
+    def active_log(self):
+        return self.drive.active_log() if self.drive is not None else None
+
+    # Settings, as App.change does on the CardputerZero
+    def save(self):
+        if self.demo:
+            return True
+        try:
+            config.save(self.cfg, self.config_path or config.PATH)
+            return True
+        except OSError:
+            return False
+
+    def change(self, key, value):
+        self.cfg[key] = value
+        if key == "country":
+            self.cfg["country_set"] = True
+            if self.nodes is not None:
+                self.nodes.set_country(value)
+        if key == "adsb":
+            self.cfg["adsb_set"] = True
+        saved = self.save()
+        if key == "gps_source" and hasattr(self.gps, "mode"):
+            self.gps.mode = value
+        if key == "gps_power" and hasattr(self.gps, "power"):
+            self.gps.power = value
+        if key == "ignore" and self.drive is not None:
+            self.drive.set_ignore(value)
+        if (key == "ignore" or key.startswith("drive_")) and self.wardriving:
+            self.drive.set_alerts(self.cfg)
+        if key == "auto_upload" and value:
+            self.uploader.kick()
+        self.recon.cfg = dict(self.cfg)
+        return saved
+
+    # Wardrive
+    def start_wardrive(self):
+        if self.wardriving:
+            return
+        if self.recon_running:
+            self.stop_recon()
+        self.drive = self._factory()
+        self.route, self.heat, self._last_total, self._heading = [], [], 0, None
+        self.drive.start()
+
+    def stop_wardrive(self, upload=True):
+        drive = self.drive
+        if drive is None or drive.state != "running":
+            return None
+        drive.stop()
+        self.last_summary = drive.status()
+        if upload and self.cfg.get("auto_upload", True) and not self.demo:
+            self.uploader.kick()
+        return self.last_summary
+
+    # Recon
+    def start_recon(self):
+        if self.recon_running:
+            return
+        if self.wardriving:
+            self.stop_wardrive()
+        self.recon.cfg = dict(self.cfg)
+        self.recon.start()
+
+    def stop_recon(self):
+        if self.recon_running:
+            self.recon.stop()
+
+    # What the windows read, once a second
+    def gps_fix(self):
+        if self.gps is None:
+            return {"valid": False, "status": "no_fix", "source": "none"}
+        return self.gps.snapshot()
+
+    def status(self):
+        if self.drive is not None:
+            return self.drive.status()
+        return {"state": "idle", "gps": self.gps_fix(), "wifi": 0, "ble": 0, "total": 0, "bands": {},
+                "security": {}, "sightings": 0, "rows": 0, "elapsed": 0}
+
+    def tick(self):
+        """Grow the route and the heat map. Called by the window's timer."""
+        fix = self.gps_fix()
+        if not self.wardriving or not fix.get("valid"):
+            return
+        here = (fix["latitude"], fix["longitude"])
+        total = self.drive.tracker.summary()["total"]
+        found, self._last_total = max(0, total - self._last_total), total
+        if self.route:
+            last = self.route[-1]
+            moved = distance_m(last[:2], here)
+            if moved < ROUTE_EVERY_M:
+                self.route[-1] = (last[0], last[1], last[2] + found)
+            else:
+                self._heading = bearing(last[:2], here)
+                self.route.append((here[0], here[1], found))
+        else:
+            self.route.append((here[0], here[1], found))
+        now = time.monotonic()
+        if now - self._heat_at >= HEAT_EVERY:
+            self._heat_at = now
+            self.heat = [(d.best[1], d.best[2], 1.0) for d in self.drive.tracker.found()
+                         if d.best is not None and d.best[1] is not None]
+
+    def heading(self):
+        fix = self.gps_fix()
+        track = fix.get("track")
+        return track if isinstance(track, (int, float)) else self._heading
+
+    def route_heat(self):
+        """The route with each point's share of finds, 0 to 1, smoothed over its neighbours."""
+        if not self.route:
+            return []
+        counts = [c for _, _, c in self.route]
+        smooth = [sum(counts[max(0, i - 2):i + 3]) / len(counts[max(0, i - 2):i + 3]) for i in range(len(counts))]
+        top = max(smooth) or 1.0
+        return [(lat, lon, s / top) for (lat, lon, _), s in zip(self.route, smooth)]
+
+    def live(self, kinds=None, limit=LIVE_LIMIT):
+        if self.drive is None:
+            return []
+        now = time.time() if not self.demo else self.drive.clock()
+        return [device_row(d, now) for d in self.drive.tracker.recent(limit, kinds)]
+
+    def drive_banner(self):
+        watch = self.drive.watch if self.wardriving else None
+        return watch.banner() if watch is not None else None
+
+    def drive_alerts(self):
+        watch = self.drive.watch if self.drive is not None else None
+        return watch.alert_list() if watch is not None else []
+
+    # Logs and uploads
+    def log_files(self):
+        active, files = self.active_log(), []
+        try:
+            paths = sorted(list(self.logs_dir.glob(wigle.LOG_GLOB)) + list(self.logs_dir.glob(adsb.FILE_GLOB)) +
+                           list(self.logs_dir.glob(mesh.FILE_GLOB)), reverse=True)
+        except OSError:
+            paths = []
+        for path in paths:
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            kind = "Aircraft" if adsb.is_aircraft(path) else "Mesh" if mesh.is_mesh(path) else "Wi-Fi + BT"
+            files.append({"path": path, "name": path.name, "size": stat.st_size, "mtime": stat.st_mtime,
+                          "active": path == active, "kind": kind})
+        return files
+
+    def upload_status(self):
+        return self.uploader.status()
+
+    def upload_now(self):
+        self.uploader.kick(manual=True)
+
+    def accounts(self):
+        return accounts.load()
+
+    def save_keys(self, changes):
+        accounts.update(changes)
+        self.uploader.kick()
+
+    def test_key(self, service, done):
+        def work():
+            try:
+                outcome = uploads.test(service, accounts.load())
+            except Exception as exc:  # shown to the user, never raised in the window
+                outcome = uploads.Outcome(uploads.RETRY, str(exc))
+            done(service, outcome)
+        threading.Thread(target=work, daemon=True, name="key-test").start()
+
+
+# Demo mode: the real engine fed by a made-up drive, to try the app with no radios, GPS or car.
+
+DEMO_ADAPTERS = [
+    {"interface": "wlan1", "phy": "phy1", "driver": "mt7921u", "external": True, "usb_id": "0e8d:7961",
+     "label": "MT7921AU tri-band (demo)", "bands": ["2.4", "5", "6"], "band_label": "tri-band", "monitor": True},
+    {"interface": "wlan0", "phy": "phy0", "driver": "iwlwifi", "external": False, "usb_id": "",
+     "label": "Intel AX201 (demo)", "bands": ["2.4", "5"], "band_label": "dual-band", "monitor": False},
+]
+DEMO_START = (39.9612, -82.9988)
+DEMO_NAMES = ["Starlight", "NETGEAR52", "xfinitywifi", "", "Lighthouse Guest", "TP-Link_6E", "eduroam", "HOME-4F2A",
+              "DIRECT-roku-118", "Harbor Cafe", "ATT9xK2s", "Linksys00042", "Bluewave_5G", "Pixel_7731",
+              "Flock-4A91C2", "SpectrumSetup-5D"]
+DEMO_SECURITY = [("WPA2", "[WPA2-PSK-CCMP][ESS]"), ("WPA2", "[WPA2-PSK-CCMP][ESS]"), ("WPA3", "[RSN-SAE-CCMP][ESS]"),
+                 ("OPEN", "[ESS]"), ("EAP", "[WPA2-EAP-CCMP][ESS]")]
+DEMO_BLE = ["", "", "JBL Flip 6", "Galaxy Buds2", "Tile", "Apple Watch", "LE-Bose", "Fitbit Charge", "Axon Body 3",
+            "", "Govee H6008"]
+
+
+class DemoGps:
+    """Drives a loop of city blocks at about 40 km/h."""
+
+    def __init__(self, start=DEMO_START, speed=11.0, clock=time.monotonic):
+        self.clock, self.speed, self.t0 = clock, speed, clock()
+        lat, lon = start
+        dlat, dlon = 0.0018, 0.0024
+        self.path = [(lat, lon), (lat, lon + dlon), (lat + dlat, lon + dlon), (lat + dlat, lon + 2 * dlon),
+                     (lat + 2 * dlat, lon + 2 * dlon), (lat + 2 * dlat, lon + dlon), (lat + 3 * dlat, lon + dlon),
+                     (lat + 3 * dlat, lon), (lat + 2 * dlat, lon), (lat + 2 * dlat, lon - dlon),
+                     (lat + dlat, lon - dlon), (lat + dlat, lon), (lat, lon)]
+        self.legs = [distance_m(a, b) for a, b in zip(self.path, self.path[1:])]
+        self.source = "Demo GPS"
+        self.mode = "auto"
+
+    def where(self):
+        travelled = ((self.clock() - self.t0) * self.speed) % sum(self.legs)
+        for (a, b), leg in zip(zip(self.path, self.path[1:]), self.legs):
+            if travelled <= leg:
+                k = travelled / leg
+                return (a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k), bearing(a, b)
+            travelled -= leg
+        return self.path[0], 0.0
+
+    def snapshot(self):
+        (lat, lon), track = self.where()
+        return {"valid": True, "status": "fix", "latitude": lat, "longitude": lon, "satellites": 11, "hdop": 0.9,
+                "speed": self.speed, "track": track, "altMSL": 230.0, "age_seconds": 0.2, "source": self.source,
+                "utc": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())}
+
+
+class DemoWorld:
+    """Access points and Bluetooth devices placed along the streets. What is near the car is heard."""
+
+    def __init__(self, gps, seed=11):
+        rnd = random.Random(seed)
+        self.gps = gps
+        self.aps, self.ble = [], []
+        lats = [p[0] for p in gps.path]
+        lons = [p[1] for p in gps.path]
+        for i in range(900):
+            lat = rnd.uniform(min(lats) - 0.0006, max(lats) + 0.0006)
+            lon = rnd.uniform(min(lons) - 0.0006, max(lons) + 0.0006)
+            freq = rnd.choice([2412, 2437, 2462, 5180, 5745, 5500, 5220, 5955, 6135, 2437])
+            security, caps = rnd.choice(DEMO_SECURITY)
+            name = DEMO_NAMES[i % len(DEMO_NAMES)]
+            if name.startswith("Flock") and i % 7:
+                name = "HOME-%04X" % i
+            self.aps.append({"bssid": "%02X:%02X:%02X:%02X:%02X:%02X" % (
+                rnd.choice([0x3C, 0x74, 0xB0, 0xDC, 0x58]), rnd.randrange(256), rnd.randrange(256), i >> 8, i & 255,
+                rnd.randrange(256)), "ssid": name, "frequency": freq, "security": security, "capabilities": caps,
+                "at": (lat, lon), "power": rnd.uniform(-38, -22)})
+        for i in range(260):
+            lat = rnd.uniform(min(lats) - 0.0004, max(lats) + 0.0004)
+            lon = rnd.uniform(min(lons) - 0.0004, max(lons) + 0.0004)
+            self.ble.append({"address": "%02X:%02X:%02X:%02X:%02X:%02X" % (
+                rnd.choice([0xC4, 0xF0, 0xD8, 0x4C, 0x00]), rnd.randrange(256), rnd.randrange(256), rnd.randrange(256),
+                i >> 8, i & 255), "name": DEMO_BLE[i % len(DEMO_BLE)], "at": (lat, lon),
+                "power": rnd.uniform(-50, -35), "address_type": rnd.choice([0, 1]), "classic": False,
+                "manufacturer": {}})
+        self._fleets = []
+
+    def heard(self, items, reach):
+        (lat, lon), _ = self.gps.where()
+        found = []
+        for item in items:
+            d = distance_m((lat, lon), item["at"])
+            if d < reach:
+                rssi = int(item["power"] - 22 * math.log10(max(d, 1.0)) + random.uniform(-3, 3))
+                if rssi > -95:
+                    found.append((item, rssi))
+        return found
+
+    def fleet(self, adapters, sink, interval):
+        fleet = DemoFleet(self, adapters, sink, interval)
+        self._fleets.append(fleet)
+        return fleet
+
+    def stop(self):
+        for fleet in self._fleets:
+            fleet.stop()
+
+
+class DemoFleet:
+    def __init__(self, world, adapters, sink, interval):
+        from quartermaster.wifi import band_of, channel_of
+        self.world, self.adapters, self.sink = world, adapters, sink
+        self.band_of, self.channel_of = band_of, channel_of
+        self.interval = max(1.5, interval or 0)
+        self._stop = threading.Event()
+        self._thread = None
+        self.sweeps = 0
+
+    def start(self):
+        self._thread = threading.Thread(target=self._run, daemon=True, name="demo-wifi")
+        self._thread.start()
+
+    def _run(self):
+        while not self._stop.wait(self.interval):
+            nets = []
+            for ap, rssi in self.world.heard(self.world.aps, 320):
+                nets.append({"bssid": ap["bssid"], "ssid": ap["ssid"], "rssi": rssi, "frequency": ap["frequency"],
+                             "channel": self.channel_of(ap["frequency"]), "band": self.band_of(ap["frequency"]),
+                             "security": ap["security"], "capabilities": ap["capabilities"]})
+            self.sweeps += 1
+            if self.adapters:
+                self.sink(nets, self.adapters[0])
+
+    def stop(self):
+        self._stop.set()
+
+    def status(self):
+        return [{"interface": a["interface"], "method": "demo", "sweeps": self.sweeps,
+                 "sweep_seconds": self.interval, "error": "", "label": a.get("label", ""),
+                 "bands": a.get("bands", [])} for a in self.adapters]
+
+
+class DemoBle:
+    def __init__(self, world):
+        self.world = world
+
+    def scan(self):
+        time.sleep(0.2)
+        return [dict({k: v for k, v in item.items() if k not in ("at", "power")}, rssi=rssi)
+                for item, rssi in self.world.heard(self.world.ble, 120)]
+
+    def close(self):
+        pass
+
+
+def demo_root():
+    return Path(tempfile.mkdtemp(prefix="qmdesk-demo-"))

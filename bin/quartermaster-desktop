@@ -1,0 +1,9 @@
+#!/bin/sh
+# Starts Quartermaster Desktop from wherever it was unpacked or cloned.
+here="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+if [ -x "$here/.venv/bin/python3" ]; then
+    py="$here/.venv/bin/python3"
+else
+    py=python3
+fi
+cd "$here" && exec "$py" -m qmdesk "$@"

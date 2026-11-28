@@ -1,0 +1,148 @@
+"""Small building blocks shared by the pages."""
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+
+from . import theme
+
+
+def label(text="", name=None, size=None, weight=None, wrap=False):
+    w = QLabel(text)
+    if name:
+        w.setObjectName(name)
+    if size or weight:
+        w.setFont(theme.ui_font(size or 10, weight or QFont.Weight.Normal))
+    w.setWordWrap(wrap)
+    return w
+
+
+def card(layout_class=QVBoxLayout, margins=(14, 12, 14, 12), spacing=8):
+    frame = QFrame()
+    frame.setObjectName("card")
+    layout = layout_class(frame)
+    layout.setContentsMargins(*margins)
+    layout.setSpacing(spacing)
+    return frame, layout
+
+
+def button(text, name=None, on_click=None, checkable=False):
+    b = QPushButton(text)
+    if name:
+        b.setObjectName(name)
+    b.setCheckable(checkable)
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    if on_click is not None:
+        b.clicked.connect(on_click)
+    return b
+
+
+class StatCard(QFrame):
+    """A big live number with its name above and a line of detail below."""
+
+    def __init__(self, title, color=theme.TEXT, parent=None):
+        super().__init__(parent)
+        self.setObjectName("card")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setSpacing(2)
+        self.title = label(title.upper(), "statLabel", 8, QFont.Weight.DemiBold)
+        self.value = label("0", "statValue", 22, QFont.Weight.Bold)
+        self.value.setStyleSheet("color: %s;" % color)
+        self.sub = label("", "statSub", 8.5)
+        layout.addWidget(self.title)
+        layout.addWidget(self.value)
+        layout.addWidget(self.sub)
+
+    def set(self, value, sub=None):
+        self.value.setText(value if isinstance(value, str) else "{:,}".format(value))
+        if sub is not None:
+            self.sub.setText(sub)
+
+
+class Chip(QLabel):
+    STATES = {"ok": "chipOk", "warn": "chipWarn", "bad": "chipBad", "": "chip"}
+
+    def __init__(self, text="", state=""):
+        super().__init__(text)
+        self.set(text, state)
+
+    def set(self, text, state=""):
+        self.setText(text)
+        name = self.STATES.get(state, "chip")
+        if self.objectName() != name:
+            self.setObjectName(name)
+            self.style().unpolish(self)
+            self.style().polish(self)
+
+
+class Banner(QFrame):
+    """An alert banner: a coloured edge, a title, a line of detail, the signal and buttons."""
+
+    hidden_by_user = Signal()
+    quiet = Signal()
+
+    def __init__(self, parent=None, quiet_button=True):
+        super().__init__(parent)
+        self.setObjectName("banner")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(14, 8, 10, 8)
+        layout.setSpacing(12)
+        text = QVBoxLayout()
+        text.setSpacing(0)
+        self.title = label("", "bannerTitle", 11, QFont.Weight.Bold)
+        self.detail = label("", None, 9)
+        text.addWidget(self.title)
+        text.addWidget(self.detail)
+        layout.addLayout(text, 1)
+        self.rssi = label("", None, 11, QFont.Weight.Bold)
+        self.rssi.setFont(theme.mono_font(11, True))
+        layout.addWidget(self.rssi)
+        if quiet_button:
+            layout.addWidget(button("Quiet 10 min", on_click=self.quiet.emit))
+        layout.addWidget(button("Hide", on_click=self._hide))
+        self.hide()
+
+    def _hide(self):
+        self.hide()
+        self.hidden_by_user.emit()
+
+    def show_alert(self, title, detail, rssi=None, strong=False):
+        edge, fill = (theme.RED, "#2e0d12") if strong else (theme.AMBER, "#2e2208")
+        self.setStyleSheet("#banner { background: %s; border: 1px solid %s; border-left: 5px solid %s; }"
+                           "#bannerTitle { color: %s; }" % (fill, edge, edge, edge))
+        self.title.setText(title)
+        self.detail.setText(detail)
+        self.rssi.setText("%s dBm" % rssi if rssi is not None else "")
+        self.show()
+
+
+class Page(QWidget):
+    """A page of the main window. refresh() runs once a second while the page is in view."""
+
+    title = ""
+    subtitle = ""
+
+    def __init__(self, ctl, parent=None):
+        super().__init__(parent)
+        self.ctl = ctl
+
+    def refresh(self):
+        pass
+
+    def shown(self):
+        self.refresh()
+
+
+def fmt_time(seconds):
+    seconds = int(seconds or 0)
+    h, rest = divmod(seconds, 3600)
+    m, s = divmod(rest, 60)
+    return "%d:%02d:%02d" % (h, m, s) if h else "%d:%02d" % (m, s)
+
+
+def fmt_size(size):
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return ("%d %s" if unit == "B" else "%.1f %s") % (size, unit)
+        size /= 1024.0

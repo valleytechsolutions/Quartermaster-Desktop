@@ -1,0 +1,6 @@
+# The window. PySide6-Essentials holds QtWidgets, QtGui and QtNetwork, which is all the app needs.
+PySide6-Essentials>=6.5
+# The Quartermaster engine, in engine/.
+pyserial
+numpy
+Pillow

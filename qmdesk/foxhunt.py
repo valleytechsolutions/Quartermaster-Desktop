@@ -217,7 +217,7 @@ class FoxhuntPage(Page):
         self._fill()
         ctl.tick()
         fix = ctl.gps_fix()
-        spot = ctl.where(self.target["key"]) if self.target is not None else None
+        spot = ctl.where(self.target["key"], urgent=True) if self.target is not None else None
         located = spot is not None and spot.get("fixed") and "bearing" in spot
         if fix.get("valid"):
             self.map.set_position(fix["latitude"], fix["longitude"], ctl.heading(), center=not located)
@@ -256,9 +256,18 @@ class FoxhuntPage(Page):
             self.map.set_markers([(spot["lat"], spot["lon"], theme.RED, self.target["name"])])
             self.away.set("About %d m %s (± %d m)" % (spot["distance"], compass(spot["bearing"]), spot["radius"]),
                           "ok" if spot["radius"] < 40 else "warn")
+        elif spot is not None and len([s for s in spot.get("sides") or [] if "bearing" in s]) == 2:
+            a, b = sorted(spot["sides"], key=lambda side: side["share"], reverse=True)
+            self.map.circle = None
+            self.map.set_markers([(a["lat"], a["lon"], theme.AMBER, "Here"), (b["lat"], b["lon"], theme.AMBER, "or here")])
+            self.away.set("About %d m %s, or %d m %s. Turn off your straight line to tell which."
+                          % (a["distance"], compass(a["bearing"]), b["distance"], compass(b["bearing"])), "warn")
         elif rssi is not None:
             self.map.circle = None
-            self.away.set("About %d m away. Move around to find which way." % rssi_distance(rssi, key[0]), "warn")
+            self.map.set_markers([])
+            steady = ctl.signal(key, rssi)
+            self.away.set("About %d m away. Move around to find which way."
+                          % rssi_distance(rssi if steady is None else steady, key[0]), "warn")
         else:
             self.away.set("")
 

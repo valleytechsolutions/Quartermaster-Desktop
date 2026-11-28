@@ -43,12 +43,21 @@ def main(argv=None):
 
     stopped = threading.Event()
     if args.demo:
-        ctl = Controller(cfg=config.load(os.devnull), root=demo_root(), demo=True)
+        from .settingspage import EVERYTHING
+        cfg = config.load(os.devnull)
+        cfg.update(EVERYTHING)
+        ctl = Controller(cfg=cfg, root=demo_root(), demo=True)
     else:
         from quartermaster import hardware
         from quartermaster.gnss import GPS
         faults.path = DEFAULT_ROOT / "errors.log"
+        first_run = not config.PATH.exists()
         cfg = config.load()
+        if first_run:
+            # A new desktop install watches for every kind of device; Settings can narrow it.
+            from .settingspage import EVERYTHING
+            cfg.update(EVERYTHING)
+            config.save(cfg)
         if cfg.get("gps_source") == "/dev/ttyS0":
             cfg["gps_source"] = "auto"  # carried over from a CardputerZero's Cap / Grove port
         gps = GPS(cfg.get("gps_source", "auto"), candidates=lambda: hardware.gps_candidates(cardputer=False),

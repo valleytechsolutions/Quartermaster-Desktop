@@ -22,7 +22,7 @@ import qmdesk  # noqa: E402,F401
 from quartermaster import config  # noqa: E402
 
 from mapfixture import make_town  # noqa: E402
-from qmdesk import offline, plans, theme, tilemap  # noqa: E402
+from qmdesk import offline, theme, tilemap  # noqa: E402
 from qmdesk.boot import BootScreen  # noqa: E402
 from qmdesk.core import Controller  # noqa: E402
 from qmdesk.window import MainWindow  # noqa: E402

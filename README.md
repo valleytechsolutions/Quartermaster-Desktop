@@ -42,7 +42,12 @@ of it sits a desktop app.
 - **[Maximum coverage](docs/Settings.md#scan-profile)**: one click for the most thorough scanning the hardware can do,
   so no access point is missed.
 - **[Recon](docs/Recon-and-Foxhunt.md)**: a radar of the devices around you, placed where they most likely are and
-  how far, with alerts and tones for cameras, trackers and devices following you.
+  how far, with alerts and tones for cameras, trackers and devices following you, and a signal bar on each flagged
+  device that climbs as you get closer.
+- **[What it detects](docs/Detections.md)**: Flock and other plate cameras, Axon body cameras, trackers, drones,
+  skimmers, Wi-Fi Pineapples, Flipper Zeros, Biscuits, Pwnagotchis, deauth floods and evil twins. All on from the start.
+- **[Hardware and nodes](docs/Hardware-and-nodes.md)**: plug in any Wi-Fi adapter, Bluetooth dongle, GPS, RTL-SDR or
+  ESP32 board and it is used straight away. Add, pair and flash Quartermaster Nodes from the app.
 - **[Foxhunt](docs/Recon-and-Foxhunt.md#foxhunt)**: walk or drive to one device, with a signal meter, warmer or
   colder, Geiger clicks and its likely place on the map.
 - **[Aircraft](docs/Aircraft.md)**: a live map of the planes an RTL-SDR stick hears, each pointing where it flies.
@@ -60,6 +65,7 @@ of it sits a desktop app.
 | ![Recon](docs/screenshots/recon.png) Recon | ![Foxhunt](docs/screenshots/foxhunt.png) Foxhunt |
 | ![Aircraft](docs/screenshots/aircraft.png) Aircraft | ![Plan a drive](docs/screenshots/plan.png) Plan a drive |
 | ![Settings and offline maps](docs/screenshots/settings.png) Settings and offline maps | ![Uploads](docs/screenshots/uploads.png) Uploads |
+| ![Hardware](docs/screenshots/hardware.png) Hardware | ![Nodes](docs/screenshots/nodes.png) Nodes |
 | ![Logs](docs/screenshots/logs.png) Logs | ![Boot](docs/screenshots/boot.png) Start |
 
 ## Runs on
@@ -80,10 +86,11 @@ Everything else is in the [wiki](docs/Home.md): [getting started](docs/Getting-s
    Hardware.
 2. **Find and follow** (done): device locations on the radar, Foxhunt, the Aircraft map, drive plans, Maximum coverage
    and offline maps.
-3. **Your history**: every device across every drive in one database, a stats dashboard of your totals and best
+3. **Nodes and hardware** (done): every dongle found as it is plugged in, and adding, pairing and flashing
+   Quartermaster Nodes from the app.
+4. **Your history**: every device across every drive in one database, a stats dashboard of your totals and best
    streets, and exclusion zones.
-4. **Nodes and release**: pairing and flashing Quartermaster Nodes from the app, and AppImage and .deb packages on
-   every GitHub release.
+5. **Packages**: AppImage and .deb files on every GitHub release.
 
 ## Credits
 

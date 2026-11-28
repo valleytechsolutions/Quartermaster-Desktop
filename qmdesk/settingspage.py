@@ -51,6 +51,14 @@ MAXIMUM = {"wifi_adapters": "all", "wifi_bands": "all", "wifi_pause": 0.0, "min_
            "deep_scan_all": "auto", "deep_scan_adapter": "auto", "direct_scan": True, "radio_tuning": True,
            "log_hidden": True, "power_guard": True}
 DEFAULTS = {key: config.DEFAULTS[key] for key in MAXIMUM if key in config.DEFAULTS}
+# Every kind Recon knows, and every Drive Alert, each with its own tone.
+EVERYTHING = {"recon_categories": list(recon.CATEGORIES), "drive_alert_types": list(drive_watch.TYPES),
+              "drive_alerts": True}
+
+
+def watching_everything(cfg):
+    return set(cfg.get("recon_categories") or ()) >= set(recon.CATEGORIES) and \
+        set(cfg.get("drive_alert_types") or ()) >= set(drive_watch.TYPES) and cfg.get("drive_alerts") is True
 
 
 class ListEditor(QDialog):
@@ -175,8 +183,16 @@ class SettingsPage(Page):
         pl.addWidget(label("The settings Quartermaster ships with: lighter on power and battery.", "help", 9,
                            wrap=True), 2, 1)
         pl.addWidget(button("Use defaults", None, lambda: self._profile(DEFAULTS)), 2, 2)
+        pl.addWidget(label("Watch for everything", None, 10.5, QFont.Weight.DemiBold), 3, 0)
+        pl.addWidget(label("Recon and Drive Alerts look for every kind they know: Flock and other ALPR cameras, Axon "
+                           "body cameras, Raven sensors, Ring cameras, drones, Meta glasses, card skimmers, AirTags, "
+                           "Samsung, Google and Tile trackers, beacons, smart speakers, and hacker hardware (WiFi "
+                           "Pineapple, Flipper Zero, Pwnagotchi, Biscuit and more), with deauth floods and evil "
+                           "twins when Deep scan listens.", "help", 9, wrap=True), 3, 1)
+        self.b_all = button("Watch for everything", "primary", self._everything)
+        pl.addWidget(self.b_all, 3, 2)
         self.helper = label("", "help", 9, wrap=True)
-        pl.addWidget(self.helper, 3, 0, 1, 3)
+        pl.addWidget(self.helper, 4, 0, 1, 3)
         lay.addWidget(prof)
         self.maps = MapsCard(ctl)
         lay.addWidget(self.maps)
@@ -227,6 +243,13 @@ class SettingsPage(Page):
         self.refresh()
         self.window().toast("Maximum coverage is on" if values is MAXIMUM else "Quartermaster defaults are back")
 
+    def _everything(self):
+        for key, value in EVERYTHING.items():
+            self.ctl.change(key, value)
+        self._helper_at = 0.0
+        self.refresh()
+        self.window().toast("Recon and Drive Alerts now watch for every kind of device")
+
     def _changed(self, key, combo):
         if self._loading:
             return
@@ -273,6 +296,7 @@ class SettingsPage(Page):
             self._helper_at = now
             maxed = all(config.shown(k, cfg.get(k)) == config.shown(k, v) for k, v in MAXIMUM.items())
             self.b_max.setText("Maximum coverage is on" if maxed else "Use Maximum coverage")
+            self.b_all.setText("Watching for everything" if watching_everything(cfg) else "Watch for everything")
             if radio_helper.wanted(cfg):
                 state, words = radio_helper.state(cfg, diy=True)
                 if state == "missing":

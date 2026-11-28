@@ -1,0 +1,627 @@
+"""Hardware: everything plugged in, found by itself, and what to do about a dongle that cannot start.
+Nodes: ESP32 boards scanning beside your adapters, on USB or wireless through a hub, and flashing the node firmware
+onto a board from here."""
+
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox,
+                               QProgressBar, QScrollArea, QVBoxLayout, QWidget)
+
+from quartermaster import config, hardware
+
+from . import theme
+from .devices import BOOT_HELP, board_name, bundled_firmware, default_name, foreign, lights_of, node_state, \
+    old_firmware
+from .pages import cell, table
+from .widgets import Page, StatCard, button, card, label
+
+TONE = {"ok": theme.GREEN, "warn": theme.AMBER, "bad": theme.RED, "": theme.MUTED}
+BAND_TEXT = {"2.4": "2.4", "5": "5", "6": "6"}
+
+
+def bands_text(bands):
+    return " / ".join(BAND_TEXT.get(b, b) for b in bands) + " GHz" if bands else "?"
+
+
+def scroll_body(page):
+    outer = QVBoxLayout(page)
+    outer.setContentsMargins(0, 0, 0, 0)
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    outer.addWidget(area)
+    body = QWidget()
+    area.setWidget(body)
+    lay = QVBoxLayout(body)
+    lay.setContentsMargins(16, 14, 16, 24)
+    lay.setSpacing(12)
+    return lay
+
+
+def fix_command(item):
+    """A command that fixes a dongle that cannot start, or ""."""
+    if item.get("package"):
+        return "sudo apt install %s" % item["package"]
+    if item.get("why") == hardware.SETUP:
+        return "sudo usb_modeswitch -KW -v %s -p %s" % tuple(item["usb_id"].split(":"))
+    return ""
+
+
+class HardwarePage(Page):
+    title = "Hardware"
+
+    def __init__(self, ctl, parent=None):
+        super().__init__(ctl, parent)
+        lay = scroll_body(self)
+        lay.addWidget(label("Everything you plug in is found by itself within a few seconds and used at once, also "
+                            "in the middle of a wardrive: every Wi-Fi adapter Linux has a driver for, Bluetooth, USB "
+                            "GPS receivers, RTL-SDR sticks and ESP32 nodes.", "help", 9.5, wrap=True))
+        stats = QHBoxLayout()
+        self.s_wifi = StatCard("Wi-Fi adapters", theme.GOLD)
+        self.s_bt = StatCard("Bluetooth", theme.BLUE)
+        self.s_gps = StatCard("GPS", theme.GREEN)
+        self.s_sdr = StatCard("Aircraft radio", theme.GOLD)
+        self.s_nodes = StatCard("ESP32 nodes", theme.GOLD)
+        for s in (self.s_wifi, self.s_bt, self.s_gps, self.s_sdr, self.s_nodes):
+            stats.addWidget(s, 1)
+        lay.addLayout(stats)
+
+        self.attention, al = card()
+        al.addWidget(label("NEEDS ATTENTION", "section", 9.5))
+        self.attention_rows = QVBoxLayout()
+        al.addLayout(self.attention_rows)
+        lay.addWidget(self.attention)
+
+        wifi, wl = card()
+        wl.addWidget(label("WI-FI ADAPTERS", "section", 9.5))
+        self.wifi = table(("Adapter", "Interface", "Bands", "Chipset", "USB", "Deep scan", "State"))
+        self.wifi.setMinimumHeight(110)
+        wl.addWidget(self.wifi)
+        wl.addWidget(label("Deep scan needs an adapter that can listen (monitor mode) and is not your only one: it "
+                           "hears deauth floods, evil twins and Flock probes.", "help", 9, wrap=True))
+        lay.addWidget(wifi)
+
+        row = QHBoxLayout()
+        gps, gl = card()
+        gl.addWidget(label("GPS", "section", 9.5))
+        self.gps = label("", None, 10.5, wrap=True)
+        self.gps_ports = label("", "muted", 9.5, wrap=True)
+        gl.addWidget(self.gps)
+        gl.addWidget(self.gps_ports)
+        gl.addStretch(1)
+        row.addWidget(gps, 1)
+        radios, rl = card()
+        rl.addWidget(label("BLUETOOTH AND AIRCRAFT RADIO", "section", 9.5))
+        self.bt = label("", None, 10, wrap=True)
+        self.sdr = label("", None, 10, wrap=True)
+        rl.addWidget(self.bt)
+        rl.addWidget(self.sdr)
+        rl.addStretch(1)
+        row.addWidget(radios, 1)
+        lay.addLayout(row)
+
+        boards, bl = card(QHBoxLayout)
+        text = QVBoxLayout()
+        text.addWidget(label("ESP32 BOARDS", "section", 9.5))
+        self.boards = label("", None, 10, wrap=True)
+        text.addWidget(self.boards)
+        bl.addLayout(text, 1)
+        bl.addWidget(button("Open Nodes", None, lambda: self.window().open_page("Nodes")))
+        lay.addWidget(boards)
+        lay.addStretch(1)
+        self._shown = None
+
+    def _attention(self, items):
+        key = [(i["usb_id"], i.get("why"), i.get("package")) for i in items]
+        if key == self._shown:
+            return
+        self._shown = key
+        while self.attention_rows.count():
+            w = self.attention_rows.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        for item in items:
+            name, words = hardware.stall_words(item)
+            w = QWidget()
+            h = QHBoxLayout(w)
+            h.setContentsMargins(0, 0, 0, 0)
+            t = QVBoxLayout()
+            t.addWidget(label(name, None, 10.5, QFont.Weight.DemiBold))
+            t.addWidget(label("%s  (USB %s)" % (words, item["usb_id"]), "muted", 9.5, wrap=True))
+            h.addLayout(t, 1)
+            command = fix_command(item)
+            if command:
+                h.addWidget(label(command, None, 9.5))
+                h.addWidget(button("Copy", None, lambda _=False, c=command: self._copy(c)))
+            self.attention_rows.addWidget(w)
+        self.attention.setVisible(bool(items))
+
+    def _copy(self, text):
+        QApplication.clipboard().setText(text)
+        self.window().toast("Copied. Paste it in a terminal, then replug the adapter.")
+
+    def refresh(self):
+        ctl, hw = self.ctl, self.ctl.hw
+        adapters = hw.adapters
+        running = {r.get("interface"): r for r in (ctl.drive.radio_status() if ctl.wardriving else [])}
+        bands = sorted({b for a in adapters for b in a["bands"]}, key=["2.4", "5", "6"].index)
+        self.s_wifi.set(str(len(adapters)), bands_text(bands) if adapters else "None found")
+        self.wifi.setRowCount(len(adapters))
+        for i, a in enumerate(adapters):
+            r = running.get(a["interface"])
+            if r and r.get("error"):
+                state, color = r["error"], theme.AMBER
+            elif r:
+                state, color = "Scanning · %s sweeps" % r.get("sweeps", 0), theme.GREEN
+            else:
+                state, color = "Ready", theme.MUTED
+            deep = "Yes" if a["monitor"] and len(adapters) > 1 else ("Can listen" if a["monitor"] else "No")
+            self.wifi.setItem(i, 0, cell(a.get("label", ""), theme.TEXT))
+            self.wifi.setItem(i, 1, cell(a["interface"], mono=True))
+            self.wifi.setItem(i, 2, cell(bands_text(a["bands"]), theme.BAND_COLORS.get(a["bands"][-1])
+                                         if a["bands"] else None))
+            self.wifi.setItem(i, 3, cell(a.get("chipset") or a.get("driver", "")))
+            self.wifi.setItem(i, 4, cell(a.get("usb_id") or "built-in", mono=True))
+            self.wifi.setItem(i, 5, cell(deep, theme.GREEN if deep == "Yes" else None))
+            self.wifi.setItem(i, 6, cell(state, color))
+        self._attention(hw.stalled)
+
+        fix = ctl.gps_fix()
+        likely = [g for g in hw.gps_ports if g.get("likely")]
+        if fix.get("valid"):
+            self.s_gps.set("Fix", "%s satellites" % fix.get("satellites", "?"))
+            self.gps.setText("Fix from %s  ·  %.5f, %.5f  ·  %s satellites  ·  HDOP %s" % (
+                fix.get("source"), fix["latitude"], fix["longitude"], fix.get("satellites", "?"), fix.get("hdop", "?")))
+        else:
+            self.s_gps.set("No fix", "%d receiver%s" % (len(likely), "" if len(likely) == 1 else "s"))
+            self.gps.setText("No fix yet. Source: %s. Outdoors a fix takes about a minute." % (
+                fix.get("source") or ctl.cfg.get("gps_source", "auto")))
+        self.gps_ports.setText("Receivers: " + ", ".join("%s on %s" % (g["label"], g["path"]) for g in likely)
+                               if likely else "No USB GPS seen. gpsd is used if it runs.")
+
+        bt = hw.bluetooth
+        self.s_bt.set(str(len(bt)), "radio" if len(bt) == 1 else "radios" if bt else "None found")
+        self.bt.setText("Bluetooth: " + ", ".join("%s (%s)" % (b["label"], b["name"]) for b in bt) if bt else
+                        "Bluetooth: none found. Is it switched on? sudo systemctl enable --now bluetooth")
+        sdr = hw.sdr
+        self.s_sdr.set(str(len(sdr)), "RTL-SDR" if sdr else "None found")
+        if sdr and hw.decoder:
+            words = "%s, heard with %s. Planes show on Aircraft." % (", ".join(s["label"] for s in sdr), hw.decoder)
+        elif sdr:
+            words = "%s plugged in, but no ADS-B decoder is installed: sudo apt install readsb (or dump1090-fa)." % (
+                ", ".join(s["label"] for s in sdr))
+        else:
+            words = "No RTL-SDR stick. Plug one in for the Aircraft page."
+        self.sdr.setText("Aircraft radio: " + words)
+
+        nodes = ctl.nodes
+        known = nodes.known() if nodes is not None else []
+        found = nodes.found() if nodes is not None else []
+        live = [n for n in known if n["connected"]]
+        self.s_nodes.set(str(len(live)), "of %d added" % len(known) if known else "None added")
+        parts = []
+        if found:
+            parts.append("%d new node%s to add." % (len(found), "" if len(found) == 1 else "s"))
+        bare = [t for t in ctl.flash_targets() if t["node"] is None]
+        if bare:
+            parts.append("%d board%s without node firmware: flash %s on Nodes." % (
+                len(bare), "" if len(bare) == 1 else "s", "it" if len(bare) == 1 else "them"))
+        if live:
+            parts.append("Scanning beside your adapters: " + ", ".join(n["name"] for n in live) + ".")
+        self.boards.setText(" ".join(parts) or "No ESP32 boards. Plug in an ESP32-C5, C3, C6 or S3 board to add "
+                                                "it as a node.")
+
+
+class NodesPage(Page):
+    title = "Nodes"
+
+    def __init__(self, ctl, parent=None):
+        super().__init__(ctl, parent)
+        lay = scroll_body(self)
+        lay.addWidget(label("ESP32-C5, C3, C6 and S3 boards scan beside your adapters and share the channels with "
+                            "them. Up to %d on USB, and up to %d wireless through one hub node, %d in all."
+                            % (config.MAX_NODES, config.MAX_WIRELESS, config.MAX_TOTAL), "help", 9.5, wrap=True))
+        top = QHBoxLayout()
+        listing, ll = card()
+        ll.addWidget(label("YOUR NODES", "section", 9.5))
+        self.table = table(("Node", "Board", "Link", "Firmware", "State", "Channels", "Found"), stretch=0)
+        self.table.setMinimumHeight(220)
+        self.table.itemSelectionChanged.connect(self._picked)
+        ll.addWidget(self.table, 1)
+        self.note = label("", "muted", 9, wrap=True)
+        ll.addWidget(self.note)
+        top.addWidget(listing, 3)
+
+        detail, dl = card(QGridLayout, spacing=8)
+        detail.setMinimumWidth(340)
+        dl.setColumnStretch(1, 1)
+        self.d_title = label("Pick a node", None, 13, QFont.Weight.Bold)
+        self.d_facts = label("", "muted", 9, wrap=True)
+        dl.addWidget(self.d_title, 0, 0, 1, 3)
+        dl.addWidget(self.d_facts, 1, 0, 1, 3)
+        self.b_add = button("Add this node", "primary", self._add)
+        dl.addWidget(self.b_add, 2, 0, 1, 3)
+        dl.addWidget(label("Name", None, 10), 3, 0)
+        self.name = QLineEdit()
+        self.name.setMaxLength(config.NODE_NAME_MAX)
+        self.name.editingFinished.connect(self._rename)
+        dl.addWidget(self.name, 3, 1, 1, 2)
+        self.ble = QCheckBox("Bluetooth too (halves its Wi-Fi time)")
+        self.ble.toggled.connect(self._ble)
+        dl.addWidget(self.ble, 4, 0, 1, 3)
+        dl.addWidget(label("Its light", None, 10), 5, 0)
+        self.light = QComboBox()
+        self.light.activated.connect(self._light)
+        dl.addWidget(self.light, 5, 1)
+        self.b_ident = button("Identify", None, self._identify)
+        dl.addWidget(self.b_ident, 5, 2)
+        self.hub = QCheckBox("Hub for wireless nodes (it then does not scan)")
+        self.hub.toggled.connect(self._hub)
+        dl.addWidget(self.hub, 6, 0, 1, 3)
+        self.b_update = button("Update firmware", None, self._update)
+        self.b_remove = button("Remove", "danger", self._remove)
+        dl.addWidget(self.b_update, 7, 0, 1, 2)
+        dl.addWidget(self.b_remove, 7, 2)
+        dl.setRowStretch(8, 1)
+        top.addWidget(detail, 2)
+        lay.addLayout(top)
+
+        pairing, pl = card()
+        head = QHBoxLayout()
+        head.addWidget(label("ADD A WIRELESS NODE", "section", 9.5))
+        head.addStretch(1)
+        self.b_pair = button("Open pairing", "primary", self._pair)
+        head.addWidget(self.b_pair)
+        pl.addLayout(head)
+        self.pair_words = label("", None, 10, wrap=True)
+        pl.addWidget(self.pair_words)
+        self.joins = table(("New wireless node", "Board", ""))
+        self.joins.setMaximumHeight(120)
+        self.joins.cellDoubleClicked.connect(lambda row, _c: self._admit(row))
+        pl.addWidget(self.joins)
+        lay.addWidget(pairing)
+
+        flash, fl = card()
+        fl.addWidget(label("FLASH A BOARD", "section", 9.5))
+        fl.addWidget(label("Puts the Quartermaster node firmware %s on an ESP32-C5, C3, C6 or S3 board over USB. A "
+                           "first install erases the board; an update keeps its settings. It takes about a minute."
+                           % (bundled_firmware() or ""), "help", 9, wrap=True))
+        self.targets = table(("Board", "Port", "Now", ""))
+        self.targets.setMaximumHeight(140)
+        fl.addWidget(self.targets)
+        row = QHBoxLayout()
+        self.b_flash = button("Flash the selected board", "primary", self._flash_selected)
+        row.addWidget(self.b_flash)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(8)
+        self.progress.hide()
+        row.addWidget(self.progress, 1)
+        self.flash_words = label("", "muted", 9.5, wrap=True)
+        row.addWidget(self.flash_words, 2)
+        fl.addLayout(row)
+        self.boot = label("If a board does not show up or does not answer: " + "  ·  ".join(BOOT_HELP), "help", 9,
+                          wrap=True)
+        fl.addWidget(self.boot)
+        lay.addWidget(flash)
+        lay.addStretch(1)
+        self.rows, self.selected, self._targets, self._joins = [], None, [], []
+        self._loading = False
+
+    # Asking first
+    def confirm(self, title, text, yes):
+        """Ask before a step that erases or removes. Tests replace it."""
+        box = QMessageBox(QMessageBox.Icon.Question, title, text, parent=self)
+        ok = box.addButton(yes, QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        return box.clickedButton() is ok
+
+    def _toast(self, text, color=theme.GOLD):
+        window = self.window()
+        if hasattr(window, "toast"):
+            window.toast(text, color)
+
+    # The list
+    def _node(self):
+        if self.selected is None or self.ctl.nodes is None:
+            return None
+        try:
+            return self.ctl.nodes.node(self.selected)
+        except KeyError:
+            return None
+
+    def _picked(self):
+        row = self.table.currentRow()
+        if 0 <= row < len(self.rows):
+            self.selected = self.rows[row]["id"]
+            self._detail()
+
+    def _detail(self):
+        node = self._node()
+        self._loading = True
+        has = node is not None
+        for w in (self.name, self.ble, self.light, self.b_ident, self.hub, self.b_update, self.b_remove):
+            w.setEnabled(has and node["configured"])
+        self.b_add.setVisible(has and not node["configured"])
+        if not has:
+            self.d_title.setText("Pick a node")
+            self.d_facts.setText("New boards plugged in show here by themselves.")
+            self._loading = False
+            return
+        air = node["wireless"] and not node["port"]
+        self.d_title.setText(node["name"] if node["configured"] else "New: " + default_name(node))
+        if node["firmware"]:
+            kind = ("wireless via %s" % node["via"][-4:].upper() if node.get("via") else "wireless") if air else \
+                "hub" if node["hub"] else "%s, %d MB flash, on %s" % (node["chip"], node["flash_mb"] or 0,
+                                                                     node["port"])
+            facts = "%s  ·  firmware %s  ·  %s" % (board_name(node), node["firmware"], kind)
+        else:
+            facts = "Not heard since the app started"
+        if node["error"]:
+            facts += "\n" + node["error"]
+        self.d_facts.setText(facts)
+        if not self.name.hasFocus():
+            self.name.setText(node["name"])
+        self.ble.setChecked(node["ble"])
+        self.ble.setVisible(not node["hub"])
+        lights = [] if foreign(node) else lights_of(node)
+        self.light.clear()
+        for value, text in lights:
+            self.light.addItem(text, value)
+        index = next((i for i, (value, _) in enumerate(lights) if value == node["led"]), -1)
+        if index < 0 and lights:
+            self.light.insertItem(0, "Not set", "")
+            index = 0
+        self.light.setCurrentIndex(index)
+        self.light.setEnabled(bool(lights) and node["configured"])
+        self.b_ident.setEnabled(bool(lights) and node["configured"])
+        can_hub = not node["wireless"] and (node["hub"] or "espnow" in node["capabilities"])
+        self.hub.setVisible(can_hub)
+        self.hub.setChecked(node["hub"])
+        update = old_firmware(node) and not air and node["connected"]
+        self.b_update.setVisible(update)
+        self.b_update.setText("Update firmware %s to %s" % (node["firmware"], bundled_firmware()))
+        self._loading = False
+
+    def _fill(self):
+        nodes = self.ctl.nodes
+        if nodes is None:
+            self.rows = []
+            self.table.setRowCount(0)
+            self.note.setText("Nodes need python3-serial. Run ./install.sh again.")
+            return
+        self.rows = nodes.found() + nodes.known()
+        self.table.setRowCount(len(self.rows))
+        for i, n in enumerate(self.rows):
+            word, tone = node_state(n) if n["configured"] else ("New", "warn")
+            link = "hub" if n["hub"] else ("wireless %s dBm" % n["link_rssi"] if n["link_rssi"] is not None
+                                           else "wireless") if n["wireless"] else "USB"
+            self.table.setItem(i, 0, cell(n["name"] if n["configured"] else default_name(n),
+                                          theme.GOLD if not n["configured"] else theme.TEXT))
+            self.table.setItem(i, 1, cell(board_name(n) if n["board"] else ""))
+            self.table.setItem(i, 2, cell(link))
+            self.table.setItem(i, 3, cell(n["firmware"] or "", theme.AMBER if old_firmware(n) else None, mono=True))
+            self.table.setItem(i, 4, cell(word, TONE[tone]))
+            channels = [str(c) for c in n["plan_channels"]]
+            shown = cell(" ".join(channels[:3]) + (" +%d" % (len(channels) - 3) if len(channels) > 3 else ""), mono=True)
+            shown.setToolTip("Channels: " + ", ".join(channels) if channels else "No channels yet")
+            self.table.setItem(i, 5, shown)
+            self.table.setItem(i, 6, cell("{:,}".format(n["networks"]) if n["networks"] else ""))
+            if n["id"] == self.selected and self.table.currentRow() != i:
+                self.table.blockSignals(True)
+                self.table.selectRow(i)
+                self.table.blockSignals(False)
+        if self.selected is None and self.rows:
+            self.selected = self.rows[0]["id"]
+            self.table.selectRow(0)
+        self.note.setText(nodes.error or ("" if self.rows else "No nodes yet. Plug in an ESP32 board that runs the "
+                                                               "node firmware, or flash one below."))
+
+    # Node actions
+    def _add(self):
+        node = self._node()
+        if node is None:
+            return
+        try:
+            self.ctl.nodes.add(node["id"], default_name(node))
+        except ValueError as exc:
+            return self._toast(str(exc), theme.AMBER)
+        self._toast("%s added. It scans in the next wardrive or Recon." % default_name(node))
+        self.refresh()
+
+    def _rename(self):
+        node = self._node()
+        if node is None or not node["configured"] or self._loading:
+            return
+        text = " ".join(self.name.text().split())
+        if text and text != node["name"]:
+            self.ctl.nodes.rename(node["id"], text)
+            self.refresh()
+
+    def _ble(self, on):
+        node = self._node()
+        if node is not None and not self._loading:
+            self.ctl.nodes.set_ble(node["id"], on)
+
+    def _light(self, index):
+        node = self._node()
+        value = self.light.itemData(index)
+        if node is None or not value:
+            return
+        if value == "gpio,28" and not self.confirm("Use G28 as its light?", "Only on a Stamp-C5. Its BOOT button "
+                                                   "then stops working, so holding it cannot pair it again.",
+                                                   "Use G28"):
+            return self._detail()
+        try:
+            self.ctl.nodes.set_led(node["id"], value)
+        except ValueError as exc:
+            self._toast(str(exc), theme.AMBER)
+
+    def _identify(self):
+        node = self._node()
+        if node is None:
+            return
+        if not node["led"] or node["led"] == "none":
+            return self._toast("Pick its light first", theme.AMBER)
+        if self.ctl.nodes.identify(node["id"]):
+            self._toast("Its light blinks for 5 seconds")
+        else:
+            self._toast("It is not plugged in or heard right now", theme.AMBER)
+
+    def _hub(self, on):
+        node = self._node()
+        if node is None or self._loading or node["hub"] == on:
+            return
+        stranded = 0 if node["hub"] else self.ctl.nodes.stranded(node["id"])
+        waiting = self.ctl.nodes.wireless() if node["hub"] else 0
+        if stranded and not self.confirm("Move the hub here?", "Your %d wireless nodes must be paired again: hold "
+                                         "BOOT on each for 2 seconds." % stranded, "Move the hub"):
+            return self._detail()
+        if waiting and not self.confirm("Stop the hub?", "Your %d wireless nodes stop until a node is the hub again."
+                                        % waiting, "Stop the hub"):
+            return self._detail()
+        try:
+            self.ctl.nodes.set_hub(node["id"], on)
+        except ValueError as exc:
+            self._toast(str(exc), theme.AMBER)
+        else:
+            self._toast("It is the hub now. It does not scan." if on else "It scans again")
+        self.refresh()
+
+    def _remove(self):
+        node = self._node()
+        if node is None:
+            return
+        words = ("The hub forgets %s. Hold BOOT on it for 2 seconds to pair it again." if node["wireless"] else
+                 "%s is no longer used. Select it here to add it back.") % node["name"]
+        if not self.confirm("Remove this node?", words, "Remove"):
+            return
+        self.ctl.nodes.remove(node["id"])
+        self.selected = None
+        self._toast("%s removed" % node["name"])
+        self.refresh()
+
+    def _update(self):
+        node = self._node()
+        target = next((t for t in self.ctl.flash_targets() if t["node"] == (node or {}).get("id")), None)
+        if target is None:
+            return self._toast("Plug it in first", theme.AMBER)
+        self._start_flash(target, "update")
+
+    # Pairing
+    def _pair(self):
+        nodes = self.ctl.nodes
+        hub = nodes.hub() if nodes is not None else None
+        if hub is None:
+            return self._toast("Make one USB node the hub first", theme.AMBER)
+        if hub["pairing"]:
+            nodes.pair(0)
+        elif not nodes.pair():
+            self._toast("The hub is not ready yet", theme.AMBER)
+        self.refresh()
+
+    def _admit(self, row):
+        if not 0 <= row < len(self._joins):
+            return
+        join = self._joins[row]
+        try:
+            sent = self.ctl.nodes.admit(join["id"], default_name(join))
+        except ValueError as exc:
+            return self._toast(str(exc), theme.AMBER)
+        if not sent:
+            return self._toast("The hub is not ready yet", theme.AMBER)
+        self._toast("Adding %s…" % default_name(join))
+        self.refresh()
+
+    def _pairing(self):
+        nodes = self.ctl.nodes
+        hub = nodes.hub() if nodes is not None else None
+        if hub is None:
+            self.pair_words.setText("Make one node on USB the hub (pick it above, then Hub for wireless nodes). "
+                                    "Wireless nodes then join it by radio, up to %d." % config.MAX_WIRELESS)
+            self.b_pair.setEnabled(False)
+            self._joins = []
+        elif not hub["ready"]:
+            self.pair_words.setText("Waiting for the hub %s to answer. %s" % (hub["name"], hub["error"] or ""))
+            self.b_pair.setEnabled(False)
+            self._joins = []
+        else:
+            left = hub["pairing"]
+            self.b_pair.setEnabled(True)
+            self.b_pair.setText("Close pairing" if left else "Open pairing")
+            self.pair_words.setText("Pairing is open for %d:%02d. Hold BOOT on the new node for 2 seconds, then "
+                                    "double-click it below." % divmod(left, 60) if left else
+                                    "The hub %s hears %d wireless node%s. Open pairing to add another." % (
+                                        hub["name"], hub["nodes"], "" if hub["nodes"] == 1 else "s"))
+            self._joins = nodes.joining() if left else []
+        self.joins.setRowCount(len(self._joins))
+        for i, j in enumerate(self._joins):
+            self.joins.setItem(i, 0, cell(default_name(j), theme.GOLD))
+            self.joins.setItem(i, 1, cell(board_name(j)))
+            self.joins.setItem(i, 2, cell("Adding…" if j.get("adding") else "Double-click to add"))
+
+    # Flashing
+    def _flash_selected(self):
+        row = self.targets.currentRow()
+        if not 0 <= row < len(self._targets):
+            if len(self._targets) == 1:
+                row = 0
+            else:
+                return self._toast("Pick a board in the list first", theme.AMBER)
+        target = self._targets[row]
+        self._start_flash(target, target["mode"])
+
+    def _start_flash(self, target, mode):
+        if mode == "first" and not self.confirm("Install the node firmware?", "This erases %s and makes it a "
+                                                "Quartermaster Node. It takes about a minute. Do not unplug it."
+                                                % target["title"], "Install"):
+            return
+        job = self.ctl.flash(target, mode)
+        if isinstance(job, str):
+            return self._toast(job, theme.AMBER)
+        self.refresh()
+
+    def _flash_state(self):
+        job = self.ctl.flash_job
+        blocked = self.ctl.flash_blocked()
+        busy = self.ctl.flashing()
+        self.b_flash.setEnabled(not blocked and not busy and bool(self._targets))
+        if job is None:
+            self.progress.hide()
+            self.flash_words.setText(blocked + ". Flashing restarts the board." if blocked else
+                                     "" if self._targets else "No board found. Plug in an ESP32 board.")
+            return
+        self.progress.setVisible(job.state in ("starting", "writing"))
+        self.progress.setRange(0, 1000)
+        self.progress.setValue(int(job.fraction * 1000))
+        if job.state == "writing":
+            words, color = "Writing %s: %d %%. Do not unplug it." % (job.target["title"], job.fraction * 100), \
+                theme.GOLD
+        elif job.state == "starting":
+            words, color = ("Waiting for the port…" if job.waiting else "Getting %s ready…" % job.target["title"]), \
+                theme.MUTED
+        elif job.state == "done":
+            words, color = "Done. %s starts again as a node by itself.%s" % (
+                job.target["title"], "" if job.target["configured"] else " Add it above."), theme.GREEN
+        else:
+            words, color = "It did not work: %s" % job.error, theme.RED
+        self.flash_words.setText(words)
+        self.flash_words.setStyleSheet("color: %s;" % color)
+        self.boot.setStyleSheet("color: %s;" % (theme.AMBER if job.needs_boot else theme.MUTED))
+
+    def _fill_targets(self):
+        self._targets = self.ctl.flash_targets() if self.ctl.nodes is not None else []
+        self.targets.setRowCount(len(self._targets))
+        for i, t in enumerate(self._targets):
+            self.targets.setItem(i, 0, cell(t["title"], theme.TEXT))
+            self.targets.setItem(i, 1, cell(t["path"].rsplit("/", 1)[-1], mono=True))
+            self.targets.setItem(i, 2, cell(t["detail"], theme.AMBER if "can update" in t["detail"] or
+                                            "No node" in t["detail"] else theme.MUTED))
+            self.targets.setItem(i, 3, cell("First install" if t["mode"] == "first" else "Update"))
+
+    def refresh(self):
+        self._fill()
+        self._detail()
+        self._pairing()
+        self._fill_targets()
+        self._flash_state()
+

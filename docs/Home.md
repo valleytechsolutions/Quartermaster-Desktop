@@ -15,6 +15,8 @@ Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles, 
 | --- | --- |
 | [Wardrive](Wardrive.md) | Log every network and device you pass, on a live map with a heat line and heat map. |
 | [Recon and Foxhunt](Recon-and-Foxhunt.md) | See what is around you on a radar, get alerts for cameras and trackers, and walk to one. |
+| [What it detects](Detections.md) | Every camera, tracker, hacker tool and attack it alerts on, and what each needs. |
+| [Hardware and nodes](Hardware-and-nodes.md) | Adapters, dongles and GPS found as you plug them in; adding, pairing and flashing ESP32 nodes. |
 | [Aircraft](Aircraft.md) | A live map of the planes an RTL-SDR stick hears. |
 | [Plan a drive](Plan-a-drive.md) | Draw the streets you mean to cover and see how much you have done. |
 | [Offline maps](Offline-maps.md) | Download the streets of an area so the maps work with no connection. |

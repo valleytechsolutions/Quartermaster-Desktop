@@ -107,17 +107,18 @@ class FoxhuntPage(Page):
         self.t_detail = label("Pick a device on the left, or tap one on the Recon radar.", "muted", 9.5)
         names.addWidget(self.t_name)
         names.addWidget(self.t_detail)
+        chips = QHBoxLayout()
+        self.trend = Chip("")
+        self.away = Chip("")
+        chips.addWidget(self.trend)
+        chips.addWidget(self.away)
+        chips.addStretch(1)
+        names.addLayout(chips)
         hl.addLayout(names, 1)
         self.signal = label("—", None, 30, QFont.Weight.Bold)
         self.signal.setFont(theme.mono_font(24, True))
         self.signal.setMinimumWidth(170)
         hl.addWidget(self.signal)
-        side = QVBoxLayout()
-        self.trend = Chip("")
-        self.away = Chip("")
-        side.addWidget(self.trend)
-        side.addWidget(self.away)
-        hl.addLayout(side)
         self.b_sound = button("Sound on", "filter", self._sound, checkable=True)
         self.b_sound.setChecked(True)
         hl.addWidget(self.b_sound)
@@ -235,7 +236,7 @@ class FoxhuntPage(Page):
         key = self.target["key"]
         rssi, age = ctl.hunt_reading(key)
         self.t_name.setText(self.target["name"] or key[1])
-        self.t_detail.setText("%s  ·  %s" % (key[1], "heard %ds ago" % age if age is not None else "not heard yet"))
+        self.t_detail.setText("%s  ·  %s" % (key[1], ("heard just now" if age < 2 else "heard %ds ago" % age) if age is not None else "not heard yet"))
         fresh = rssi is not None and age is not None and age < 10
         self.geiger.rssi = rssi if fresh else None
         if rssi is not None:

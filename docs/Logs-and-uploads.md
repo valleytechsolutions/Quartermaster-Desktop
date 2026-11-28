@@ -1,0 +1,25 @@
+# Logs and uploads
+
+## Logs
+
+![Logs](screenshots/logs.png)
+
+Each wardrive writes one log in **WigleWifi-1.6 CSV**, the format WiGLE, WDGWars and Wardrift all take, to
+`~/quartermaster/logs`. The Logs page lists them with their kind, size and when they were saved, and whether WiGLE, WDGWars and Wardrift have each taken them.
+
+## Uploads
+
+![Uploads](screenshots/uploads.png)
+
+Uploads use Quartermaster's own uploader: each log is sent once to each site, a failed upload is tried again later,
+and the state of every log is kept in a ledger.
+
+1. Get your keys:
+   - **WiGLE**: wigle.net, Account page, *Show My Token*. You need the API name and the API token.
+   - **WDGWars**: wdgwars.pl, Profile, *Generate API key*.
+   - **Wardrift**: wardrift.net, Dashboard, *API Keys*.
+2. Paste them on the **Uploads** page and press **Save keys**. **Test** checks each one.
+3. With **Automatic** uploads on in Settings, finished logs go up whenever the computer is online. **Upload now**
+   sends them at once.
+
+Keys are kept on this computer only, in a file only your user can read.

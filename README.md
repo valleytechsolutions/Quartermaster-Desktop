@@ -6,77 +6,84 @@
 **Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles.**
 
 Every feature of Quartermaster, on a full screen made for daily use.
+
+<img src="docs/screenshots/wardrive.png" width="860" alt="The Wardrive page: numbers on top, the map with the heat line and heat map, and the live list">
 </div>
 
-Quartermaster Desktop runs the same engine as [Quartermaster](https://github.com/valleytechsolutions/Quartermaster)
-on the CardputerZero and the Raspberry Pi: the same scanning, WiGLE logs, uploads, Recon, Drive Alerts and tones.
-On top of it sits a desktop interface:
+## Install
 
-- **Wardrive** with your live numbers on top, an OpenStreetMap map of the streets you have driven with a heat line
-  (where you found the most) and a density heat map of what you found, and the live list underneath.
-- **Recon** with a radar of what is around you, flagged devices, "following you?" warnings, and the same alerts and
-  tones.
-- **Logs** in WigleWifi-1.6 CSV, with the upload state of every site, and **Uploads** to WiGLE, WDGWars and Wardrift
-  with Quartermaster's own uploader.
-- **Settings** with every section and choice of the Quartermaster release the engine comes from.
-- It only listens. It never sends anything to the networks and devices it hears.
-
-> This is an early build. The live aircraft map, node pairing and flashing, the device history across drives and the
-> release packages come next. See [the plan](#roadmap).
-
-## Try it
+On Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS or Armbian, open a terminal and paste:
 
 ```sh
-git clone https://github.com/valleytechsolutions/<this repo>.git
-cd <this repo>
+sudo apt install -y git
+git clone https://github.com/valleytechsolutions/Quartermaster-Desktop.git
+cd Quartermaster-Desktop
 ./install.sh
+```
+
+Log out and back in once if the installer says so, then start **Quartermaster Desktop** from your apps menu. To look
+around first with no radios or GPS:
+
+```sh
 quartermaster-desktop --demo
 ```
 
-`--demo` plays a made-up drive through the real engine, so you can look round with no adapter, GPS or car. Without it
-the app uses your Wi-Fi adapters, Bluetooth and GPS. Logs go to `~/quartermaster/logs`, the same place as
-Quartermaster on a Pi.
+The full guide, updating and uninstalling are in the [install page of the wiki](docs/Install.md).
 
-| Option | |
+## What it does
+
+Quartermaster Desktop runs the same engine as [Quartermaster](https://github.com/valleytechsolutions/Quartermaster) on
+the CardputerZero and the Raspberry Pi: the same scanning, WiGLE logs, uploads, Recon, Drive Alerts and tones. On top
+of it sits a desktop app.
+
+- **[Wardrive](docs/Wardrive.md)**: your numbers on top, with 2.4, 5 and 6 GHz networks in their own colours; an
+  OpenStreetMap map with your route as a heat line and a density heat map; and the live list underneath. Every access
+  point and device is counted once.
+- **[Maximum coverage](docs/Settings.md#scan-profile)**: one click for the most thorough scanning the hardware can do,
+  so no access point is missed.
+- **[Recon](docs/Recon-and-Foxhunt.md)**: a radar of the devices around you, placed where they most likely are and
+  how far, with alerts and tones for cameras, trackers and devices following you.
+- **[Foxhunt](docs/Recon-and-Foxhunt.md#foxhunt)**: walk or drive to one device, with a signal meter, warmer or
+  colder, Geiger clicks and its likely place on the map.
+- **[Aircraft](docs/Aircraft.md)**: a live map of the planes an RTL-SDR stick hears, each pointing where it flies.
+- **[Plan a drive](docs/Plan-a-drive.md)**: draw the streets you mean to cover and see how much you have done.
+- **[Offline maps](docs/Offline-maps.md)**: download the streets of your area in Settings and the maps work with no
+  connection.
+- **[Logs and uploads](docs/Logs-and-uploads.md)**: WigleWifi-1.6 CSV logs, uploaded to WiGLE, WDGWars and Wardrift
+  with Quartermaster's own uploader.
+- It only listens. It never connects to or sends anything to the networks and devices it hears.
+
+## Screenshots
+
+| | |
 | --- | --- |
-| `--demo` | A made-up drive. Nothing is uploaded. |
-| `--windowed` | Start in a window instead of full screen. **F11** switches. |
-| `--no-splash` | Skip the boot animation. |
-
-Keys: **Alt+1** to **Alt+9** open the pages, **F11** full screen, **Ctrl+Q** quit. A running wardrive is saved when
-you quit.
+| ![Recon](docs/screenshots/recon.png) Recon | ![Foxhunt](docs/screenshots/foxhunt.png) Foxhunt |
+| ![Aircraft](docs/screenshots/aircraft.png) Aircraft | ![Plan a drive](docs/screenshots/plan.png) Plan a drive |
+| ![Settings and offline maps](docs/screenshots/settings.png) Settings and offline maps | ![Uploads](docs/screenshots/uploads.png) Uploads |
+| ![Logs](docs/screenshots/logs.png) Logs | ![Boot](docs/screenshots/boot.png) Start |
 
 ## Runs on
 
-Parrot OS, Kali, Debian 12 and 13, Ubuntu 22.04 and later, Raspberry Pi OS and Armbian, on x86-64 and 64-bit ARM.
-On 64-bit ARM systems based on Debian 12 the Qt toolkit may need a newer system; that is checked and fixed in the
-release step. It is
-tuned for small screens from 8 inches up and for low-power CPUs such as the Intel N100. The map is drawn without a
-browser engine, and map tiles are kept on disk, so streets you have driven before show up offline.
+Parrot OS, Kali, Debian 12 and 13 (trixie), Ubuntu 22.04 and later, Raspberry Pi OS and Armbian, on x86-64 and 64-bit
+ARM. It is tuned for small screens from 8 inches up and for low-power CPUs such as the Intel N100: the maps, radar and
+plane views are drawn without a browser engine.
 
-## How it is built
+## The wiki
 
-| Folder | |
-| --- | --- |
-| `qmdesk/` | The desktop app, in Python with Qt for Python (PySide6). |
-| `engine/` | The Quartermaster engine, copied from a Quartermaster release by `tools/sync-engine.sh`. Never edited by hand. |
-| `tests/` | Tests that drive the real engine through a made-up drive. |
-
-To take a newer engine: `tools/sync-engine.sh v1.3.1`, then run the tests.
-
-```sh
-python3 -m pytest -q tests
-```
+Everything else is in the [wiki](docs/Home.md): [getting started](docs/Getting-started.md),
+[keyboard shortcuts](docs/Getting-started.md#keyboard), [troubleshooting](docs/Troubleshooting.md) and
+[development](docs/Development.md).
 
 ## Roadmap
 
-1. **Foundation** (this build): the window, the boot animation, Wardrive with map, heat line, heat map and live list,
-   Recon radar, Settings, Logs, Uploads and Hardware.
-2. **The map and your history**: every device across every drive in one database, so each access point and device is
-   counted once over all your drives; a stats dashboard of your totals and best streets; exclusion zones.
-3. **Sky and counter-surveillance**: a live ADS-B map with each plane turning on its heading, and a fuller Recon with
-   the signal finder and alert history on the map.
-4. **Release**: AppImage and .deb packages on every GitHub release.
+1. **Foundation** (done): Wardrive with map, heat line, heat map and live list; Recon radar; Settings; Logs; Uploads;
+   Hardware.
+2. **Find and follow** (done): device locations on the radar, Foxhunt, the Aircraft map, drive plans, Maximum coverage
+   and offline maps.
+3. **Your history**: every device across every drive in one database, a stats dashboard of your totals and best
+   streets, and exclusion zones.
+4. **Nodes and release**: pairing and flashing Quartermaster Nodes from the app, and AppImage and .deb packages on
+   every GitHub release.
 
 ## Credits
 
@@ -84,8 +91,9 @@ Quartermaster Desktop is made by Valleytech Solutions. The engine is Quartermast
 and Drive Alerts build on SquachWatch-CYD (GPL-3.0), Dragon Detector (MIT), flock-you (MIT) and the other work listed
 in [Quartermaster's credits](https://github.com/valleytechsolutions/Quartermaster#credits).
 
-Maps © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. If you drive a lot, point the app at your
-own tile server with `QMDESK_TILES=https://your.server/{z}/{x}/{y}.png`, as the OpenStreetMap tile policy asks.
+Maps © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. Offline map regions are cut from the
+[Protomaps](https://protomaps.com) OpenStreetMap builds. If you use online maps a lot, point the app at your own tile
+server with `QMDESK_TILES=https://your.server/{z}/{x}/{y}.png`, as the OpenStreetMap tile policy asks.
 
 ## License
 

@@ -1,0 +1,28 @@
+# Quartermaster Desktop wiki
+
+Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles, on the Quartermaster engine.
+
+![The Wardrive page](screenshots/wardrive.png)
+
+## Start here
+
+1. [Install](Install.md): one command on Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS and Armbian.
+2. [Getting started](Getting-started.md): what hardware you need, the demo, and your first drive.
+
+## Using the app
+
+| Page | What it is for |
+| --- | --- |
+| [Wardrive](Wardrive.md) | Log every network and device you pass, on a live map with a heat line and heat map. |
+| [Recon and Foxhunt](Recon-and-Foxhunt.md) | See what is around you on a radar, get alerts for cameras and trackers, and walk to one. |
+| [Aircraft](Aircraft.md) | A live map of the planes an RTL-SDR stick hears. |
+| [Plan a drive](Plan-a-drive.md) | Draw the streets you mean to cover and see how much you have done. |
+| [Offline maps](Offline-maps.md) | Download the streets of an area so the maps work with no connection. |
+| [Logs and uploads](Logs-and-uploads.md) | WiGLE CSV logs, and uploads to WiGLE, WDGWars and Wardrift. |
+| [Settings](Settings.md) | Every Quartermaster setting, the Maximum coverage profile and the map source. |
+
+## Help
+
+- [Troubleshooting](Troubleshooting.md)
+- [Keyboard shortcuts](Getting-started.md#keyboard)
+- [Development](Development.md): demo mode, tests, screenshots and taking a newer engine.

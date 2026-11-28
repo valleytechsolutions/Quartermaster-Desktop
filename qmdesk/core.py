@@ -92,6 +92,7 @@ class Controller:
         self.last_summary = None
         self.route = []           # [(lat, lon, found_here)]
         self.heat = []            # [(lat, lon, weight)]
+        self.points = []          # [(lat, lon, kind, band)]: where each device was heard best
         self._heat_at = 0.0
         self._last_total = 0
         self._heading = None
@@ -159,7 +160,7 @@ class Controller:
         if self.recon_running:
             self.stop_recon()
         self.drive = self._factory()
-        self.route, self.heat, self._last_total, self._heading = [], [], 0, None
+        self.route, self.heat, self.points, self._last_total, self._heading = [], [], [], 0, None
         self.drive.start()
 
     def stop_wardrive(self, upload=True):
@@ -218,8 +219,9 @@ class Controller:
         now = time.monotonic()
         if now - self._heat_at >= HEAT_EVERY:
             self._heat_at = now
-            self.heat = [(d.best[1], d.best[2], 1.0) for d in self.drive.tracker.found()
-                         if d.best is not None and d.best[1] is not None]
+            found = [d for d in self.drive.tracker.found() if d.best is not None and d.best[1] is not None]
+            self.heat = [(d.best[1], d.best[2], 1.0) for d in found]
+            self.points = [(d.best[1], d.best[2], d.kind, d.band or "") for d in found]
 
     def heading(self):
         fix = self.gps_fix()

@@ -75,6 +75,8 @@ class TileMap(QWidget):
         self.route = []           # [(lat, lon, heat 0..1)]
         self.heat = []            # [(lat, lon, weight)]
         self.markers = []         # [(lat, lon, color, label)]
+        self.points = []          # [(lat, lon, color, radius)]: every network and device found
+        self.show_points = True
         self.position = None      # (lat, lon, heading or None)
         self.show_heat = True
         self.show_route = True
@@ -108,6 +110,10 @@ class TileMap(QWidget):
 
     def set_heat(self, points):
         self.heat = points
+        self.update()
+
+    def set_points(self, points):
+        self.points = points
         self.update()
 
     def set_markers(self, markers):
@@ -204,6 +210,8 @@ class TileMap(QWidget):
             self._draw_heat(p)
         if self.show_route:
             self._draw_route(p)
+        if self.show_points:
+            self._draw_points(p)
         self._draw_markers(p)
         self._draw_position(p)
         self._draw_overlay(p)
@@ -296,6 +304,20 @@ class TileMap(QWidget):
         for (a, ha), (b, hb) in zip(pts, pts[1:]):
             p.setPen(QPen(ramp((ha + hb) / 2), 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawLine(a, b)
+
+    def _draw_points(self, p):
+        if not self.points:
+            return
+        w, h = self.width(), self.height()
+        # Small dots when zoomed out, so a city of networks stays readable; bigger as you zoom in.
+        grow = 0.6 if self.zoom <= 13 else (0.85 if self.zoom <= 15 else 1.0)
+        p.setPen(QPen(QColor(0, 0, 0, 170), 1.2))
+        for lat, lon, color, radius in self.points:
+            pt = self.to_screen(lat, lon)
+            if -10 < pt.x() < w + 10 and -10 < pt.y() < h + 10:
+                p.setBrush(color)
+                r = radius * grow
+                p.drawEllipse(pt, r, r)
 
     def _draw_markers(self, p):
         for lat, lon, color, _label in self.markers:

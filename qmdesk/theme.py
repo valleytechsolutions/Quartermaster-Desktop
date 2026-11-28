@@ -19,6 +19,16 @@ VIOLET = "#a77bff"
 CYAN = "#33d6e0"
 
 WIFI_COLOR, BLE_COLOR, BT_COLOR = BLUE, VIOLET, CYAN
+# Each Wi-Fi band in a colour of its own, everywhere: counters, the live list and the map.
+BAND_24, BAND_5, BAND_6 = "#2fd27a", "#4da3ff", "#ff5ad1"
+BAND_COLORS = {"2.4": BAND_24, "5": BAND_5, "6": BAND_6}
+
+
+def device_color(kind, band=""):
+    """Wi-Fi by band, Bluetooth LE violet, classic Bluetooth cyan."""
+    if kind == "WIFI":
+        return BAND_COLORS.get(band, WIFI_COLOR)
+    return BT_COLOR if kind == "BT" else BLE_COLOR
 
 
 def qcolor(hex_color, alpha=255):

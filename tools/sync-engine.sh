@@ -15,6 +15,12 @@ cp -a "$work/qm/quartermaster" "$here/engine/quartermaster"
 rm -rf "$here/engine/quartermaster/ui" "$here/engine/quartermaster/__main__.py"
 find "$here/engine" -name __pycache__ -prune -exec rm -rf {} +
 cp "$work/qm/LICENSE" "$here/engine/LICENSE"
+# The radio helper: the one privileged service Deep scan, direct scans and radio tuning need. install.sh sets it up.
+rm -rf "$here/engine/packaging"
+mkdir -p "$here/engine/packaging"
+for f in radiod.py quartermaster-radio.socket quartermaster-radio.service 70-quartermaster.rules; do
+    cp "$work/qm/packaging/$f" "$here/engine/packaging/$f"
+done
 commit="$(git -C "$work/qm" rev-parse HEAD)"
 printf '%s\n%s\n' "$tag" "$commit" > "$here/engine/VERSION"
 echo "Engine synced to Quartermaster $tag ($commit)"

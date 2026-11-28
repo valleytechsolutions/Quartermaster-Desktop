@@ -2,7 +2,7 @@
 being found right now underneath."""
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLineEdit, QSplitter, QTableView,
                                QVBoxLayout, QWidget)
 
@@ -12,7 +12,7 @@ from quartermaster.tracker import BLE, BT, WIFI
 from . import theme
 from .core import distance_m
 from .tilemap import TileMap
-from .widgets import Banner, Chip, Page, StatCard, button, fmt_time, label
+from .widgets import BandCard, Banner, Chip, Page, StatCard, button, fmt_time, label
 
 KINDS = {"Wi-Fi + BLE": None, "Wi-Fi": (WIFI,), "Bluetooth": (BLE, BT)}
 SCREEN_KINDS = {"all": "Wi-Fi + BLE", "wifi": "Wi-Fi", "ble": "Bluetooth"}
@@ -52,15 +52,19 @@ class LiveModel(QAbstractTableModel):
                     row["best"] if row["best"] is not None else -999, row["sightings"], -row["age"]][col]
         if role == Qt.ItemDataRole.ForegroundRole:
             if col == 0:
-                return QColor({WIFI: theme.WIFI_COLOR, BLE: theme.BLE_COLOR}.get(row["kind"], theme.BT_COLOR))
+                return QColor(theme.device_color(row["kind"], row["band"]))
             if col in (6, 7):
                 return QColor(theme.rssi_color(row["rssi"] if col == 6 else row["best"]))
+            if col == 4 and row["band"]:
+                return QColor(theme.BAND_COLORS.get(row["band"], theme.TEXT))
             if col == 5 and row["security"] == "OPEN":
                 return QColor(theme.AMBER)
             if row["ignored"] or row["age"] > 30:
                 return QColor(theme.FAINT)
         if role == Qt.ItemDataRole.FontRole and col in (2, 6, 7):
             return theme.mono_font(9.5, col == 6)
+        if role == Qt.ItemDataRole.FontRole and col == 4 and row["band"]:
+            return theme.ui_font(10, QFont.Weight.Bold)
         if role == Qt.ItemDataRole.TextAlignmentRole and col in (3, 6, 7, 8, 9):
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         return None
@@ -102,6 +106,7 @@ class WardrivePage(Page):
 
     def __init__(self, ctl, parent=None):
         super().__init__(ctl, parent)
+        self._points_from = None
         self.filter = SCREEN_KINDS.get(ctl.cfg.get("live_list", "all"), "Wi-Fi + BLE")
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
@@ -110,13 +115,14 @@ class WardrivePage(Page):
         # Counters
         stats = QHBoxLayout()
         stats.setSpacing(10)
-        self.s_wifi = StatCard("Wi-Fi networks", theme.WIFI_COLOR)
+        self.s_wifi = BandCard()
         self.s_ble = StatCard("Bluetooth", theme.BLE_COLOR)
         self.s_total = StatCard("Unique devices", theme.TEXT)
         self.s_rows = StatCard("Rows logged", theme.GOLD)
         self.s_alerts = StatCard("Alerts", theme.AMBER)
         self.s_time = StatCard("Drive time", theme.TEXT)
-        for s in (self.s_wifi, self.s_ble, self.s_total, self.s_rows, self.s_alerts, self.s_time):
+        stats.addWidget(self.s_wifi, 2)
+        for s in (self.s_ble, self.s_total, self.s_rows, self.s_alerts, self.s_time):
             stats.addWidget(s, 1)
         root.addLayout(stats)
 
@@ -144,10 +150,22 @@ class WardrivePage(Page):
         self.b_heat.setChecked(True)
         self.b_route = button("Heat line", "filter", self._layers, checkable=True)
         self.b_route.setChecked(True)
+        self.b_points = button("Networks", "filter", self._layers, checkable=True)
+        self.b_points.setChecked(True)
         col = QVBoxLayout()
         row = QHBoxLayout()
-        for b in (self.b_follow, self.b_heat, self.b_route):
+        for b in (self.b_follow, self.b_heat, self.b_route, self.b_points):
             row.addWidget(b)
+        row.addSpacing(10)
+        for band in ("2.4", "5", "6"):
+            key = label("●  %s GHz" % band, None, 9, QFont.Weight.Bold)
+            key.setStyleSheet("color: %s; background: rgba(0,0,0,150); border-radius: 8px; padding: 3px 7px;"
+                              % theme.BAND_COLORS[band])
+            row.addWidget(key)
+        ble_key = label("●  Bluetooth", None, 9, QFont.Weight.Bold)
+        ble_key.setStyleSheet("color: %s; background: rgba(0,0,0,150); border-radius: 8px; padding: 3px 7px;"
+                              % theme.BLE_COLOR)
+        row.addWidget(ble_key)
         row.addStretch(1)
         self.gps_chip = Chip("GPS: searching", "warn")
         row.addWidget(self.gps_chip, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -229,6 +247,7 @@ class WardrivePage(Page):
     def _layers(self):
         self.map.show_heat = self.b_heat.isChecked()
         self.map.show_route = self.b_route.isChecked()
+        self.map.show_points = self.b_points.isChecked()
         self.map.update()
 
     def _set_filter(self, name):
@@ -269,8 +288,7 @@ class WardrivePage(Page):
             self.b_start.style().unpolish(self.b_start)
             self.b_start.style().polish(self.b_start)
         bands = st.get("bands") or {}
-        self.s_wifi.set(st.get("wifi", 0), "  ".join("%s GHz %s" % (b, "{:,}".format(n))
-                                                    for b, n in bands.items() if n) or "2.4 · 5 · 6 GHz")
+        self.s_wifi.set(st.get("wifi", 0), bands)
         self.s_ble.set(st.get("ble", 0), "LE and classic")
         self.s_total.set(st.get("total", 0), "{:,} sightings".format(st.get("sightings", 0)))
         self.s_rows.set(st.get("rows", 0), "%d file%s" % (st.get("files", 0), "" if st.get("files") == 1 else "s"))
@@ -290,6 +308,10 @@ class WardrivePage(Page):
             self.gps_chip.set("No GPS", "bad" if running else "")
         self.map.set_route(ctl.route_heat())
         self.map.set_heat(ctl.heat)
+        if ctl.points is not self._points_from:
+            self._points_from = ctl.points
+            self.map.set_points([(lat, lon, QColor(theme.device_color(kind, band)), 6.0 if kind == WIFI else 3.5)
+                                 for lat, lon, kind, band in sorted(ctl.points, key=lambda p: p[2] == WIFI)])
 
         self.model.set_rows(ctl.live(KINDS[self.filter]))
         self._banner()

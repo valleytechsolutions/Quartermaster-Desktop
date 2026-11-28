@@ -60,6 +60,44 @@ class StatCard(QFrame):
             self.sub.setText(sub)
 
 
+class BandCard(QFrame):
+    """Wi-Fi networks by band: 2.4, 5 and 6 GHz, each big and in its own colour."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("card")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setSpacing(2)
+        top = QHBoxLayout()
+        top.addWidget(label("WI-FI NETWORKS", "statLabel", 8, QFont.Weight.DemiBold))
+        top.addStretch(1)
+        self.total = label("0", "statSub", 8.5)
+        top.addWidget(self.total)
+        layout.addLayout(top)
+        row = QHBoxLayout()
+        row.setSpacing(14)
+        self.bands = {}
+        for band in ("2.4", "5", "6"):
+            box = QVBoxLayout()
+            box.setSpacing(0)
+            value = label("0", "statValue", 20, QFont.Weight.Bold)
+            value.setStyleSheet("color: %s;" % theme.BAND_COLORS[band])
+            name = label("%s GHz" % band, None, 8.5, QFont.Weight.DemiBold)
+            name.setStyleSheet("color: %s;" % theme.BAND_COLORS[band])
+            box.addWidget(value)
+            box.addWidget(name)
+            row.addLayout(box)
+            self.bands[band] = value
+        row.addStretch(1)
+        layout.addLayout(row)
+
+    def set(self, total, bands):
+        self.total.setText("{:,} total".format(total))
+        for band, value in self.bands.items():
+            value.setText("{:,}".format(bands.get(band, 0)))
+
+
 class Chip(QLabel):
     STATES = {"ok": "chipOk", "warn": "chipWarn", "bad": "chipBad", "": "chip"}
 

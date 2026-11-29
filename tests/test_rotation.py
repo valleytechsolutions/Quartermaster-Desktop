@@ -4,7 +4,7 @@ import os
 import time
 
 import pytest
-from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QWidget
+from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QScrollArea, QWidget
 
 from quartermaster import config
 
@@ -294,14 +294,19 @@ def overflow(page):
             continue
         top_left = w.mapTo(page, w.rect().topLeft())
         right = top_left.x() + w.width()
-        scrolled = False
+        area = None
         p = w.parentWidget()
         while p is not None and p is not page:
             if isinstance(p, QAbstractScrollArea):
-                scrolled = True
+                area = p
                 break
             p = p.parentWidget()
-        if scrolled:
+        if area is not None:
+            # In a scrolling page, down is fine but sideways is not.
+            if isinstance(area, QScrollArea) and area.widget() is not None and area.widget().isAncestorOf(w):
+                x = w.mapTo(area.viewport(), w.rect().topLeft()).x()
+                if x + w.width() > area.viewport().width() + 1:
+                    bad.append("%s %s past the side of its scroll area" % (type(w).__name__, w.objectName() or ""))
             continue
         if right > page.width() + 1 or top_left.y() + w.height() > page.height() + 1:
             bad.append("%s %s at %d,%d %dx%d" % (type(w).__name__, w.objectName() or "", top_left.x(), top_left.y(),

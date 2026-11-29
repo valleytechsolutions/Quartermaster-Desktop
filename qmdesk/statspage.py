@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLineE
 
 from . import siteart, stats, theme
 from .pages import page_layout
-from .widgets import Chip, Page, button, label, stack
+from .widgets import Chip, ElideLabel, Page, button, label, stack
 
 COLORS = {"wigle": theme.BLUE, "wdgwars": theme.GREEN, "wardrift": theme.VIOLET}
 WHAT = {"wigle": "Wi-Fi networks", "wdgwars": "Total found", "wardrift": "Networks"}
@@ -860,7 +860,9 @@ class Profile(QFrame):
         names = QVBoxLayout()
         names.setSpacing(0)
         self.name = label("Your wardriving", None, 13, QFont.Weight.Bold)
-        self.sub = label("", "muted", 8.5)
+        self.sub = ElideLabel("")       # ends in … on a narrow screen rather than pushing the numbers off
+        self.sub.setObjectName("muted")
+        self.sub.setFont(theme.ui_font(8.5))
         names.addWidget(self.name)
         names.addWidget(self.sub)
         lay.addLayout(names, 1)
@@ -954,6 +956,12 @@ class StatsPage(Page):
 
     def _art_ready(self):
         self._art_changed = True      # picked up on the window's thread by the next refresh
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # A very narrow screen keeps the two numbers that matter most beside your name.
+        for holder, _value in self.profile.kpis[2:]:
+            holder.setVisible(event.size().width() >= 560)
 
     def set_shape(self, shape):
         """Portrait: the three sites under each other, scrolling down, instead of side by side."""

@@ -542,10 +542,14 @@ class Regrid:
         for item, row, col, rows, cols in self.places:
             if not narrow:
                 g.addItem(item, row, col, rows, cols)
+                if col == 0 and cols < 3 and isinstance(item.widget(), QLabel):
+                    item.widget().setWordWrap(False)
             elif col == 0 and cols >= 3:
                 g.addItem(item, row * 2, 0, rows, 2)
             elif col == 0:
                 g.addItem(item, row * 2, 0, rows, 1)
+                if isinstance(item.widget(), QLabel):
+                    item.widget().setWordWrap(True)     # a long name takes two lines rather than room
             elif col == 1 and cols == 1:
                 g.addItem(item, row * 2 + 1, 0, rows, 2)
             elif col == 1:      # a control as wide as help and control: under its name, or alone on its line

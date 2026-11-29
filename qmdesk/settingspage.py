@@ -185,7 +185,7 @@ class SettingsPage(Page):
         lay.setContentsMargins(16, 14, 16, 24)
         lay.setSpacing(12)
         self.lock_note = label("Stop the wardrive to change scanning, Deep scan, logging and GPS settings.", None,
-                               9.5)
+                               9.5, wrap=True)
         self.lock_note.setStyleSheet("color: %s;" % theme.AMBER)
         lay.addWidget(self.lock_note)
 

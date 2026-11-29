@@ -62,6 +62,8 @@ of it sits a desktop app.
 - **[Plan a drive](docs/Plan-a-drive.md)**: draw the streets you mean to cover and see how much you have done.
 - **[Analyze](docs/Analyze.md)**: after a drive, the route, security, most seen networks, vendors (OUI) and every
   alert on the map, from your logs or any WiGLE CSV, and a report to share.
+- **[Sightings](docs/Sightings.md)**: every alert from every drive merged on one map, filtered by kind (Flock, Ring,
+  ALPR, trackers and more), drive, time and what moves, and exported to Google Earth, GeoJSON or CSV.
 - **[Offline maps](docs/Offline-maps.md)**: download the streets of your area in Settings and the maps work with no
   connection.
 - **[Logs and uploads](docs/Logs-and-uploads.md)**: WigleWifi-1.6 CSV logs, uploaded to WiGLE, WDGWars and Wardrift
@@ -75,9 +77,10 @@ of it sits a desktop app.
 | | |
 | --- | --- |
 | ![Analyze](docs/screenshots/analyze.png) Analyze | ![Analyze map](docs/screenshots/analyze-map.png) Analyze map |
+| ![Sightings](docs/screenshots/sightings.png) Sightings | ![A device on Sightings](docs/screenshots/sightings-detail.png) A device on Sightings |
 | ![Recon](docs/screenshots/recon.png) Recon | ![Foxhunt](docs/screenshots/foxhunt.png) Foxhunt |
 | ![Aircraft](docs/screenshots/aircraft.png) Aircraft | ![Plan a drive](docs/screenshots/plan.png) Plan a drive |
-| ![Settings and offline maps](docs/screenshots/settings.png) Settings and offline maps | ![Uploads](docs/screenshots/uploads.png) Uploads |
+| ![Settings and offline maps](docs/screenshots/settings.png) Settings and offline maps | ![Drive summary](docs/screenshots/drive-summary.png) Drive summary |
 | ![Hardware](docs/screenshots/hardware.png) Hardware | ![Nodes](docs/screenshots/nodes.png) Nodes |
 | ![Stats](docs/screenshots/stats.png) Stats | ![Logs](docs/screenshots/logs.png) Logs |
 | ![Sensors](docs/screenshots/sensors.png) Sensors | ![Boot](docs/screenshots/boot.png) Start |

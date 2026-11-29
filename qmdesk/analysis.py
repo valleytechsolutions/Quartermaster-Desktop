@@ -399,6 +399,116 @@ class Report:
         best = max(self.timeline, key=lambda t: t[1] + t[2])
         return (best[0], best[1] + best[2]) if best[1] + best[2] else None
 
+    # Scores and curves, shared by the page and the report
+    def grade(self):
+        """How well the Wi-Fi heard on this drive is protected, as a school grade.
+
+        Each network scores what its security is worth (SECURITY_SCORE), less a little for WPS or TKIP; the grade
+        is the average. Gives {"letter", "score" 0..100, "color", "verdict", "networks"}, or None with no Wi-Fi."""
+        wifi = self.wifi
+        if not wifi:
+            return None
+        total = 0.0
+        for d in wifi:
+            s = SECURITY_SCORE.get(d.security, 50)
+            if d.flags.get("wps"):
+                s -= 10
+            if d.flags.get("tkip") and d.security not in ("WEP", "WPA"):
+                s -= 15
+            total += max(0, s)
+        score = round(total / len(wifi))
+        for letter, floor, color, verdict in GRADES:
+            if score >= floor:
+                return {"letter": letter, "score": score, "color": color, "verdict": verdict, "networks": len(wifi)}
+
+    def discovery(self, points=120):
+        """Devices found so far against time: [(epoch, wifi so far, bluetooth so far)], at most points long."""
+        firsts = sorted((d.first, d.kind == WIFI) for d in self.devices.values()
+                        if d.first is not None and d.kind != "CELL")
+        if not firsts:
+            return []
+        start, end = firsts[0][0], firsts[-1][0]
+        step = max(1e-6, (end - start) / max(1, points - 1))
+        out, w, b, i = [], 0, 0, 0
+        for k in range(points):
+            t = start + k * step if k < points - 1 else end
+            while i < len(firsts) and firsts[i][0] <= t:
+                if firsts[i][1]:
+                    w += 1
+                else:
+                    b += 1
+                i += 1
+            out.append((t, w, b))
+            if end <= start:
+                break
+        return out
+
+    def signal_spread(self, kinds=(WIFI,)):
+        """How strong the best reading of each device was, in steps: [(label, count, lower edge dBm)]."""
+        counts = [0] * len(RSSI_STEPS)
+        for d in self.devices.values():
+            if d.kind not in kinds or d.best is None:
+                continue
+            for i, (_, floor) in enumerate(RSSI_STEPS):
+                if d.best >= floor:
+                    counts[i] += 1
+                    break
+        return [(name, counts[i], floor) for i, (name, floor) in enumerate(RSSI_STEPS)]
+
+    def summary(self):
+        """The headline numbers, worked out once for the counters, the overview and the report."""
+        wifi, bt = self.wifi, self.bluetooth
+        sec = dict(self.security())
+        bands = dict(self.bands())
+        alerts = [a for a in self.alerts if a["alert"]]
+        km = self.distance_m / 1000.0
+        minutes = self.duration / 60.0
+        found = len(wifi) + len(bt)
+        return {
+            "wifi": len(wifi), "bluetooth": len(bt), "ble": len(self.of(BLE)), "classic": len(self.of(BT)),
+            "cells": len(self.of("CELL")), "devices": found,
+            "alerts": len(alerts), "detections": len(self.alerts), "following": sum(1 for a in self.alerts
+                                                                                       if a.get("following")),
+            "open": sec.get("Open", 0), "weak": sec.get("WEP", 0) + sec.get("WPA", 0),
+            "at_risk": sec.get("Open", 0) + sec.get("WEP", 0) + sec.get("WPA", 0),
+            "modern": sec.get("WPA3", 0) + sec.get("WPA2/WPA3", 0) + sec.get("OWE", 0),
+            "wps": sum(1 for d in wifi if d.flags.get("wps")), "hidden": sum(1 for d in wifi if not d.name),
+            "band_24": bands.get("2.4", 0), "band_5": bands.get("5", 0), "band_6": bands.get("6", 0),
+            "names": len({d.name for d in wifi if d.name}),
+            "makers": len({d.vendor for d in self.devices.values() if d.vendor not in ("", RANDOM, UNKNOWN)}),
+            "private_bt": sum(1 for d in bt if d.random),
+            "distance_m": self.distance_m, "duration": self.duration, "moving_s": self.moving_s,
+            "avg_kmh": self.distance_m / self.moving_s * 3.6 if self.moving_s else 0.0,
+            "top_kmh": self.top_speed * 3.6,
+            "per_km": found / km if km >= 0.2 else None,
+            "per_min": found / minutes if minutes >= 0.5 else None,
+            "travelled": len(self.travelled(10 ** 6)),
+        }
+
+
+# What each kind of security is worth to the grade, and the grades themselves.
+SECURITY_SCORE = {"Open": 0, "WEP": 5, "WPA": 25, "WPA2": 70, "WPA2/WPA3": 88, "WPA3": 100, "OWE": 80,
+                  "Enterprise": 100}
+GRADES = (("A", 85, "#2fd27a", "Well protected: modern encryption almost everywhere."),
+          ("B", 72, "#9bd35a", "Mostly sound: WPA2 dominates, with few weak spots."),
+          ("C", 58, "#f5b301", "Mixed: a real share of networks is open or poorly set up."),
+          ("D", 42, "#ff7a45", "Weak: many networks are open, outdated or leaking WPS."),
+          ("F", 0, "#ff4d5e", "Exposed: most of what was heard has little or no protection."))
+RSSI_STEPS = (("≥ -50", -50), ("-50 to -60", -60), ("-60 to -70", -70), ("-70 to -80", -80),
+              ("-80 to -90", -90), ("< -90", -999))
+
+
+def clock(seconds):
+    """A length of time the way people say it: 40 s, 12 min, 1 h 05 min, 2 d 3 h."""
+    s = int(round(seconds or 0))
+    if s < 60:
+        return "%d s" % s
+    if s < 3600:
+        return "%d min" % (s // 60) if s >= 600 else "%d m %02d s" % (s // 60, s % 60)
+    if s < 86400:
+        return "%d h %02d min" % (s // 3600, s % 3600 // 60)
+    return "%d d %d h" % (s // 86400, s % 86400 // 3600)
+
 
 # Reading
 def _open_text(path):

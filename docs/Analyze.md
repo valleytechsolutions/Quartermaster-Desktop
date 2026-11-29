@@ -16,12 +16,22 @@ detection placed on the map.
 
 Rows with no position are left out and counted at the bottom of the Overview.
 
+On a short screen, such as an 8" laptop at 960×600, the counters across the top show on the Overview only, so the
+map and the tables on the other tabs get the room.
+
+## The security grade
+
+Every Wi-Fi network scores what its security is worth: WPA3 and Enterprise 100, WPA2/WPA3 88, Enhanced Open 80,
+WPA2 70, WPA 25, WEP 5 and Open 0, less 10 for WPS and 15 for TKIP. The grade is the average: **A** from 85,
+**B** from 72, **C** from 58, **D** from 42, and **F** below. It describes the neighbourhood you drove through,
+not your own network.
+
 ## The tabs
 
 | Tab | What it shows |
 | --- | --- |
-| **Overview** | Plain-language findings, most important first; security ring; bands; new devices minute by minute. Click a minute to see where you were. |
-| **Map** | The route as a heat line (hot where the most was new), every device where it most likely was, and alert pins. Click anything for its details, with lines to where it was first, strongest and farthest heard. Colour dots by band, security or signal. |
+| **Overview** | The security grade (A to F) beside a sketch of the route and your pace: average and top speed, devices found per km and per minute. Findings with a severity (High, Medium, Good, Info), most important first; click one to open its tab. Security ring, bands, a running total of what was found, signal strength, and new devices over the drive. Click a bar to see where you were. |
+| **Map** | The route as a heat line (cool where it was quiet, hot where the most was new, with its key on the map), every device where it most likely was, and alert pins. Click anything for its details, with lines to where it was first, strongest and farthest heard. Colour dots by band, security or signal. |
 | **Security** | Open, WEP, WPA, WPA2, WPA2/WPA3, WPA3, Enhanced Open and Enterprise, with what each means. What the network names say (factory names, phone hotspots, vehicles, printers, public hotspots, smart home). Hidden, WPS, TKIP and ad hoc networks. A list of networks worth a look. |
 | **Most seen** | Network names on the most access points, the most logged devices, the strongest networks, devices that travelled with you, and channel use per band. |
 | **Vendors** | Who made the Wi-Fi and Bluetooth radios (OUI), how many hide behind private addresses, and the address blocks seen most. |
@@ -56,7 +66,25 @@ Samsung, Google and others) show without it.
 ## Export a report
 
 **Export report** saves the whole analysis as one HTML file in `~/quartermaster/reports/` and opens it. It works
-offline, holds a picture of the map, and prints well. Share it, attach it, or keep it with the log.
+offline: the map picture, the charts and the logo are all inside the file. It is laid out as a survey report:
+
+1. **Cover**: the date, the log and device it came from, a report number, and the security grade.
+2. **Executive summary**: eight headline numbers and every finding with its severity.
+3. **Route**: the map without buttons, with distance, time, speeds and a colour key.
+4. **Activity**: the running total of what was found, and new devices over time.
+5. **Security**: the ring, how the grade is worked out, what each kind means, flags, what the names say, and the
+   networks worth a look.
+6. **Spectrum**: bands, signal strength and channels on 2.4, 5 and 6 GHz.
+7. **Networks and devices**: most common names, most seen, strongest, and what travelled with you.
+8. **Vendors**: Wi-Fi and Bluetooth makers and the address blocks seen most.
+9. **Detections**: every alert and detection, by kind and in full.
+10. **Device inventory**: every radio heard (up to 5,000), with a search box, Wi-Fi and Bluetooth filters, and
+    sorting by any column.
+11. **Method and notes**: how each number was worked out.
+
+The contents bar stays at the top while you scroll. Every table sorts when you click its heading. The report follows
+your system's light or dark mode, and the ◐ button switches it. Printing (or **Save as PDF**) gives clean pages
+on white.
 
 ![Analyze security](screenshots/analyze-security.png)
 

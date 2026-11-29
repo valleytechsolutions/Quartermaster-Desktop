@@ -8,6 +8,12 @@ CardputerZero's hardware (LoRa and Cap power) are left out.
 
 While a wardrive runs, the scanning, Deep scan, logging and GPS settings are locked so the log stays consistent.
 
+## API Keys
+
+At the top: your WiGLE, WDGWars and Wardrift keys, which send finished logs and read your [Stats](Stats.md). Each
+site's line shows what it has been sent, with **Test**, and **Upload now** sends everything waiting. This used to be
+the Uploads page. See [Logs and uploads](Logs-and-uploads.md#uploads).
+
 ## Scan profile
 
 A new install starts on **Maximum coverage** and **Watch for everything**, with alert sounds on, so the app scans as
@@ -30,6 +36,14 @@ hard as the hardware allows from the first drive.
 **Keep the screen on** (on by default) stops the screensaver, screen blanking and sleep while the app is open, so a
 drive is never cut short. It works with Plasma, GNOME, MATE, Xfce, Cinnamon and the system itself, and lets go when
 you quit.
+
+**Distance units**: Automatic uses miles where the roads do (the US, the UK and a few others, from the Wi-Fi country),
+else kilometres. Or pick one.
+
+**Side bar**: Automatic shows icons only on screens under 1100 pixels wide, like an 8" laptop at 960x600, and names
+on wider ones. Ctrl+B or the logo switches it at any time.
+
+**Drive summary**: the card shown when a wardrive stops. See [Wardrive](Wardrive.md#when-the-drive-stops).
 
 The line under the profiles says whether the radio helper is ready. If it is not installed, run the installer again.
 

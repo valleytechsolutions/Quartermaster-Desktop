@@ -67,7 +67,7 @@ def test_wardrive_logs_a_wigle_file_and_builds_the_map(app, tmp_path):
     assert status["wifi"] > 50 and status["ble"] > 0
     assert len(ctl.route) >= 3 and ctl.heat
     assert window.pages["Wardrive"].model.rowCount() > 0
-    for name in ("Recon", "Aircraft", "Logs", "Uploads", "Hardware", "Nodes", "Settings", "About"):
+    for name in ("Recon", "Aircraft", "Logs", "Hardware", "Nodes", "Settings", "About"):
         window.open_page(name)
         window.refresh()
     window.pages["Wardrive"].toggle()
@@ -522,6 +522,7 @@ def test_quit_button_and_no_demo_flag(app, tmp_path):
         main(["--demo"])
     ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
     w = MainWindow(ctl, splash=False)
+    w.resize(1280, 800)
     w.show()
     assert w.b_quit.isVisible() and "Quit" in w.b_quit.text()
     w.b_quit.click()
@@ -741,7 +742,16 @@ def test_side_bar_scrolls_on_a_short_screen(app, tmp_path):
     window.resize(1280, 800)
     run(app, 0.3)
     assert not window.nav_area.verticalScrollBar().isVisible()
+    # 960x600 folds the side bar to icons, and every page button fits with no scrolling.
     window.resize(960, 600)
+    run(app, 0.3)
+    viewport = window.nav_area.viewport()
+    for b in window.navs.values():
+        bottom = b.mapTo(viewport, b.rect().bottomLeft()).y()
+        assert bottom <= viewport.height()
+    # With the names kept, the page buttons scroll instead.
+    ctl.prefs["sidebar"] = "wide"
+    window._fit_sidebar()
     run(app, 0.3)
     bar = window.nav_area.verticalScrollBar()
     assert bar.isVisible()

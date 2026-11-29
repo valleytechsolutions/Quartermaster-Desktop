@@ -10,6 +10,7 @@
 - [Sensors](Sensors.md)
 - [Plan a drive](Plan-a-drive.md)
 - [Analyze](Analyze.md)
+- [Sightings](Sightings.md)
 - [Offline maps](Offline-maps.md)
 - [Logs and uploads](Logs-and-uploads.md)
 - [Stats](Stats.md)

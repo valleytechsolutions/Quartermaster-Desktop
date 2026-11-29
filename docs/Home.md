@@ -21,6 +21,7 @@ Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles, 
 | [Sensors](Sensors.md) | Tyre sensors, weather stations and meters an RTL-SDR stick hears, and cars that follow you. |
 | [Plan a drive](Plan-a-drive.md) | Draw the streets you mean to cover and see how much you have done. |
 | [Analyze](Analyze.md) | After a drive: the route, security, most seen networks, vendors and every alert on the map, and a report to share. |
+| [Sightings](Sightings.md) | Every alert from every drive on one map: where the Flock and Ring cameras, ALPR, skimmers and trackers are, and how often you pass them. |
 | [Offline maps](Offline-maps.md) | Download the streets of an area so the maps work with no connection. |
 | [Logs and uploads](Logs-and-uploads.md) | WiGLE CSV logs, uploads to WiGLE, WDGWars and Wardrift, and exports to KML, GPX and GeoJSON. |
 | [Stats](Stats.md) | Your own numbers, ranks and growth on WiGLE, WDGWars and Wardrift. |

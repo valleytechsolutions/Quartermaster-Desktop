@@ -42,7 +42,12 @@ the desktop icon.
 
 ## Update
 
-Run the same line again. The new version replaces the old one in one step. Your logs, keys, settings, plans and maps
+Press **Update** at the bottom of the side bar, just above Quit. The app checks GitHub for a new release when it
+opens and every few hours; when one is out, the button turns gold and says which version. Pressing it closes the app
+(a running scan saves its log first), opens a terminal window that installs the new version, where you may be asked
+for your password, and opens the app again. When no update is waiting, pressing it checks right away.
+
+You can also run the same line again. The new version replaces the old one in one step. Your logs, keys, settings, plans and maps
 are kept, because they live outside the app folder.
 
 ## Quit

@@ -2,6 +2,8 @@
 
 ![All seven themes](screenshots/themes.png)
 
+![Settings > Appearance](screenshots/appearance.png)
+
 Choose a theme in **Settings > Appearance**. Every page, the maps, the Recon radar, the charts and the alert banners
 follow it. The exported Analyze report keeps its own light and dark looks whatever the app wears, so a shared report
 always looks the same.

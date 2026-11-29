@@ -15,8 +15,8 @@ from .widgets import Chip, Page, button, label
 COLORS = {"wigle": theme.BLUE, "wdgwars": theme.GREEN, "wardrift": theme.VIOLET}
 WHAT = {"wigle": "Wi-Fi networks", "wdgwars": "Total found", "wardrift": "Networks"}
 CHART_DAYS = 30
-HINTS = {"wigle": "Add your WiGLE API name and token on the Uploads page. The same key sends your logs.",
-         "wdgwars": "Add your WDGWars API key on the Uploads page. The same key sends your logs."}
+HINTS = {"wigle": "Add your WiGLE API name and token in Settings > API Keys. The same key sends your logs.",
+         "wdgwars": "Add your WDGWars API key in Settings > API Keys. The same key sends your logs."}
 WARDRIFT_INTRO = "Sign in with your Wardrift account to see your networks, level, coin, routes and streak."
 
 
@@ -223,7 +223,7 @@ class ServiceCard(QFrame):
         el.setSpacing(8)
         self.why = label("", None, 10, wrap=True)
         el.addWidget(self.why)
-        self.fix = button("Add a key on Uploads", None, lambda: page.open_uploads())
+        self.fix = button("Add a key in Settings", None, lambda: page.open_uploads())
         el.addWidget(self.fix, 0, Qt.AlignmentFlag.AlignLeft)
         if service == "wardrift":
             self.username = QLineEdit()
@@ -386,8 +386,8 @@ class StatsPage(Page):
 
     def open_uploads(self):
         win = self.window()
-        if hasattr(win, "open_page"):
-            win.open_page("Uploads")
+        if hasattr(win, "open_api_keys"):
+            win.open_api_keys()
 
     def open_site(self, service):
         try:

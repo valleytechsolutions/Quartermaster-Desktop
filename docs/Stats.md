@@ -13,7 +13,7 @@ grown over the last month.
 
 ## Setting it up
 
-- **WiGLE and WDGWars** use the keys you already saved on the [Uploads](Logs-and-uploads.md#uploads) page. Nothing
+- **WiGLE and WDGWars** use the keys you already saved in Settings > [API Keys](Logs-and-uploads.md#uploads). Nothing
   more to do.
 - **Wardrift** cannot show your stats to an upload key, so its card asks you to sign in once with your Wardrift
   username and password. The password goes to Wardrift only and is never saved. The app keeps only the sign-in

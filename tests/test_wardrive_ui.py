@@ -142,3 +142,39 @@ def test_long_titles_end_in_dots(app):
     assert QLabel.text(card.title).endswith("…")
     assert card.title.toolTip() == "A VERY LONG TITLE FOR A SMALL CARD"
     card.close()
+
+
+def test_discard_stops_without_saving(app, tmp_path):
+    from qmdesk.window import MainWindow
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    window = MainWindow(ctl, splash=False)
+    window.resize(960, 600)
+    window.show()
+    page = window.pages["Wardrive"]
+    page.toggle()
+    run(app, 3, window)
+    assert page.b_discard.isVisible()
+    logs = ctl.status().get("log")
+    assert logs
+    page.discard(ask=False)
+    run(app, 1.2, window)
+    assert not ctl.wardriving and not page.b_discard.isVisible()
+    assert window.summary is None and ctl.last_summary is None
+    assert not os.path.exists(logs)
+    assert not [f for f in ctl.log_files() if f["kind"] == "Wi-Fi + BT"]
+    window.close()
+
+
+def test_api_keys_live_in_settings(app, tmp_path):
+    from qmdesk.window import MainWindow
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    window = MainWindow(ctl, splash=False)
+    window.resize(960, 600)
+    window.show()
+    assert "Uploads" not in window.pages
+    window.open_api_keys()
+    run(app, 0.5, window)
+    settings = window.pages["Settings"]
+    assert window.stack.currentWidget() is settings
+    assert settings.keys.fields and settings.keys.visibleRegion().isEmpty() is False
+    window.close()

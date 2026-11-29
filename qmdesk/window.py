@@ -3,10 +3,12 @@
 from collections import deque
 import time
 
-from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QFont, QIcon, QKeySequence, QPixmap, QShortcut
+import html
+
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
-                               QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpacerItem, QStackedWidget,
+                               QGraphicsOpacityEffect, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpacerItem, QStackedWidget,
                                QVBoxLayout, QWidget)
 
 from quartermaster import drive_watch, recon
@@ -14,7 +16,7 @@ from quartermaster import drive_watch, recon
 from . import theme
 from .boot import ASSETS, BootScreen
 from .hwpages import HardwarePage, NodesPage
-from .pages import AboutPage, LogsPage, UploadsPage
+from .pages import AboutPage, LogsPage
 from .skypage import AircraftPage
 from .analyzepage import AnalyzePage
 from .foxhunt import FoxhuntPage
@@ -23,15 +25,16 @@ from .reconpage import ReconPage
 from .settingspage import SettingsPage
 from .statspage import StatsPage
 from .wardrive import WardrivePage
-from .widgets import Banner, BatteryChip, Chip, label
+from .widgets import Banner, BatteryChip, Chip, fmt_time, label
 
 NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "✛", FoxhuntPage),
        ("Aircraft", "✈", AircraftPage), ("Plan", "⤳", PlanPage),
-       ("Analyze", "▦", AnalyzePage), ("Logs", "≡", LogsPage), ("Uploads", "⇪", UploadsPage),
+       ("Analyze", "▦", AnalyzePage), ("Logs", "≡", LogsPage),
        ("Stats", "▲", StatsPage),
        ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),
        ("About", "ℹ", AboutPage))
 SIDE_WIDE, SIDE_RAIL = 212, 62
+TOAST_ICONS = {theme.GREEN: "✓", theme.AMBER: "!", theme.RED: "✕", theme.GOLD: "●"}
 SIDE_AUTO = 1100            # narrower windows start with the side bar folded to icons
 KEYS = (("Anywhere", (("F5", "Start or stop the wardrive"), ("Alt+1 … Alt+0", "Go to a page"),
                       ("Ctrl+B", "Narrow or wide side bar"), ("F11", "Full screen or window"),
@@ -172,6 +175,9 @@ class MainWindow(QMainWindow):
         self.chip_gps = Chip("GPS")
         self.chip_scan = Chip("Idle")
         self.chip_up = Chip("Uploads")
+        self.chip_up.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chip_up.setToolTip("Your WiGLE, WDGWars and Wardrift keys: Settings > API Keys")
+        self.chip_up.mousePressEvent = lambda _e: self.open_api_keys()
         self.chip_clock = Chip("")
         # The battery: hidden on a cyberdeck or a Pi with none, read every few seconds on a laptop.
         self.chip_battery = BatteryChip()
@@ -200,10 +206,9 @@ class MainWindow(QMainWindow):
         holder.setLayout(main)
         outer.addWidget(holder, 1)
 
-        self.toast_label = QLabel(root)
-        self.toast_label.setObjectName("chip")
+        self.toasts = []            # [(label, hide at)], newest last; up to three on screen
+        self.toast_label = QLabel(root)     # the newest toast
         self.toast_label.hide()
-        self._toast_until = 0.0
 
         self.pages["Recon"].radar.picked.connect(self._hunt_from_radar)
         self._actions = {name: (page.actions() if hasattr(page, "actions") else []) for name, page in self.pages.items()}
@@ -293,6 +298,9 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._fit_sidebar()
+        self._fit_chips()
+        if self.toasts:
+            self._place_toasts()
         if self.boot is not None:
             self.boot.setGeometry(self.centralWidget().rect())
 
@@ -304,6 +312,44 @@ class MainWindow(QMainWindow):
             return self.awake.start(int(self.winId()))
         self.awake.stop(int(self.winId()))
         return 0
+
+    def _fit_chips(self):
+        """On a narrow top bar the clock goes first, then the upload chip; the rest always show."""
+        if not hasattr(self, "chip_clock"):
+            return
+        title = self.title.sizeHint().width() + 40
+        actions = sum(w.sizeHint().width() + 8 for ws in self._actions.values() for w in ws if not w.isHidden()) \
+            if hasattr(self, "_actions") else 0
+        room = self.width() - self.side.width() - title - actions - 40
+        chips = [self.chip_gps, self.chip_scan, self.chip_battery, self.chip_up, self.chip_clock]
+        need = {c: c.sizeHint().width() + 10 for c in chips}
+        hide = set()
+        total = sum(need[c] for c in chips if c is not self.chip_battery or self._battery_percent is not None)
+        for chip in (self.chip_clock, self.chip_up):
+            if total > room:
+                hide.add(chip)
+                total -= need[chip]
+        self.chip_clock.setVisible(self.chip_clock not in hide)
+        self.chip_up.setVisible(self.chip_up not in hide)
+
+    def _badges(self):
+        """A small dot on a page's button while something runs there, so it shows from any page."""
+        ctl = self.ctl
+        try:
+            up = ctl.upload_status()
+        except Exception:
+            up = {}
+        alerts = 0
+        if ctl.wardriving:
+            alerts = ((ctl.status().get("watch") or {}).get("alerts", 0))
+        marks = {"Wardrive": theme.RED if ctl.wardriving else None,
+                 "Recon": theme.AMBER if ctl.recon_running else None,
+                 "Settings": theme.GOLD if up.get("uploading") or (up.get("keys") and up.get("waiting")) else None,
+                 "Aircraft": theme.GREEN if getattr(ctl, "sky", None) is not None else None}
+        if alerts:
+            marks["Wardrive"] = theme.RED
+        for name, b in self.navs.items():
+            b.set_badge(marks.get(name))
 
     # Side bar
     def _fit_sidebar(self):
@@ -398,6 +444,11 @@ class MainWindow(QMainWindow):
                 w.setVisible(n == name)
         page.shown()
 
+    def open_api_keys(self):
+        """Settings, scrolled to API Keys (where the Uploads page used to be)."""
+        self.open_page("Settings")
+        self.pages["Settings"].show_keys()
+
     def analyze(self, paths):
         """Open these logs on the Analyze page."""
         self.pages["Analyze"].open_paths(paths)
@@ -410,20 +461,66 @@ class MainWindow(QMainWindow):
     def _run_calls(self):
         while self._calls:
             self._calls.popleft()()
-        if self.toast_label.isVisible() and time.monotonic() > self._toast_until:
-            self.toast_label.hide()
+        if self.toasts:
+            now = time.monotonic()
+            keep = []
+            for lab, until in self.toasts:
+                left = until - now
+                if left <= 0:
+                    lab.hide()
+                    lab.deleteLater()
+                    continue
+                if left < 0.4:      # fade out
+                    effect = lab.graphicsEffect()
+                    if effect is not None:
+                        effect.setOpacity(max(0.0, left / 0.4))
+                keep.append((lab, until))
+            if len(keep) != len(self.toasts):
+                self.toasts = keep
+                self._place_toasts()
 
     def toast(self, text, color=theme.GOLD, seconds=3.5):
-        self.toast_label.setText(text)
-        self.toast_label.setStyleSheet("background: %s; color: %s; border: 1px solid %s; border-radius: 10px; "
-                                       "padding: 8px 14px; font-weight: 600;" % (theme.RAISED, color, color))
-        self.toast_label.adjustSize()
+        """A note at the bottom of the page. Up to three stack, newest at the bottom; the same text is not
+        repeated, it just stays longer."""
+        until = time.monotonic() + seconds
+        for i, (lab, _u) in enumerate(self.toasts):
+            if lab.property("plain") == text:
+                self.toasts[i] = (lab, until)
+                return
+        icon = TOAST_ICONS.get(color, "●")
+        lab = QLabel(self.centralWidget())
+        lab.setProperty("plain", text)
+        lab.setTextFormat(Qt.TextFormat.RichText)
+        lab.setText("<span style='color:%s'>%s</span>&nbsp;&nbsp;<span style='color:%s'>%s</span>"
+                    % (color, icon, theme.TEXT, html.escape(text)))
+        lab.setStyleSheet("background: rgba(24,28,37,240); border: 1px solid %s; border-left: 4px solid %s; "
+                          "border-radius: 10px; padding: 8px 14px; font-weight: 600;" % (theme.LINE, color))
+        lab.setGraphicsEffect(QGraphicsOpacityEffect(lab))
+        lab.adjustSize()
+        widest = max(260, self.width() - self.side.width() - 80)
+        if lab.width() > widest:        # long notes wrap, short ones stay on one line
+            lab.setWordWrap(True)
+            lab.setFixedWidth(widest)
+            lab.adjustSize()
+        self.toasts.append((lab, until))
+        while len(self.toasts) > 3:
+            old, _u = self.toasts.pop(0)
+            old.hide()
+            old.deleteLater()
+        self.toast_label = lab
+        self._place_toasts()
+        lab.show()
+
+    def _place_toasts(self):
         r = self.centralWidget().rect()
         side = self.side.width()
-        self.toast_label.move(side + (r.width() - side - self.toast_label.width()) // 2, r.height() - 64)
-        self.toast_label.raise_()
-        self.toast_label.show()
-        self._toast_until = time.monotonic() + seconds
+        y = r.height() - 22
+        for lab, _u in reversed(self.toasts):
+            lab.adjustSize()
+            y -= lab.height()
+            lab.move(side + (r.width() - side - lab.width()) // 2, y)
+            lab.raise_()
+            y -= 8
 
     def refresh(self):
         ctl = self.ctl
@@ -441,13 +538,19 @@ class MainWindow(QMainWindow):
         else:
             self.chip_gps.set("No GPS fix", "warn" if ctl.wardriving else "")
         if ctl.wardriving:
-            self.chip_scan.set("● Wardriving", "bad")
+            st = ctl.status()
+            self.chip_scan.set("● REC  %s  ·  %s Wi-Fi" % (fmt_time(st.get("elapsed", 0)),
+                                                          "{:,}".format(st.get("wifi", 0))), "bad")
+            self.chip_scan.setToolTip("Wardriving: {:,} Wi-Fi, {:,} Bluetooth, {:,} rows logged. F5 stops it."
+                                      .format(st.get("wifi", 0), st.get("ble", 0), st.get("rows", 0)))
             self._rec_text("● REC  %s" % ("waiting for GPS" if ctl.drive.waiting else "logging"), theme.RED)
         elif ctl.recon_running:
             self.chip_scan.set("◎ Recon", "warn")
+            self.chip_scan.setToolTip("Recon is watching for devices that follow you")
             self._rec_text("◎ RECON ON", theme.AMBER)
         else:
             self.chip_scan.set("Idle")
+            self.chip_scan.setToolTip("Nothing is scanning. F5 starts a wardrive.")
             self._rec_text("")
         try:
             up = ctl.upload_status()
@@ -459,6 +562,8 @@ class MainWindow(QMainWindow):
         except Exception:
             self.chip_up.set("Uploads")
         self.chip_clock.set(time.strftime("%H:%M"))
+        self._badges()
+        self._fit_chips()
         self.refresh_battery()
         page = self.stack.currentWidget()
         page.refresh()
@@ -569,11 +674,45 @@ class MainWindow(QMainWindow):
         event.accept()
 
 
+class NavButton(QPushButton):
+    """A side bar button with a gold edge when its page is open and a dot while something runs there."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.setObjectName("nav")
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFont(theme.ui_font(10.5, QFont.Weight.DemiBold))
+        self.badge = None
+
+    def set_badge(self, color):
+        if color != self.badge:
+            self.badge = color
+            self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.isChecked() and not self.badge:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        if self.isChecked():
+            p.setBrush(QColor(theme.GOLD))
+            p.drawRoundedRect(QRectF(0, 7, 3, self.height() - 14), 1.5, 1.5)
+        if self.badge:
+            r = 4.0
+            x = self.width() - 10 if self.property("rail") is not True else self.width() - 9
+            y = self.height() / 2 if self.property("rail") is not True else 8
+            p.setBrush(QColor(theme.PANEL))
+            p.drawEllipse(QPointF(x, y), r + 1.5, r + 1.5)
+            p.setBrush(QColor(self.badge))
+            p.drawEllipse(QPointF(x, y), r, r)
+        p.end()
+
+
 def QWidgetButton(text):
-    from .widgets import button
-    b = button(text, "nav", checkable=True)
-    b.setFont(theme.ui_font(10.5, QFont.Weight.DemiBold))
-    return b
+    return NavButton(text)
 
 
 class KeysCard(QDialog):

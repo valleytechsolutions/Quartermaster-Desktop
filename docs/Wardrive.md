@@ -5,7 +5,9 @@
 Press **Start wardrive** and every Wi-Fi network and Bluetooth device you pass is logged in WiGLE format with where
 you heard it.
 
-Press **Start wardrive** (or **F5**) to begin and again to stop.
+Press **Start wardrive** (or **F5**) to begin and again to stop. **Discard**, next to Stop while a drive runs, stops
+without saving: after you confirm, that drive's log, aircraft, mesh and alert files are deleted and nothing is
+uploaded. Earlier logs are never touched.
 
 ## The numbers
 

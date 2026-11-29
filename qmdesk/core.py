@@ -249,11 +249,17 @@ class Controller:
         self.locator = Locator()
         self.drive.start()
 
-    def stop_wardrive(self, upload=True):
+    def stop_wardrive(self, upload=True, save=True):
+        """End the wardrive. save=False throws it away: its log, summary, aircraft, mesh and alert files are removed,
+        nothing is uploaded and no summary is kept."""
         drive = self.drive
         if drive is None or drive.state != "running":
             return None
-        drive.stop()
+        drive.stop(save=save)
+        if not save:
+            self.last_summary = None
+            self.route, self.heat, self.points = [], [], []
+            return None
         self.last_summary = drive.status()
         if upload and self.cfg.get("auto_upload", True) and not self.demo:
             self.uploader.kick()

@@ -95,7 +95,7 @@ class DriveSummary(QDialog):
             note = ("It goes to your upload sites by itself." if ctl.cfg.get("auto_upload", True)
                     else "Automatic upload is off: press Upload now to send it.")
         else:
-            note = "Add your WiGLE, WDGWars or Wardrift keys on the Uploads page to send drives there."
+            note = "Add your WiGLE, WDGWars or Wardrift keys in Settings > API Keys to send drives there."
         lay.addWidget(label(note, "help", 9, wrap=True))
 
         buttons = QHBoxLayout()

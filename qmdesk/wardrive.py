@@ -472,9 +472,35 @@ class WardrivePage(Page):
 
     # Page header buttons, shown by the main window
     def actions(self):
+        self.b_discard = button("Discard", "ghostDanger", self.discard)
+        self.b_discard.setToolTip("Stop without saving: this drive's log is deleted and nothing is uploaded")
+        self.b_discard.hide()
         self.b_start = button("Start wardrive", "primary", self.toggle)
         self.b_start.setToolTip("Start or stop the wardrive (F5)")
-        return [self.b_start]
+        return [self.b_discard, self.b_start]
+
+    def discard(self, ask=True):
+        """Stop the wardrive and delete everything it wrote, after asking."""
+        if not self.ctl.wardriving:
+            return
+        if ask:
+            from PySide6.QtWidgets import QMessageBox
+            st = self.ctl.status()
+            box = QMessageBox(QMessageBox.Icon.Warning, "Stop without saving?",
+                              "This drive's log ({:,} Wi-Fi, {:,} Bluetooth, {} long) is deleted, with its aircraft, "
+                              "mesh and alert files. Nothing is uploaded. Logs of earlier drives are not touched."
+                              .format(st.get("wifi", 0), st.get("ble", 0), fmt_time(st.get("elapsed", 0))),
+                              QMessageBox.StandardButton.Cancel, self.window())
+            delete = box.addButton("Stop and delete", QMessageBox.ButtonRole.DestructiveRole)
+            box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+            box.exec()
+            if box.clickedButton() is not delete:
+                return
+        self.ctl.stop_wardrive(save=False)
+        win = self.window()
+        if hasattr(win, "toast"):
+            win.toast("Drive stopped. Nothing was saved.", theme.AMBER)
+        self.refresh()
 
     def toggle(self):
         if self.ctl.wardriving:
@@ -756,6 +782,9 @@ class WardrivePage(Page):
         running = ctl.wardriving
         self.sample(st)
         if hasattr(self, "b_start"):
+            self.b_discard.setVisible(running and self.window() is not None and
+                                      getattr(self.window(), "stack", None) is not None and
+                                      self.window().stack.currentWidget() is self)
             self.b_start.setText("Stop wardrive" if running else "Start wardrive")
             self.b_start.setObjectName("danger" if running else "primary")
             self.b_start.style().unpolish(self.b_start)

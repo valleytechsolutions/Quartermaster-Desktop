@@ -184,6 +184,12 @@ class SettingsPage(Page):
         self.lock_note.setStyleSheet("color: %s;" % theme.AMBER)
         lay.addWidget(self.lock_note)
 
+        # API keys: what used to be the Uploads page.
+        from .pages import ApiKeysCard
+        self.scroll = scroll
+        self.keys = ApiKeysCard(ctl)
+        lay.addWidget(self.keys)
+
         # Scan profiles: one click to the most thorough scanning the hardware can do.
         prof, pl = card(QGridLayout, spacing=10)
         pl.setColumnStretch(1, 1)
@@ -354,8 +360,17 @@ class SettingsPage(Page):
             self.window().open_page("Nodes" if key in ("nodes", "flash_node", "biscuit_node") else "Settings")
         self.refresh()
 
+    def show_keys(self):
+        """Scroll to API Keys and put the cursor in the first key."""
+        self.scroll.ensureWidgetVisible(self.keys, 0, 0)
+        self.scroll.verticalScrollBar().setValue(self.keys.y() - 8)
+        first = next(iter(self.keys.fields.values()), None)
+        if first is not None:
+            first.setFocus()
+
     def refresh(self):
         cfg = self.ctl.cfg
+        self.keys.refresh()
         self.maps.refresh()
         now = time.monotonic()
         if now - self._helper_at > 5:

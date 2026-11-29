@@ -18,7 +18,7 @@ from quartermaster.tracker import BLE, BT, WIFI
 from . import theme, units
 from .core import distance_m
 from .tilemap import TileMap
-from .widgets import BandCard, Chip, Page, StatCard, button, fmt_time, label
+from .widgets import BandCard, Chip, Page, Reflow, StatCard, button, fmt_time, label
 
 KINDS = {"Wi-Fi + BLE": None, "Wi-Fi": (WIFI,), "Bluetooth": (BLE, BT)}
 SCREEN_KINDS = {"all": "Wi-Fi + BLE", "wifi": "Wi-Fi", "ble": "Bluetooth"}
@@ -287,11 +287,8 @@ class WardrivePage(Page):
         root.setContentsMargins(14, 12, 14, 12)
         root.setSpacing(10)
 
-        # Counters
-        self.stats_box = QWidget()
-        stats = QHBoxLayout(self.stats_box)
-        stats.setContentsMargins(0, 0, 0, 0)
-        stats.setSpacing(8)
+        # Counters: one row on a laptop, two rows of three on a portrait screen.
+        self.stats_box = self.counters = Reflow(min_width=112)
         self.s_wifi = BandCard()
         self.s_ble = StatCard("Bluetooth", theme.BLE_COLOR)
         self.s_rate = StatCard("Last minute", theme.GREEN, spark=True)
@@ -304,9 +301,9 @@ class WardrivePage(Page):
         self.s_open.setToolTip("Open and WEP networks: no password, or one that is easily broken")
         self.s_alerts.setToolTip("Drive Alerts: surveillance cameras, trackers and other hardware worth knowing about")
         self.s_time.setToolTip("Time on this drive, distance driven and your speed now")
-        stats.addWidget(self.s_wifi, 4)
+        self.stats_box.add(self.s_wifi, 2)
         for s in (self.s_ble, self.s_rate, self.s_open, self.s_alerts, self.s_time):
-            stats.addWidget(s, 2)
+            self.stats_box.add(s)
         root.addWidget(self.stats_box)
 
         self.split = QSplitter(Qt.Orientation.Vertical)
@@ -394,6 +391,10 @@ class WardrivePage(Page):
         self.b_open.setToolTip("Only open and WEP networks")
         bar.addWidget(self.b_open)
         bar.addStretch(1)
+        # On a narrow screen the count and the filter box move to a line of their own under the buttons.
+        self.find_row = QHBoxLayout()
+        self.find_row.setSpacing(6)
+        self.live_bar = bar
         self.count = label("", "muted", 8.5)
         bar.addWidget(self.count)
         self.search = QLineEdit()
@@ -404,6 +405,7 @@ class WardrivePage(Page):
         self.search.textChanged.connect(self._search)
         bar.addWidget(self.search, 1)
         llay.addLayout(bar)
+        llay.addLayout(self.find_row)
         self.model = LiveModel()
         self.proxy = SortProxy()
         self.proxy.setSourceModel(self.model)
@@ -464,6 +466,27 @@ class WardrivePage(Page):
         if ctl.prefs.get("map_focus"):
             self.b_focus.setChecked(True)
             self._focus_toggle(True)
+
+    def set_shape(self, shape):
+        """Portrait: the filter gets its own line under the kind buttons."""
+        super().set_shape(shape)
+        narrow = shape == "narrow"
+        # Short words on a narrow screen, so the kind buttons never cut their own names.
+        self.filters["Wi-Fi + BLE"].setText("All" if narrow else "Wi-Fi + BLE")
+        self.filters["Wi-Fi + BLE"].setToolTip("Wi-Fi and Bluetooth" if narrow else "")
+        self.b_open.setText("Open" if narrow else "Open only")
+        if narrow == (self.find_row.indexOf(self.search) >= 0):
+            return
+        for w in (self.count, self.search):
+            (self.live_bar if narrow else self.find_row).removeWidget(w)
+        if narrow:
+            self.search.setMaximumWidth(16777215)
+            self.find_row.addWidget(self.search, 1)
+            self.find_row.addWidget(self.count)
+        else:
+            self.search.setMaximumWidth(240)
+            self.live_bar.addWidget(self.count)
+            self.live_bar.addWidget(self.search, 1)
 
     def _map_button(self, text, tip, call):
         b = button(text, "mapTool", call, checkable=True)

@@ -13,7 +13,8 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto", "map_files": [
             "live_hidden": [],          # live list columns turned off by the user
             "wardrive_split": [],       # map and live list heights
             "map_focus": False,         # the Wardrive map over the whole page
-            "lora": True}               # listen with a LoRa radio when one is plugged in
+            "lora": True,               # listen with a LoRa radio when one is plugged in
+            "rotation": "system"}       # "system", "auto" or 0, 90, 180, 270 (display.py)
 
 
 class Prefs(dict):

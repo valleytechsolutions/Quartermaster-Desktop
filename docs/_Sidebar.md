@@ -16,5 +16,6 @@
 - [Stats](Stats.md)
 - [Hardware and nodes](Hardware-and-nodes.md)
 - [Settings](Settings.md)
+- [Screen rotation](Screen-rotation.md)
 - [Troubleshooting](Troubleshooting.md)
 - [Development](Development.md)

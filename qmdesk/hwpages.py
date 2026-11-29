@@ -13,8 +13,8 @@ import os
 
 from .devices import (BOOT_HELP, CHIP_LABELS, FLASH_BOARDS, board_choices_for, board_name, bundled_firmware,
                       default_name, foreign, lights_of, node_state, old_firmware)
-from .pages import cell, table
-from .widgets import Page, StatCard, button, card, label
+from .pages import cell, fit_columns, table
+from .widgets import Page, Reflow, StatCard, button, card, label, stack
 
 TONE = {"ok": theme.GREEN, "warn": theme.AMBER, "bad": theme.RED, "": theme.MUTED}
 BAND_TEXT = {"2.4": "2.4", "5": "5", "6": "6"}
@@ -61,15 +61,15 @@ class HardwarePage(Page):
         lay.addWidget(label("Everything you plug in is found by itself within a few seconds and used at once, also "
                             "in the middle of a wardrive: every Wi-Fi adapter Linux has a driver for, Bluetooth, USB "
                             "GPS receivers, RTL-SDR sticks, LoRa radios and ESP32 nodes.", "help", 9.5, wrap=True))
-        stats = QHBoxLayout()
+        stats = self.counters = Reflow(min_width=112)
         self.s_wifi = StatCard("Wi-Fi adapters", theme.GOLD)
         self.s_bt = StatCard("Bluetooth", theme.BLUE)
         self.s_gps = StatCard("GPS", theme.GREEN)
         self.s_sdr = StatCard("Aircraft radio", theme.GOLD)
         self.s_nodes = StatCard("ESP32 nodes", theme.GOLD)
         for s in (self.s_wifi, self.s_bt, self.s_gps, self.s_sdr, self.s_nodes):
-            stats.addWidget(s, 1)
-        lay.addLayout(stats)
+            stats.add(s)
+        lay.addWidget(stats)
 
         self.attention, al = card()
         al.addWidget(label("NEEDS ATTENTION", "section", 9.5))
@@ -81,12 +81,14 @@ class HardwarePage(Page):
         wl.addWidget(label("WI-FI ADAPTERS", "section", 9.5))
         self.wifi = table(("Adapter", "Interface", "Bands", "Chipset", "USB", "Deep scan", "State"))
         self.wifi.setMinimumHeight(110)
+        fit_columns(self.wifi, (0, 6, 2, 1, 5, 3, 4))
         wl.addWidget(self.wifi)
         wl.addWidget(label("Deep scan needs an adapter that can listen (monitor mode) and is not your only one: it "
                            "hears deauth floods, evil twins and Flock probes.", "help", 9, wrap=True))
         lay.addWidget(wifi)
 
         row = QHBoxLayout()
+        self.radio_row = row
         gps, gl = card()
         gl.addWidget(label("GPS", "section", 9.5))
         self.gps = label("", None, 10.5, wrap=True)
@@ -117,6 +119,10 @@ class HardwarePage(Page):
         lay.addWidget(boards)
         lay.addStretch(1)
         self._shown = None
+
+    def set_shape(self, shape):
+        super().set_shape(shape)
+        stack(self.radio_row, shape == "narrow")
 
     def _attention(self, items):
         key = [(i["usb_id"], i.get("why"), i.get("package")) for i in items]
@@ -247,10 +253,12 @@ class NodesPage(Page):
                             "them. Up to %d on USB, and up to %d wireless through one hub node, %d in all."
                             % (config.MAX_NODES, config.MAX_WIRELESS, config.MAX_TOTAL), "help", 9.5, wrap=True))
         top = QHBoxLayout()
+        self.top_row = top
         listing, ll = card()
         ll.addWidget(label("YOUR NODES", "section", 9.5))
         self.table = table(("Node", "Board", "Link", "Firmware", "State", "Channels", "Found"), stretch=0)
         self.table.setMinimumHeight(220)
+        fit_columns(self.table, (0, 4, 2, 6, 1, 3, 5))
         self.table.itemSelectionChanged.connect(self._picked)
         ll.addWidget(self.table, 1)
         self.note = label("", "muted", 9, wrap=True)
@@ -259,6 +267,7 @@ class NodesPage(Page):
 
         detail, dl = card(QGridLayout, spacing=8)
         detail.setMinimumWidth(340)
+        self.detail = detail
         dl.setColumnStretch(1, 1)
         self.d_title = label("Pick a node", None, 13, QFont.Weight.Bold)
         self.d_facts = label("", "muted", 9, wrap=True)
@@ -283,7 +292,7 @@ class NodesPage(Page):
         self.hub = QCheckBox("Hub for wireless nodes (it then does not scan)")
         self.hub.toggled.connect(self._hub)
         dl.addWidget(self.hub, 6, 0, 1, 3)
-        self.b_update = button("Update firmware", None, self._update)
+        self.b_update = button("Update", None, self._update)
         self.b_remove = button("Remove", "danger", self._remove)
         dl.addWidget(self.b_update, 7, 0, 1, 2)
         dl.addWidget(self.b_remove, 7, 2)
@@ -355,6 +364,13 @@ class NodesPage(Page):
         self._loading = False
 
     # Asking first
+    def set_shape(self, shape):
+        """Portrait: the node's details under the list instead of beside it."""
+        super().set_shape(shape)
+        narrow = shape == "narrow"
+        stack(self.top_row, narrow)
+        self.detail.setMinimumWidth(0 if narrow else 340)
+
     def confirm(self, title, text, yes):
         """Ask before a step that erases or removes. Tests replace it."""
         box = QMessageBox(QMessageBox.Icon.Question, title, text, parent=self)
@@ -427,7 +443,8 @@ class NodesPage(Page):
         self.hub.setChecked(node["hub"])
         update = old_firmware(node) and not air and node["connected"]
         self.b_update.setVisible(update)
-        self.b_update.setText("Update firmware %s to %s" % (node["firmware"], bundled_firmware()))
+        self.b_update.setText("Update to %s" % bundled_firmware())
+        self.b_update.setToolTip("Update this node's firmware from %s to %s" % (node["firmware"], bundled_firmware()))
         self._loading = False
 
     def _fill(self):

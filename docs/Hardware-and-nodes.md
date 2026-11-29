@@ -64,7 +64,7 @@ press **Flash the selected board**. The firmware that came with the app is writt
 comes back as a node.
 
 - Flashing restarts the board, so stop the wardrive and Recon first. The button says so.
-- A node on older firmware shows **Old firmware**, with an **Update firmware** button.
+- A node on older firmware shows **Old firmware**, with an **Update to** button (for example **Update to 1.2.0**).
 - If a new board does not answer, put it in download mode and try again:
   - XIAO: hold BOOT while you plug it in.
   - Stamp-C5: hold G28 to GND while you plug it in.

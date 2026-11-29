@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QHeaderView, QLineEdit, Q
 
 from . import theme, units
 from .locate import bearing_distance
-from .pages import cell, table
+from .pages import cell, fit_columns, table
 from .tilemap import TileMap
 from .widgets import Chip, Page, button, card, label
 
@@ -342,16 +342,23 @@ class LoraPage(Page):
         self._sig = None
         self._fitted = False
         self._layout = None
+        # The least needed columns step aside as the lists narrow, so they never scroll sideways.
+        fit_columns(self.table, NODE_PRIORITY)
+        fit_columns(self.packets, PACKET_PRIORITY)
         self._arrange()
 
     # Layout: side by side when wide, stacked when tall or narrow
+    def set_shape(self, shape):
+        super().set_shape(shape)
+        self._arrange()
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._arrange()
 
     def _arrange(self):
         w, h = max(1, self.width()), max(1, self.height())
-        tall = h > w * 0.95 or w < 640
+        tall = self.shape == "narrow" or h > w * 0.95 or w < 640
         layout = "tall" if tall else "wide"
         self.legend.setVisible(w >= 900)
         if layout != self._layout:
@@ -365,19 +372,9 @@ class LoraPage(Page):
             else:
                 side = max(300, min(int(w * 0.42), 460))
                 self.split.setSizes([w - side, side])
-        self._columns()
 
     def _dragged(self, *_):
         self._user_split = True
-
-    def _columns(self):
-        """Hide the least needed columns as the list narrows, so it never scrolls sideways."""
-        for t, priority, keep in ((self.table, NODE_PRIORITY, 66), (self.packets, PACKET_PRIORITY, 70)):
-            room = t.viewport().width() if t.isVisible() else t.width()
-            room = max(room, 160)
-            shown = max(3, min(len(priority), int(room // keep)))
-            for rank, col in enumerate(priority):
-                t.setColumnHidden(col, rank >= shown)
 
     # Actions
     def actions(self):
@@ -497,7 +494,6 @@ class LoraPage(Page):
         if self.tabs.currentIndex() == 2 or force:
             self._fill_radios(st)
         self._detail(hub, here, now, unit)
-        self._columns()
 
     def _state(self, st):
         radios = st["radios"]

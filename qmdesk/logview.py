@@ -545,25 +545,16 @@ class SectionButton(QPushButton):
         self.setStyleSheet("QPushButton#filter:!checked { color: %s; }" % theme.FAINT if n == 0 else "")
 
 
-class Strip(QScrollArea):
-    """The section buttons in one row that scrolls sideways when the screen is narrow (no scroll bar drawn)."""
+class Strip(QWidget):
+    """The section buttons, in rows: on a narrow screen they wrap to a second line, so none is hidden off the side."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWidgetResizable(True)
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        inner = QWidget()
-        self.row = QHBoxLayout(inner)
-        self.row.setContentsMargins(0, 0, 0, 0)
-        self.row.setSpacing(6)
-        self.setWidget(inner)
-        self.setFixedHeight(36)
-
-    def wheelEvent(self, event):
-        bar = self.horizontalScrollBar()
-        bar.setValue(bar.value() - event.angleDelta().y() - event.angleDelta().x())
+        from .flow import FlowLayout
+        self.row = FlowLayout(self, 6, 6)
+        sp = self.sizePolicy()
+        sp.setHeightForWidth(True)
+        self.setSizePolicy(sp)
 
 
 # Overview
@@ -755,7 +746,6 @@ class LogAnalyzer(QWidget):
             b.clicked.connect(lambda _=False, k=key: self.open_section(k))
             self.buttons[key] = b
             self.strip.row.addWidget(b)
-        self.strip.row.addStretch(1)
         lay.addWidget(self.strip)
 
         self.stack = QStackedWidget()
@@ -802,6 +792,10 @@ class LogAnalyzer(QWidget):
         self.count.setMinimumWidth(90)
         bar.addWidget(self.count, 1)
         pl.addLayout(bar)
+        # A narrow screen moves the views and the count to a line of their own under the search.
+        self.bar, self.bar2 = bar, QHBoxLayout()
+        self.bar2.setSpacing(6)
+        pl.addLayout(self.bar2)
         self.chips = QHBoxLayout()
         self.chips.setSpacing(6)
         self.chips_box = QWidget()
@@ -916,7 +910,6 @@ class LogAnalyzer(QWidget):
         self.current = key
         for k, b in self.buttons.items():
             b.setChecked(k == key)
-        self.strip.ensureWidgetVisible(self.buttons[key], 30, 0)
         if key == "overview":
             self.stack.setCurrentWidget(self.overview)
             self.b_export.setEnabled(False)
@@ -1167,11 +1160,21 @@ class LogAnalyzer(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._arrange()
-        # Short labels when space is tight, so the bar always fits on one line.
-        narrow = self.width() < 640
+        self.set_narrow(self.width() < 640)
+
+    def set_narrow(self, narrow):
+        """Short labels when space is tight, so the bars always fit. The Logs page calls this on a turn too, as a
+        hidden analyzer is not resized until it is shown and would hold the page wide meanwhile."""
         self.b_back.setText("‹" if narrow else "‹  All logs")
         self.b_report.setText("Report" if narrow else "Drive report")
         self.b_export.setText("CSV" if narrow else "Export CSV")
+        moved = self.bar2.indexOf(self.count) >= 0
+        if narrow != moved:
+            for w in list(self.views.values()) + [self.count]:
+                (self.bar if narrow else self.bar2).removeWidget(w)
+            for w in self.views.values():
+                (self.bar2 if narrow else self.bar).addWidget(w)
+            (self.bar2 if narrow else self.bar).addWidget(self.count, 1)
 
     # Actions
     def _report(self):

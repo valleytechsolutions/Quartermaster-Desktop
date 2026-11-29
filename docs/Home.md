@@ -26,6 +26,7 @@ Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles, 
 | [Logs and uploads](Logs-and-uploads.md) | Every log, the log analyzer (Wi-Fi, Bluetooth, LoRa, aircraft and alerts), and uploads. |
 | [Stats](Stats.md) | Your own numbers, ranks and growth on WiGLE, WDGWars and Wardrift. |
 | [Settings](Settings.md) | Every Quartermaster setting, the Maximum coverage profile and the map source. |
+| [Screen rotation](Screen-rotation.md) | Turn the screen any way up, or let a convertible turn it by itself; every page fits portrait too. |
 
 ## Help
 

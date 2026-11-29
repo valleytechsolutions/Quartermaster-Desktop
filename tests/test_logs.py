@@ -247,10 +247,14 @@ def test_logs_page_opens_filters_and_deletes(app, tmp_path):
         an.search.setText("home1")
         an._apply_search()
         assert 0 < an.proxy.rowCount() < 20
-        an.clear_filters()
-        an.search.clear()
+        an.search.setText("no-such-network-anywhere")
         an._apply_search()
-        assert an.proxy.rowCount() == 133
+        assert an.body_stack.currentIndex() == 1 and an.b_none.isVisibleTo(an)
+        an._clear_all()
+        assert an.proxy.rowCount() == 133 and an.body_stack.currentIndex() == 0
+        an.open_section("cell")                             # none in this log: says so, nothing to clear
+        assert an.body_stack.currentIndex() == 1 and not an.b_none.isVisibleTo(an)
+        an.open_section("wifi")
         # Never scrolls sideways: columns step aside on a small screen.
         assert an.table.horizontalScrollBar().maximum() == 0
         assert an.table.hidden_keys                       # 960 wide minus the side bar: not every column fits

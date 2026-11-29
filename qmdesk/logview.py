@@ -11,7 +11,8 @@ import threading
 import time
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, QTimer, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QGuiApplication, QPainter, QPen
+from PySide6.QtGui import (QAction, QColor, QFont, QFontMetrics, QGuiApplication, QKeySequence, QPainter, QPen,
+                           QShortcut)
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QMenu, QPushButton, QScrollArea, QSplitter, QStackedWidget, QTableView,
                                QVBoxLayout, QWidget)
@@ -33,6 +34,12 @@ FLAG_COLORS = {"Open": theme.RED, "WEP": theme.RED, "Old WPA": theme.RED, "WPS":
                "Following": theme.RED, "Emergency": theme.RED, "Hijack": theme.RED, "Radio failure": theme.RED,
                "Recon match": theme.AMBER, "Travelled with you": theme.AMBER, "Likely military": theme.AMBER,
                "Detection": theme.AMBER}
+EMPTY_TEXT = {"lora": "No LoRa nodes in this log. Plug in a LoRa radio to hear Meshtastic, MeshCore and LoRaWAN.",
+              "aircraft": "No aircraft in this log. Plug in an RTL-SDR to hear ADS-B.",
+              "alerted": "Nothing flagged. Drive Alerts and Recon found nothing on this drive.",
+              "cell": "No cell towers in this log.",
+              "wifi": "No Wi-Fi networks in this log.",
+              "bluetooth": "No Bluetooth devices in this log."}
 PORTRAIT_RATIO = 1.0      # taller than wide: stack the list over the map
 NARROW = 640              # narrower than this: stack too
 
@@ -534,6 +541,8 @@ class SectionButton(QPushButton):
         self.count = n
         mark = SECTION_MARKS.get(self.key, "•")
         self.setText("%s  %s%s" % (mark, self.name, "" if n is None else "  %s" % "{:,}".format(n)))
+        # Nothing of this kind in the log: still there, so you know it exists, but quiet.
+        self.setStyleSheet("QPushButton#filter:!checked { color: %s; }" % theme.FAINT if n == 0 else "")
 
 
 class Strip(QScrollArea):
@@ -587,11 +596,7 @@ class Card(QFrame):
         grid.setVerticalSpacing(1)
         facts = section.facts[1:] if section.facts else []
         if not len(section):
-            facts = [("", {"lora": "No LoRa nodes in this log. Plug in a LoRa radio to hear Meshtastic, MeshCore "
-                                    "and LoRaWAN.",
-                           "aircraft": "No aircraft in this log. Plug in an RTL-SDR to hear ADS-B.",
-                           "alerted": "Nothing flagged. Drive Alerts and Recon found nothing on this drive.",
-                           "cell": "No cell towers in this log."}.get(section.key, "Nothing in this log."))]
+            facts = [("", EMPTY_TEXT.get(section.key, "Nothing in this log."))]
         for r, (k, v) in enumerate(facts[:5]):
             if k:
                 grid.addWidget(Elide(k, "muted", 8.5), r, 0)
@@ -828,8 +833,28 @@ class LogAnalyzer(QWidget):
         self.body.addWidget(self.side)
         self.body.setStretchFactor(0, 3)
         self.body.setStretchFactor(1, 2)
-        pl.addWidget(self.body, 1)
+        self.body_stack = QStackedWidget()
+        self.body_stack.addWidget(self.body)
+        none = QWidget()
+        nl = QVBoxLayout(none)
+        nl.addStretch(1)
+        self.none_title = label("", None, 13, QFont.Weight.Bold)
+        self.none_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.none_text = label("", "muted", 10, wrap=True)
+        self.none_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.b_none = button("Clear search and filters", "primary", self._clear_all)
+        nl.addWidget(self.none_title)
+        nl.addWidget(self.none_text)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(self.b_none)
+        row.addStretch(1)
+        nl.addLayout(row)
+        nl.addStretch(2)
+        self.body_stack.addWidget(none)
+        pl.addWidget(self.body_stack, 1)
         self.stack.addWidget(page)
+        QShortcut(QKeySequence(QKeySequence.StandardKey.Find), self, activated=self._find)
         self.section_page = page
         self._orientation = None
         self.set_view("both")
@@ -931,6 +956,29 @@ class LogAnalyzer(QWidget):
         self.count.setText(("{:,} of {:,}".format(shown, total) if shown != total else "{:,}".format(total)) +
                            ("  ·  {:,} on map".format(mapped) if mapped != shown else ""))
         self._show_chips()
+        # Nothing to list: say why, and how to get something back, instead of an empty table.
+        if shown:
+            self.body_stack.setCurrentIndex(0)
+        else:
+            self.body_stack.setCurrentIndex(1)
+            if total:
+                self.none_title.setText("Nothing matches")
+                self.none_text.setText("None of the %s %s in this log match the search and filters." % (
+                    "{:,}".format(total), s.title))
+            else:
+                self.none_title.setText("No %s" % s.title)
+                self.none_text.setText(EMPTY_TEXT.get(s.key, "Nothing of this kind in this log."))
+            self.b_none.setVisible(bool(total))
+
+    def _clear_all(self):
+        self.search.clear()
+        self.proxy.set_search("")
+        self.clear_filters()
+
+    def _find(self):
+        if self.book is not None and self.current != "overview":
+            self.search.setFocus()
+            self.search.selectAll()
 
     def _refit(self):
         """Bring everything that passed the filters into view, once the map has its size."""

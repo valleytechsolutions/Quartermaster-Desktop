@@ -750,7 +750,7 @@ ALERT_DETAIL = [("label", "What"), ("name", "Name"), ("mac", "Address"), ("vendo
                 ("security", "Security"), ("flags", "Flags"), ("source", "Found by"), ("place", "Best place"),
                 ("logs", "In logs")]
 HEARD_BY = {"wifi": "Wi-Fi", "ble": "Bluetooth", "dragon": "Dragon Detector", "lora": "LoRa", "monitor": "Wi-Fi monitor",
-            "adsb": "ADS-B"}
+            "adsb": "ADS-B", "sensor": "Sub-GHz sensor"}
 
 
 def alerted_section(alerts):

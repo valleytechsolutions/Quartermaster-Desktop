@@ -125,7 +125,7 @@ THEMES = {
         "GREEN": "#45a565", "AMBER": "#cf8f32", "RED": "#ff4040", "BLUE": "#4d82c6", "VIOLET": "#8b68c4",
         "CYAN": "#36a3a6", "PINK": "#c24f97", "ORANGE": "#d16a2f", "LIME": "#8aa63a", "YELLOW": "#cfa63a",
         "SIG_MID": "#cfa63a", "MARK_EDGE": "#140303", "PLAN": "#9a77cc", "RADAR_IN": "#170807",
-        "RADAR_OUT": "#070404", "TILE_SHADE": 175,
+        "RADAR_OUT": "#070404", "TILE_SHADE": 175, "HEAT_LEVEL": 0.62,
         "MAP": {"land": "#0d0807", "green": "#10120a", "water": "#0a0d14", "waterline": "#161c2b",
                 "building": "#170e0d", "path": "#231413", "minor": "#2f1b19", "major": "#4b2925",
                 "highway": "#6b3a1f", "rail": "#271715", "boundary": "#3d2226", "label": "#ad6a60",
@@ -159,6 +159,7 @@ def palette(key):
     t.setdefault("DANGER_BG", mix(t["RED"], panel, 0.17))
     t.setdefault("DANGER_HOVER", mix(t["RED"], panel, 0.25))
     t.setdefault("TOTAL", t["GOLD"])
+    t.setdefault("HEAT_LEVEL", 1.0)   # how bright the heat map is: the night theme turns it down
     # Aircraft by height, low to high: green, lime, yellow, orange, pink, violet.
     t.setdefault("ALTITUDE", tuple(t[k] for k in ("GREEN", "LIME", "YELLOW", "ORANGE", "PINK", "VIOLET")))
     t.setdefault("MAP_BG", mix(t["MAP"]["land"], t["BG"], 0.45))
@@ -189,6 +190,7 @@ NAME = DEFAULT
 DARK = True
 TILE_SHADE = 120
 ALTITUDE = ()
+HEAT_LEVEL = 1.0
 
 
 def device_color(kind, band=""):
@@ -377,7 +379,7 @@ def qt_palette(t=None):
 
 def apply(key):
     """Makes a theme the one every page draws with. Unknown names give the default. Returns the key used."""
-    global STYLE, NAME, DARK, TILE_SHADE, ALTITUDE
+    global STYLE, NAME, DARK, TILE_SHADE, ALTITUDE, HEAT_LEVEL
     key = key if key in THEMES else DEFAULT
     t = palette(key)
     for k, v in t.items():
@@ -387,7 +389,7 @@ def apply(key):
     BAND_COLORS.update({"2.4": t["BAND_24"], "5": t["BAND_5"], "6": t["BAND_6"]})
     MAP.clear()
     MAP.update(t["MAP"])
-    NAME, DARK, TILE_SHADE, ALTITUDE = key, t["dark"], t["TILE_SHADE"], t["ALTITUDE"]
+    NAME, DARK, TILE_SHADE, ALTITUDE, HEAT_LEVEL = key, t["dark"], t["TILE_SHADE"], t["ALTITUDE"], t["HEAT_LEVEL"]
     STYLE = style(t)
     return key
 
@@ -418,7 +420,7 @@ class using:
         self.key = key
 
     def __enter__(self):
-        self.saved = {k: v for k, v in globals().items() if k.isupper() and isinstance(v, (str, int, tuple, bool))
+        self.saved = {k: v for k, v in globals().items() if k.isupper() and isinstance(v, (str, int, float, tuple, bool))
                       and k != "MAP"}
         self.bands, self.map = dict(BAND_COLORS), dict(MAP)
         apply(self.key)

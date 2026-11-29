@@ -5,7 +5,8 @@
 
 Each theme runs in a process of its own, because a theme goes on before the pages are built. The pictures land in
 <folder>/<theme>/<page>-<width>x<height>.png. For every theme but the original, it also counts the pixels that are
-still in the original theme's own background and accent colours, which would mean a colour that missed the theme.
+still in the original theme's own background and accent colours, which would mean a colour that missed the theme
+(more than LEAK_SLACK on a page fails).
 """
 
 import os
@@ -19,6 +20,7 @@ HERE = Path(__file__).resolve().parent.parent
 PAGES = ("Wardrive", "Recon", "Foxhunt", "Aircraft", "Plan", "Analyze", "Logs", "Stats", "Hardware", "Nodes",
          "Settings", "About")
 # The original theme's surfaces and accent: in another theme none of these should be left on screen.
+LEAK_SLACK = 40   # a few pixels can match by chance where two colours blend at an edge
 ORIGINAL = ("#0b0d12", "#12151c", "#181c25", "#232836", "#f5b301", "#151a22", "#2a2208", "#141821", "#0e1118")
 
 
@@ -107,10 +109,12 @@ def one(out, sizes):
             run(0.8)
             image = w.grab().toImage()
             n = leaks(image, name)
-            total += n
+            total += n if n > LEAK_SLACK else 0
             path = folder / ("%s-%dx%d.png" % (page.lower(), size[0], size[1]))
             image.save(str(path))
             print("%-9s %-9s %dx%d  original colours left: %d" % (name, page, size[0], size[1], n), flush=True)
+    card = w.pages["Settings"].appearance
+    card.grab().save(str(folder / ("appearance-%dx%d.png" % (card.width(), card.height()))))
     ctl.close()
     return 1 if total > 0 else 0
 

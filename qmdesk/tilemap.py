@@ -53,8 +53,8 @@ def ramp(t):
     for (t0, c0), (t1, c1) in zip(RAMP, RAMP[1:]):
         if t <= t1:
             k = (t - t0) / (t1 - t0) if t1 > t0 else 0
-            return QColor(*(int(a + (b - a) * k) for a, b in zip(c0, c1)))
-    return QColor(*RAMP[-1][1])
+            return QColor(*(int((a + (b - a) * k) * theme.HEAT_LEVEL) for a, b in zip(c0, c1)))
+    return QColor(*(int(v * theme.HEAT_LEVEL) for v in RAMP[-1][1]))
 
 
 def world_px(lat, lon, zoom):

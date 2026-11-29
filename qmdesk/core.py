@@ -115,6 +115,8 @@ class Controller:
             self.flasher_class = flasher.Flasher
             self.hw = HardwareWatch()
         self.uploader = uploads.Uploader(self.root, self.cfg, active=self.active_log)
+        from .stats import PATH as STATS_PATH, Stats
+        self.stats = Stats(None if demo else STATS_PATH)
         self.drive = None
         self.sky = None
         self.last_summary = None

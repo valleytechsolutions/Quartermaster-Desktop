@@ -1,0 +1,236 @@
+"""The Stats page: each site is read with the user's own keys, answers are kept, and Wardrift signs in once."""
+
+import json
+import os
+import stat
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from quartermaster import accounts
+
+from qmdesk import stats
+
+WIGLE = {"success": True, "user": "blackbeard", "rank": 1520, "monthRank": 88,
+         "statistics": {"discoveredWiFiGPS": 48211, "discoveredWiFi": 49002, "discoveredBtGPS": 9120,
+                        "discoveredCellGPS": 311, "eventMonthCount": 14, "eventPrevMonthCount": 22,
+                        "totalWiFiLocations": 402113, "first": "2021-04-02 10:11:12", "rank": 1520}}
+WDGWARS = {"username": "anne", "wifi": 30500, "ble": 7400, "aircraft": 1210, "mesh": 64, "total": 39174,
+           "badges": [{"id": 1}, {"id": 2}, {"id": 3}], "gang": {"name": "Night Owls", "tag": "OWL"},
+           "new_ap_limit": {"used": 812, "limit": 5000}}
+DASHBOARD = {"characters": [{"name": "Calico", "level": 17, "currency": 2290, "exp_to_next_level": 640,
+                             "faction_id": 3, "class_name": "Ranger"}],
+             "wardrive": {"lifetime": {"access_points_discovered": 41077, "routes_logged": 96, "threats_flagged": 12},
+                          "streak_days": 5}}
+
+
+@pytest.fixture(scope="module")
+def app():
+    from PySide6.QtWidgets import QApplication
+    from qmdesk import theme
+    a = QApplication.instance() or QApplication([])
+    a.setStyleSheet(theme.STYLE)
+    return a
+
+
+class Site(BaseHTTPRequestHandler):
+    seen = []
+    token = "tok-123"
+    password = "s3cret"
+
+    def log_message(self, *args):
+        pass
+
+    def _send(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        Site.seen.append(("GET", self.path, dict(self.headers)))
+        if self.path == "/api/v2/stats/user":
+            ok = self.headers.get("Authorization") == "Basic " + accounts.wigle_basic(
+                {"wigle_name": "AIDabcdef12", "wigle_token": "tokentoken99"})
+            return self._send(200, WIGLE) if ok else self._send(401, {"success": False})
+        if self.path == "/api/me":
+            return self._send(200, WDGWARS) if self.headers.get("X-API-Key") == "k" * 64 else self._send(401, {})
+        if self.path == "/v1/dashboard":
+            good = self.headers.get("Authorization") == "Bearer " + Site.token
+            return self._send(200, DASHBOARD) if good else self._send(401, {"error": "unauthorized"})
+        self._send(404, {})
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        Site.seen.append(("POST", self.path, body))
+        if self.path == "/v1/auth/sign-in/username":
+            if body.get("password") == Site.password:
+                return self._send(200, {"session": {"token": Site.token, "expires_at": "2027-01-01T00:00:00Z"}})
+            return self._send(401, {"error": "invalid credentials"})
+        self._send(404, {})
+
+
+@pytest.fixture
+def site():
+    Site.seen = []
+    Site.token = "tok-123"
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = "http://127.0.0.1:%d" % server.server_address[1]
+    yield {name: base for name in stats.SERVICES}
+    server.shutdown()
+
+
+@pytest.fixture
+def keyfile(tmp_path):
+    path = tmp_path / "accounts.json"
+    accounts.save({"wigle_name": "AIDabcdef12", "wigle_token": "tokentoken99", "wdgwars_key": "k" * 64}, path)
+    return path
+
+
+class Clock:
+    def __init__(self, now=1_800_000_000.0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+def test_reads_each_site_with_the_users_keys(site, keyfile, tmp_path):
+    clock = Clock()
+    s = stats.Stats(tmp_path / "stats.json", endpoints=site, clock=clock, accounts_path=keyfile)
+    assert s.view("wardrift")["state"] == stats.SIGN_IN
+    assert sorted(s.refresh(wait=True)) == ["wdgwars", "wigle"]
+
+    w = s.view("wigle")
+    assert w["state"] == stats.OK and w["numbers"]["wifi"] == 48211 and w["numbers"]["rank"] == 1520
+    assert w["numbers"]["month_rank"] == 88 and w["numbers"]["first"] == "2021-04-02"
+    d = s.view("wdgwars")
+    assert d["numbers"]["total"] == 39174 and d["numbers"]["badges"] == 3
+    assert d["numbers"]["gang"] == "Night Owls [OWL]" and d["numbers"]["new_cap"] == 5000
+    # Wardrift is not asked without a sign-in: the upload key cannot read the dashboard.
+    assert not [r for r in Site.seen if r[1] == "/v1/dashboard"]
+    assert s.view("wardrift")["state"] == stats.SIGN_IN
+
+    # The answers are kept in a file only the user can read, and shown again after a restart.
+    path = tmp_path / "stats.json"
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    again = stats.Stats(path, endpoints=site, clock=clock, accounts_path=keyfile)
+    assert again.view("wigle")["numbers"]["wifi"] == 48211
+    assert "k" * 64 not in path.read_text()
+
+
+def test_wardrift_signs_in_once_and_never_keeps_the_password(site, keyfile, tmp_path):
+    clock = Clock()
+    path = tmp_path / "stats.json"
+    s = stats.Stats(path, endpoints=site, clock=clock, accounts_path=keyfile)
+    done = threading.Event()
+    answers = []
+    s.sign_in("calico", "wrong", lambda a: (answers.append(a), done.set()))
+    done.wait(10)
+    assert answers[-1].state == stats.SIGN_IN and not s.signed_in()
+
+    done.clear()
+    s.sign_in("calico", Site.password, lambda a: (answers.append(a), done.set()))
+    done.wait(10)
+    assert answers[-1].state == stats.OK and s.signed_in() == "calico"
+    for _ in range(100):
+        if s.view("wardrift")["state"] == stats.OK and not s.busy():
+            break
+        threading.Event().wait(0.05)
+    v = s.view("wardrift")
+    assert v["numbers"]["networks"] == 41077 and v["numbers"]["faction"] == "Technocracy"
+    assert v["numbers"]["level"] == 17 and v["numbers"]["streak"] == 5
+    text = path.read_text()
+    assert Site.password not in text and "tok-123" in text
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+
+    # Wardrift ends the session: the page asks to sign in again and forgets the token.
+    Site.token = "tok-456"
+    clock.now += 2 * 3600
+    s.refresh(manual=True, services=("wardrift",), wait=True)
+    assert s.view("wardrift")["state"] == stats.SIGN_IN and not s.signed_in()
+    assert "tok-123" not in path.read_text()
+
+
+def test_refused_key_and_no_internet_are_said_plainly(site, tmp_path):
+    keyfile = tmp_path / "accounts.json"
+    accounts.save({"wdgwars_key": "x" * 64}, keyfile)
+    s = stats.Stats(None, endpoints=dict(site, wigle="http://127.0.0.1:9"), accounts_path=keyfile)
+    s.refresh(wait=True)
+    assert s.view("wigle")["state"] == stats.NO_KEY          # no WiGLE key: WiGLE is not asked
+    assert s.view("wdgwars")["state"] == stats.AUTH
+    assert s.view("wdgwars")["numbers"] == {}
+    accounts.save({"wigle_name": "AIDabcdef12", "wigle_token": "tokentoken99"}, keyfile)
+    s.refresh(manual=True, wait=True)
+    v = s.view("wigle")
+    assert v["state"] in (stats.BUSY, stats.OFFLINE) and v["detail"]
+
+
+def test_asks_each_site_only_as_often_as_it_allows(site, keyfile):
+    clock = Clock()
+    s = stats.Stats(None, endpoints=site, clock=clock, accounts_path=keyfile)
+    assert set(s.refresh(wait=True)) == {"wigle", "wdgwars"}
+    assert s.refresh(wait=True) == []                        # just asked
+    clock.now += 30
+    assert s.refresh(manual=True, wait=True) == []           # Refresh waits a minute between two looks
+    clock.now += stats.EVERY["wdgwars"]
+    assert s.refresh(wait=True) == ["wdgwars"]               # WiGLE keeps a longer gap
+    clock.now += stats.EVERY["wigle"]
+    assert "wigle" in s.refresh(wait=True)
+
+
+def test_growth_keeps_a_point_a_day(site, keyfile):
+    clock = Clock()
+    s = stats.Stats(None, endpoints=site, clock=clock, accounts_path=keyfile)
+    for day, value in enumerate((40000, 41000, 43500, 46000, 48211)):
+        WIGLE["statistics"]["discoveredWiFiGPS"] = value
+        clock.now = 1_800_000_000.0 + day * 86400
+        s.refresh(manual=True, services=("wigle",), wait=True)
+        clock.now += 3600
+        s.refresh(manual=True, services=("wigle",), wait=True)  # a second look the same day replaces the point
+    v = s.view("wigle")
+    assert len(v["history"]) == 5
+    gain, span = v["growth"]
+    assert gain == 8211 and span >= 4 * 86400
+    WIGLE["statistics"]["discoveredWiFiGPS"] = 48211
+
+
+def test_odd_answers_never_break_the_page():
+    assert stats.read_wigle({"statistics": "nope", "rank": "12"})["rank"] == 12
+    assert stats.read_wdgwars({"user": {"username": "x", "wifi": 2, "ble": True}})["total"] == 2
+    assert stats.read_wardrift({"characters": ["?"], "wardrive": []})["networks"] is None
+    assert stats.growth([[0, 1]], 10) is None
+
+
+def test_stats_page_shows_numbers_and_sign_in(app, site, keyfile, tmp_path):
+    from quartermaster import config
+    from qmdesk.core import Controller
+    from qmdesk.window import MainWindow
+
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path / "data", demo=True)
+    ctl.stats = stats.Stats(None, endpoints=site, accounts_path=keyfile)
+    w = MainWindow(ctl, splash=False)
+    w.resize(960, 600)
+    w.show()
+    w.open_page("Stats")
+    page = w.pages["Stats"]
+    for _ in range(200):
+        if not ctl.stats.busy():
+            break
+        threading.Event().wait(0.02)
+    page.refresh(ask=False)
+    app.processEvents()
+    card = page.cards["wigle"]
+    assert card.value.text() == "48,211" and card.chip.text() == "Live"
+    assert page.cards["wdgwars"].value.text() == "39,174"
+    wardrift = page.cards["wardrift"]
+    assert wardrift.body.currentIndex() == 1 and wardrift.password.isVisibleTo(w)
+    assert wardrift.password.echoMode() == wardrift.password.EchoMode.Password
+    # Everything fits the 8-inch screen: no card is cut off at 960 x 600.
+    for c in page.cards.values():
+        assert c.geometry().bottom() <= page.height() and c.width() >= 214
+    ctl.close()

@@ -131,8 +131,46 @@ def main():
     page.tabs.setCurrentIndex(0)
     for name in ("Logs", "Uploads", "Hardware", "Nodes", "Settings", "About"):
         shot(name)
+    ctl.stats = demo_stats(work)
+    ctl.stats.refresh(wait=True)
+    shot("Stats")
     ctl.close()
     print("pictures in", out)
+
+
+def demo_stats(work):
+    """Made-up accounts on the three sites, with a month of growth, so the Stats page has something to show."""
+    from quartermaster import accounts
+    from qmdesk import stats
+    keys = work / "accounts.json"
+    accounts.save({"wigle_name": "AIDdemo00000", "wigle_token": "demo-token-000", "wdgwars_key": "0" * 64}, keys)
+    numbers = {
+        "wigle": {"success": True, "user": "spyglass", "rank": 1520, "monthRank": 88,
+                  "statistics": {"discoveredWiFiGPS": 48211, "discoveredBtGPS": 9120, "discoveredCellGPS": 311,
+                                 "eventMonthCount": 14, "eventPrevMonthCount": 22, "totalWiFiLocations": 402113,
+                                 "first": "2021-04-02"}},
+        "wdgwars": {"username": "spyglass", "wifi": 30500, "ble": 7400, "aircraft": 1210, "mesh": 64,
+                    "total": 39174, "badges": [1, 2, 3, 4, 5, 6, 7], "gang": "Night Owls",
+                    "new_ap_limit": {"used": 812, "limit": 5000}},
+        "wardrift": {"characters": [{"name": "Calico", "level": 17, "currency": 2290, "exp_to_next_level": 640,
+                                     "faction_id": 3, "class_name": "Ranger"}],
+                     "wardrive": {"lifetime": {"access_points_discovered": 41077, "routes_logged": 96,
+                                               "threats_flagged": 12}, "streak_days": 5}},
+    }
+    readers = {"wigle": stats.read_wigle, "wdgwars": stats.read_wdgwars, "wardrift": stats.read_wardrift}
+    fetch = {name: (lambda accounts, base, session=None, n=name: stats.Answer(stats.OK, "", readers[n](numbers[n])))
+             for name in stats.SERVICES}
+    s = stats.Stats(None, accounts_path=keys, fetch=fetch)
+    s.data["wardrift_session"] = {"token": "demo", "username": "spyglass"}
+    now = time.time()
+    for name, end in (("wigle", 48211), ("wdgwars", 39174), ("wardrift", 41077)):
+        value = end * 0.72
+        points = []
+        for day in range(29, 0, -1):
+            value += end * 0.28 / 29 * (0.4 + (day * 7919 % 13) / 10)
+            points.append([now - day * 86400, int(min(value, end))])
+        s.data["history"][name] = points
+    return s
 
 
 if __name__ == "__main__":

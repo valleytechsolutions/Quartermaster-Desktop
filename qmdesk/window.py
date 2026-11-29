@@ -20,12 +20,14 @@ from .foxhunt import FoxhuntPage
 from .plans import PlanPage
 from .reconpage import ReconPage
 from .settingspage import SettingsPage
+from .statspage import StatsPage
 from .wardrive import WardrivePage
 from .widgets import Banner, Chip, label
 
 NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "✛", FoxhuntPage),
        ("Aircraft", "✈", AircraftPage), ("Plan", "⤳", PlanPage),
        ("Analyze", "▦", AnalyzePage), ("Logs", "≡", LogsPage), ("Uploads", "⇪", UploadsPage),
+       ("Stats", "▲", StatsPage),
        ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),
        ("About", "ℹ", AboutPage))
 

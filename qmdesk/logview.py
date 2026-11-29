@@ -354,7 +354,7 @@ class LogMap(TileMap):
             p.setPen(QPen(theme.qcolor(theme.GOLD, alpha + 60), 2))
             p.setBrush(theme.qcolor(theme.GOLD, alpha // 3))
             p.drawEllipse(c, r, r)
-        p.setPen(QPen(QColor("#1a1300"), 2))
+        p.setPen(QPen(QColor(theme.MARK_EDGE), 2))
         p.setBrush(QColor(theme.GOLD))
         p.drawEllipse(c, 5.5, 5.5)
         p.end()

@@ -13,7 +13,7 @@ from .core import distance_m
 from .tilemap import TileMap
 from .widgets import Page, button, card, label, side_by_side
 
-PLAN_COLOR = "#c38bff"
+PLAN_COLOR = theme.PLAN
 COVERED_M = 40.0
 
 

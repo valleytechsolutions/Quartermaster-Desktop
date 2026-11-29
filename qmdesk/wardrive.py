@@ -267,8 +267,8 @@ def scan_fix(error):
 
 
 def glass(widget, radius=8):
-    widget.setStyleSheet("background: rgba(11,13,18,210); border: 1px solid %s; border-radius: %dpx; "
-                         "padding: 4px 9px;" % (theme.LINE, radius))
+    widget.setStyleSheet("background: rgba(%s,210); border: 1px solid %s; border-radius: %dpx; "
+                         "padding: 4px 9px;" % (theme.BG_RGB, theme.LINE, radius))
 
 
 class WardrivePage(Page):
@@ -615,8 +615,8 @@ class WardrivePage(Page):
                 text = "●  Radios starting"
         self.radio_line.setText(text)
         self.radio_line.setToolTip("\n".join(lines))
-        self.radio_line.setStyleSheet("background: rgba(11,13,18,215); border: 1px solid %s; border-radius: 8px; "
-                                      "padding: 4px 9px; color: %s;" % (theme.LINE, theme.AMBER if trouble
+        self.radio_line.setStyleSheet("background: rgba(%s,215); border: 1px solid %s; border-radius: 8px; "
+                                      "padding: 4px 9px; color: %s;" % (theme.BG_RGB, theme.LINE, theme.AMBER if trouble
                                                                           else theme.GREEN))
         self.radio_line.adjustSize()
         self.radio_line.show()
@@ -852,7 +852,7 @@ class WardrivePage(Page):
             self.b_plan.setChecked(shown)
             self.b_plan.blockSignals(False)
         plan = self._plan_points() if shown else []
-        self.map.overlays = [(plan, "#c38bff", True)] if plan else []
+        self.map.overlays = [(plan, theme.PLAN, True)] if plan else []
         if plan and running:
             from .plans import covered
             now = time.monotonic()

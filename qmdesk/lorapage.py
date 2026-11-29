@@ -19,8 +19,8 @@ from .pages import cell, fit_columns, table
 from .tilemap import TileMap
 from .widgets import Chip, Page, button, card, label
 
-MESHTASTIC_COLOR, MESHCORE_COLOR = "#67ea94", "#ff9a1f"
-NETWORK_COLORS = {"meshtastic": MESHTASTIC_COLOR, "meshcore": MESHCORE_COLOR}
+MESHTASTIC_COLOR, MESHCORE_COLOR = theme.MESHTASTIC, theme.MESHCORE
+NETWORK_COLORS = theme.Tokens({"meshtastic": "MESHTASTIC", "meshcore": "MESHCORE"})
 NETWORK_SHORT = {"meshtastic": "MT", "meshcore": "MC"}
 RELAYS = {"ROUTER", "ROUTER_LATE", "ROUTER_CLIENT", "REPEATER", "ROOM_SERVER", "CLIENT_BASE"}
 TRACKERS = {"TRACKER", "TAK_TRACKER", "LOST_AND_FOUND"}
@@ -227,7 +227,7 @@ class MeshMap(TileMap):
         if not selected and any(box.intersects(other) for other in drawn):
             return
         drawn.append(box)
-        p.setPen(QColor(0, 0, 0, 200))
+        p.setPen(theme.qcolor(theme.MAP["halo"], 220))
         p.drawText(QPointF(pt.x() + 16, pt.y() + 4), text)
         p.setPen(QColor(theme.TEXT) if row["live"] else QColor(theme.MUTED))
         p.drawText(QPointF(pt.x() + 15, pt.y() + 3), text)

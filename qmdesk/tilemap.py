@@ -53,8 +53,8 @@ def ramp(t):
     for (t0, c0), (t1, c1) in zip(RAMP, RAMP[1:]):
         if t <= t1:
             k = (t - t0) / (t1 - t0) if t1 > t0 else 0
-            return QColor(*(int(a + (b - a) * k) for a, b in zip(c0, c1)))
-    return QColor(*RAMP[-1][1])
+            return QColor(*(int((a + (b - a) * k) * theme.HEAT_LEVEL) for a, b in zip(c0, c1)))
+    return QColor(*(int(v * theme.HEAT_LEVEL) for v in RAMP[-1][1]))
 
 
 def world_px(lat, lon, zoom):
@@ -248,7 +248,7 @@ class TileMap(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor("#0e1118"))
+        p.fillRect(self.rect(), QColor(theme.MAP_BG))
         self._vector_shown = False
         self._draw_tiles(p)
         if self.show_heat:
@@ -291,8 +291,9 @@ class TileMap(QWidget):
         if image.text("vector"):
             self._vector_shown = True
         else:
-            # Darken the light OSM style so it sits in a dark console, and the heat stands out.
-            p.fillRect(target, QColor(8, 10, 16, 120))
+            # Darken the light OSM style so it sits in a dark theme, and the heat stands out. Light themes keep it.
+            if theme.TILE_SHADE:
+                p.fillRect(target, theme.qcolor(theme.MAP_BG, theme.TILE_SHADE))
 
     def _draw_parent(self, p, x, y, target):
         """While a tile loads, a stretched piece of a coarser one it is part of; else a plain grid."""
@@ -317,8 +318,8 @@ class TileMap(QWidget):
                 sx, sy = (x - ((x >> up) << up)) * size, (y - ((y >> up) << up)) * size
                 self._put(p, target, image, QRectF(sx, sy, size, size))
                 return
-        p.fillRect(target, QColor("#10141c"))
-        p.setPen(QPen(QColor("#1a1f2b"), 1))
+        p.fillRect(target, QColor(theme.MAP_EMPTY))
+        p.setPen(QPen(QColor(theme.MAP_GRID), 1))
         p.drawRect(target)
 
     def _draw_heat(self, p):
@@ -440,12 +441,12 @@ class TileMap(QWidget):
             arrow.lineTo(0, 4)
             arrow.lineTo(-9, 9)
             arrow.closeSubpath()
-            p.setPen(QPen(QColor("#1a1300"), 2))
+            p.setPen(QPen(QColor(theme.MARK_EDGE), 2))
             p.setBrush(QColor(theme.GOLD))
             p.drawPath(arrow)
             p.restore()
         else:
-            p.setPen(QPen(QColor("#1a1300"), 3))
+            p.setPen(QPen(QColor(theme.MARK_EDGE), 3))
             p.setBrush(QColor(theme.GOLD))
             p.drawEllipse(pt, 8, 8)
 
@@ -456,7 +457,7 @@ class TileMap(QWidget):
         box = QRectF(self.width() - rect.width() - 14, self.height() - rect.height() - 8, rect.width() + 10,
                      rect.height() + 4)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(0, 0, 0, 150))
+        p.setBrush(theme.qcolor(theme.BG, 170))
         p.drawRoundedRect(box, 4, 4)
         p.setPen(QColor(theme.MUTED))
         p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)

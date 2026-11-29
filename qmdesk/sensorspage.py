@@ -156,3 +156,4 @@ class SensorsPage(Page):
                       "%.1f km" % (r["spread"] / 1000.0) if r["spread"] >= 100 else "—", ago(r["age"]))
             for col, value in enumerate(values):
                 self.table.setItem(i, col, cell(value, color, mono=col == 2))
+        self.table._fitter.fit()        # readings change how wide the columns need to be

@@ -22,6 +22,9 @@ def main(argv=None):
     parser.add_argument("--format", choices=("kml", "gpx", "geojson"), default="kml",
                         help="the export format: kml (Google Earth), gpx (GPS track) or geojson (default kml)")
     parser.add_argument("--out", metavar="FILE", help="where the export goes (default: next to the first log)")
+    # Used when the app reopens itself in a new theme: back on the same page, at the same size.
+    parser.add_argument("--page", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--geometry", default="", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     from . import __version__
@@ -41,7 +44,9 @@ def main(argv=None):
     from quartermaster import config, faults
     from quartermaster.engine import DEFAULT_ROOT
 
+    # The theme goes on before any page is made, so every page is built in its colours.
     from . import theme
+    theme.apply_saved()
     from .boot import ASSETS
     from .core import Controller
     from .window import MainWindow
@@ -52,6 +57,7 @@ def main(argv=None):
     app.setWindowIcon(QIcon(str(ASSETS / "icon.png")))
     app.setFont(theme.ui_font(10))
     app.setStyleSheet(theme.STYLE)
+    app.setPalette(theme.qt_palette())
 
     stopped = threading.Event()
     from quartermaster import hardware
@@ -87,8 +93,14 @@ def main(argv=None):
     ctl.start()
 
     window = MainWindow(ctl, splash=not args.no_splash)
+    if args.page in window.pages:
+        window.open_page(args.page)
     if args.windowed:
-        window.resize(1280, 800)
+        try:
+            x, y, w, h = (int(v) for v in args.geometry.split(","))
+            window.setGeometry(x, y, max(w, 960), max(h, 600))
+        except ValueError:
+            window.resize(1280, 800)
         window.show()
     else:
         window.showFullScreen()
@@ -96,9 +108,14 @@ def main(argv=None):
     signal.signal(signal.SIGINT, lambda *_: window.close())
     signal.signal(signal.SIGTERM, lambda *_: window.close())
     try:
-        return app.exec()
+        code = app.exec()
     finally:
         stopped.set()
+    if window.reopen_args is not None:
+        # A new theme: the window has closed properly (a scan saved its log), so the app starts again in it.
+        os.chdir(str(Path(__file__).resolve().parent.parent))
+        os.execv(sys.executable, [sys.executable, "-m", "qmdesk"] + window.reopen_args)
+    return code
 
 
 def export(paths, fmt, out=None):

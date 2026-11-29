@@ -26,7 +26,7 @@ from .widgets import Page, Reflow, button, card, fmt_time, label
 
 LATEST, EVERY = "latest", "every"
 COLOR_MODES = ("Band", "Security", "Signal")
-FINDING_COLORS = {"bad": theme.RED, "warn": theme.AMBER, "ok": theme.GREEN, "info": theme.BLUE}
+FINDING_COLORS = theme.Tokens({"bad": "RED", "warn": "AMBER", "ok": "GREEN", "info": "BLUE"})
 FINDING_MARKS = {"bad": "▲", "warn": "●", "ok": "✓", "info": "•"}
 
 
@@ -76,7 +76,7 @@ class AnalyzeMap(TileMap):
                 p.setPen(QPen(theme.qcolor(theme.GOLD, alpha + 60), 2))
                 p.setBrush(theme.qcolor(theme.GOLD, alpha // 3))
                 p.drawEllipse(c, r, r)
-            p.setPen(QPen(QColor("#1a1300"), 2))
+            p.setPen(QPen(QColor(theme.MARK_EDGE), 2))
             p.setBrush(QColor(theme.GOLD))
             p.drawEllipse(c, 6, 6)
         if self.show_pins:
@@ -121,7 +121,7 @@ class AnalyzeMap(TileMap):
                 if all(not box.intersects(o) for o in boxes) and 0 <= box.left() and box.right() <= self.width():
                     boxes.append(box)
                     p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(QColor(0, 0, 0, 185))
+                    p.setBrush(theme.qcolor(theme.BG, 205))
                     p.drawRoundedRect(box, 4, 4)
                     p.setPen(QColor(category_color(members[0]["category"])))
                     p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
@@ -139,7 +139,7 @@ class AnalyzeMap(TileMap):
         center = QPointF(pt.x(), pt.y() - 20)
         if count > 1:
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor("#0b0d12"))
+            p.setBrush(QColor(theme.BG))
             p.drawEllipse(center, 7, 7)
             p.setPen(QColor(theme.TEXT))
             p.setFont(theme.ui_font(7.5 if count < 10 else 6.5, QFont.Weight.Bold))
@@ -147,7 +147,7 @@ class AnalyzeMap(TileMap):
                        str(count) if count < 100 else "99+")
         else:
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor("#0b0d12"))
+            p.setBrush(QColor(theme.BG))
             p.drawEllipse(center, 3.5, 3.5)
 
     def _pick(self, lat, lon):
@@ -415,7 +415,6 @@ class Flow(QWidget):
         super().resizeEvent(event)
 
 
-FINDING_TINTS = {"bad": "#2a1217", "warn": "#2a210c", "ok": "#0f2419", "info": "#111a28"}
 FINDING_NAMES = {"bad": "HIGH", "warn": "MEDIUM", "ok": "GOOD", "info": "INFO"}
 
 
@@ -433,7 +432,7 @@ class Finding(QFrame):
         self.setStyleSheet(
             "QFrame#finding { background: %s; border: 1px solid %s; border-left: 3px solid %s; border-radius: 7px; }"
             "QFrame#finding:hover { border-color: %s; border-left: 3px solid %s; }"
-            % (FINDING_TINTS[level], theme.LINE, color, theme.FAINT, color))
+            % (theme.mix(color, theme.PANEL, 0.1), theme.LINE, color, theme.FAINT, color))
         lay = QHBoxLayout(self)
         lay.setContentsMargins(8, 5, 8, 5)
         lay.setSpacing(8)
@@ -696,7 +695,7 @@ class AnalyzePage(Page):
         tools.setContentsMargins(10, 10, 10, 10)
         self.map_key = label("", None, 8.5)
         self.map_key.setTextFormat(Qt.TextFormat.RichText)
-        self.map_key.setStyleSheet("background: rgba(0,0,0,170); border-radius: 8px; padding: 4px 9px;")
+        self.map_key.setStyleSheet("background: rgba(%s,205); border-radius: 8px; padding: 4px 9px;" % theme.BG_RGB)
         key_row = QHBoxLayout()
         key_row.addWidget(self.map_key)
         key_row.addStretch(1)
@@ -1184,7 +1183,7 @@ class AnalyzePage(Page):
         if self.color_mode == "Security":
             parts = [dot(security_color(s), s) for s in analysis.SECURITY_ORDER]
         elif self.color_mode == "Signal":
-            parts = [dot(theme.GREEN, "-55 or better"), dot(theme.GOLD, "-67"), dot(theme.AMBER, "-78"),
+            parts = [dot(theme.GREEN, "-55 or better"), dot(theme.SIG_MID, "-67"), dot(theme.AMBER, "-78"),
                      dot(theme.RED, "weaker")]
         else:
             parts = [dot(theme.BAND_COLORS[b], "%s GHz" % b) for b in ("2.4", "5", "6")]

@@ -20,7 +20,7 @@ from .analysis import BLE, BT, SECURITY_NOTES, SECURITY_ORDER, SECURITY_SCORE, W
 from .charts import category_color, heat_color, security_color
 from .oui import RANDOM, UNKNOWN
 
-FINDING_COLORS = {"bad": theme.RED, "warn": theme.AMBER, "ok": theme.GREEN, "info": theme.BLUE}
+FINDING_COLORS = theme.Tokens({"bad": "RED", "warn": "AMBER", "ok": "GREEN", "info": "BLUE"})
 FINDING_NAMES = {"bad": "High", "warn": "Medium", "ok": "Good", "info": "Info"}
 INVENTORY_LIMIT = 5000
 ASSETS = Path(__file__).resolve().parent / "assets"
@@ -631,7 +631,10 @@ def write_report(report, folder, picture=None):
     stamp = time.strftime("%Y%m%d-%H%M", time.localtime(report.started or time.time()))
     path = folder / ("wardrive-report_%s.html" % stamp)
     tmp = path.with_suffix(".part")
-    tmp.write_text(build(report, picture), encoding="utf-8")
+    # The report has a light and a dark look of its own, so it is made in the original colours whatever the app wears.
+    with theme.using(theme.DEFAULT):
+        page = build(report, picture)
+    tmp.write_text(page, encoding="utf-8")
     tmp.replace(path)
     return path
 

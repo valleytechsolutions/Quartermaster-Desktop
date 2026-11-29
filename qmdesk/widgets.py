@@ -483,7 +483,7 @@ class Banner(QFrame):
         self.hidden_by_user.emit()
 
     def show_alert(self, title, detail, rssi=None, strong=False):
-        edge, fill = (theme.RED, "#2e0d12") if strong else (theme.AMBER, "#2e2208")
+        edge, fill = (theme.RED, theme.BAD_BG) if strong else (theme.AMBER, theme.WARN_BG)
         self.setStyleSheet("#banner { background: %s; border: 1px solid %s; border-left: 5px solid %s; }"
                            "#bannerTitle { color: %s; }" % (fill, edge, edge, edge))
         self.title.setText(title)

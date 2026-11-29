@@ -408,3 +408,24 @@ def test_export_from_the_command_line(tmp_path, capsys):
     assert main(["--export", str(log), "--format", "geojson"]) == 0
     assert (tmp_path / "drive.geojson").is_file() and "Wrote" in capsys.readouterr().out
     assert main(["--export", str(tmp_path / "missing.csv")]) == 2
+
+
+def test_column_fitter_keeps_hidden_headers_measured(app):
+    """Qt gives a hidden column's header no width: the fitter must remember it, or hidden columns look as if they
+    fit, come back, and squeeze the stretching column."""
+    from qmdesk.pages import cell, fit_columns, table
+    t = table(["Kind", "Reading", "A long header here", "Another long header"], stretch=1)
+    fitter = fit_columns(t, (0, 1, 2, 3))
+    t.setRowCount(1)
+    for col, value in enumerate(("Tyre sensor", "33.5 psi, 77.0 °F", "x", "y")):
+        t.setItem(0, col, cell(value))
+    t.resize(300, 200)
+    t.show()
+    app.processEvents()
+    for _ in range(3):              # every pass must give the same answer
+        fitter.fit()
+        assert t.isColumnHidden(3)
+        assert not t.isColumnHidden(1)
+    used = sum(t.horizontalHeader().sectionSize(c) for c in range(4) if not t.isColumnHidden(c))
+    assert used <= t.viewport().width() + 1
+    t.close()

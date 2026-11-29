@@ -56,6 +56,13 @@ The line under the profiles says whether the radio helper is ready. If it is not
 screen. After a turn you pick by hand, a card asks whether to keep it and turns the screen back by itself after 15
 seconds if nobody answers. See [Screen rotation](Screen-rotation.md).
 
+## Appearance
+
+Seven themes, each shown as a small picture of the app in its colours. Click one to choose it: it is saved straight
+away, and **Reopen now** brings the app back in it, on the Settings page, in about two seconds. If a scan is running,
+the button says **Stop scan and reopen** (the log is saved first), or the theme simply comes on the next time you open
+the app. **Keep** goes back to the theme in use. See [Themes](Themes.md) for all seven.
+
 ## Network watch and sensors
 
 - **My networks**: your own Wi-Fi networks, each as `Name = address, address`. The same name from any other address

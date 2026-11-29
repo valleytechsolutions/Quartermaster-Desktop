@@ -39,6 +39,7 @@ class ColumnFitter(QObject):
         super().__init__(table)
         self.table, self.order, self.widths = table, list(order), dict(widths or {})
         self.user_hidden = set()
+        self.heads = {}         # each header's width, from when it was shown: Qt gives 0 for a hidden one
         table.viewport().installEventFilter(self)
         model = table.model()
         for signal in (model.rowsInserted, model.modelReset, model.layoutChanged):
@@ -64,7 +65,9 @@ class ColumnFitter(QObject):
         header = t.horizontalHeader()
         need = {}
         for c in range(header.count()):
-            need[c] = self.widths.get(c) or max(t.sizeHintForColumn(c), header.sectionSizeHint(c))
+            if not t.isColumnHidden(c):
+                self.heads[c] = header.sectionSizeHint(c)
+            need[c] = self.widths.get(c) or max(t.sizeHintForColumn(c), self.heads.get(c, 0))
         count = header.count()
         keep = [c for c in range(count) if c not in self.order]
         used = sum(need[c] for c in keep)

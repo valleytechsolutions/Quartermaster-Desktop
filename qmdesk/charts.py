@@ -325,17 +325,25 @@ class Timeline(QWidget):
             self.picked.emit(float(self.bins[i][0]))
 
 
-SECURITY_COLORS = {"Open": theme.RED, "WEP": "#ff7a45", "WPA": theme.AMBER, "WPA2": theme.GOLD,
-                   "WPA2/WPA3": "#9bd35a", "WPA3": theme.GREEN, "OWE": theme.CYAN, "Enterprise": theme.BLUE}
-CATEGORY_COLORS = {"flock": theme.RED, "axon": theme.RED, "alpr": theme.RED, "mine": theme.GOLD,
-                   "glasses": "#ff5ad1", "skimmer": "#ff7a45", "raven": theme.AMBER, "airtag": theme.VIOLET,
-                   "samsung_tag": theme.VIOLET, "google_tag": theme.VIOLET, "tile": theme.VIOLET, "drone": theme.CYAN,
-                   "camera": theme.AMBER, "ring": theme.AMBER, "deauth": theme.RED, "eviltwin": theme.RED,
-                   "hacker": "#ff5ad1", "lorawan": theme.BLUE, "ibeacon": theme.BLUE, "listener": theme.CYAN}
+SECURITY_COLORS = theme.Tokens({"Open": "RED", "WEP": "ORANGE", "WPA": "AMBER", "WPA2": "YELLOW",
+                                 "WPA2/WPA3": "LIME", "WPA3": "GREEN", "OWE": "CYAN", "Enterprise": "BLUE"})
+CATEGORY_COLORS = theme.Tokens({"flock": "RED", "axon": "RED", "alpr": "RED", "mine": "GOLD",
+                                 "glasses": "PINK", "skimmer": "ORANGE", "raven": "AMBER", "airtag": "VIOLET",
+                                 "samsung_tag": "VIOLET", "google_tag": "VIOLET", "tile": "VIOLET", "drone": "CYAN",
+                                 "camera": "AMBER", "ring": "AMBER", "deauth": "RED", "eviltwin": "RED",
+                                 "hacker": "PINK", "lorawan": "BLUE", "ibeacon": "BLUE", "listener": "CYAN"})
 
 
 def category_color(category):
     return CATEGORY_COLORS.get(category, theme.AMBER)
+
+
+GRADE_COLORS = theme.Tokens({"A": "GREEN", "B": "LIME", "C": "YELLOW", "D": "ORANGE", "F": "RED"})
+
+
+def grade_color(grade):
+    """A security grade's colour in the theme that is on (the grade itself carries the original one)."""
+    return GRADE_COLORS.get(grade.get("letter"), grade.get("color") or theme.MUTED)
 
 
 def security_color(security):
@@ -376,14 +384,14 @@ class GradeBadge(QWidget):
                   "No Wi-Fi to grade", theme.FAINT, 10)
             p.end()
             return
-        color = QColor(g["color"])
+        color = QColor(grade_color(g))
         glow = QColor(color)
         glow.setAlpha(40)
         p.setPen(QPen(glow, thick + 8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawArc(inner, 90 * 16, -int(360 * 16 * g["score"] / 100.0))
         p.setPen(QPen(color, thick, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawArc(inner, 90 * 16, -int(360 * 16 * max(1, g["score"]) / 100.0))
-        _text(p, box.adjusted(0, -6, 0, -6), g["letter"], g["color"], 30, QFont.Weight.Black,
+        _text(p, box.adjusted(0, -6, 0, -6), g["letter"], grade_color(g), 30, QFont.Weight.Black,
               Qt.AlignmentFlag.AlignHCenter)
         _text(p, QRectF(box.left(), box.center().y() + 14, box.width(), 14), "%d / 100" % g["score"], theme.MUTED,
               7.5, QFont.Weight.DemiBold, Qt.AlignmentFlag.AlignHCenter)
@@ -420,7 +428,7 @@ class RouteSketch(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         p.setPen(QPen(QColor(theme.LINE), 1))
-        p.setBrush(QColor("#0e1118"))
+        p.setBrush(QColor(theme.MAP_BG))
         p.drawRoundedRect(r, 10, 10)
         # A faint grid, like a chart plotter.
         p.setPen(QPen(theme.qcolor(theme.LINE, 120), 1))
@@ -466,7 +474,7 @@ class RouteSketch(QWidget):
             p.drawEllipse(xy(lat, lon), 3.6 if strong else 2.6, 3.6 if strong else 2.6)
         start, end = xy(*self.pieces[0][0]), xy(*self.pieces[-1][-1])
         for pt, color in ((start, theme.GREEN), (end, theme.RED)):
-            p.setPen(QPen(QColor("#0b0d12"), 2))
+            p.setPen(QPen(QColor(theme.BG), 2))
             p.setBrush(QColor(color))
             p.drawEllipse(pt, 4.5, 4.5)
         p.end()
@@ -553,7 +561,7 @@ class Curve(QWidget):
             p.setPen(QPen(QColor(theme.GOLD), 1.2))
             p.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()))
             for v, color in ((w, theme.WIFI_COLOR), (w + b, theme.BLE_COLOR)):
-                p.setPen(QPen(QColor("#0b0d12"), 2))
+                p.setPen(QPen(QColor(theme.BG), 2))
                 p.setBrush(QColor(color))
                 p.drawEllipse(xy(t, v), 4, 4)
         p.end()

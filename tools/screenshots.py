@@ -177,7 +177,20 @@ def main():
         page.open_spot(max(flock, key=lambda s: s.drives))
         shot("Sightings", "sightings-detail")
     page.back()
-    for name in ("Logs", "Hardware", "Nodes", "Settings", "About"):
+    shot("Logs")
+    logs = w.pages["Logs"]
+    wifi_logs = [f for f in logs._paths if f["kind"] == "Wi-Fi + BT"]
+    if wifi_logs:
+        logs.open_logs(wifi_logs[:1])
+        logs.analyzer.open(logs.analyzer.paths, wait=True)
+        logs.analyzer.open_section("wifi")
+        w.open_page("Logs")
+        run(0.5)
+        logs.analyzer.table.selectRow(2)
+        logs.analyzer.map.fit_rows()
+        shot("Logs", "logs-analyzer")
+        logs.show_list()
+    for name in ("Hardware", "Nodes", "Settings", "About"):
         shot(name)
     ctl.stats = demo_stats(work)
     ctl.stats.refresh(wait=True)

@@ -379,6 +379,8 @@ class MainWindow(QMainWindow):
             # hold the whole page wider than the screen: forget them all.
             for layout in page.findChildren(QLayout):
                 layout.invalidate()
+            for widget in page.findChildren(QWidget):
+                widget.updateGeometry()
             page.updateGeometry()
         self._fit_header()
         return shape

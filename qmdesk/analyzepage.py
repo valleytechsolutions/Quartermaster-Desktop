@@ -21,7 +21,6 @@ from .analysis import BLE, BT, SECURITY_NOTES, WIFI
 from .charts import (Bars, Columns, Curve, GradeBadge, Ring, RouteSketch, Timeline, category_color, heat_color,
                      security_color)
 from .oui import RANDOM, UNKNOWN, VENDORS
-from .pages import fit_columns
 from .tilemap import TileMap
 from .widgets import Page, Reflow, button, card, fmt_time, label
 
@@ -924,6 +923,7 @@ class AnalyzePage(Page):
             if i != 1:
                 header.resizeSection(i, width)
         # The columns that fit, the most telling first, so the list never scrolls sideways.
+        from .pages import fit_columns          # here, not at the top: pages imports the log analyzer, which imports this
         fit_columns(self.table, (1, 0, 2, 4, 7, 6, 3, 8, 5, 10, 9, 11), {**dict(enumerate(widths)), 1: 160})
         self.table.doubleClicked.connect(lambda index: self._show_device(
             self.model.rows[self.proxy.mapToSource(index).row()]))

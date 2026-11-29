@@ -4,13 +4,15 @@ import subprocess
 import time
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
-from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout)
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QMenu,
+                               QMessageBox, QStackedWidget, QTableWidget, QTableWidgetItem,
+                               QTableWidgetSelectionRange, QVBoxLayout, QWidget)
 
 from quartermaster import accounts
 
-from . import __version__, theme
+from . import __version__, logbook, theme
+from .logview import LogAnalyzer
 from .widgets import Chip, FitLabel, Page, button, card, fmt_size, label
 
 
@@ -101,33 +103,173 @@ def page_layout(page):
     return lay
 
 
+KIND_COLORS = {"Wi-Fi + BT": theme.WIFI_COLOR, "Aircraft": theme.CYAN, "Mesh": theme.GREEN, "LoRa packets": theme.GREEN}
+
+
 class LogsPage(Page):
+    """Every log on this computer. Open one (or pick several to merge them) to analyze everything in it, one kind of
+    radio at a time; delete the ones you no longer want."""
+
     title = "Logs"
 
     def __init__(self, ctl, parent=None):
         super().__init__(ctl, parent)
-        lay = page_layout(self)
-        lay.addWidget(label("WigleWifi-1.6 CSV logs, ready for WiGLE, WDGWars and Wardrift. Aircraft and mesh logs go "
-                            "to WDGWars and Wardrift only.", "help", 9.5, wrap=True))
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.stack = QStackedWidget()
+        outer.addWidget(self.stack)
+
+        lst = QWidget()
+        lay = page_layout(lst)
+        lay.addWidget(label("Open a log to see everything in it: Wi-Fi, Bluetooth, cell towers, LoRa, aircraft and "
+                            "every alert, each with its own list, filters and map. Pick several to merge them. "
+                            "WiGLE logs upload to WiGLE, WDGWars and Wardrift; aircraft and mesh logs to WDGWars "
+                            "and Wardrift.", "help", 9.5, wrap=True))
         self.table = table(("Log", "Kind", "Size", "Saved", "WiGLE", "WDGWars", "Wardrift"))
         fit_columns(self.table, (0, 4, 5, 6, 3, 1, 2))
-        self.table.cellDoubleClicked.connect(lambda row, col: self.analyze())
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)     # keep .wigle / .aircraft / .mesh in view
+        self.table.cellDoubleClicked.connect(lambda row, col: self.open_logs())
+        self.table.itemSelectionChanged.connect(self._selection_changed)
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._menu)
+        tools = QHBoxLayout()
+        tools.setSpacing(8)
+        self.b_open = button("Open", "primary", lambda: self.open_logs())
+        self.b_report = button("Drive report", None, self.analyze)
+        self.b_report.setToolTip("The Analyze page's full report of the picked Wi-Fi logs")
+        self.b_delete = button("Delete…", "danger", lambda: self.delete())
+        self.b_folder = button("Open folder", None, self.open_folder)
+        for b in (self.b_open, self.b_report, self.b_delete):
+            tools.addWidget(b)
+        tools.addStretch(1)
+        tools.addWidget(self.b_folder)
+        lay.addLayout(tools)
         lay.addWidget(self.table, 1)
-        lay.addWidget(label("Double-click a Wi-Fi log to analyze it.", "muted", 8.5))
+        self.hint = label("Double-click a log to open it. Ctrl or Shift + click picks several. Delete removes the "
+                          "picked logs.", "muted", 8.5, wrap=True)
+        lay.addWidget(self.hint)
+        self.stack.addWidget(lst)
+
+        self.analyzer = LogAnalyzer(root=ctl.root, toast=lambda *a, **k: self.window().toast(*a, **k))
+        self.analyzer.back.connect(self.show_list)
+        self.analyzer.report.connect(self._drive_report)
+        holder = QWidget()
+        hl = QVBoxLayout(holder)
+        hl.setContentsMargins(16, 12, 16, 12)
+        hl.addWidget(self.analyzer)
+        self.stack.addWidget(holder)
+
+        QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), self.table, activated=self.delete,
+                  context=Qt.ShortcutContext.WidgetShortcut)
+        QShortcut(QKeySequence(Qt.Key.Key_Return), self.table, activated=self.open_logs,
+                  context=Qt.ShortcutContext.WidgetShortcut)
+        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self.show_list)
         self._sig = None
         self._paths = []
+        self._selection_changed()
 
-    def actions(self):
-        return [button("Analyze", None, self.analyze), button("Open folder", None, self.open_folder)]
+    def _selected(self):
+        rows = sorted({i.row() for i in self.table.selectedIndexes()})
+        return [self._paths[r] for r in rows if r < len(self._paths)]
+
+    def _selection_changed(self):
+        picked = self._selected()
+        self.b_open.setEnabled(bool(picked) or bool(self._paths))
+        self.b_open.setText("Open %d merged" % len(picked) if len(picked) > 1 else "Open")
+        self.b_delete.setEnabled(bool(picked) and not all(f["active"] for f in picked))
+        self.b_report.setEnabled(any(f["kind"] == "Wi-Fi + BT" for f in (picked or self._paths)))
+
+    # Opening
+    def open_logs(self, files=None):
+        files = files or self._selected() or self._paths[:1]
+        if not files:
+            return
+        self.open_paths([f["path"] for f in files])
+
+    def open_paths(self, paths):
+        self.analyzer.open(paths)
+        self.stack.setCurrentIndex(1)
+
+    def set_shape(self, shape):
+        """A narrow screen gets short button names, so the tools stay on one line."""
+        super().set_shape(shape)
+        narrow = shape == "narrow"
+        self.b_report.setText("Report" if narrow else "Drive report")
+        self.b_folder.setText("Folder" if narrow else "Open folder")
+        self.b_folder.setToolTip("Open the logs folder" if narrow else "")
+        self.analyzer.set_narrow(narrow)
+
+    def show_list(self):
+        if self.stack.currentIndex() != 0:
+            self.stack.setCurrentIndex(0)
+            self.table.setFocus()
 
     def analyze(self):
-        rows = sorted({i.row() for i in self.table.selectedIndexes()})
-        files = [self._paths[r] for r in rows if r < len(self._paths) and self._paths[r]["kind"] == "Wi-Fi + BT"]
+        files = [f for f in self._selected() if f["kind"] == "Wi-Fi + BT"]
         if not files:
-            wifi = [f for f in self._paths if f["kind"] == "Wi-Fi + BT"]
-            files = wifi[:1]
-        if files and hasattr(self.window(), "analyze"):
-            self.window().analyze([f["path"] for f in files])
+            files = [f for f in self._paths if f["kind"] == "Wi-Fi + BT"][:1]
+        if files:
+            self._drive_report([f["path"] for f in files])
+
+    def _drive_report(self, paths):
+        if paths and hasattr(self.window(), "analyze"):
+            self.window().analyze(paths)
+
+    # Deleting
+    def delete(self, files=None, confirm=True):
+        files = [f for f in (files or self._selected()) if not f["active"]]
+        if not files:
+            return []
+        if confirm:
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setWindowTitle("Delete logs")
+            names = [f["name"] for f in files]
+            box.setText("Delete %s?" % (names[0] if len(names) == 1 else "%d logs" % len(names)))
+            pending = [f["name"] for f in files if f["kind"] != "LoRa packets" and
+                       any(self.ctl.uploader.ledger.state(f["name"], s) not in ("done", "duplicate")
+                           for s in ("wigle", "wdgwars", "wardrift"))]
+            more = "This can't be undone."
+            if pending:
+                more = ("%d of them %s not uploaded everywhere yet. " % (len(pending), "is" if len(pending) == 1
+                                                                          else "are")) + more
+            box.setInformativeText(more)
+            if len(names) > 1:
+                box.setDetailedText("\n".join(names))
+            yes = box.addButton("Delete", QMessageBox.ButtonRole.DestructiveRole)
+            box.addButton(QMessageBox.StandardButton.Cancel)
+            box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+            box.exec()
+            if box.clickedButton() is not yes:
+                return []
+        deleted, failed = logbook.delete_logs([f["path"] for f in files], active=self.ctl.active_log())
+        self._sig = None
+        self.refresh()
+        if failed:
+            self.window().toast("Could not delete %s: %s" % (failed[0][0].name, failed[0][1]), theme.RED, 6)
+        else:
+            n = len(files)
+            self.window().toast("Deleted %d log%s" % (n, "" if n == 1 else "s"), theme.GREEN)
+        return deleted
+
+    def _menu(self, pos):
+        row = self.table.rowAt(pos.y())
+        if row < 0:
+            return
+        if row not in {i.row() for i in self.table.selectedIndexes()}:
+            self.table.selectRow(row)
+        picked = self._selected()
+        m = QMenu(self)
+        m.addAction("Open merged" if len(picked) > 1 else "Open", self.open_logs)
+        if any(f["kind"] == "Wi-Fi + BT" for f in picked):
+            m.addAction("Drive report", self.analyze)
+        m.addAction("Copy file path", lambda: QGuiApplication.clipboard().setText(
+            "\n".join(str(f["path"]) for f in picked)))
+        m.addSeparator()
+        d = m.addAction("Delete…", self.delete)
+        d.setEnabled(not all(f["active"] for f in picked))
+        m.exec(self.table.viewport().mapToGlobal(pos))
 
     def open_folder(self):
         self.ctl.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -143,19 +285,31 @@ class LogsPage(Page):
         sig = [(f["name"], f["size"], f["active"]) for f in files]
         if sig == self._sig:
             return
+        picked = {f["name"] for f in self._selected()}
         self._sig = sig
         self._paths = files
         self.table.setRowCount(len(files))
         for i, f in enumerate(files):
             self.table.setItem(i, 0, cell(f["name"] + ("  (recording)" if f["active"] else ""),
                                           theme.GOLD if f["active"] else None, mono=True))
-            self.table.setItem(i, 1, cell(f["kind"]))
+            self.table.setItem(i, 1, cell(f["kind"], KIND_COLORS.get(f["kind"])))
             self.table.setItem(i, 2, cell(fmt_size(f["size"])))
             self.table.setItem(i, 3, cell(time.strftime("%Y-%m-%d %H:%M", time.localtime(f["mtime"]))))
             for col, service in ((4, "wigle"), (5, "wdgwars"), (6, "wardrift")):
+                if f["kind"] == "LoRa packets" or (service == "wigle" and f["kind"] != "Wi-Fi + BT"):
+                    self.table.setItem(i, col, cell("—", theme.FAINT))
+                    continue
                 state = ledger.state(f["name"], service)
                 color = {"done": theme.GREEN, "duplicate": theme.GREEN, "rejected": theme.RED}.get(state, theme.MUTED)
                 self.table.setItem(i, col, cell(state or ("—" if f["active"] else "waiting"), color))
+        if picked:
+            self.table.blockSignals(True)
+            for i, f in enumerate(files):
+                if f["name"] in picked:
+                    self.table.setRangeSelected(QTableWidgetSelectionRange(i, 0, i, self.table.columnCount() - 1),
+                                                True)
+            self.table.blockSignals(False)
+        self._selection_changed()
 
 
 class ApiKeysCard(QFrame):

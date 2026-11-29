@@ -417,3 +417,43 @@ def test_card_names_shrink_together_before_they_are_cut(app):
     app.processEvents()
     assert {card.title.font().pointSizeF() for card in cards} == {8.0}   # back to full size when there is room
     row.close()
+
+
+def test_log_analyzer_fits_every_shape(app, tmp_path):
+    """The Logs page with a drive open: every section and view, at every size, nothing cut off."""
+    from qmdesk import theme
+    from qmdesk.window import MainWindow
+    from test_logs import write_drive
+    app.setStyleSheet(theme.STYLE)
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path / "data", demo=True)
+    write_drive(ctl.root)
+    w = MainWindow(ctl, splash=False)
+    w.resize(960, 600)
+    w.show()
+    try:
+        w.open_page("Logs")
+        page = w.pages["Logs"]
+        page.refresh()
+        page.table.selectRow(next(i for i, f in enumerate(page._paths) if f["kind"] == "Wi-Fi + BT"))
+        page.open_logs()
+        an = page.analyzer
+        an.open(an.paths, wait=True)
+        for size in SIZES:
+            w.resize(*size)
+            for _ in range(5):
+                app.processEvents()
+                time.sleep(0.01)
+            for key in an.buttons:
+                an.open_section(key)
+                for view in (("list", "both", "map") if key != "overview" else ("both",)):
+                    if key != "overview":
+                        an.set_view(view)
+                    for _ in range(3):
+                        app.processEvents()
+                    assert page.minimumSizeHint().width() <= page.width(), (key, view, size)
+                    bad = overflow(page)
+                    assert not bad, (key, view, size, bad[:5])
+                    assert not an.table.isVisible() or an.table.horizontalScrollBar().maximum() == 0, (key, size)
+    finally:
+        w.close()
+        app.setStyleSheet("")

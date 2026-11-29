@@ -23,6 +23,8 @@ you heard it.
 | Heat line | The route you drove, coloured from blue (little found) to red (a lot). |
 | Networks | A dot for every network and device, in its band colour. Wi-Fi dots are larger. Where a network was heard from several places, its dot is put where it most likely is. |
 | Plan | The drive you planned on the [Plan](Plan-a-drive.md) page, with how much of it you have covered. |
+| Guide me | Turn-by-turn directions along that plan. See [Drive it](Plan-a-drive.md#drive-it). |
+| Big map | Hide the live list so the map has the whole page (F9). On by itself while directions are on. |
 
 The map uses OpenStreetMap. With [offline maps](Offline-maps.md) it works with no connection.
 

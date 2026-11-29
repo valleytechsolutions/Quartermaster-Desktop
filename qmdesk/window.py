@@ -149,6 +149,7 @@ class MainWindow(QMainWindow):
                 w.hide()
                 self.action_box.addWidget(w)
         QShortcut(QKeySequence("F11"), self, activated=self.toggle_full_screen)
+        QShortcut(QKeySequence("F9"), self, activated=lambda: self.pages["Wardrive"].b_big.click())
         QShortcut(QKeySequence("Ctrl+Q"), self, activated=self.close)
 
         self.timer = QTimer(self)
@@ -219,6 +220,8 @@ class MainWindow(QMainWindow):
 
     def _booted(self):
         self.boot = None
+        if self.pages["Wardrive"].resume_guidance():
+            self.toast("Directions picked up where you left the plan")
         if self.ctl.cfg.get("auto_start") and not self.ctl.wardriving:
             self.pages["Wardrive"].toggle()
 

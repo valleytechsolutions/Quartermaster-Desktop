@@ -101,12 +101,15 @@ def main():
     route = [(lat, lon), (lat, lon + 0.006), (lat + 0.004, lon + 0.006), (lat + 0.004, lon - 0.004),
              (lat - 0.003, lon - 0.004)]
     page = w.pages["Plan"]
+    w.open_page("Plan")
     for a, b in route:
         page._add(a, b)
+        page.join()
+        run(0.2)
     page.name.setText("Downtown loop")
     page._save()
     page._use()
-    page.map.fit(route)
+    page.map.fit(page.plan.points)
     shot("Plan")
 
     ctl.start_wardrive()
@@ -114,6 +117,24 @@ def main():
     run(28)
     shot("Wardrive")
     ctl.stop_wardrive()
+    # Turn-by-turn: the demo car drives the plan.
+    page._drive()
+    ctl.start_wardrive()
+    run(26)
+    w.pages["Wardrive"].map.zoom = 17
+    shot("Wardrive", "guidance")
+    ctl.stop_guidance()
+    ctl.stop_wardrive()
+    # An area planned street by street.
+    w.open_page("Plan")
+    page._clear()
+    page._mode(1)
+    page._area_click(lat + 0.002, lon)
+    page._area_size(800.0)
+    page._cover()
+    page.join()
+    run(0.5)
+    shot("Plan", "plan-area")
     run(2)
     for name in ("Logs", "Uploads", "Hardware", "Nodes", "Settings", "About"):
         shot(name)

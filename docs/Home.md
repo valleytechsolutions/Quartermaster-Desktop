@@ -18,7 +18,7 @@ Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles, 
 | [What it detects](Detections.md) | Every camera, tracker, hacker tool and attack it alerts on, and what each needs. |
 | [Hardware and nodes](Hardware-and-nodes.md) | Adapters, dongles and GPS found as you plug them in; adding, pairing and flashing ESP32 nodes. |
 | [Aircraft](Aircraft.md) | A live map of the planes an RTL-SDR stick hears. |
-| [Plan a drive](Plan-a-drive.md) | Draw the streets you mean to cover and see how much you have done. |
+| [Plan a drive](Plan-a-drive.md) | Plan a drive along the streets and drive it with turn-by-turn directions. |
 | [Offline maps](Offline-maps.md) | Download the streets of an area so the maps work with no connection. |
 | [Logs and uploads](Logs-and-uploads.md) | WiGLE CSV logs, and uploads to WiGLE, WDGWars and Wardrift. |
 | [Settings](Settings.md) | Every Quartermaster setting, the Maximum coverage profile and the map source. |

@@ -283,8 +283,11 @@ QPushButton:pressed { background: %(LINE)s; }
 QPushButton:disabled { color: %(FAINT)s; }
 QPushButton#primary { background: %(GOLD)s; color: %(ON_ACCENT)s; border: 1px solid %(GOLD)s; }
 QPushButton#primary:hover { background: %(ACCENT_HOVER)s; }
+QPushButton#primary:disabled { background: %(RAISED)s; color: %(FAINT)s; border-color: %(LINE)s; }
 QPushButton#danger { background: %(DANGER_BG)s; color: %(RED)s; border: 1px solid %(BAD_LINE)s; }
 QPushButton#danger:hover { background: %(DANGER_HOVER)s; }
+QPushButton#ghostDanger { background: transparent; color: %(MUTED)s; border: 1px solid %(LINE)s; }
+QPushButton#ghostDanger:hover { color: %(RED)s; border-color: %(BAD_LINE)s; }
 QPushButton#filter { border-radius: 14px; padding: 4px 12px; color: %(MUTED)s; }
 QPushButton#filter:checked { background: %(ACCENT_TINT)s; color: %(GOLD)s; border-color: %(GOLD_DIM)s; }
 QPushButton#mapTool { background: rgba(%(BG_RGB)s,205); border: 1px solid %(LINE)s; border-radius: 13px;

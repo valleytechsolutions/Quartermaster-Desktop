@@ -148,7 +148,7 @@ def main():
     page.tabs.setCurrentIndex(2)
     shot("Analyze", "analyze-security")
     page.tabs.setCurrentIndex(0)
-    for name in ("Logs", "Uploads", "Hardware", "Nodes", "Settings", "About"):
+    for name in ("Logs", "Hardware", "Nodes", "Settings", "About"):
         shot(name)
     ctl.stats = demo_stats(work)
     ctl.stats.refresh(wait=True)

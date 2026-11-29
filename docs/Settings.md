@@ -8,6 +8,12 @@ CardputerZero's hardware (LoRa and Cap power) are left out.
 
 While a wardrive runs, the scanning, Deep scan, logging and GPS settings are locked so the log stays consistent.
 
+## API Keys
+
+At the top: your WiGLE, WDGWars and Wardrift keys, which send finished logs and read your [Stats](Stats.md). Each
+site's line shows what it has been sent, with **Test**, and **Upload now** sends everything waiting. This used to be
+the Uploads page. See [Logs and uploads](Logs-and-uploads.md#uploads).
+
 ## Scan profile
 
 A new install starts on **Maximum coverage** and **Watch for everything**, with alert sounds on, so the app scans as

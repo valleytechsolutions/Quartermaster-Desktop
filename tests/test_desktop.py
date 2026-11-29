@@ -67,7 +67,7 @@ def test_wardrive_logs_a_wigle_file_and_builds_the_map(app, tmp_path):
     assert status["wifi"] > 50 and status["ble"] > 0
     assert len(ctl.route) >= 3 and ctl.heat
     assert window.pages["Wardrive"].model.rowCount() > 0
-    for name in ("Recon", "Aircraft", "Logs", "Uploads", "Hardware", "Nodes", "Settings", "About"):
+    for name in ("Recon", "Aircraft", "Logs", "Hardware", "Nodes", "Settings", "About"):
         window.open_page(name)
         window.refresh()
     window.pages["Wardrive"].toggle()

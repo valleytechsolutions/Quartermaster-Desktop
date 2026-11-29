@@ -8,6 +8,9 @@ Each wardrive writes one log in **WigleWifi-1.6 CSV**, the format WiGLE, WDGWars
 `~/quartermaster/logs`. The Logs page lists them with their kind, size and when they were saved, and whether WiGLE, WDGWars and Wardrift have each taken them.
 Double-click a Wi-Fi log, or press **Analyze**, to open it on the [Analyze](Analyze.md) page.
 
+With a LoRa radio plugged in, each stretch of listening also writes a mesh log (nodes, uploaded to WDGWars and
+Wardrift) and a `.lora.jsonl` packet log. See [LoRa](LoRa.md#logs).
+
 ## Uploads
 
 ![Uploads](screenshots/uploads.png)

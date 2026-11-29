@@ -98,6 +98,17 @@ def main():
     shot("Aircraft")
     w.pages["Aircraft"].toggle()
 
+    start = ctl.gps.t0
+    for i in range(160):          # let the demo mesh be heard along the streets
+        ctl.gps.t0 = start - i * 4
+        ctl.demo_lora.step()
+    ctl.gps.t0 = start
+    w.open_page("LoRa")
+    run(1.0)
+    w.pages["LoRa"]._picked(1, 0)
+    w.pages["LoRa"].fit()
+    shot("LoRa")
+
     route = [(lat, lon), (lat, lon + 0.006), (lat + 0.004, lon + 0.006), (lat + 0.004, lon - 0.004),
              (lat - 0.003, lon - 0.004)]
     page = w.pages["Plan"]

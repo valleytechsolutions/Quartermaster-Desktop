@@ -15,6 +15,8 @@ The **Hardware** page shows:
 - **GPS**: the fix and every port that looks like a GPS.
 - **Bluetooth**: every radio, built-in or USB.
 - **Aircraft radio**: RTL-SDR sticks, and whether a decoder (readsb or dump1090) is installed.
+- **LoRa**: Meshtastic and MeshCore radios on USB, what they listen on, and how many nodes they heard. See
+  [LoRa](LoRa.md).
 - **ESP32 nodes**: boards plugged in, with a button to the Nodes page.
 
 ### When an adapter does not start

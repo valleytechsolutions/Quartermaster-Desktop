@@ -3,7 +3,11 @@
 here="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 if [ -x "$here/.venv/bin/python3" ]; then
     py="$here/.venv/bin/python3"
+elif [ -x "$here/../venv/bin/python3" ]; then
+    py="$here/../venv/bin/python3"     # installed by install.sh
 else
     py=python3
 fi
+PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+export PATH
 cd "$here" && exec "$py" -m qmdesk "$@"

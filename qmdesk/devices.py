@@ -33,6 +33,45 @@ LIGHTS = {
     "s3": (("gpio,21,1", "XIAO ESP32-S3"), ("ws2812,48", "ESP32-S3-DevKitC-1"),
            ("ws2812,38", "ESP32-S3-DevKitC-1 v1.1"), ("none", "No light")),
 }
+# The boards the node firmware runs on, as the Flash step offers them: (name, chip, status light, download mode).
+HOLD_BOOT = "Hold BOOT while you plug it in."
+BOOT_RESET = "Hold BOOT and press RESET, then let go of BOOT."
+FLASH_BOARDS = (
+    ("Seeed XIAO ESP32-C5", "esp32c5", "gpio,27,1", HOLD_BOOT),
+    ("ESP32-C5-DevKitC-1", "esp32c5", "ws2812,27", BOOT_RESET),
+    ("M5Stack Stamp-C5", "esp32c5", "gpio,28", "Hold G28 to GND while you plug it in."),
+    ("Another ESP32-C5 board", "esp32c5", "", HOLD_BOOT + " Or: " + BOOT_RESET),
+    ("ESP32-C3 Super Mini", "esp32c3", "gpio,8,1", HOLD_BOOT),
+    ("ESP32-C3-DevKitM-1", "esp32c3", "ws2812,8", BOOT_RESET),
+    ("Another ESP32-C3 board", "esp32c3", "", HOLD_BOOT + " Or: " + BOOT_RESET),
+    ("Seeed XIAO ESP32-C6", "esp32c6", "gpio,15,1", HOLD_BOOT),
+    ("ESP32-C6-DevKitC-1", "esp32c6", "ws2812,8", BOOT_RESET),
+    ("Another ESP32-C6 board", "esp32c6", "", HOLD_BOOT + " Or: " + BOOT_RESET),
+    ("Seeed XIAO ESP32-S3", "esp32s3", "gpio,21,1", HOLD_BOOT),
+    ("ESP32-S3-DevKitC-1", "esp32s3", "ws2812,48", BOOT_RESET),
+    ("ESP32-S3-DevKitC-1 v1.1", "esp32s3", "ws2812,38", BOOT_RESET),
+    ("Another ESP32-S3 board", "esp32s3", "", HOLD_BOOT + " Or: " + BOOT_RESET),
+)
+CHIP_KEYS = {"c5": "esp32c5", "c3": "esp32c3", "c6": "esp32c6", "s3": "esp32s3"}
+CHIP_LABELS = {"esp32c5": "ESP32-C5", "esp32c3": "ESP32-C3", "esp32c6": "ESP32-C6", "esp32s3": "ESP32-S3"}
+BOARD_LIGHTS = {"xiao-c5": "gpio,27,1", "devkitc-c5": "ws2812,27", "stamp-c5": "gpio,28"}
+MISMATCH = "This board is an %s, not the %s you picked. Pick the %s board in step 2 and flash again."
+
+
+def board_choices_for(node):
+    """The index in FLASH_BOARDS that fits a node already known, or None when its board is not known."""
+    if node is None:
+        return None
+    chip = CHIP_KEYS.get(chip_of(node.get("board") or ""))
+    if chip is None:
+        return None
+    led = node.get("led") or BOARD_LIGHTS.get(node.get("board") or "")
+    for i, (_, key, light, _) in enumerate(FLASH_BOARDS):
+        if key == chip and light and light == led:
+            return i
+    return next(i for i, board in enumerate(FLASH_BOARDS) if board[1] == chip and not board[2])
+
+
 BOOT_HELP = ("XIAO: hold BOOT while you plug it in.", "Stamp-C5: hold G28 to GND while you plug it in.",
              "DevKit: hold BOOT and press RESET.")
 PERMANENT = tuple(getattr(flasher, name) for name in ("NOT_C5", "TOO_BIG", "DAMAGED", "NO_SERIAL")
@@ -214,8 +253,9 @@ def flash_targets(nodes, watch, gps_source="auto"):
 class FlashJob:
     """Flashes one board on a worker thread. state is "starting", "writing", "done" or "failed" (with .error)."""
 
-    def __init__(self, nodes, target, mode, flasher_class=flasher.Flasher, manifest=flasher.MANIFEST):
+    def __init__(self, nodes, target, mode, flasher_class=flasher.Flasher, manifest=flasher.MANIFEST, chip=None):
         self.nodes, self.target, self.mode = nodes, target, mode
+        self.chip = chip      # the chip the user picked; flashing stops before writing anything if the board differs
         self.flasher_class, self.manifest = flasher_class, manifest
         self.state, self.error, self.waiting = "starting", "", False
         self.done = self.total = 0
@@ -287,6 +327,11 @@ class FlashJob:
             self.path = path
             with self.flasher_class(path) as board:
                 board.connect(self.native(path))
+                found = getattr(getattr(board, "chip", None), "key", None)
+                if self.chip and found and found != self.chip:
+                    raise flasher.FlashError(MISMATCH % (CHIP_LABELS.get(found, found),
+                                                         CHIP_LABELS.get(self.chip, self.chip),
+                                                         CHIP_LABELS.get(found, found)))
                 self.state = "writing"
                 board.install(self.manifest, self.mode, progress=self.progress)
         except flasher.FlashError as exc:

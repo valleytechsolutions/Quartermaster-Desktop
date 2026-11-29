@@ -27,9 +27,12 @@ system. Debian 13 (trixie) based Raspberry Pi OS and Armbian have it as a packag
 
 **Errors about Qt "xcb".** `sudo apt install libxcb-cursor0 libxkbcommon-x11-0`.
 
-Still stuck? Open an issue with the output of `quartermaster-desktop --windowed` from a terminal.
+**It is not in the apps menu, or the menu says it cannot find it.** Run the install line again (see
+[Install](Install.md)). The menu entry it writes names the app by its full path, which every menu (Plasma, MATE,
+GNOME, Xfce) can find straight away. You can always start it from a terminal with
+`~/.local/share/quartermaster-desktop/app/bin/quartermaster-desktop`. If the installer stopped part way, its last red
+line says why.
 
-**It is not in the apps menu.** Run `./install.sh` again from the Quartermaster-Desktop folder: it writes the menu entry
-with the full path to the app, which menus need. Then log out and back in, or start it straight away with
-`~/Quartermaster-Desktop/bin/quartermaster-desktop` (use the folder you cloned it into). If `./install.sh` stopped with an
-error part way, the menu entry was never added: the last lines it printed say why.
+**How do I close it?** **Quit** at the bottom of the side bar, or **Ctrl+Q**. **Window** (or F11) leaves full screen.
+
+Still stuck? Open an issue with the output of `~/.local/bin/quartermaster-desktop --windowed` from a terminal.

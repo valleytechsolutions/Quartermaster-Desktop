@@ -14,7 +14,7 @@ browser engine, so it stays light on small CPUs.
 ## Run from the folder
 
 ```sh
-./bin/quartermaster-desktop --demo --windowed
+./bin/quartermaster-desktop --windowed
 ```
 
 ## Tests
@@ -23,7 +23,7 @@ browser engine, so it stays light on small CPUs.
 QT_QPA_PLATFORM=offscreen python3 -m pytest -q tests
 ```
 
-The tests need no radios and no network: the demo drives the real engine, and the offline map tests make their own
+The tests need no radios and no network: a simulated drive (only in the tests) runs the real engine, and the offline map tests make their own
 map file and serve it locally.
 
 ## Screenshots
@@ -32,7 +32,7 @@ map file and serve it locally.
 QT_QPA_PLATFORM=offscreen python3 tools/screenshots.py
 ```
 
-Takes every page from the demo into `docs/screenshots`, with a made-up town drawn by the offline map renderer.
+Takes every page from the simulated drive into `docs/screenshots`, with a made-up town drawn by the offline map renderer.
 
 ## A newer engine
 

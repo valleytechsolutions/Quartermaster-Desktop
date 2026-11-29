@@ -360,13 +360,23 @@ def test_nodes_page_names_pairs_and_flashes(app, tmp_path):
     assert ctl.nodes.joining()
     page._admit(0)
     assert any(n["id"] == "c3e5b00d05" for n in ctl.nodes.known())
-    # Flashing the board on old firmware brings it up to date.
-    targets = ctl.flash_targets()
-    old = next(t for t in targets if t["node"] == "c5d4c00d04")
-    job = ctl.flash(old, old["mode"])
-    job.wait(10)
-    assert job.state == "done", job.error
+    # Flashing: pick the board, then which ESP32 it is, then flash. The Stamp-C5 is known, so step 2 fills itself.
+    w.refresh()
+    row = next(i for i, t in enumerate(page._targets) if t["node"] == "c5d4c00d04")
+    page.targets.selectRow(row)
+    assert page._board() is not None and page._board()[1] == "esp32c5"
+    page._flash_selected()
+    ctl.flash_job.wait(10)
+    assert ctl.flash_job.state == "done", ctl.flash_job.error
     assert ctl.nodes.node("c5d4c00d04")["updating"] is False
+    # A board picked as the wrong chip is stopped before anything is written.
+    old = page._targets[row]
+    job = ctl.flash(old, "update", chip="esp32s3")
+    job.wait(10)
+    assert job.state == "failed" and "ESP32-C5" in job.error and "ESP32-S3" in job.error
+    # A new board needs its kind picked before Flash does anything.
+    page.board.setCurrentIndex(0)
+    assert not page.b_flash.isEnabled()
     # Flashing is refused while a wardrive runs, because it restarts the board.
     ctl.start_wardrive()
     assert isinstance(ctl.flash(old, "update"), str)
@@ -376,10 +386,15 @@ def test_nodes_page_names_pairs_and_flashes(app, tmp_path):
 
 def test_new_install_watches_for_everything():
     from quartermaster import drive_watch, recon
-    from qmdesk.settingspage import EVERYTHING, watching_everything
-    cfg = dict(config.DEFAULTS)
-    cfg.update(EVERYTHING)
+    from qmdesk.settingspage import everything, watching_everything
+    cfg = config.load(os.devnull)
+    cfg["drive_alert_sounds"]["flock"] = "silent"
+    cfg["recon_sound"] = False
+    assert not watching_everything(cfg)
+    cfg.update(everything(cfg))
     assert watching_everything(cfg)
+    assert cfg["drive_alert_tones"] and cfg["recon_sound"]
+    assert all(tone != "silent" for tone in cfg["drive_alert_sounds"].values())
     for kind in ("flock", "axon", "hacker", "airtag", "skimmer", "drone"):
         assert kind in cfg["recon_categories"] and kind in recon.CATEGORIES
     for kind in ("deauth", "eviltwin"):
@@ -486,3 +501,42 @@ def test_radar_marks_each_device_honestly(app, tmp_path):
         if item["kind"] == "sides":
             assert len(item["sides"]) == 2
     ctl.close()
+
+
+def test_keep_awake_is_quick_and_lets_go(app):
+    import time as _time
+    from qmdesk.awake import KeepAwake
+    awake = KeepAwake()
+    start = _time.monotonic()
+    ways = awake.start()
+    assert _time.monotonic() - start < 3
+    assert ways >= 0 and awake.on
+    awake.stop()
+    assert not awake.on and awake.ways() == 0 and not awake.procs
+
+
+def test_quit_button_and_no_demo_flag(app, tmp_path):
+    from qmdesk.__main__ import main
+    from qmdesk.window import MainWindow
+    with pytest.raises(SystemExit):
+        main(["--demo"])
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    w = MainWindow(ctl, splash=False)
+    w.show()
+    assert w.b_quit.isVisible() and "Quit" in w.b_quit.text()
+    w.b_quit.click()
+    assert not w.isVisible()
+
+
+def test_radio_tools_are_found_from_a_menu_launch():
+    """A menu launch on Debian or Parrot has no sbin folders in PATH, where iw lives: Wi-Fi would never scan."""
+    import importlib
+    import qmdesk
+    saved = os.environ["PATH"]
+    try:
+        os.environ["PATH"] = "/usr/local/bin:/usr/bin:/bin"
+        importlib.reload(qmdesk)
+        assert "/usr/sbin" in os.environ["PATH"].split(os.pathsep)
+        assert "/sbin" in os.environ["PATH"].split(os.pathsep)
+    finally:
+        os.environ["PATH"] = saved

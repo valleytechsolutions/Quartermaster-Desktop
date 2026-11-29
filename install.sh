@@ -1,69 +1,192 @@
-#!/bin/sh
-# Installs what Quartermaster Desktop needs and adds it to your apps menu.
-# Works on Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS and Armbian. Run it as your own user; it asks for sudo.
-set -eu
-relogin=0
-here="$(cd "$(dirname "$0")" && pwd)"
+#!/usr/bin/env bash
+# Installs Quartermaster Desktop for you, adds it to your apps menu and your desktop, and installs or updates it in
+# place when run again. Works on Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS and Armbian.
+#
+#   From a copy of the repository:   ./install.sh
+#   Or straight from GitHub:         curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/install.sh | bash
+#
+# Run it as your own user, not with sudo: it asks for your password when it needs it.
+# QMDESK_NO_HELPER=1 skips the radio helper. QMDESK_NO_DESKTOP_ICON=1 skips the desktop icon.
 
-echo "Installing the system packages the engine uses (radios, Bluetooth, GPS, tones)..."
-sudo apt-get update -q
-sudo apt-get install -y -q python3 python3-venv python3-pip python3-serial python3-dbus python3-numpy python3-pil \
-    iw iproute2 network-manager bluez alsa-utils rtl-sdr gpsd-clients usb-modeswitch ca-certificates \
-    libxcb-cursor0 libegl1 libxkbcommon-x11-0
+if [ -z "${BASH_VERSION:-}" ]; then
+    # Started with sh: run again with bash, which this installer is written for.
+    if [ -f "$0" ]; then exec bash "$0" "$@"; fi
+    echo "Run it with bash:  curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/install.sh | bash" >&2
+    exit 1
+fi
+set -u
+REPO="https://github.com/valleytechsolutions/Quartermaster-Desktop.git"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
+HOME_DIR="$DATA/quartermaster-desktop"
+APP="$HOME_DIR/app"
+VENV="$HOME_DIR/venv"
+BIN="$HOME/.local/bin"
+MENU="$DATA/applications"
+ICONS="$DATA/icons/hicolor"
+ENTRY="quartermaster-desktop.desktop"
 
-echo "Setting up the window toolkit (Qt for Python)..."
-if sudo apt-get install -y -q python3-pyside6.qtwidgets python3-pyside6.qtnetwork 2>/dev/null; then
-    python3 -m venv --system-site-packages "$here/.venv"
+say() { printf '\n\033[1;33m==>\033[0m \033[1m%s\033[0m\n' "$*"; }
+note() { printf '    %s\n' "$*"; }
+warn() { printf '\033[1;33m    ! %s\033[0m\n' "$*"; }
+fail() { printf '\n\033[1;31mInstall stopped:\033[0m %s\n' "$*" >&2; exit 1; }
+
+if [ "$(id -u)" = "0" ]; then
+    fail "run it as your own user, without sudo: ./install.sh  (it asks for your password when it needs it)"
+fi
+command -v apt-get >/dev/null || fail "this installer needs a Debian based system (Parrot, Kali, Debian, Ubuntu, Raspberry Pi OS, Armbian)."
+sudo -v || fail "sudo is needed to install the system packages."
+
+# 1. Where the app comes from: this folder when it holds the app, or a fresh copy from GitHub.
+here=""
+case "${BASH_SOURCE[0]:-}" in
+    */*|install.sh) here="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" ;;
+esac
+work=""
+cleanup() { [ -n "$work" ] && rm -rf "$work"; }
+trap cleanup EXIT
+if [ -n "$here" ] && [ -d "$here/qmdesk" ] && [ -d "$here/engine/quartermaster" ]; then
+    src="$here"
 else
-    # Older releases such as Debian 12 based Parrot 6 have no PySide6 package: take it from PyPI instead.
-    python3 -m venv --system-site-packages "$here/.venv"
-    "$here/.venv/bin/pip" install -q --upgrade pip
-    "$here/.venv/bin/pip" install -q "PySide6-Essentials>=6.5"
+    say "Downloading Quartermaster Desktop"
+    command -v git >/dev/null || sudo apt-get install -y -q git || fail "could not install git."
+    work="$(mktemp -d)"
+    git clone -q --depth 1 "$REPO" "$work/src" || fail "could not download it from GitHub. Check your connection."
+    src="$work/src"
+fi
+version="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$src/qmdesk/__init__.py")"
+say "Installing Quartermaster Desktop ${version}"
+
+# 2. System packages. A package missing from one distribution never stops the install: it is named at the end.
+say "Installing the system packages (radios, Bluetooth, GPS, sound, Qt)"
+sudo apt-get update -q || warn "Some package lists could not be refreshed. Carrying on with the ones there are."
+sudo apt-get install -y -q python3 python3-venv python3-pip || fail "could not install Python 3 (python3, python3-venv)."
+wanted="python3-serial python3-dbus python3-numpy python3-pil iw iproute2 network-manager bluez alsa-utils rtl-sdr
+gpsd-clients usb-modeswitch ca-certificates libxcb-cursor0 libegl1 libgl1 libxkbcommon-x11-0 libfontconfig1
+libdbus-1-3 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0
+libxcb-image0 libnss3 fonts-inter fonts-dejavu-core"
+missing=""
+# shellcheck disable=SC2086
+if ! sudo apt-get install -y -q $wanted; then
+    for pkg in $wanted; do
+        sudo apt-get install -y -q "$pkg" >/dev/null 2>&1 || missing="$missing $pkg"
+    done
 fi
 
-echo "Adding Quartermaster Desktop to your apps menu..."
-mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/256x256/apps"
-ln -sf "$here/bin/quartermaster-desktop" "$HOME/.local/bin/quartermaster-desktop"
-cp "$here/qmdesk/assets/icon.png" "$HOME/.local/share/icons/hicolor/256x256/apps/quartermaster-desktop.png"
-# Full paths in the menu entry: menus hide an entry whose command they cannot find, and ~/.local/bin is only on the
-# PATH after the next login on most systems.
-sed -e "s|^Exec=.*|Exec=\"$here/bin/quartermaster-desktop\"|" \
-    -e "s|^Icon=.*|Icon=$HOME/.local/share/icons/hicolor/256x256/apps/quartermaster-desktop.png|" \
-    "$here/packaging/quartermaster-desktop.desktop" > "$HOME/.local/share/applications/quartermaster-desktop.desktop"
-chmod +x "$HOME/.local/share/applications/quartermaster-desktop.desktop"
-command -v update-desktop-database >/dev/null && update-desktop-database -q "$HOME/.local/share/applications" || true
-command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$HOME/.local/share/icons/hicolor" || true
+# 3. Qt for Python: from the system where it is packaged (Debian 13, Parrot 7, Kali, Ubuntu 24.04), else from PyPI.
+say "Setting up the window toolkit (Qt for Python)"
+system_qt=0
+if sudo apt-get install -y -q python3-pyside6.qtwidgets python3-pyside6.qtnetwork python3-pyside6.qtdbus \
+        >/dev/null 2>&1 || sudo apt-get install -y -q python3-pyside6.qtwidgets python3-pyside6.qtnetwork \
+        >/dev/null 2>&1; then
+    system_qt=1
+fi
+mkdir -p "$HOME_DIR"
+if [ -x "$VENV/bin/python3" ] && ! "$VENV/bin/python3" -c "import sys" >/dev/null 2>&1; then
+    rm -rf "$VENV"      # made by an older Python that is gone now
+fi
+[ -x "$VENV/bin/python3" ] || python3 -m venv --system-site-packages "$VENV" || fail "could not make the Python environment."
+# PySide6 6.9 and later crash at start on Python 3.11 and older (as on Parrot 6 and Debian 12), so the copy from PyPI
+# is held to 6.8, which is tested. A system copy is used as it comes.
+QT_SPEC="PySide6-Essentials>=6.7,<6.9"
+if [ "$system_qt" = 1 ] && "$VENV/bin/python3" -c "import PySide6.QtWidgets" >/dev/null 2>&1 \
+        && ! "$VENV/bin/python3" -m pip show -q PySide6-Essentials >/dev/null 2>&1; then
+    : # the system's own Qt for Python
+else
+    [ "$system_qt" = 1 ] && warn "The system Qt for Python did not load; using the one from PyPI instead."
+    "$VENV/bin/python3" -m pip install -q --upgrade pip >/dev/null 2>&1
+    "$VENV/bin/python3" -m pip install -q "$QT_SPEC" \
+        || fail "could not install Qt for Python (PySide6). Check your connection and run the installer again."
+fi
+"$VENV/bin/python3" -c "import numpy" >/dev/null 2>&1 || "$VENV/bin/python3" -m pip install -q numpy >/dev/null 2>&1 \
+    || warn "numpy is missing: device places on the radar will be rougher."
 
-# The radio helper: a small root-owned service with only the network capabilities, for the most powerful scanning
-# (Deep scan, direct scans, radio tuning). The app talks to it through a socket only your user's group can open.
+# 4. The app itself, copied to its own folder so the download can be deleted. Updating swaps it in one step.
+say "Copying the app to $APP"
+rm -rf "$APP.new"
+mkdir -p "$APP.new"
+(cd "$src" && tar --exclude=.git --exclude=.venv --exclude=__pycache__ --exclude=.pytest_cache -cf - .) \
+    | (cd "$APP.new" && tar -xf -) || fail "could not copy the app."
+rm -rf "$APP.old"
+[ -d "$APP" ] && mv "$APP" "$APP.old"
+mv "$APP.new" "$APP" || fail "could not put the app in place."
+rm -rf "$APP.old"
+
+# The command, by its full path so it works before PATH knows ~/.local/bin.
+mkdir -p "$BIN"
+rm -f "$BIN/quartermaster-desktop"
+cat > "$BIN/quartermaster-desktop" <<EOF
+#!/bin/sh
+# The radio tools (iw, used by every Wi-Fi scan) are in the system folders, which a menu launch does not search.
+PATH="\$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+export PATH
+cd "$APP" && exec "$VENV/bin/python3" -m qmdesk "\$@"
+EOF
+chmod 755 "$BIN/quartermaster-desktop"
+
+say "Checking that it starts"
+if ! QT_QPA_PLATFORM=offscreen "$BIN/quartermaster-desktop" --check; then
+    fail "the app was installed but does not start. Send the lines above to the developers."
+fi
+
+# 5. The apps menu and the desktop. Full paths everywhere, which every menu (Plasma, MATE, GNOME, Xfce) accepts.
+say "Adding it to your apps menu and desktop"
+mkdir -p "$MENU" "$ICONS/256x256/apps" "$ICONS/scalable/apps"
+cp "$APP/qmdesk/assets/icon.png" "$ICONS/256x256/apps/quartermaster-desktop.png"
+icon="$ICONS/256x256/apps/quartermaster-desktop.png"
+sed -e "s|^Exec=.*|Exec=$BIN/quartermaster-desktop|" -e "s|^Icon=.*|Icon=$icon|" \
+    "$APP/packaging/$ENTRY" > "$MENU/$ENTRY"
+chmod 755 "$MENU/$ENTRY"
+if [ "${QMDESK_NO_DESKTOP_ICON:-0}" != "1" ]; then
+    desk="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+    [ -n "$desk" ] && [ "$desk" != "$HOME" ] || desk="$HOME/Desktop"
+    if [ -d "$desk" ]; then
+        cp "$MENU/$ENTRY" "$desk/$ENTRY"
+        chmod 755 "$desk/$ENTRY"
+        # GNOME, MATE and Cinnamon only run a desktop icon marked as trusted.
+        command -v gio >/dev/null && gio set "$desk/$ENTRY" metadata::trusted true >/dev/null 2>&1
+    fi
+fi
+command -v update-desktop-database >/dev/null && update-desktop-database -q "$MENU" >/dev/null 2>&1
+command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$ICONS" >/dev/null 2>&1
+for kde in kbuildsycoca6 kbuildsycoca5; do
+    command -v "$kde" >/dev/null && { "$kde" --noincremental >/dev/null 2>&1; break; }
+done
+command -v xdg-desktop-menu >/dev/null && xdg-desktop-menu forceupdate >/dev/null 2>&1
+
+# 6. The radio helper: a small root-owned service with only the network capabilities, for Maximum coverage, Deep scan
+# and radio tuning. The app reaches it through a socket only your user's group can open.
+relogin=0
 if [ "${QMDESK_NO_HELPER:-0}" != "1" ]; then
-    echo "Installing the radio helper for Maximum coverage scanning..."
+    say "Installing the radio helper (for Deep scan and Maximum coverage)"
     getent group quartermaster-radio >/dev/null || sudo groupadd --system quartermaster-radio
     getent group quartermaster-usbreset >/dev/null || sudo groupadd --system quartermaster-usbreset
     if [ ! -e /usr/lib/quartermaster/radiod.py ] || ! dpkg -S /usr/lib/quartermaster/radiod.py >/dev/null 2>&1; then
         # Not owned by a Quartermaster package on this computer, so ours is the one to keep up to date.
-        sudo install -D -m 0644 "$here/engine/packaging/radiod.py" /usr/lib/quartermaster/radiod.py
-        sudo install -m 0644 "$here/engine/packaging/quartermaster-radio.socket" /etc/systemd/system/
-        sudo install -m 0644 "$here/engine/packaging/quartermaster-radio.service" /etc/systemd/system/
-        sudo install -m 0644 "$here/engine/packaging/70-quartermaster.rules" /etc/udev/rules.d/
-        sudo udevadm control --reload-rules || true
+        sudo install -D -m 0644 "$APP/engine/packaging/radiod.py" /usr/lib/quartermaster/radiod.py
+        sudo install -m 0644 "$APP/engine/packaging/quartermaster-radio.socket" /etc/systemd/system/
+        sudo install -m 0644 "$APP/engine/packaging/quartermaster-radio.service" /etc/systemd/system/
+        sudo install -m 0644 "$APP/engine/packaging/70-quartermaster.rules" /etc/udev/rules.d/
+        sudo udevadm control --reload-rules >/dev/null 2>&1
+        sudo udevadm trigger >/dev/null 2>&1
         sudo systemctl daemon-reload
     fi
-    sudo systemctl enable --now quartermaster-radio.socket || true
-    for grp in quartermaster-radio dialout netdev plugdev; do
-        if getent group "$grp" >/dev/null 2>&1 && ! id -nG "$USER" | grep -qw "$grp"; then
-            sudo usermod -aG "$grp" "$USER" && relogin=1
-        fi
-    done
+    sudo systemctl enable --now quartermaster-radio.socket >/dev/null 2>&1 \
+        || warn "The radio helper did not start. Normal scanning still works; Deep scan may not."
 fi
 
-# Scanning Wi-Fi needs permission: NetworkManager lets the desktop user scan. Bluetooth needs your user in the
-# bluetooth group on some systems.
-if getent group bluetooth >/dev/null 2>&1 && ! id -nG | grep -qw bluetooth; then
-    sudo usermod -aG bluetooth "$USER" && relogin=1
+# 7. Permission for radios, GPS and Bluetooth.
+me="$(id -un)"
+for grp in quartermaster-radio dialout netdev plugdev bluetooth; do
+    if getent group "$grp" >/dev/null 2>&1 && ! id -nG "$me" | tr ' ' '\n' | grep -qx "$grp"; then
+        sudo usermod -aG "$grp" "$me" && relogin=1
+    fi
+done
+
+say "Quartermaster Desktop ${version} is installed"
+note "Open it from your apps menu (Internet or Utilities), or with the icon on your desktop."
+note "To update later, run this installer again. To remove it: $APP/uninstall.sh"
+[ -n "$missing" ] && warn "Not available on this system, so skipped:$missing"
+if [ "$relogin" = 1 ]; then
+    printf '\n\033[1;33m    Log out and back in once\033[0m so it can use your radios, GPS and Bluetooth.\n'
 fi
-if [ "${relogin:-0}" = "1" ]; then
-    echo "You were added to the groups for radios, GPS and Bluetooth. Log out and back in once so they apply."
-fi
-echo "Done. Start Quartermaster Desktop from your apps menu (under Internet or Utilities), or run:"
-echo "  $here/bin/quartermaster-desktop --demo"
+echo

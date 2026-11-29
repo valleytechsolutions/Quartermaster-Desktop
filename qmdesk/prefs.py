@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 PATH = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "quartermaster-desktop" / "desktop.json"
-DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto", "map_files": []}
+DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto", "map_files": [], "keep_awake": True}
 
 
 class Prefs(dict):

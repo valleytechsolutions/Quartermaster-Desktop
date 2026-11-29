@@ -48,6 +48,9 @@ def set_source(mode):
 HEAT_CELL = 22          # pixels per heat map cell
 TAP_SLOP = 12           # a finger may wander this far (pixels) and still be a tap, not a drag
 SNAP_MS = 170           # after a pinch, the glide to the nearest whole zoom level, where tiles are sharp
+DRAG_SLOP = 6           # pixels a mouse press may move and still be a click (touch screens seen as a mouse jitter)
+GLIDE_FAR = 400.0       # metres: a fix further than this from the last one jumps there instead of gliding
+FRAME_MS = 33
 # Cold to hot, for the heat line and the heat map.
 RAMP = [(0.0, (40, 110, 255)), (0.35, (40, 220, 200)), (0.6, (120, 230, 60)), (0.8, (255, 200, 0)),
         (1.0, (255, 60, 60))]
@@ -70,6 +73,12 @@ def world_px(lat, lon, zoom):
     s = math.sin(math.radians(lat))
     y = (0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * n
     return x, y
+
+
+def metres_between(a, b):
+    """Distance in metres between two (lat, lon), near enough for a few hundred metres."""
+    k = math.cos(math.radians((a[0] + b[0]) / 2))
+    return 111320.0 * math.hypot(a[0] - b[0], (a[1] - b[1]) * k)
 
 
 def latlon(x, y, zoom):
@@ -106,7 +115,14 @@ class TileMap(QWidget):
         self.show_points = True
         self.circle = None        # (lat, lon, metres): how sure an estimate is
         self.overlays = []        # [(points [(lat, lon)], color, dashed)]: a planned drive, and the like
-        self.position = None      # (lat, lon, heading or None)
+        self.position = None      # (lat, lon, heading or None): the latest fix
+        self.shown = None         # where the arrow is drawn: the latest fix, or on its way there while gliding
+        # Opt-in, for a map you drive with (Wardrive): the arrow glides from fix to fix instead of jumping once a
+        # second; the map looks ahead of you (lead, a share of its size); and after you drag it away it follows
+        # you again by itself (resume_after seconds).
+        self.glide = False
+        self.lead = 0.0
+        self.resume_after = 0
         self.show_heat = True
         self.show_route = True
         self._tiles = OrderedDict()
@@ -118,6 +134,21 @@ class TileMap(QWidget):
         self._last_tap = None       # (time, place), for a double tap
         self._vector_shown = False
         self.setAttribute(Qt.WidgetAttribute.WA_AcceptTouchEvents)
+        self._glide = None          # (from (lat, lon, heading), started, seconds)
+        self._last_fix = 0.0
+        self._frames = QTimer(self)
+        self._frames.setInterval(FRAME_MS)
+        self._frames.timeout.connect(self._frame)
+        self._resume = QTimer(self)
+        self._resume.setSingleShot(True)
+        self._resume.timeout.connect(self._come_back)
+        self._back = QVariantAnimation(self)    # the slide back onto you when following starts again
+        self._back.setDuration(600)
+        self._back.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self._back.setStartValue(0.0)
+        self._back.setEndValue(1.0)
+        self._back_from = None
+        self._back.valueChanged.connect(self._sliding_back)
         self._snap = QVariantAnimation(self)
         self._snap.setDuration(SNAP_MS)
         self._snap.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -139,17 +170,100 @@ class TileMap(QWidget):
 
     # The picture
     def set_position(self, lat, lon, heading=None, center=True):
+        now = time.monotonic()
+        was = self._now_shown()
         self.position = (lat, lon, heading)
-        if self.following and center:
-            self.center = (lat, lon)
+        gap, self._last_fix = now - self._last_fix, now
+        if (self.glide and was is not None and self.isVisible() and
+                0.5 < metres_between(was[:2], (lat, lon)) < GLIDE_FAR):
+            # Glide over about the time until the next fix, so the arrow moves all the time without lagging.
+            self._glide = (was, now, max(0.25, min(1.5, gap)))
+            if not self._frames.isActive():
+                self._frames.start()
+        else:
+            self._glide = None
+            self.shown = self.position
+        if self.following and center and not self._back.state() == QVariantAnimation.State.Running:
+            self.center = self._follow_center(self._now_shown())
         self.update()
 
     def follow(self, on=True):
+        """Keep the map on you (on), or leave it where it is. Turned off by dragging the map; with resume_after
+        set it comes back by itself a while after the last touch."""
+        self._resume.stop()
+        self._back.stop()
         self.following = on
         if on and self.position:
-            self.center = self.position[:2]
+            self.center = self._follow_center(self._now_shown())
         self.followChanged.emit(on)
         self.update()
+
+    def hold(self):
+        """You are looking around the map: follow again only after resume_after seconds without a touch."""
+        if self.resume_after and not self.following:
+            self._resume.start(int(self.resume_after * 1000))
+
+    def resume_in(self):
+        """Seconds until the map follows you again by itself, or None."""
+        if not self._resume.isActive():
+            return None
+        return max(0, math.ceil(self._resume.remainingTime() / 1000))
+
+    def _come_back(self):
+        if self.following or not self.position:
+            return
+        if not self.isVisible():
+            self.follow(True)
+            return
+        self.following = True
+        self.followChanged.emit(True)
+        self._back_from = self.center
+        self._back.start()
+
+    def _sliding_back(self, k):
+        if self._back_from is None or not self.following:
+            return
+        to = self._follow_center(self._now_shown())
+        a = self._back_from
+        self.center = (a[0] + (to[0] - a[0]) * k, a[1] + (to[1] - a[1]) * k)
+        self.update()
+
+    def _now_shown(self):
+        """Where the arrow is right now: on its way from the last place to the latest fix while gliding."""
+        if self._glide is None:
+            return self.shown if self.shown is not None else self.position
+        start, started, seconds = self._glide
+        k = min(1.0, (time.monotonic() - started) / seconds)
+        lat, lon, heading = self.position
+        h0 = start[2]
+        if heading is not None and h0 is not None:
+            turn = (heading - h0 + 540.0) % 360.0 - 180.0      # the short way round
+            heading = (h0 + turn * k) % 360.0
+        return (start[0] + (lat - start[0]) * k, start[1] + (lon - start[1]) * k, heading)
+
+    def _frame(self):
+        if self._glide is None:
+            self._frames.stop()
+            return
+        self.shown = self._now_shown()
+        if time.monotonic() - self._glide[1] >= self._glide[2]:
+            self._glide = None
+            self.shown = self.position
+        if self.following and self._back.state() != QVariantAnimation.State.Running:
+            self.center = self._follow_center(self.shown)
+        self.update()
+
+    def _follow_center(self, place):
+        """The middle of the map while following: you, or a little behind you when lead is set, so more of the
+        road ahead is in view."""
+        lat, lon = place[0], place[1]
+        heading = place[2] if len(place) > 2 else None
+        if not self.lead or heading is None:
+            return (lat, lon)
+        ahead = self.lead * min(self.width(), self.height())
+        x, y = world_px(lat, lon, self.zoom)
+        return latlon(x + ahead * math.sin(math.radians(heading)), y - ahead * math.cos(math.radians(heading)),
+                      self.zoom)
 
     def set_route(self, points):
         self.route = points
@@ -178,6 +292,8 @@ class TileMap(QWidget):
         """Zoom to a level, whole or not. The place under anchor (a point on the map) stays where it is, unless
         the map follows the GPS: then it zooms about you."""
         zoom = max(MIN_ZOOM, min(MAX_ZOOM, zoom))
+        if not self.following and self._resume.isActive():
+            self.hold()
         if anchor is not None and not self.following:
             lat, lon = self.to_latlon(anchor)
             self.zoom = zoom
@@ -185,6 +301,8 @@ class TileMap(QWidget):
             self.center = latlon(px - (anchor.x() - self.width() / 2), py - (anchor.y() - self.height() / 2), zoom)
         else:
             self.zoom = zoom
+            if self.following and self.lead and self.position:
+                self.center = self._follow_center(self._now_shown())     # the look-ahead is in pixels
         self.update()
 
     def settle(self, anchor=None):
@@ -483,7 +601,7 @@ class TileMap(QWidget):
     def _draw_position(self, p):
         if not self.position:
             return
-        lat, lon, heading = self.position
+        lat, lon, heading = self.shown or self.position
         pt = self.to_screen(lat, lon)
         halo = QRadialGradient(pt, 26)
         halo.setColorAt(0, theme.qcolor(theme.GOLD, 110))
@@ -532,10 +650,11 @@ class TileMap(QWidget):
             return
         start, center, moved = self._drag
         delta = event.position() - start
-        if not moved and abs(delta.x()) + abs(delta.y()) < 4:
+        if not moved and abs(delta.x()) + abs(delta.y()) < DRAG_SLOP:
             return
         if self.following:
             self.follow(False)
+        self.hold()
         cx, cy = world_px(*center, self.zoom)
         self.center = latlon(cx - delta.x(), cy - delta.y(), self.zoom)
         self._drag = (start, center, True)
@@ -637,6 +756,7 @@ class TileMap(QWidget):
             if self.following:
                 self.set_zoom(zoom)
                 return
+            self.hold()
             ax, ay = world_px(*t["anchor"], zoom)
             self.zoom = zoom
             self.center = latlon(ax - (mid.x() - self.width() / 2), ay - (mid.y() - self.height() / 2), zoom)
@@ -650,6 +770,7 @@ class TileMap(QWidget):
         t["moved"] = True
         if self.following:
             self.follow(False)
+        self.hold()
         cx, cy = world_px(*t["center"], self.zoom)
         self.center = latlon(cx - delta.x(), cy - delta.y(), self.zoom)
         self.update()

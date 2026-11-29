@@ -461,3 +461,78 @@ def test_full_screen_puts_the_window_back(app, tmp_path):
     app.processEvents()
     assert not page.full and window.side.isVisible()
     window.close()
+
+
+def test_the_map_follows_you_smoothly_and_comes_back(app, tmp_path):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtTest import QTest
+    from qmdesk.tilemap import TileMap
+
+    m = TileMap()
+    m.resize(600, 400)
+    m.show()
+    app.processEvents()
+    m.glide, m.lead, m.resume_after = True, 0.2, 0.4
+    m.zoom = 16
+    m.set_position(40.0, -100.0, 0.0)
+    assert m.following and m.shown == m.position
+    # Heading north: you sit below the middle, with more of the road ahead in view.
+    here = m.to_screen(40.0, -100.0)
+    assert abs(here.x() - 300) < 1 and abs(here.y() - (200 + 0.2 * 400)) < 1
+    # The next fix, 55 m on: the arrow glides there, and the map with it.
+    QTest.qWait(300)
+    m.set_position(40.0005, -100.0, 0.0)
+    QTest.qWait(80)
+    assert m.shown != m.position and 40.0 < m.shown[0] < 40.0005
+    QTest.qWait(500)
+    assert m.shown == m.position
+    here = m.to_screen(40.0005, -100.0)
+    assert abs(here.x() - 300) < 1 and abs(here.y() - 280) < 1
+    # A fix far away (a GPS that came back after a tunnel) jumps there.
+    m.set_position(40.1, -100.0, 0.0)
+    assert m.shown == m.position
+    # Dragging the map stops following; a while after the last touch it follows again by itself.
+    m.touch({1: QPointF(300, 200)})
+    m.touch({1: QPointF(380, 260)})
+    m.touch({})
+    assert not m.following and m.resume_in() is not None
+    QTest.qWait(250)
+    m.touch({1: QPointF(300, 200)})           # another drag starts the wait again
+    m.touch({1: QPointF(340, 200)})
+    m.touch({})
+    QTest.qWait(250)
+    assert not m.following
+    QTest.qWait(1000)
+    assert m.following
+    here = m.to_screen(40.1, -100.0)
+    assert abs(here.x() - 300) < 1 and abs(here.y() - 280) < 1
+    # Turning Follow off by choice is left alone.
+    m.follow(False)
+    assert m.resume_in() is None
+    m.close()
+
+
+def test_follow_me_button_on_the_wardrive_map(app, tmp_path):
+    from PySide6.QtCore import QPointF
+    from qmdesk.window import MainWindow
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    window = MainWindow(ctl, splash=False)
+    window.resize(960, 600)
+    window.show()
+    page = window.pages["Wardrive"]
+    page.toggle()
+    try:
+        run(app, 2.0, window)
+        assert page.map.following and page.map.glide and not page.b_back.isVisible()
+        page.map.touch({1: QPointF(200, 150)})
+        page.map.touch({1: QPointF(300, 200)})
+        page.map.touch({})
+        run(app, 0.4, window)
+        assert not page.map.following and page.b_back.isVisible() and " s" in page.b_back.text()
+        assert not page.b_follow.isChecked()
+        page.b_back.click()
+        run(app, 0.4, window)
+        assert page.map.following and page.b_follow.isChecked() and not page.b_back.isVisible()
+    finally:
+        page.toggle()
+        window.close()

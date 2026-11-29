@@ -28,7 +28,7 @@ On a small screen the names end in … and the numbers shrink a little rather th
 
 | Button | |
 | --- | --- |
-| Follow | Keep the map on you (**F**). Dragging the map turns it off; **◎** brings you back. |
+| Follow | Keep the map on you (**F**), on by default. The arrow glides smoothly from fix to fix and the map moves with it, with you a little behind the middle so more of the road ahead is in view. Dragging the map turns Follow off for a look around: a gold **◎ Follow me** button shows how long until the map comes back to you by itself (15 seconds after your last touch), or tap it to come back now. Turning Follow off with its button keeps it off. |
 | Heat | Where you found the most, as a glow. |
 | Line | The route you drove, coloured from blue (little found) to red (a lot). |
 | Dots | A dot for every network and device, in its band colour. Wi-Fi dots are larger. Where a network was heard from several places, its dot is put where it most likely is. |

@@ -267,6 +267,8 @@ def scan_fix(error):
     return error
 
 
+FOLLOW_AGAIN = 15           # seconds after the map was last dragged or pinched before it follows you again
+FOLLOW_LEAD = 0.2           # while following, you sit this share of the map behind its middle: more road ahead
 MAP_SHARE = 0.6             # the map's part of the height under the counters, until the grip is dragged
 GRIP = 16                   # the height of the grip between the map and the list: room for a finger
 
@@ -425,12 +427,18 @@ class WardrivePage(Page):
         mlay.setContentsMargins(0, 0, 0, 0)
         self.map = TileMap()
         self.map.setMinimumHeight(150)
+        # Made for driving: the arrow moves smoothly, more of the road ahead is shown, and a map dragged away
+        # comes back to you by itself.
+        self.map.glide = True
+        self.map.lead = FOLLOW_LEAD
+        self.map.resume_after = FOLLOW_AGAIN
         mlay.addWidget(self.map)
         tools = QHBoxLayout(self.map)
         tools.setContentsMargins(8, 8, 8, 8)
         self.b_follow = self._map_button("Follow", "Keep the map on you (F)", lambda on: self.map.follow(on))
         self.b_follow.setChecked(True)
         self.map.followChanged.connect(self.b_follow.setChecked)
+        self.map.followChanged.connect(lambda _on: self._follow_pill())
         self.b_heat = self._map_button("Heat", "Heat map: where the most was found", self._layers)
         self.b_route = self._map_button("Line", "Heat line: your route, coloured by how much was found on it",
                                         self._layers)
@@ -469,6 +477,13 @@ class WardrivePage(Page):
         self.hud.setFont(theme.ui_font(8.5, QFont.Weight.DemiBold))
         glass(self.hud)
         bottom.addWidget(self.hud, 0, Qt.AlignmentFlag.AlignBottom)
+        bottom.addStretch(1)
+        # Shown while the map is not on you: one tap and it follows again (it also does by itself, soon).
+        self.b_back = button("◎  Follow me", "primary", self._recenter)
+        self.b_back.setToolTip("Put the map back on you and keep it there (F)")
+        self.b_back.setStyleSheet("padding: 5px 14px; border-radius: 15px;")
+        self.b_back.hide()
+        bottom.addWidget(self.b_back, 0, Qt.AlignmentFlag.AlignBottom)
         bottom.addStretch(1)
         self.b_center = button("◎", None, self._recenter)
         self.b_center.setToolTip("Back to where you are")
@@ -649,6 +664,14 @@ class WardrivePage(Page):
         self.ctl.prefs.set("show_plan", bool(on))
         self.refresh()
 
+    def _follow_pill(self):
+        """The Follow me button, with how long until the map comes back by itself."""
+        off = not self.map.following and self.map.position is not None
+        if off:
+            wait = self.map.resume_in()
+            self.b_back.setText("◎  Follow me" + ("  ·  %d s" % wait if wait else ""))
+        self.b_back.setVisible(off)
+
     def _recenter(self):
         self.map.follow(True)
         fix = self.ctl.gps_fix()
@@ -814,6 +837,7 @@ class WardrivePage(Page):
         row = self._row(index)
         if row is not None and row["lat"] is not None:
             self.map.follow(False)
+            self.map.hold()
             self.map.center = (row["lat"], row["lon"])
             self.map.set_markers([(row["lat"], row["lon"], theme.GOLD, row["name"])])
 
@@ -978,6 +1002,7 @@ class WardrivePage(Page):
             self.gps_chip.set("No GPS", "bad" if running else "")
             self.gps_chip.show()
         self._radio_line(st, running)
+        self._follow_pill()
         self._hud(st, fix, miles)
         self.map.set_route(ctl.route_heat())
         shown = bool(ctl.prefs.get("show_plan"))

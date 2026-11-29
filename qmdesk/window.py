@@ -15,6 +15,7 @@ from .boot import ASSETS, BootScreen
 from .hwpages import HardwarePage, NodesPage
 from .pages import AboutPage, LogsPage, UploadsPage
 from .skypage import AircraftPage
+from .analyzepage import AnalyzePage
 from .foxhunt import FoxhuntPage
 from .plans import PlanPage
 from .reconpage import ReconPage
@@ -24,8 +25,9 @@ from .widgets import Banner, Chip, label
 
 NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "✛", FoxhuntPage),
        ("Aircraft", "✈", AircraftPage), ("Plan", "⤳", PlanPage),
-       ("Logs", "≡", LogsPage), ("Uploads", "⇪", UploadsPage), ("Hardware", "⌁", HardwarePage),
-       ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage), ("About", "ℹ", AboutPage))
+       ("Analyze", "▦", AnalyzePage), ("Logs", "≡", LogsPage), ("Uploads", "⇪", UploadsPage),
+       ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),
+       ("About", "ℹ", AboutPage))
 
 
 class MainWindow(QMainWindow):
@@ -258,6 +260,11 @@ class MainWindow(QMainWindow):
             for w in widgets:
                 w.setVisible(n == name)
         page.shown()
+
+    def analyze(self, paths):
+        """Open these logs on the Analyze page."""
+        self.pages["Analyze"].open_paths(paths)
+        self.open_page("Analyze")
 
     def later(self, function):
         """Run on the window's thread. Safe from any thread."""

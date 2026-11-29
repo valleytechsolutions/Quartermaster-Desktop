@@ -115,6 +115,20 @@ def main():
     shot("Wardrive")
     ctl.stop_wardrive()
     run(2)
+    page = w.pages["Analyze"]
+    w.open_page("Analyze")
+    run(2)
+    page.load_now()
+    shot("Analyze")
+    page.tabs.setCurrentIndex(1)
+    page.fit_map()
+    flagged = [a for a in page.report.alerts if a["lat"] is not None]
+    if flagged:
+        page._show_alert(flagged[-1], jump=False)
+    shot("Analyze", "analyze-map")
+    page.tabs.setCurrentIndex(2)
+    shot("Analyze", "analyze-security")
+    page.tabs.setCurrentIndex(0)
     for name in ("Logs", "Uploads", "Hardware", "Nodes", "Settings", "About"):
         shot(name)
     ctl.close()

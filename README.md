@@ -46,6 +46,8 @@ of it sits a desktop app.
   colder, Geiger clicks and its likely place on the map.
 - **[Aircraft](docs/Aircraft.md)**: a live map of the planes an RTL-SDR stick hears, each pointing where it flies.
 - **[Plan a drive](docs/Plan-a-drive.md)**: draw the streets you mean to cover and see how much you have done.
+- **[Analyze](docs/Analyze.md)**: after a drive, the route, security, most seen networks, vendors (OUI) and every
+  alert on the map, from your logs or any WiGLE CSV, and a report to share.
 - **[Offline maps](docs/Offline-maps.md)**: download the streets of your area in Settings and the maps work with no
   connection.
 - **[Logs and uploads](docs/Logs-and-uploads.md)**: WigleWifi-1.6 CSV logs, uploaded to WiGLE, WDGWars and Wardrift
@@ -56,6 +58,7 @@ of it sits a desktop app.
 
 | | |
 | --- | --- |
+| ![Analyze](docs/screenshots/analyze.png) Analyze | ![Analyze map](docs/screenshots/analyze-map.png) Analyze map |
 | ![Recon](docs/screenshots/recon.png) Recon | ![Foxhunt](docs/screenshots/foxhunt.png) Foxhunt |
 | ![Aircraft](docs/screenshots/aircraft.png) Aircraft | ![Plan a drive](docs/screenshots/plan.png) Plan a drive |
 | ![Settings and offline maps](docs/screenshots/settings.png) Settings and offline maps | ![Uploads](docs/screenshots/uploads.png) Uploads |

@@ -8,6 +8,7 @@
 - [What it detects](Detections.md)
 - [Aircraft](Aircraft.md)
 - [Plan a drive](Plan-a-drive.md)
+- [Analyze](Analyze.md)
 - [Offline maps](Offline-maps.md)
 - [Logs and uploads](Logs-and-uploads.md)
 - [Hardware and nodes](Hardware-and-nodes.md)

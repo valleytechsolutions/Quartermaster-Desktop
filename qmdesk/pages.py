@@ -52,11 +52,23 @@ class LogsPage(Page):
         lay.addWidget(label("WigleWifi-1.6 CSV logs, ready for WiGLE, WDGWars and Wardrift. Aircraft and mesh logs go "
                             "to WDGWars and Wardrift only.", "help", 9.5, wrap=True))
         self.table = table(("Log", "Kind", "Size", "Saved", "WiGLE", "WDGWars", "Wardrift"))
+        self.table.cellDoubleClicked.connect(lambda row, col: self.analyze())
         lay.addWidget(self.table, 1)
+        lay.addWidget(label("Double-click a Wi-Fi log to analyze it.", "muted", 8.5))
         self._sig = None
+        self._paths = []
 
     def actions(self):
-        return [button("Open folder", None, self.open_folder)]
+        return [button("Analyze", None, self.analyze), button("Open folder", None, self.open_folder)]
+
+    def analyze(self):
+        rows = sorted({i.row() for i in self.table.selectedIndexes()})
+        files = [self._paths[r] for r in rows if r < len(self._paths) and self._paths[r]["kind"] == "Wi-Fi + BT"]
+        if not files:
+            wifi = [f for f in self._paths if f["kind"] == "Wi-Fi + BT"]
+            files = wifi[:1]
+        if files and hasattr(self.window(), "analyze"):
+            self.window().analyze([f["path"] for f in files])
 
     def open_folder(self):
         self.ctl.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -73,6 +85,7 @@ class LogsPage(Page):
         if sig == self._sig:
             return
         self._sig = sig
+        self._paths = files
         self.table.setRowCount(len(files))
         for i, f in enumerate(files):
             self.table.setItem(i, 0, cell(f["name"] + ("  (recording)" if f["active"] else ""),

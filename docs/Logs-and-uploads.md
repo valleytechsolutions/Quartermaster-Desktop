@@ -6,6 +6,7 @@
 
 Each wardrive writes one log in **WigleWifi-1.6 CSV**, the format WiGLE, WDGWars and Wardrift all take, to
 `~/quartermaster/logs`. The Logs page lists them with their kind, size and when they were saved, and whether WiGLE, WDGWars and Wardrift have each taken them.
+Double-click a Wi-Fi log, or press **Analyze**, to open it on the [Analyze](Analyze.md) page.
 
 ## Uploads
 

@@ -21,6 +21,7 @@ from quartermaster.tracker import BLE, BT, WIFI
 from . import enginefit
 from .devices import FlashJob, HardwareWatch, flash_targets
 from .locate import Locator, bearing_distance
+from .logbook import LORA_GLOB
 from .prefs import PATH as PREFS_PATH, Prefs
 
 enginefit.apply()
@@ -470,7 +471,8 @@ class Controller:
         active, files = self.active_log(), []
         try:
             paths = sorted(list(self.logs_dir.glob(wigle.LOG_GLOB)) + list(self.logs_dir.glob(adsb.FILE_GLOB)) +
-                           list(self.logs_dir.glob(mesh.FILE_GLOB)), reverse=True)
+                           list(self.logs_dir.glob(mesh.FILE_GLOB)) + list(self.logs_dir.glob(LORA_GLOB)),
+                           reverse=True)
         except OSError:
             paths = []
         for path in paths:
@@ -478,7 +480,8 @@ class Controller:
                 stat = path.stat()
             except OSError:
                 continue
-            kind = "Aircraft" if adsb.is_aircraft(path) else "Mesh" if mesh.is_mesh(path) else "Wi-Fi + BT"
+            kind = ("Aircraft" if adsb.is_aircraft(path) else "Mesh" if mesh.is_mesh(path) else
+                    "LoRa packets" if path.name.endswith(".lora.jsonl") else "Wi-Fi + BT")
             files.append({"path": path, "name": path.name, "size": stat.st_size, "mtime": stat.st_mtime,
                           "active": path == active, "kind": kind})
         return files

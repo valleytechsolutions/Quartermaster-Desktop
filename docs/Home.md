@@ -21,7 +21,7 @@ Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles, 
 | [Plan a drive](Plan-a-drive.md) | Draw the streets you mean to cover and see how much you have done. |
 | [Analyze](Analyze.md) | After a drive: the route, security, most seen networks, vendors and every alert on the map, and a report to share. |
 | [Offline maps](Offline-maps.md) | Download the streets of an area so the maps work with no connection. |
-| [Logs and uploads](Logs-and-uploads.md) | WiGLE CSV logs, and uploads to WiGLE, WDGWars and Wardrift. |
+| [Logs and uploads](Logs-and-uploads.md) | Every log, the log analyzer (Wi-Fi, Bluetooth, LoRa, aircraft and alerts), and uploads. |
 | [Stats](Stats.md) | Your own numbers, ranks and growth on WiGLE, WDGWars and Wardrift. |
 | [Settings](Settings.md) | Every Quartermaster setting, the Maximum coverage profile and the map source. |
 

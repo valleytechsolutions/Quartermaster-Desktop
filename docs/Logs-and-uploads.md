@@ -4,9 +4,57 @@
 
 ![Logs](screenshots/logs.png)
 
-Each wardrive writes one log in **WigleWifi-1.6 CSV**, the format WiGLE, WDGWars and Wardrift all take, to
-`~/quartermaster/logs`. The Logs page lists them with their kind, size and when they were saved, and whether WiGLE, WDGWars and Wardrift have each taken them.
-Double-click a Wi-Fi log, or press **Analyze**, to open it on the [Analyze](Analyze.md) page.
+Everything a wardrive records goes to `~/quartermaster/logs`, one set of files per drive, all with the same name:
+
+| File | What is in it |
+|---|---|
+| `….wigle.csv` | Wi-Fi, Bluetooth and cell towers, in **WigleWifi-1.6 CSV**, the format WiGLE, WDGWars and Wardrift take |
+| `….aircraft.json.gz` | Every aircraft heard over ADS-B (with an RTL-SDR plugged in) |
+| `….mesh.json.gz` | Every Meshtastic and MeshCore node heard over LoRa |
+| `….lora.jsonl` | Every LoRa packet heard by a USB LoRa radio (never the text of a message) |
+
+The Logs page lists them with their kind, size, when they were saved, and whether WiGLE, WDGWars and Wardrift have
+each taken them.
+
+- **Open** (or double-click, or Enter) opens a log in the log analyzer, below. The other files of the same drive
+  come with it.
+- Pick several logs with Ctrl or Shift and press **Open … merged** to see them as one: the same network, aircraft or
+  node heard on several drives is one row, with every log it was in.
+- **Drive report** opens the picked Wi-Fi logs on the [Analyze](Analyze.md) page.
+- **Delete…** (or the Delete key) removes the picked logs, after asking. It says when a log has not been uploaded
+  everywhere yet. The log being recorded can't be deleted.
+- Right-click a log for the same, and to copy its path.
+
+## The log analyzer
+
+![Log analyzer](screenshots/logs-analyzer.png)
+
+Every kind of thing in the log has its own section, with its count on the button:
+
+| Section | What it shows |
+|---|---|
+| **Overview** | A card per section with its key numbers, and what is worth a look, worst first. Click either to go there. |
+| **Alerted** | Everything Drive Alerts and Recon flagged on the drive (Flock, ALPR, Ring and other cameras, body cams, trackers, drones…), and what the Recon signatures find in the log afterwards. Where it was, how sure, why, and whether it followed you. |
+| **Wi-Fi** | Every network: name, BSSID, maker, security and the full capabilities, band, channel and frequency, best signal, times heard, first and last heard, and flags (Open, WEP, old WPA, WPS, TKIP only, hidden, factory name, random MAC, Recon match). |
+| **Bluetooth** | LE and classic devices: name, address and its kind, maker, manufacturer ID, signal, how far it was heard over, and whether it travelled with you. |
+| **Cell** | Towers from the log: operator, cell ID and network code. |
+| **LoRa** | Meshtastic and MeshCore nodes (name, role, RSSI, SNR, hops, what kinds of packet each sent, battery, the position it gave of itself) and LoRaWAN networks the Drive Alerts heard. |
+| **Aircraft** | Callsign, ICAO address and the country it is registered in, type (helicopter, heavy, drone…), altitude, speed and heading at its closest, how close it came, squawk and what it means. Emergency squawks and military address ranges are flagged. |
+
+In each section:
+
+- **Search** looks through names, addresses, makers and flags. Every word has to match.
+- **Filter** builds its menus from what is in the log (security, band, flag, maker, network, type, squawk…). Pick as
+  many as you like; each shows as a chip you can close. *Only what has a place on the map* hides the rest.
+- **List / Split / Map** picks what is on screen. The map shows everything that passed the filters, with the route
+  driven; click a dot to pick it.
+- The **details** of what is picked show every field the log kept, with **Copy** and **Show on map**. For a device
+  heard from several places, those places are drawn on the map.
+- Right-click a row to copy its address or name, or to filter to its kind.
+- **Export CSV** saves the rows on screen, with every field, to `~/quartermaster/reports/`.
+
+On a narrow or portrait screen the list goes above the map and the details, and the least important columns step
+aside, so nothing ever scrolls sideways. **Esc** or **‹ All logs** goes back to the list.
 
 ## Uploads
 

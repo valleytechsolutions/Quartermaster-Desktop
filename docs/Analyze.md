@@ -12,7 +12,8 @@ detection placed on the map.
 - Pick any earlier drive from the **Log** list, or **Every drive together** to see all of them as one.
 - **Open file…** reads any WiGLE CSV log, plain or gzipped (`.csv.gz`), from another wardriver, a phone app or a
   friend. Several files can be picked at once.
-- On the **Logs** page, double-click a log or press **Analyze**.
+- On the **Logs** page, pick a Wi-Fi log and press **Drive report** (double-click opens the
+  [log analyzer](Logs-and-uploads.md#the-log-analyzer) instead).
 
 Rows with no position are left out and counted at the bottom of the Overview.
 

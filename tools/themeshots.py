@@ -17,8 +17,6 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-PAGES = ("Wardrive", "Recon", "Foxhunt", "Aircraft", "Plan", "Analyze", "Logs", "Stats", "Hardware", "Nodes",
-         "Settings", "About")
 # The original theme's surfaces and accent: in another theme none of these should be left on screen.
 LEAK_SLACK = 40   # a few pixels can match by chance where two colours blend at an edge
 ORIGINAL = ("#0b0d12", "#12151c", "#181c25", "#232836", "#f5b301", "#151a22", "#2a2208", "#141821", "#0e1118")
@@ -104,7 +102,7 @@ def one(out, sizes):
     for size in sizes:
         w.resize(*size)
         run(0.8)
-        for page in PAGES:
+        for page in w.pages:              # every page in the side bar, new ones included
             w.open_page(page)
             run(0.8)
             image = w.grab().toImage()

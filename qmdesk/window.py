@@ -23,13 +23,14 @@ from .foxhunt import FoxhuntPage
 from .plans import PlanPage
 from .reconpage import ReconPage
 from .settingspage import SettingsPage
+from .sightingspage import SightingsPage
 from .statspage import StatsPage
 from .wardrive import WardrivePage
 from .widgets import Banner, BatteryChip, Chip, fmt_time, label
 
 NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "✛", FoxhuntPage),
        ("Aircraft", "✈", AircraftPage), ("Plan", "⤳", PlanPage),
-       ("Analyze", "▦", AnalyzePage), ("Logs", "≡", LogsPage),
+       ("Analyze", "▦", AnalyzePage), ("Sightings", "⌖", SightingsPage), ("Logs", "≡", LogsPage),
        ("Stats", "▲", StatsPage),
        ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),
        ("About", "ℹ", AboutPage))
@@ -494,8 +495,8 @@ class MainWindow(QMainWindow):
         lab.setTextFormat(Qt.TextFormat.RichText)
         lab.setText("<span style='color:%s'>%s</span>&nbsp;&nbsp;<span style='color:%s'>%s</span>"
                     % (color, icon, theme.TEXT, html.escape(text)))
-        lab.setStyleSheet("background: rgba(24,28,37,240); border: 1px solid %s; border-left: 4px solid %s; "
-                          "border-radius: 10px; padding: 8px 14px; font-weight: 600;" % (theme.LINE, color))
+        lab.setStyleSheet("background: rgba(%s,240); border: 1px solid %s; border-left: 4px solid %s; "
+                          "border-radius: 10px; padding: 8px 14px; font-weight: 600;" % (theme.RAISED_RGB, theme.LINE, color))
         lab.setGraphicsEffect(QGraphicsOpacityEffect(lab))
         lab.adjustSize()
         widest = max(260, self.width() - self.side.width() - 80)

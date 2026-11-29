@@ -169,6 +169,7 @@ def palette(key):
     t["WIFI_COLOR"], t["BLE_COLOR"], t["BT_COLOR"] = t["BLUE"], t["VIOLET"], t["CYAN"]
     t["TOTAL_COLOR"] = t["TOTAL"]
     t["BG_RGB"], t["PANEL_RGB"], t["ACCENT_TINT_RGB"] = rgb(t["BG"]), rgb(t["PANEL"]), rgb(t["ACCENT_TINT"])
+    t["RAISED_RGB"] = rgb(t["RAISED"])
     return t
 
 
@@ -182,7 +183,7 @@ BG = PANEL = RAISED = LINE = TEXT = MUTED = FAINT = GOLD = GOLD_DIM = ON_ACCENT 
     ACCENT_TINT = ALT = GREEN = AMBER = RED = BLUE = VIOLET = CYAN = PINK = ORANGE = LIME = YELLOW = OK_BG = \
     OK_LINE = WARN_BG = WARN_LINE = BAD_BG = BAD_LINE = DANGER_BG = DANGER_HOVER = TOTAL = SIG_MID = MARK_EDGE = \
     PLAN = MAP_BG = MAP_EMPTY = MAP_GRID = RADAR_IN = RADAR_OUT = BAND_24 = BAND_5 = BAND_6 = WIFI_COLOR = \
-    BLE_COLOR = BT_COLOR = TOTAL_COLOR = BG_RGB = PANEL_RGB = ACCENT_TINT_RGB = ""
+    BLE_COLOR = BT_COLOR = TOTAL_COLOR = BG_RGB = PANEL_RGB = ACCENT_TINT_RGB = RAISED_RGB = ""
 # Filled by apply() too; these dictionaries keep their identity, so a module holding one sees the new values.
 BAND_COLORS = {}
 MAP = {}

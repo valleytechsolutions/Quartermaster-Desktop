@@ -126,6 +126,7 @@ class MeshMap(TileMap):
         self.rows = []
         self.selected = None
         self.labels = True
+        self.empty = ""           # what to say while there is nothing to show
 
     def pick(self, lat, lon, reach=18):
         """The node drawn nearest a click, within reach pixels."""
@@ -159,7 +160,20 @@ class MeshMap(TileMap):
             spot = place_of(row)
             if spot is not None:
                 self._draw_label(p, row, spot, drawn)
+        if self.empty and not any(place_of(r) for r in self.rows):
+            self._draw_empty(p)
         p.end()
+
+    def _draw_empty(self, p):
+        p.setFont(theme.ui_font(10, QFont.Weight.DemiBold))
+        width = min(self.width() - 40, 380)
+        rect = p.fontMetrics().boundingRect(0, 0, width - 28, 400, Qt.TextFlag.TextWordWrap, self.empty)
+        box = QRectF((self.width() - width) / 2, (self.height() - rect.height()) / 2 - 14, width, rect.height() + 28)
+        p.setPen(QPen(QColor(theme.LINE), 1))
+        p.setBrush(theme.qcolor(theme.PANEL, 225))
+        p.drawRoundedRect(box, 10, 10)
+        p.setPen(QColor(theme.TEXT))
+        p.drawText(box.adjusted(14, 14, -14, -14), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self.empty)
 
     def _draw_reach(self, p, row):
         spot = place_of(row)
@@ -274,16 +288,20 @@ class LoraPage(Page):
         filters.addWidget(self.scope)
         for combo in (self.network, self.scope):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+            combo.setMinimumWidth(combo.sizeHint().width())   # never cut a choice short; the search box gives way
         self.search = QLineEdit()
         self.search.setPlaceholderText("Find a node")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda _: self._fill(force=True))
+        self.search.setMinimumWidth(60)
         filters.addWidget(self.search, 1)
         nl.addLayout(filters)
         self.table = table(NODE_COLUMNS)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.cellClicked.connect(self._picked)
+        self.table.cellDoubleClicked.connect(self._zoom_to)
+        self.table.setToolTip("Click a node to show where it was heard from. Double-click to zoom to it.")
         nl.addWidget(self.table, 1)
         self.tabs.addTab(nodes, "Nodes")
 
@@ -396,6 +414,20 @@ class LoraPage(Page):
         if 0 <= row < len(self.keys):
             self.select(self.keys[row], center=True)
 
+    def _zoom_to(self, row, _col):
+        if 0 <= row < len(self.keys):
+            self.select(self.keys[row], center=True)
+            self.map.zoom = max(self.map.zoom, 15)
+            self.map.update()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape and self.map.selected is not None:
+            self.map.selected = None
+            self._fill(force=True)
+            self.map.update()
+            return
+        super().keyPressEvent(event)
+
     def _packet_picked(self, row, _col):
         if 0 <= row < len(self.packet_keys) and self.packet_keys[row] is not None:
             self.select(self.packet_keys[row], center=True)
@@ -469,6 +501,15 @@ class LoraPage(Page):
 
     def _state(self, st):
         radios = st["radios"]
+        if not st["enabled"]:
+            self.map.empty = "LoRa is off.\nPress Listen to use a LoRa radio."
+        elif not radios and not st["nodes"]:
+            self.map.empty = ("Plug in a Meshtastic or MeshCore radio over USB.\nIt is found by itself in a few "
+                              "seconds, and every node it hears shows here.")
+        elif not st["live"] and self.scope.currentIndex() == 0:
+            self.map.empty = "Listening. Nodes show here as soon as they are heard."
+        else:
+            self.map.empty = "No node heard here has a place on the map yet." if not st["placed"] else ""
         if not st["enabled"]:
             self.state.set("LoRa off. Press Listen to use a LoRa radio.")
         elif not radios:

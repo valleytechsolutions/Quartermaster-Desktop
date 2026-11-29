@@ -258,7 +258,7 @@ def test_site_icons_come_from_the_site_and_are_kept(tmp_path):
         asked.append(url)
         return {"https://wigle.net/": html.encode(), "https://cdn.example/touch.png": b"<html>nope</html>",
                 "https://wigle.net/fav.png": png}.get(url, b"")
-    art = siteart.Art(tmp_path, fetch=fetch)
+    art = siteart.Art(tmp_path, fetch=fetch, built_in=tmp_path / "none")
     done = threading.Event()
     art.on_change = done.set
     assert art.logo("wigle") is None            # not there yet: the page shows letters meanwhile
@@ -305,7 +305,7 @@ def test_site_logo_from_manifest_or_your_own_file(tmp_path):
         asked.append(url)
         return {"https://wdgwars.pl/": html.encode(), "https://wdgwars.pl/site.webmanifest": manifest.encode(),
                 "https://wdgwars.pl/i/512.png": png}.get(url, b"")
-    art = siteart.Art(tmp_path / "cache", fetch=fetch, own=tmp_path / "logos")
+    art = siteart.Art(tmp_path / "cache", fetch=fetch, own=tmp_path / "logos", built_in=tmp_path / "none")
     done = threading.Event()
     art.on_change = done.set
     assert art.logo("wdgwars") is None and done.wait(5)
@@ -327,7 +327,7 @@ def test_wardrift_logo_comes_from_the_app_not_a_stock_favicon(tmp_path):
         return {"https://wardrift.net/": shell.encode(), "https://wardrift.net/assets/index-Q1.js": script.encode(),
                 "https://wardrift.net/assets/logo-9fA2.svg": svg, "https://wardrift.net/vite.svg": stock,
                 }.get(url, shell.encode())          # a web app answers its own page for any path
-    art = siteart.Art(tmp_path / "cache", fetch=fetch, own=False)
+    art = siteart.Art(tmp_path / "cache", fetch=fetch, own=False, built_in=tmp_path / "none")
     done = threading.Event()
     art.on_change = done.set
     assert art.logo("wardrift") is None and done.wait(5)
@@ -347,3 +347,21 @@ def test_a_logo_you_choose_is_kept_and_can_be_undone(tmp_path):
     assert siteart.own_logo("wardrift", folder) == saved          # a bad pick keeps the one you had
     siteart.set_own_logo("wardrift", None, folder)
     assert siteart.own_logo("wardrift", folder) is None
+
+
+def test_a_shipped_logo_beats_the_site_and_yours_beats_both(tmp_path):
+    from qmdesk import siteart
+    shipped, mine = tmp_path / "shipped", tmp_path / "mine"
+    shipped.mkdir()
+    (shipped / "wardrift.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"3" * 64)
+    asked = []
+    art = siteart.Art(tmp_path / "cache", fetch=lambda url: asked.append(url) or b"", own=mine, built_in=shipped)
+    assert art.logo("wardrift") == shipped / "wardrift.png" and asked == []      # nothing fetched
+    siteart.set_own_logo("wardrift", shipped / "wardrift.png", mine)
+    assert art.logo("wardrift") == mine / "wardrift.png"
+
+
+def test_the_app_ships_the_wardrift_logo():
+    from qmdesk import siteart
+    path = siteart.built_in_logo("wardrift")
+    assert path is not None and siteart.looks_like_picture(path.read_bytes())

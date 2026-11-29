@@ -114,6 +114,14 @@ def manifest_icons(text, base):
     return _safe([url for _, url in sorted(found, key=lambda f: f[0], reverse=True)])
 
 
+BUILT_IN = Path(__file__).resolve().parent / "assets" / "logos"
+
+
+def built_in_logo(service, folder=None):
+    """A logo that ships with the app, for a site whose own web page does not hand its logo out as a file."""
+    return own_logo(service, folder or BUILT_IN)
+
+
 def own_logo(service, folder=None):
     """A logo you put in the logos folder yourself, which always wins."""
     folder = Path(folder) if folder else OWN
@@ -156,9 +164,10 @@ class Art:
     """Files on disk for each site's icon and each profile picture. path() answers at once; fetching runs in the
     background and on_change is called when a new picture is ready."""
 
-    def __init__(self, folder=CACHE, homes=None, fetch=None, clock=time.time, own=None):
+    def __init__(self, folder=CACHE, homes=None, fetch=None, clock=time.time, own=None, built_in=None):
         self.folder = Path(folder) if folder else None
         self.own = own
+        self.built_in = built_in
         self.homes = dict(stats.SITES, **(homes or {}))
         self.fetch = fetch or self._get
         self.clock = clock
@@ -195,6 +204,9 @@ class Art:
             mine = own_logo(service, self.own)
             if mine is not None:
                 return mine
+        shipped = built_in_logo(service, self.built_in)
+        if shipped is not None:
+            return shipped
         return self.path("logo:" + service + LOGO_VERSION)
 
     def avatar(self, url):

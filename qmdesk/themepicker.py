@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QSizePolicy, QVB
 from . import theme
 from .widgets import button, card, label
 
-TILE_MIN = 196          # a theme card is never narrower than this; the grid holds as many per row as fit
+TILE_MIN = 160          # a theme card is never narrower than this; the grid holds as many per row as fit
 
 
 class Preview(QWidget):
@@ -200,7 +200,10 @@ class AppearanceCard(QFrame):
         self.refresh()
 
     def _place(self):
-        cols = max(1, min(len(self.tiles), (self.width() - 2) // (TILE_MIN + 10) if self.width() > 0 else 4))
+        n = len(self.tiles)
+        fit = max(1, min(n, (self.width() - 2) // (TILE_MIN + 10) if self.width() > 0 else 4))
+        rows = -(-n // fit)
+        cols = -(-n // rows)          # rows as even as they can be: 4 + 3, never 5 + 2
         if cols == self.cols:
             return
         self.cols = cols

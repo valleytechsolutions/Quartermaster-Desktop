@@ -18,7 +18,8 @@ from qmdesk.core import Controller
 from qmdesk.prefs import Prefs
 
 HERE = Path(__file__).resolve().parent.parent
-STATUS = ("GREEN", "AMBER", "RED", "BLUE", "VIOLET", "CYAN", "PINK", "ORANGE", "LIME", "YELLOW")
+STATUS = ("GREEN", "AMBER", "RED", "BLUE", "VIOLET", "CYAN", "PINK", "ORANGE", "LIME", "YELLOW", "MESHTASTIC",
+          "MESHCORE")
 
 
 @pytest.fixture(scope="module")
@@ -173,13 +174,13 @@ def test_settings_picker_saves_and_offers_to_reopen(app, tmp_path):
     ctl.stop_wardrive()
     card.choose("default")                       # "Keep Quartermaster"
     assert card.apply_box.isHidden() and ctl.prefs["theme"] == "default"
-    # The tiles flow: four across on a 960 x 600 screen, two on a narrow portrait one, and the card never holds a
+    # The tiles flow: four across on a 960 x 600 screen, two on a narrow portrait one (480 x 800), and the card never holds a
     # page open sideways.
     assert 3 <= card.cols <= 4
     from qmdesk.themepicker import AppearanceCard
     loose = AppearanceCard(ctl)
     assert loose.minimumSizeHint().width() <= 540
-    loose.resize(540, 900)
+    loose.resize(376, 900)          # Settings on a 480 x 800 portrait screen
     loose.show()
     app.processEvents()
     assert loose.cols == 2

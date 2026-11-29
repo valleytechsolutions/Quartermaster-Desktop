@@ -125,7 +125,8 @@ THEMES = {
         "GREEN": "#45a565", "AMBER": "#cf8f32", "RED": "#ff4040", "BLUE": "#4d82c6", "VIOLET": "#8b68c4",
         "CYAN": "#36a3a6", "PINK": "#c24f97", "ORANGE": "#d16a2f", "LIME": "#8aa63a", "YELLOW": "#cfa63a",
         "SIG_MID": "#cfa63a", "MARK_EDGE": "#140303", "PLAN": "#9a77cc", "RADAR_IN": "#170807",
-        "RADAR_OUT": "#070404", "TILE_SHADE": 175, "HEAT_LEVEL": 0.62,
+        "RADAR_OUT": "#070404", "TILE_SHADE": 175, "HEAT_LEVEL": 0.62, "MESHTASTIC": "#4f9e68",
+        "MESHCORE": "#c47a2a",
         "MAP": {"land": "#0d0807", "green": "#10120a", "water": "#0a0d14", "waterline": "#161c2b",
                 "building": "#170e0d", "path": "#231413", "minor": "#2f1b19", "major": "#4b2925",
                 "highway": "#6b3a1f", "rail": "#271715", "boundary": "#3d2226", "label": "#ad6a60",
@@ -159,7 +160,10 @@ def palette(key):
     t.setdefault("DANGER_BG", mix(t["RED"], panel, 0.17))
     t.setdefault("DANGER_HOVER", mix(t["RED"], panel, 0.25))
     t.setdefault("TOTAL", t["GOLD"])
-    t.setdefault("HEAT_LEVEL", 1.0)   # how bright the heat map is: the night theme turns it down
+    t.setdefault("HEAT_LEVEL", 1.0)
+    # The two LoRa mesh networks: Meshtastic green and MeshCore orange, darker on a light theme.
+    t.setdefault("MESHTASTIC", "#67ea94" if t["dark"] else "#16834a")
+    t.setdefault("MESHCORE", "#ff9a1f" if t["dark"] else "#b25c00")   # how bright the heat map is: the night theme turns it down
     # Aircraft by height, low to high: green, lime, yellow, orange, pink, violet.
     t.setdefault("ALTITUDE", tuple(t[k] for k in ("GREEN", "LIME", "YELLOW", "ORANGE", "PINK", "VIOLET")))
     t.setdefault("MAP_BG", mix(t["MAP"]["land"], t["BG"], 0.45))
@@ -183,7 +187,7 @@ BG = PANEL = RAISED = LINE = TEXT = MUTED = FAINT = GOLD = GOLD_DIM = ON_ACCENT 
     ACCENT_TINT = ALT = GREEN = AMBER = RED = BLUE = VIOLET = CYAN = PINK = ORANGE = LIME = YELLOW = OK_BG = \
     OK_LINE = WARN_BG = WARN_LINE = BAD_BG = BAD_LINE = DANGER_BG = DANGER_HOVER = TOTAL = SIG_MID = MARK_EDGE = \
     PLAN = MAP_BG = MAP_EMPTY = MAP_GRID = RADAR_IN = RADAR_OUT = BAND_24 = BAND_5 = BAND_6 = WIFI_COLOR = \
-    BLE_COLOR = BT_COLOR = TOTAL_COLOR = BG_RGB = PANEL_RGB = ACCENT_TINT_RGB = RAISED_RGB = ""
+    BLE_COLOR = BT_COLOR = TOTAL_COLOR = BG_RGB = PANEL_RGB = ACCENT_TINT_RGB = RAISED_RGB = MESHTASTIC = MESHCORE = ""
 # Filled by apply() too; these dictionaries keep their identity, so a module holding one sees the new values.
 BAND_COLORS = {}
 MAP = {}

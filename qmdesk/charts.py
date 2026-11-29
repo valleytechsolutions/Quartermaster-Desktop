@@ -25,7 +25,7 @@ class Ring(QWidget):
         super().__init__(parent)
         self.segments = []
         self.center_text, self.center_sub = "", ""
-        self.setMinimumSize(260, 170)
+        self.setMinimumSize(240, 170)
         self.setMouseTracking(True)
         self._legend = []
 
@@ -41,7 +41,10 @@ class Ring(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         h = self.height()
-        d = min(h - 16, self.width() * 0.45)
+        p.setFont(theme.ui_font(9.5))
+        names = max((p.fontMetrics().horizontalAdvance(s[0]) for s in self.segments), default=60)
+        legend = 16 + names + 12 + 92
+        d = max(90.0, min(h - 16, self.width() - legend - 26, self.width() * 0.5))
         box = QRectF(8, (h - d) / 2, d, d)
         total = sum(s[1] for s in self.segments)
         thick = max(12.0, d * 0.16)
@@ -71,7 +74,9 @@ class Ring(QWidget):
             p.setBrush(QColor(color))
             p.drawRoundedRect(QRectF(x, y + line / 2 - 5, 10, 10), 3, 3)
             share = 100.0 * value / total if total else 0
-            _text(p, QRectF(x + 16, y, self.width() - x - 90, line), label, theme.TEXT, 9.5)
+            p.setFont(theme.ui_font(9.5))
+            shown = p.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, int(self.width() - x - 108))
+            _text(p, QRectF(x + 16, y, self.width() - x - 108, line), shown, theme.TEXT, 9.5)
             _text(p, QRectF(self.width() - 92, y, 88, line), "{:,}  ·  {:.0f}%".format(value, share), theme.MUTED, 9,
                   align=Qt.AlignmentFlag.AlignRight)
             self._legend.append((QRectF(x, y, self.width() - x, line), label))
@@ -217,8 +222,8 @@ class Columns(QWidget):
 
 
 class Timeline(QWidget):
-    """New devices per minute as stacked columns (Wi-Fi under Bluetooth), with alerts as red marks on top.
-    Click a minute to see where you were then."""
+    """New devices per bar as stacked columns (Wi-Fi under Bluetooth), with alerts as red marks on top.
+    Click a bar to see where you were then."""
 
     picked = Signal(float)
 
@@ -228,10 +233,24 @@ class Timeline(QWidget):
         self.setMinimumHeight(150)
         self.setMouseTracking(True)
         self.cursor_at = None
+        self.step = 60
 
-    def set(self, bins):
+    def set(self, bins, step=60):
         self.bins = bins
+        self.step = step
+        self.cursor_at = None
         self.update()
+
+    def _fmt(self):
+        multi_day = len(self.bins) > 1 and time.localtime(self.bins[0][0]).tm_yday != \
+            time.localtime(self.bins[-1][0]).tm_yday
+        if self.step >= 86400:
+            return "%d %b"
+        if self.step >= 3600:
+            return "%d %b %H:00" if multi_day else "%H:00"
+        if self.step < 60:
+            return "%H:%M:%S"
+        return "%d %b %H:%M" if multi_day else "%H:%M"
 
     def _area(self):
         return QRectF(44, 12, self.width() - 56, self.height() - 12 - 24)
@@ -269,9 +288,8 @@ class Timeline(QWidget):
                 p.drawEllipse(QPointF(x + bw / 2, area.top() + 2), 3.5, 3.5)
         p.setPen(QPen(QColor(theme.LINE), 1))
         p.drawLine(QPointF(area.left(), area.bottom()), QPointF(area.right(), area.bottom()))
-        hourly = n > 1 and self.bins[1][0] - self.bins[0][0] >= 3600
-        fmt = "%m-%d %H:00" if hourly else "%H:%M"
-        labels = max(2, int(area.width() // 70))
+        fmt = self._fmt()
+        labels = max(2, min(n, int(area.width() // 80)))
         for k in range(labels):
             i = min(n - 1, int(round(k * (n - 1) / max(1, labels - 1))))
             x = area.left() + i * step + bw / 2
@@ -294,8 +312,9 @@ class Timeline(QWidget):
         if i is None:
             return
         t, wifi, bt, alerts = self.bins[i]
-        QToolTip.showText(event.globalPosition().toPoint(), "%s\n%d new Wi-Fi · %d new Bluetooth%s" % (
-            time.strftime("%H:%M", time.localtime(t)), wifi, bt,
+        fmt = self._fmt()
+        QToolTip.showText(event.globalPosition().toPoint(), "%s – %s\n%d new Wi-Fi · %d new Bluetooth%s" % (
+            time.strftime(fmt, time.localtime(t)), time.strftime(fmt, time.localtime(t + self.step)), wifi, bt,
             " · %d alert%s" % (alerts, "" if alerts == 1 else "s") if alerts else ""), self)
 
     def mousePressEvent(self, event):

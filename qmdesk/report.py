@@ -192,7 +192,7 @@ li{margin:4px 0} footer{color:%(FAINT)s;font-size:12px;margin-top:24px}
     parts.append('<div class="card"><h2>What this drive found</h2><ul>%s</ul></div>' % "".join(
         '<li><b style="color:%s">%s</b> %s</li>' % (FINDING_COLORS[lv], {"bad": "▲", "warn": "●", "ok": "✓",
                                                                         "info": "•"}[lv], esc(t))
-        for lv, t in r.findings()))
+        for lv, t, _ in r.findings()))
     parts.append('<div class="card"><h2>Route</h2>%s<p class="muted">%s driven · average %.0f km/h · gold pins are '
                  'alerts, smaller dots detections</p></div>' % (picture_html(picture) or route_svg(r),
                                                                metres(r.distance_m), speed))

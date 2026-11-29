@@ -146,7 +146,7 @@ def test_a_drive_becomes_a_report(tmp_path):
     # The Recon signatures find what the live alerts missed.
     flock = [a for a in r.alerts if a["category"] == "flock"]
     assert flock and flock[0]["source"] == "log" and not flock[0]["alert"]
-    text = " ".join(t for _, t in r.findings())
+    text = " ".join(f[1] for f in r.findings())
     assert "WEP" in text and "no password" in text and "WPS" in text
     assert sum(b[1] + b[2] for b in r.timeline) == len(r.devices)
 

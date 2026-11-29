@@ -5,22 +5,23 @@ Opens the app's own logs (the newest drive by default), any WiGLE CSV from anoth
 """
 
 from pathlib import Path
+import html
 import subprocess
 import threading
 import time
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, QSortFilterProxyModel, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, QSize, QSortFilterProxyModel, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
-                               QHeaderView, QLineEdit, QScrollArea, QSplitter, QStackedWidget, QTableView,
-                               QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+                               QHeaderView, QLabel, QLineEdit, QScrollArea, QSizePolicy, QSplitter, QStackedWidget,
+                               QTableView, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from . import analysis, theme
-from .analysis import BLE, BT, SECURITY_NOTES, SECURITY_RISK, WIFI
+from .analysis import BLE, BT, SECURITY_NOTES, WIFI
 from .charts import Bars, Columns, Ring, Timeline, category_color, security_color
 from .oui import RANDOM, UNKNOWN, VENDORS
 from .tilemap import TileMap
-from .widgets import Page, StatCard, button, card, fmt_time, label
+from .widgets import Page, button, card, fmt_time, label
 
 LATEST, EVERY = "latest", "every"
 COLOR_MODES = ("Band", "Security", "Signal")
@@ -78,20 +79,55 @@ class AnalyzeMap(TileMap):
             p.setBrush(QColor(theme.GOLD))
             p.drawEllipse(c, 6, 6)
         if self.show_pins:
-            taken = []
-            w, h = self.width(), self.height()
-            for a in sorted(self.pins, key=lambda a: not a["alert"]):
-                if a["lat"] is None:
-                    continue
-                pt = self.to_screen(a["lat"], a["lon"])
-                if not (-20 < pt.x() < w + 20 and -40 < pt.y() < h + 20):
-                    continue
-                self._pin(p, pt, category_color(a["category"]), a["alert"], a["label"] if self.zoom >= 15 else "",
-                          taken)
+            self._draw_pins(p)
         p.end()
 
+    def clusters(self):
+        """Alert pins that would sit on top of each other, as one group each: [(point, [alerts])]."""
+        w, h = self.width(), self.height()
+        groups = []
+        for a in sorted(self.pins, key=lambda a: (not a["alert"], a["first"] or 0)):
+            if a["lat"] is None:
+                continue
+            pt = self.to_screen(a["lat"], a["lon"])
+            if not (-30 < pt.x() < w + 30 and -40 < pt.y() < h + 30):
+                continue
+            for g in groups:
+                if (g[0].x() - pt.x()) ** 2 + (g[0].y() - pt.y()) ** 2 < 22 ** 2:
+                    g[1].append(a)
+                    break
+            else:
+                groups.append((pt, [a]))
+        return groups
+
+    def _draw_pins(self, p):
+        groups = self.clusters()
+        boxes = []
+        for pt, members in groups:
+            lead = members[0]
+            self._pin(p, pt, category_color(lead["category"]), lead["alert"], len(members))
+            boxes.append(QRectF(pt.x() - 11, pt.y() - 31, 22, 31))
+        if self.zoom < 15:
+            return
+        # Labels last, and only where they cover no pin and no other label.
+        p.setFont(theme.ui_font(8, QFont.Weight.Bold))
+        for pt, members in groups:
+            labels = {m["label"] for m in members}
+            text = members[0]["label"] if len(labels) == 1 else "%d detections" % len(members)
+            width = p.fontMetrics().horizontalAdvance(text) + 10
+            for box in (QRectF(pt.x() + 12, pt.y() - 29, width, 16), QRectF(pt.x() - 12 - width, pt.y() - 29, width,
+                                                                            16)):
+                if all(not box.intersects(o) for o in boxes) and 0 <= box.left() and box.right() <= self.width():
+                    boxes.append(box)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QColor(0, 0, 0, 185))
+                    p.drawRoundedRect(box, 4, 4)
+                    p.setPen(QColor(category_color(members[0]["category"])))
+                    p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+                    break
+
     @staticmethod
-    def _pin(p, pt, color, strong, text, taken):
+    def _pin(p, pt, color, strong, count=1):
         path = QPainterPath(QPointF(pt.x(), pt.y()))
         path.cubicTo(pt.x() - 3, pt.y() - 8, pt.x() - 10, pt.y() - 12, pt.x() - 10, pt.y() - 20)
         path.arcTo(QRectF(pt.x() - 10, pt.y() - 30, 20, 20), 180, -180)
@@ -99,33 +135,35 @@ class AnalyzeMap(TileMap):
         p.setPen(QPen(QColor(0, 0, 0, 210), 2))
         p.setBrush(QColor(color) if strong else theme.qcolor(color, 150))
         p.drawPath(path)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#0b0d12"))
-        p.drawEllipse(QPointF(pt.x(), pt.y() - 20), 3.5, 3.5)
-        if text:
-            p.setFont(theme.ui_font(8, QFont.Weight.Bold))
-            w = p.fontMetrics().horizontalAdvance(text) + 10
-            box = QRectF(pt.x() + 12, pt.y() - 30, w, 16)
-            if any(box.intersects(other) for other in taken):
-                return
-            taken.append(box)
-            p.setBrush(QColor(0, 0, 0, 170))
-            p.drawRoundedRect(box, 4, 4)
-            p.setPen(QColor(color))
-            p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        center = QPointF(pt.x(), pt.y() - 20)
+        if count > 1:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#0b0d12"))
+            p.drawEllipse(center, 7, 7)
+            p.setPen(QColor(theme.TEXT))
+            p.setFont(theme.ui_font(7.5 if count < 10 else 6.5, QFont.Weight.Bold))
+            p.drawText(QRectF(center.x() - 8, center.y() - 7, 16, 14), Qt.AlignmentFlag.AlignCenter,
+                       str(count) if count < 100 else "99+")
+        else:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#0b0d12"))
+            p.drawEllipse(center, 3.5, 3.5)
 
     def _pick(self, lat, lon):
         here = self.to_screen(lat, lon)
-        best, best_d = None, 16.0 ** 2
         if self.show_pins:
-            for a in self.pins:
-                if a["lat"] is None:
-                    continue
-                pt = self.to_screen(a["lat"], a["lon"])
-                d = (pt.x() - here.x()) ** 2 + (pt.y() - 20 - here.y()) ** 2
-                if d < best_d * 1.5:
-                    best, best_d = ("alert", a), d
-        if best is None and self.show_points:
+            for pt, members in self.clusters():
+                if (pt.x() - here.x()) ** 2 + (pt.y() - 18 - here.y()) ** 2 < 15 ** 2:
+                    if len(members) > 1 and self.zoom < 18:
+                        # Several in one place: come closer so each gets its own pin.
+                        self.zoom_by(2, here)
+                        self.center = (members[0]["lat"], members[0]["lon"])
+                        self.update()
+                        return
+                    self.picked.emit(("alert", members[0]))
+                    return
+        best, best_d = None, 12.0 ** 2
+        if self.show_points:
             for plat, plon, item in self.items:
                 pt = self.to_screen(plat, plon)
                 d = (pt.x() - here.x()) ** 2 + (pt.y() - here.y()) ** 2
@@ -198,6 +236,7 @@ class SortProxy(QSortFilterProxyModel):
         super().__init__()
         self.kinds = None
         self.flagged = False
+        self.name_kind = None
 
     def lessThan(self, left, right):
         return (self.sourceModel().data(left, Qt.ItemDataRole.UserRole) <
@@ -206,6 +245,8 @@ class SortProxy(QSortFilterProxyModel):
     def filterAcceptsRow(self, row, parent):
         d = self.sourceModel().rows[row]
         if self.kinds is not None and d.kind not in self.kinds:
+            return False
+        if self.name_kind and (d.kind != WIFI or analysis.name_kind(d.name) != self.name_kind):
             return False
         if self.flagged and not (d.detection or d.travelled or d.security in ("Open", "WEP", "WPA")
                                  or d.flags.get("wps")):
@@ -243,23 +284,173 @@ def cell(text, color=None, mono=False, data=None):
     return item
 
 
+class Elide(QLabel):
+    """One line of text that ends in … when it does not fit, with the whole text in its tooltip."""
+
+    def __init__(self, text="", name=None, size=9, weight=QFont.Weight.Normal,
+                 align=Qt.AlignmentFlag.AlignLeft):
+        super().__init__()
+        if name:
+            self.setObjectName(name)
+        self.setFont(theme.ui_font(size, weight))
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(10)
+        self._align = align
+        self.setText(text)
+
+    def setText(self, text):
+        self._full = text or ""
+        super().setText(self._full)
+        self.update()
+
+    def text(self):
+        return self._full
+
+    def sizeHint(self):
+        return QSize(self.fontMetrics().horizontalAdvance(self._full) + 4, self.fontMetrics().height() + 2)
+
+    def minimumSizeHint(self):
+        return QSize(10, self.fontMetrics().height() + 2)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, self.width())
+        self.setToolTip(self._full if shown != self._full else "")
+        p.setPen(self.palette().color(QPalette.ColorRole.WindowText))
+        p.setFont(self.font())
+        p.drawText(self.rect(), int(self._align | Qt.AlignmentFlag.AlignVCenter), shown)
+        p.end()
+
+
+class Stat(QFrame):
+    """A compact counter: the analysis needs the room below for itself."""
+
+    def __init__(self, title, color=theme.TEXT, parent=None):
+        super().__init__(parent)
+        self.setObjectName("card")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 7, 12, 8)
+        lay.setSpacing(0)
+        self.title = Elide(title.upper(), "statLabel", 7.5, QFont.Weight.DemiBold)
+        self.value = Elide("—", "statValue", 17, QFont.Weight.Bold)
+        self.value.setStyleSheet("color: %s;" % color)
+        self.sub = Elide("", "statSub", 8)
+        for w in (self.title, self.value, self.sub):
+            lay.addWidget(w)
+        self.setMinimumWidth(80)
+
+    def set(self, value, sub=None):
+        self.value.setText(value if isinstance(value, str) else "{:,}".format(value))
+        if sub is not None:
+            self.sub.setText(sub)
+
+
+class Flow(QWidget):
+    """Cards in two columns, or in one when the page is narrow, so nothing is ever cut or squeezed."""
+
+    def __init__(self, narrow=820, ratio=(1, 1), parent=None):
+        super().__init__(parent)
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 10, 0, 0)
+        self.grid.setSpacing(10)
+        self.narrow = narrow
+        self.ratio = ratio
+        self.items = []
+        self.roomy = []
+        self.cols = None
+
+    def add(self, widget, wide=False, roomy=False):
+        """wide: across both columns. roomy: only shown when there is room for two columns."""
+        self.items.append((widget, wide))
+        if roomy:
+            self.roomy.append(widget)
+        self._place(self.cols or 2)
+        return widget
+
+    def _place(self, cols):
+        self.cols = cols
+        for w, _ in self.items:
+            self.grid.removeWidget(w)
+        for r in range(self.grid.rowCount()):
+            self.grid.setRowStretch(r, 0)
+        row = col = 0
+        for w in self.roomy:
+            w.setVisible(cols == 2)
+        for w, wide in self.items:
+            if cols == 1 and w in self.roomy:
+                continue
+            if wide or cols == 1:
+                if col:
+                    row, col = row + 1, 0
+                self.grid.addWidget(w, row, 0, 1, cols, Qt.AlignmentFlag.AlignTop)
+                row += 1
+                continue
+            self.grid.addWidget(w, row, col, Qt.AlignmentFlag.AlignTop)
+            col += 1
+            if col == cols:
+                row, col = row + 1, 0
+        self.grid.setRowStretch(row + 1, 1)
+        self.grid.setColumnStretch(0, self.ratio[0])
+        self.grid.setColumnStretch(1, self.ratio[1] if cols == 2 else 0)
+
+    def resizeEvent(self, event):
+        cols = 1 if self.width() < self.narrow else 2
+        if cols != self.cols:
+            self._place(cols)
+        super().resizeEvent(event)
+
+
+class Finding(QLabel):
+    """One line of what the drive found. Clicking it opens the tab with the details."""
+
+    clicked = Signal()
+
+    def __init__(self, html, parent=None):
+        super().__init__(html, parent)
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.setWordWrap(True)
+        self.setFont(theme.ui_font(10))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setObjectName("finding")
+        self.setStyleSheet("QLabel#finding { padding: 4px 6px; border-radius: 6px; }"
+                           "QLabel#finding:hover { background: %s; }" % theme.RAISED)
+
+    def mousePressEvent(self, event):
+        self.clicked.emit()
+
+
 def section(title, widget=None, hint=""):
     box, lay = card(QVBoxLayout, spacing=8)
     head = QHBoxLayout()
+    head.setSpacing(10)
     head.addWidget(label(title.upper(), "section", 9))
-    head.addStretch(1)
     if hint:
-        head.addWidget(label(hint, "muted", 8.5))
+        head.addWidget(Elide(hint, "muted", 8.5, align=Qt.AlignmentFlag.AlignRight), 1)
+    else:
+        head.addStretch(1)
     lay.addLayout(head)
     if widget is not None:
         lay.addWidget(widget)
     return box, lay
 
 
+def fit_table(t, max_rows=12):
+    """Tall enough for its rows, up to max_rows; the rest scroll inside it."""
+    rows = max(3, min(max_rows, t.rowCount()))
+    t.setFixedHeight(t.horizontalHeader().height() + rows * t.verticalHeader().defaultSectionSize() + 6)
+
+
+def scroller_frameless(inner):
+    area = scroller(inner)
+    area.setStyleSheet("QScrollArea { background: transparent; }")
+    return area
+
+
 def scroller(inner):
     area = QScrollArea()
     area.setWidgetResizable(True)
     area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     area.setWidget(inner)
     return area
 
@@ -291,23 +482,24 @@ class AnalyzePage(Page):
         bar.setSpacing(8)
         bar.addWidget(label("LOG", "section", 9))
         self.picker = QComboBox()
-        self.picker.setMinimumWidth(320)
+        self.picker.setMinimumWidth(220)
+        self.picker.setMaximumWidth(420)
         self.picker.activated.connect(self._picked_log)
         bar.addWidget(self.picker, 1)
         bar.addWidget(button("Open file…", None, self.open_files))
-        self.state = label("", "muted", 9)
+        self.state = Elide("", "muted", 9)
         bar.addWidget(self.state, 2)
         root.addLayout(bar)
 
         # Counters
         stats = QHBoxLayout()
-        stats.setSpacing(10)
-        self.s_wifi = StatCard("Wi-Fi networks", theme.WIFI_COLOR)
-        self.s_bt = StatCard("Bluetooth", theme.BLE_COLOR)
-        self.s_alerts = StatCard("Alerts", theme.RED)
-        self.s_open = StatCard("Weak or open", theme.AMBER)
-        self.s_dist = StatCard("Driven", theme.TEXT)
-        self.s_time = StatCard("Drive time", theme.TEXT)
+        stats.setSpacing(8)
+        self.s_wifi = Stat("Wi-Fi", theme.WIFI_COLOR)
+        self.s_bt = Stat("Bluetooth", theme.BLE_COLOR)
+        self.s_alerts = Stat("Alerts", theme.RED)
+        self.s_open = Stat("At risk", theme.AMBER)
+        self.s_dist = Stat("Driven", theme.TEXT)
+        self.s_time = Stat("Time", theme.TEXT)
         for s in (self.s_wifi, self.s_bt, self.s_alerts, self.s_open, self.s_dist, self.s_time):
             stats.addWidget(s, 1)
         root.addLayout(stats)
@@ -362,39 +554,37 @@ class AnalyzePage(Page):
 
     # Tabs
     def _overview_tab(self):
-        inner = QWidget()
-        grid = QGridLayout(inner)
-        grid.setContentsMargins(0, 10, 0, 0)
-        grid.setSpacing(10)
-        self.findings_box, fl = section("What this drive found")
+        flow = Flow(ratio=(3, 2))
+        self.findings_box, fl = section("What this drive found", hint="click a line for the details")
         self.findings = QVBoxLayout()
-        self.findings.setSpacing(6)
+        self.findings.setSpacing(2)
         fl.addLayout(self.findings)
-        fl.addStretch(1)
-        grid.addWidget(self.findings_box, 0, 0, 2, 1)
+        flow.add(self.findings_box)
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(10)
         self.ov_ring = Ring()
         self.ov_ring.picked.connect(lambda name: self._goto_devices(name))
         box, _ = section("Security", self.ov_ring, "click to list")
-        grid.addWidget(box, 0, 1)
+        rl.addWidget(box)
         self.ov_bands = Bars()
         box, _ = section("Bands and Bluetooth", self.ov_bands)
-        grid.addWidget(box, 1, 1)
+        rl.addWidget(box)
+        flow.add(right)
         self.ov_time = Timeline()
         self.ov_time.picked.connect(self._time_picked)
-        box, lay = section("New devices over the drive", self.ov_time, "click a minute to see where you were")
-        self.ov_legend = label("■ Wi-Fi   ■ Bluetooth   ● alert", "muted", 8.5)
+        box, lay = section("New devices over the drive", self.ov_time, "click a bar to see where you were")
+        self.ov_legend = label("", "muted", 8.5)
         self.ov_legend.setTextFormat(Qt.TextFormat.RichText)
         self.ov_legend.setText('<span style="color:%s">■</span> Wi-Fi &nbsp; <span style="color:%s">■</span> '
                                'Bluetooth &nbsp; <span style="color:%s">●</span> alert' %
                                (theme.WIFI_COLOR, theme.BLE_COLOR, theme.RED))
         lay.addWidget(self.ov_legend)
-        grid.addWidget(box, 2, 0, 1, 2)
+        flow.add(box, wide=True)
         self.ov_meta = label("", "muted", 8.5, wrap=True)
-        grid.addWidget(self.ov_meta, 3, 0, 1, 2)
-        grid.setColumnStretch(0, 3)
-        grid.setColumnStretch(1, 2)
-        grid.setRowStretch(4, 1)
-        return scroller(inner)
+        flow.add(self.ov_meta, wide=True)
+        return scroller(flow)
 
     def _map_tab(self):
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -405,49 +595,50 @@ class AnalyzePage(Page):
         self.map = AnalyzeMap()
         self.map.picked.connect(self._map_picked)
         hl.addWidget(self.map)
-        tools = QHBoxLayout(self.map)
+        tools = QVBoxLayout(self.map)
         tools.setContentsMargins(10, 10, 10, 10)
-        col = QVBoxLayout()
-        row = QHBoxLayout()
-        self.layer = {}
-        for name in ("Route", "Wi-Fi", "Bluetooth", "Alerts", "Heat"):
-            b = button(name, "filter", self._layers, checkable=True)
-            b.setChecked(name != "Heat")
-            self.layer[name] = b
-            row.addWidget(b)
-        row.addSpacing(12)
-        row.addWidget(label("Colour by", "muted", 8.5))
-        self.colors = {}
-        for name in COLOR_MODES:
-            b = button(name, "filter", lambda _=False, n=name: self._set_colors(n), checkable=True)
-            b.setChecked(name == self.color_mode)
-            self.colors[name] = b
-            row.addWidget(b)
-        row.addStretch(1)
-        col.addLayout(row)
         self.map_key = label("", None, 8.5)
         self.map_key.setTextFormat(Qt.TextFormat.RichText)
-        self.map_key.setStyleSheet("background: rgba(0,0,0,150); border-radius: 8px; padding: 4px 8px;")
+        self.map_key.setStyleSheet("background: rgba(0,0,0,170); border-radius: 8px; padding: 4px 9px;")
         key_row = QHBoxLayout()
         key_row.addWidget(self.map_key)
         key_row.addStretch(1)
-        col.addLayout(key_row)
-        col.addStretch(1)
+        tools.addLayout(key_row)
+        tools.addStretch(1)
         zoom = QHBoxLayout()
         zoom.addStretch(1)
         zoom.addWidget(button("Whole drive", None, self.fit_map))
         zoom.addWidget(button("−", None, lambda: self.map.zoom_by(-1)))
         zoom.addWidget(button("+", None, lambda: self.map.zoom_by(1)))
-        col.addLayout(zoom)
-        col.addSpacing(16)
-        tools.addLayout(col)
+        tools.addLayout(zoom)
+        tools.addSpacing(18)
         split.addWidget(holder)
 
         side = QWidget()
-        side.setMinimumWidth(260)
-        side.setMaximumWidth(360)
+        side.setMinimumWidth(236)
+        side.setMaximumWidth(340)
         sl = QVBoxLayout(side)
         sl.setContentsMargins(10, 10, 0, 0)
+        sl.setSpacing(10)
+        show, shl = section("Show")
+        show.setStyleSheet("QPushButton#filter { padding: 4px 8px; }")
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        self.layer = {}
+        for i, name in enumerate(("Route", "Alerts", "Wi-Fi", "Bluetooth", "Heat")):
+            b = button(name, "filter", self._layers, checkable=True)
+            b.setChecked(name != "Heat")
+            self.layer[name] = b
+            grid.addWidget(b, i // 2, i % 2)
+        shl.addLayout(grid)
+        row = QHBoxLayout()
+        row.addWidget(label("Colour dots by", "muted", 9))
+        self.color_box = QComboBox()
+        self.color_box.addItems(COLOR_MODES)
+        self.color_box.currentTextChanged.connect(self._set_colors)
+        row.addWidget(self.color_box, 1)
+        shl.addLayout(row)
+        sl.addWidget(show)
         self.detail_box, dl = section("Picked")
         self.detail_title = label("Click anything on the map", None, 12, QFont.Weight.Bold, wrap=True)
         self.detail_sub = label("", "muted", 9, wrap=True)
@@ -458,7 +649,7 @@ class AnalyzePage(Page):
         dl.addWidget(self.detail_sub)
         dl.addLayout(self.detail_grid)
         dl.addStretch(1)
-        sl.addWidget(self.detail_box, 1)
+        sl.addWidget(scroller_frameless(self.detail_box), 1)
         split.addWidget(side)
         split.setStretchFactor(0, 4)
         split.setStretchFactor(1, 1)
@@ -466,55 +657,50 @@ class AnalyzePage(Page):
         return split
 
     def _security_tab(self):
-        inner = QWidget()
-        grid = QGridLayout(inner)
-        grid.setContentsMargins(0, 10, 0, 0)
-        grid.setSpacing(10)
+        flow = Flow()
         self.sec_ring = Ring()
         self.sec_ring.picked.connect(lambda name: self._goto_devices(name))
         box, lay = section("Security of every Wi-Fi network", self.sec_ring, "click to list")
         self.sec_notes = label("", "help", 9, wrap=True)
         self.sec_notes.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.sec_notes)
-        grid.addWidget(box, 0, 0)
+        flow.add(box)
         self.sec_kinds = Bars(empty="No telling names")
-        box, lay = section("What the names say", self.sec_kinds, "from the network name, so a hint")
+        self.sec_kinds.picked.connect(lambda i: self._goto_kind(self.sec_kinds.rows[i][0]))
+        box, lay = section("What the names say", self.sec_kinds, "from the name only, so a hint")
         self.sec_extra = Bars(empty="None")
-        lay.addWidget(label("FLAGS", "statLabel", 8))
+        lay.addWidget(label("FLAGS", "statLabel", 7.5))
         lay.addWidget(self.sec_extra)
-        lay.addStretch(1)
-        grid.addWidget(box, 0, 1)
-        self.risky = small_table(("Name", "Address", "Security", "Why", "Best", "Vendor"), 0)
+        flow.add(box)
+        self.risky = small_table(("Name", "Address", "Security", "Why", "Best", "Vendor"), 5)
         self.risky.cellClicked.connect(lambda r, c: self._show_device(self.risky.item(r, 0).data(
             Qt.ItemDataRole.UserRole)))
-        self.risky.setMinimumHeight(260)
-        box, _ = section("Networks worth a look", self.risky, "no password, broken encryption or WPS on")
-        grid.addWidget(box, 1, 0, 1, 2)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
-        return scroller(inner)
+        self.risky_box, _ = section("Networks worth a look", self.risky, "no password, broken encryption or WPS on")
+        flow.add(self.risky_box, wide=True)
+        return scroller(flow)
 
     def _networks_tab(self):
-        inner = QWidget()
-        grid = QGridLayout(inner)
-        grid.setContentsMargins(0, 10, 0, 0)
-        grid.setSpacing(10)
+        flow = Flow()
         self.top_names = Bars(label_width=0.45)
         self.top_names.picked.connect(self._name_picked)
         box, _ = section("Most common network names", self.top_names, "access points each")
-        grid.addWidget(box, 0, 0)
+        flow.add(box)
         self.top_seen = Bars(label_width=0.45)
         self.top_seen.picked.connect(lambda i: self._show_device(self._seen[i]))
         box, _ = section("Most seen devices", self.top_seen, "times logged")
-        grid.addWidget(box, 0, 1)
+        flow.add(box)
         self.top_strong = Bars(label_width=0.45)
         self.top_strong.picked.connect(lambda i: self._show_device(self._strong[i]))
         box, _ = section("Strongest networks", self.top_strong, "closest to the road")
-        grid.addWidget(box, 1, 0)
-        self.top_travel = Bars(label_width=0.45, empty="Nothing stayed with you")
+        flow.add(box)
+        self.top_travel = Bars(label_width=0.45, empty="Nothing stayed with you on this drive.")
         self.top_travel.picked.connect(lambda i: self._show_device(self._travel[i]))
-        box, _ = section("Travelled with you", self.top_travel, "heard this far apart")
-        grid.addWidget(box, 1, 1)
+        box, lay = section("Travelled with you", self.top_travel, "heard this far apart")
+        lay.addWidget(label("Heard over more than %d m for more than %d minutes. Mostly buses, other cars and "
+                            "phones; a tracker here is worth a look." % (analysis.TRAVEL_MIN_M,
+                                                                         analysis.TRAVEL_MIN_S // 60),
+                            "muted", 8.5, wrap=True))
+        flow.add(box)
         chans = QWidget()
         cl = QHBoxLayout(chans)
         cl.setContentsMargins(0, 0, 0, 0)
@@ -523,57 +709,50 @@ class AnalyzePage(Page):
             c = Columns("%s GHz channels" % band)
             self.ch[band] = c
             cl.addWidget(c, {"2.4": 2, "5": 4, "6": 4}[band])
-        box, _ = section("Channels", chans, "how many networks on each")
-        grid.addWidget(box, 2, 0, 1, 2)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
-        return scroller(inner)
+        box, _ = section("Channels", chans, "networks on each")
+        flow.add(box, wide=True)
+        return scroller(flow)
 
     def _vendors_tab(self):
-        inner = QWidget()
-        grid = QGridLayout(inner)
-        grid.setContentsMargins(0, 10, 0, 0)
-        grid.setSpacing(10)
+        flow = Flow()
+        top = QWidget()
+        row = QHBoxLayout(top)
+        row.setContentsMargins(0, 0, 0, 0)
         self.vendor_state = label("", "help", 9.5, wrap=True)
         self.b_vendors = button("Get vendor list", None, self.get_vendors)
-        row = QHBoxLayout()
         row.addWidget(self.vendor_state, 1)
-        row.addWidget(self.b_vendors)
-        grid.addLayout(row, 0, 0, 1, 2)
+        row.addWidget(self.b_vendors, 0, Qt.AlignmentFlag.AlignTop)
+        flow.add(top, wide=True)
         self.v_wifi = Bars(label_width=0.5, empty="No vendors known: get the vendor list above")
         self.v_wifi.picked.connect(lambda i: self._goto_devices(self.v_wifi.rows[i][0]))
         box, _ = section("Wi-Fi makers (OUI)", self.v_wifi, "access points")
-        grid.addWidget(box, 1, 0)
+        flow.add(box)
         self.v_bt = Bars(label_width=0.5, empty="No vendors known")
         self.v_bt.picked.connect(lambda i: self._goto_devices(self.v_bt.rows[i][0]))
         box, lay = section("Bluetooth makers", self.v_bt, "devices")
         self.v_private = label("", "muted", 9, wrap=True)
         lay.addWidget(self.v_private)
-        grid.addWidget(box, 1, 1)
+        flow.add(box)
         self.v_oui = small_table(("OUI", "Vendor", "Wi-Fi", "Bluetooth", "Most common name"), 1)
-        self.v_oui.setMinimumHeight(240)
         self.v_oui.cellClicked.connect(lambda r, c: self._goto_devices(self.v_oui.item(r, 0).text()))
-        box, _ = section("Address blocks (OUI) seen most", self.v_oui)
-        grid.addWidget(box, 2, 0, 1, 2)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
-        return scroller(inner)
+        box, _ = section("Address blocks (OUI) seen most", self.v_oui, "click to list")
+        flow.add(box, wide=True)
+        return scroller(flow)
 
     def _alerts_tab(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(0, 10, 0, 0)
-        top = QHBoxLayout()
+        lay.setContentsMargins(0, 0, 0, 0)
+        flow = Flow(narrow=760)
         self.al_kinds = Bars(empty="No alerts or detections on this drive")
         self.al_kinds.picked.connect(self._alert_kind_picked)
-        box, bl = section("By kind", self.al_kinds)
-        top.addWidget(box, 1)
+        box, _ = section("By kind", self.al_kinds, "click to filter")
+        flow.add(box)
         self.al_note = label("", "help", 9, wrap=True)
         box2, b2 = section("How to read this")
         b2.addWidget(self.al_note)
-        b2.addStretch(1)
-        top.addWidget(box2, 1)
-        lay.addLayout(top)
+        flow.add(box2, roomy=True)
+        lay.addWidget(flow)
         bar = QHBoxLayout()
         self.al_only = button("Alerts only", "filter", self._fill_alerts, checkable=True)
         bar.addWidget(self.al_only)
@@ -629,7 +808,7 @@ class AnalyzePage(Page):
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        for i, width in enumerate((76, 200, 140, 150, 90, 40, 70, 70, 56, 70, 70, 76)):
+        for i, width in enumerate((76, 200, 140, 150, 90, 40, 70, 74, 60, 74, 74, 96)):
             if i != 1:
                 header.resizeSection(i, width)
         self.table.doubleClicked.connect(lambda index: self._show_device(
@@ -780,11 +959,13 @@ class AnalyzePage(Page):
         sec = dict(r.security())
         weak = sec.get("Open", 0) + sec.get("WEP", 0) + sec.get("WPA", 0)
         alerts = [a for a in r.alerts if a["alert"]]
-        self.s_wifi.set(len(wifi), "%s" % "  ·  ".join("%s GHz %d" % (b, n) for b, n in r.bands() if b != "?"))
+        bands = dict(r.bands())
+        high = bands.get("5", 0) + bands.get("6", 0)
+        self.s_wifi.set(len(wifi), "%d on 5 or 6 GHz" % high)
         rnd = sum(d.random for d in bt)
-        self.s_bt.set(len(bt), "%d private address%s" % (rnd, "" if rnd == 1 else "es"))
-        self.s_alerts.set(len(alerts), "%d more detection%s" % (len(r.alerts) - len(alerts),
-                                                                "" if len(r.alerts) - len(alerts) == 1 else "s"))
+        self.s_bt.set(len(bt), "%d private" % rnd)
+        more = len(r.alerts) - len(alerts)
+        self.s_alerts.set(len(alerts), "+%d detection%s" % (more, "" if more == 1 else "s"))
         self.s_open.set(weak, "%d%% of Wi-Fi" % round(100.0 * weak / len(wifi)) if wifi else "")
         speed = r.distance_m / r.moving_s * 3.6 if r.moving_s else 0
         self.s_dist.set(metres(r.distance_m), ("avg %.0f km/h" % speed if speed else "") +
@@ -808,10 +989,11 @@ class AnalyzePage(Page):
             item = self.findings.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
-        for level, text in r.findings():
-            row = label('<span style="color:%s; font-weight:700">%s</span>&nbsp;&nbsp;%s' % (
-                FINDING_COLORS[level], FINDING_MARKS[level], text), None, 10, wrap=True)
-            row.setTextFormat(Qt.TextFormat.RichText)
+        for level, text, tab in r.findings():
+            row = Finding('<span style="color:%s; font-weight:700">%s</span>&nbsp;&nbsp;%s'
+                          '&nbsp;<span style="color:%s">›</span>' % (FINDING_COLORS[level], FINDING_MARKS[level],
+                                                                    html.escape(text), theme.FAINT))
+            row.clicked.connect(lambda t=tab: self.open_tab(t))
             self.findings.addWidget(row)
         total = len(r.wifi)
         self.ov_ring.set([(name, n, security_color(name)) for name, n in r.security()], "{:,}".format(total),
@@ -828,7 +1010,7 @@ class AnalyzePage(Page):
         if cell_n:
             rows.append(("Cell towers", cell_n, theme.MUTED))
         self.ov_bands.set(rows)
-        self.ov_time.set(r.timeline)
+        self.ov_time.set(r.timeline, r.bin_seconds)
         meta = r.meta
         bits = []
         if meta.get("appRelease"):
@@ -900,8 +1082,8 @@ class AnalyzePage(Page):
 
     def _set_colors(self, name):
         self.color_mode = name
-        for n, b in self.colors.items():
-            b.setChecked(n == name)
+        if self.color_box.currentText() != name:
+            self.color_box.setCurrentText(name)
         self._paint_points()
 
     def _tab_changed(self, index):
@@ -927,8 +1109,7 @@ class AnalyzePage(Page):
                           "networks")
         notes = []
         for name, n in r.security():
-            risk = SECURITY_RISK[name]
-            color = theme.RED if risk == "high" else theme.GREEN if risk == "good" else theme.GOLD
+            color = security_color(name)
             notes.append('<b style="color:%s">%s</b> &nbsp;%s' % (color, name, SECURITY_NOTES[name]))
         self.sec_notes.setText("<br>".join(notes))
         self.sec_kinds.set([(k, n, theme.AMBER if k == "Factory name" else theme.BLUE,
@@ -950,6 +1131,8 @@ class AnalyzePage(Page):
             self.risky.setItem(i, 4, cell("%d dBm" % d.best if d.best is not None else "",
                                           theme.rssi_color(d.best), True))
             self.risky.setItem(i, 5, cell(d.vendor, theme.FAINT if d.vendor in (RANDOM, UNKNOWN) else None))
+        fit_table(self.risky, 14)
+        self.risky_box.setVisible(bool(risky))
 
     def _fill_networks(self):
         r = self.report
@@ -1010,6 +1193,7 @@ class AnalyzePage(Page):
             self.v_oui.setItem(i, 2, cell(b["wifi"] or "", theme.WIFI_COLOR))
             self.v_oui.setItem(i, 3, cell(b["bt"] or "", theme.BLE_COLOR))
             self.v_oui.setItem(i, 4, cell(top))
+        fit_table(self.v_oui, 14)
 
     def get_vendors(self):
         self.b_vendors.setEnabled(False)
@@ -1093,6 +1277,25 @@ class AnalyzePage(Page):
             self.al_table.setItem(i, 9, cell(a["evidence"], theme.MUTED))
 
     # Picking and jumping
+    def open_tab(self, name):
+        for i in range(self.tabs.count()):
+            if self.tabs.tabText(i) == name:
+                self.tabs.setCurrentIndex(i)
+                if name == "Map" and self.report and self.report.busiest():
+                    self._time_picked(float(self.report.busiest()[0]))
+                return
+
+    def _goto_kind(self, kind):
+        """List the networks whose names say this: factory names, phone hotspots and so on."""
+        self.search.blockSignals(True)
+        self.search.clear()
+        self.search.blockSignals(False)
+        self.proxy.setFilterFixedString("")
+        self._kind_filter("Wi-Fi", (WIFI,))
+        self.proxy.name_kind = kind
+        self._refilter()
+        self.tabs.setCurrentIndex(6)
+
     def _goto_devices(self, text):
         self.search.setText(text)
         self._kind_filter("Everything", None)
@@ -1107,6 +1310,10 @@ class AnalyzePage(Page):
         else:
             self.proxy.kinds = kinds
             self.proxy.flagged = False
+        self.proxy.name_kind = None
+        self._refilter()
+
+    def _refilter(self):
         if hasattr(self.proxy, "beginFilterChange"):       # Qt 6.9 and later
             self.proxy.beginFilterChange()
             self.proxy.endFilterChange()
@@ -1119,7 +1326,8 @@ class AnalyzePage(Page):
         self._count()
 
     def _count(self):
-        self.dev_count.setText("{:,} shown".format(self.proxy.rowCount()))
+        kind = getattr(self.proxy, "name_kind", None)
+        self.dev_count.setText("{:,} shown{}".format(self.proxy.rowCount(), "  ·  names: %s" % kind if kind else ""))
 
     def _name_picked(self, i):
         name = self._names[i]["name"]
@@ -1149,9 +1357,11 @@ class AnalyzePage(Page):
         self.map.selection = {"lat": best[0], "lon": best[1], "color": theme.GOLD, "trail": []}
         self.map.center = best[:2]
         self.map.zoom = max(self.map.zoom, 15)
-        new = [d for d in r.devices.values() if d.first is not None and epoch <= d.first < epoch + 60]
+        step = r.bin_seconds
+        new = [d for d in r.devices.values() if d.first is not None and epoch <= d.first < epoch + step]
         self._detail_lines("You were here at %s" % when(epoch, "%H:%M"),
-                           "%d devices were first heard in that minute" % len(new),
+                           "%d devices were first heard in these %s" % (len(new), analysis.span_name(step).replace(
+                               "one ", "")),
                            [("Wi-Fi", str(sum(1 for d in new if d.kind == WIFI))),
                             ("Bluetooth", str(sum(1 for d in new if d.kind != WIFI))),
                             ("Place", "%.5f, %.5f" % best[:2])])

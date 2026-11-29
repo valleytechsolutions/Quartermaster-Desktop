@@ -233,7 +233,8 @@ class Report:
         self.started = self.ended = None
         self.alerts = []             # grouped detections, see _group()
         self.alert_files = []
-        self.timeline = []           # [(minute epoch, new wifi, new bluetooth, alerts)]
+        self.timeline = []           # [(bar start epoch, new wifi, new bluetooth, alerts)]
+        self.bin_seconds = 60        # how long each timeline bar is
 
     # Lists
     def of(self, *kinds):
@@ -327,66 +328,69 @@ class Report:
         return out
 
     def findings(self):
-        """Plain sentences about the drive, most important first: what someone should know after the drive."""
+        """Plain sentences about the drive, most important first: (level, sentence, the tab with the details)."""
         out = []
         alerts = [a for a in self.alerts if a["alert"]]
         if alerts:
             kinds = Counter(a["label"] for a in alerts)
             out.append(("bad", "%d alert%s on this drive: %s." % (
                 len(alerts), "" if len(alerts) == 1 else "s",
-                ", ".join("%d %s" % (n, label) for label, n in kinds.most_common(4)))))
+                ", ".join("%d %s" % (n, label) for label, n in kinds.most_common(4))), "Alerts"))
         follow = [a for a in self.alerts if a.get("following")]
         travelled = [d for d in self.travelled() if d.kind != WIFI and d.detection]
         if follow or travelled:
             names = [a["name"] or a["label"] for a in follow] + [d.detection["label"] for d in travelled]
             out.append(("bad", "%d tracker-like device%s stayed with you over distance: %s." % (
-                len(names), "" if len(names) == 1 else "s", ", ".join(sorted(set(names))[:4]))))
+                len(names), "" if len(names) == 1 else "s", ", ".join(sorted(set(names))[:4])), "Most seen"))
         others = [a for a in self.alerts if not a["alert"]]
         if others:
             out.append(("warn", "%d more detection%s below the alert level, mapped under Alerts." % (
-                len(others), "" if len(others) == 1 else "s")))
+                len(others), "" if len(others) == 1 else "s"), "Alerts"))
         wifi = self.wifi
         if wifi:
             sec = dict(self.security())
             weak = sec.get("WEP", 0) + sec.get("WPA", 0)
             if weak:
                 out.append(("bad", "%d network%s still use%s WEP or first-generation WPA, which can be broken." % (
-                    weak, "" if weak == 1 else "s", "s" if weak == 1 else "")))
+                    weak, "" if weak == 1 else "s", "s" if weak == 1 else ""), "Security"))
             open_n = sec.get("Open", 0)
             if open_n:
                 out.append(("warn", "%d of %d networks (%d%%) have no password." % (
-                    open_n, len(wifi), round(100.0 * open_n / len(wifi)))))
+                    open_n, len(wifi), round(100.0 * open_n / len(wifi))), "Security"))
             wps = sum(1 for d in wifi if d.flags.get("wps"))
             if wps:
                 out.append(("warn", "%d network%s advertise WPS, which is often left open to PIN guessing." % (
-                    wps, "" if wps == 1 else "s")))
+                    wps, "" if wps == 1 else "s"), "Security"))
             factory = sum(1 for d in wifi if name_kind(d.name) == "Factory name")
             if factory:
                 out.append(("warn", "%d router%s still use the factory network name, a hint the factory password "
-                                    "may be unchanged too." % (factory, "" if factory == 1 else "s")))
+                                    "may be unchanged too." % (factory, "" if factory == 1 else "s"), "Security"))
             modern = sec.get("WPA3", 0) + sec.get("WPA2/WPA3", 0) + sec.get("OWE", 0)
-            out.append(("ok", "%d%% of networks offer WPA3 or Enhanced Open." % round(100.0 * modern / len(wifi))))
+            out.append(("ok", "%d%% of networks offer WPA3 or Enhanced Open." % round(100.0 * modern / len(wifi)),
+                        "Security"))
             hidden = sum(1 for d in wifi if not d.name)
             if hidden:
-                out.append(("info", "%d hidden network%s (no name broadcast)." % (hidden, "" if hidden == 1 else "s")))
+                out.append(("info", "%d hidden network%s (no name broadcast)." % (hidden, "" if hidden == 1 else "s"),
+                            "Security"))
             bands = dict(self.bands())
             if bands.get("6"):
                 out.append(("info", "%d network%s on 6 GHz (Wi-Fi 6E/7)." % (bands["6"], "" if bands["6"] == 1
-                                                                            else "s")))
+                                                                            else "s"), "Most seen"))
             top = self.top_names(1)
             if top and top[0]["aps"] > 1:
                 out.append(("info", "Most common network: %s, on %d access points." % (top[0]["name"],
-                                                                                        top[0]["aps"])))
+                                                                                        top[0]["aps"]), "Most seen"))
             vendors = self.vendors(limit=1)
             if vendors:
-                out.append(("info", "Most common router maker: %s (%d)." % vendors[0]))
+                out.append(("info", "Most common router maker: %s (%d)." % vendors[0], "Vendors"))
         rnd, total = self.random_share((BLE, BT))
         if total:
-            out.append(("info", "%d%% of Bluetooth devices hide behind private addresses." % round(100.0 * rnd / total)))
+            out.append(("info", "%d%% of Bluetooth devices hide behind private addresses." % round(100.0 * rnd / total),
+                        "Vendors"))
         busy = self.busiest()
         if busy:
-            out.append(("info", "Busiest stretch: %d new devices in one minute at %s." % (
-                busy[1], time.strftime("%H:%M", time.localtime(busy[0])))))
+            out.append(("info", "Busiest stretch: %d new devices in %s at %s." % (
+                busy[1], span_name(self.bin_seconds), time.strftime("%H:%M", time.localtime(busy[0]))), "Map"))
         return out
 
     def busiest(self):
@@ -591,27 +595,41 @@ def _route(report, fixes):
             report.route_heat.append((lat, lon, min(1.0, v / top_v) if top_v else 0.0))
 
 
+BIN_STEPS = (10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400)
+MAX_BARS = 90
+
+
+def span_name(seconds):
+    if seconds < 60:
+        return "%d seconds" % seconds
+    if seconds == 60:
+        return "one minute"
+    if seconds < 3600:
+        return "%d minutes" % (seconds // 60)
+    if seconds == 3600:
+        return "one hour"
+    if seconds < 86400:
+        return "%d hours" % (seconds // 3600)
+    return "one day"
+
+
 def _timeline(report):
+    """New devices over the drive, in as many bars as read well: seconds for a short drive, hours for a week."""
     if report.started is None:
         return
-    start = int(report.started // 60 * 60)
+    span = max(1.0, report.ended - report.started)
+    step = next((s for s in BIN_STEPS if span / s <= MAX_BARS), BIN_STEPS[-1])
+    report.bin_seconds = step
+    start = int(report.started // step * step)
+    end = int(report.ended // step * step)
     bins = defaultdict(lambda: [0, 0, 0])
     for d in report.devices.values():
         if d.first is not None:
-            bins[int(d.first // 60 * 60)][0 if d.kind == WIFI else 1] += 1
+            bins[int(d.first // step * step)][0 if d.kind == WIFI else 1] += 1
     for a in report.alerts:
         if a["alert"] and a["first"]:
-            bins[int(a["first"] // 60 * 60)][2] += 1
-    end = int(report.ended // 60 * 60)
-    if (end - start) / 60 > 24 * 60:          # many days in one report: by hour instead
-        hours = defaultdict(lambda: [0, 0, 0])
-        for t, v in bins.items():
-            h = hours[t // 3600 * 3600]
-            for i in range(3):
-                h[i] += v[i]
-        report.timeline = [(t, *v) for t, v in sorted(hours.items())]
-        return
-    report.timeline = [(t, *bins.get(t, (0, 0, 0))) for t in range(start, end + 60, 60)]
+            bins[int(a["first"] // step * step)][2] += 1
+    report.timeline = [(t, *bins.get(t, (0, 0, 0))) for t in range(start, end + step, step)]
 
 
 # Alerts

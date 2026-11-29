@@ -6,7 +6,14 @@ from pathlib import Path
 
 PATH = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "quartermaster-desktop" / "desktop.json"
 DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto", "map_files": [], "keep_awake": True,
-            "lora": True}
+            # Look and feel
+            "sidebar": "auto",          # "auto" (narrow under 1100 px), "wide" or "narrow"
+            "units": "auto",            # "auto" (from the Wi-Fi country), "metric" or "imperial"
+            "drive_summary": True,      # the summary of a drive when it stops
+            "live_hidden": [],          # live list columns turned off by the user
+            "wardrive_split": [],       # map and live list heights
+            "map_focus": False,         # the Wardrive map over the whole page
+            "lora": True}               # listen with a LoRa radio when one is plugged in
 
 
 class Prefs(dict):

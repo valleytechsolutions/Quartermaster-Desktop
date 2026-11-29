@@ -13,6 +13,9 @@ from . import __version__, theme
 from .mapsettings import MapsCard
 from .widgets import Page, button, card, label
 
+UNITS = (("auto", "Automatic"), ("metric", "Kilometres"), ("imperial", "Miles"))
+SIDEBAR = (("auto", "Automatic"), ("wide", "Names"), ("narrow", "Icons only"))
+
 # CardputerZero only: the Cap LoRa-1262 and the power of the Cap and Grove port.
 DEVICE_ONLY = {"lora", "gps_power"}
 LOCKED_WHILE_SCANNING = {key for section, entries in config.SECTIONS
@@ -181,6 +184,12 @@ class SettingsPage(Page):
         self.lock_note.setStyleSheet("color: %s;" % theme.AMBER)
         lay.addWidget(self.lock_note)
 
+        # API keys: what used to be the Uploads page.
+        from .pages import ApiKeysCard
+        self.scroll = scroll
+        self.keys = ApiKeysCard(ctl)
+        lay.addWidget(self.keys)
+
         # Scan profiles: one click to the most thorough scanning the hardware can do.
         prof, pl = card(QGridLayout, spacing=10)
         pl.setColumnStretch(1, 1)
@@ -212,8 +221,37 @@ class SettingsPage(Page):
         self.awake_box.setChecked(ctl.prefs.get("keep_awake", True))
         self.awake_box.toggled.connect(self._keep_awake)
         pl.addWidget(self.awake_box, 4, 2)
+        pl.addWidget(label("Distance units", None, 10.5, QFont.Weight.DemiBold), 5, 0)
+        pl.addWidget(label("Distance and speed on the Wardrive page and the drive summary. Automatic uses miles "
+                           "where the roads do (the Wi-Fi country, under Country).", "help", 9, wrap=True), 5, 1)
+        self.units_box = QComboBox()
+        for key, text in UNITS:
+            self.units_box.addItem(text, key)
+        units = ctl.prefs.get("units", "auto")
+        self.units_box.setCurrentIndex([k for k, _t in UNITS].index(units) if units in dict(UNITS) else 0)
+        self.units_box.currentIndexChanged.connect(
+            lambda _i: self.ctl.prefs.set("units", self.units_box.currentData()))
+        pl.addWidget(self.units_box, 5, 2)
+        pl.addWidget(label("Side bar", None, 10.5, QFont.Weight.DemiBold), 6, 0)
+        pl.addWidget(label("Names and icons, or icons only for more room. Automatic folds it on screens under "
+                           "1100 pixels wide. Ctrl+B or the logo switches it at any time.", "help", 9, wrap=True),
+                     6, 1)
+        self.side_box = QComboBox()
+        for key, text in SIDEBAR:
+            self.side_box.addItem(text, key)
+        choice = ctl.prefs.get("sidebar", "auto")
+        self.side_box.setCurrentIndex([k for k, _t in SIDEBAR].index(choice) if choice in dict(SIDEBAR) else 0)
+        self.side_box.currentIndexChanged.connect(self._sidebar)
+        pl.addWidget(self.side_box, 6, 2)
+        pl.addWidget(label("Drive summary", None, 10.5, QFont.Weight.DemiBold), 7, 0)
+        pl.addWidget(label("When a wardrive stops, a card with what it found, how far it went, and buttons to "
+                           "analyze or upload it.", "help", 9, wrap=True), 7, 1)
+        self.summary_box = QCheckBox("On")
+        self.summary_box.setChecked(ctl.prefs.get("drive_summary", True))
+        self.summary_box.toggled.connect(lambda on: self.ctl.prefs.set("drive_summary", bool(on)))
+        pl.addWidget(self.summary_box, 7, 2)
         self.helper = label("", "help", 9, wrap=True)
-        pl.addWidget(self.helper, 5, 0, 1, 3)
+        pl.addWidget(self.helper, 8, 0, 1, 3)
         lay.addWidget(prof)
         self.maps = MapsCard(ctl)
         lay.addWidget(self.maps)
@@ -263,6 +301,12 @@ class SettingsPage(Page):
         self._helper_at = 0.0
         self.refresh()
         self.window().toast("Maximum coverage is on" if values is MAXIMUM else "Quartermaster defaults are back")
+
+    def _sidebar(self, _index):
+        self.ctl.prefs.set("sidebar", self.side_box.currentData())
+        win = self.window()
+        if hasattr(win, "_fit_sidebar"):
+            win._fit_sidebar()
 
     def _keep_awake(self, on):
         self.ctl.prefs.set("keep_awake", bool(on))
@@ -316,8 +360,17 @@ class SettingsPage(Page):
             self.window().open_page("Nodes" if key in ("nodes", "flash_node", "biscuit_node") else "Settings")
         self.refresh()
 
+    def show_keys(self):
+        """Scroll to API Keys and put the cursor in the first key."""
+        self.scroll.ensureWidgetVisible(self.keys, 0, 0)
+        self.scroll.verticalScrollBar().setValue(self.keys.y() - 8)
+        first = next(iter(self.keys.fields.values()), None)
+        if first is not None:
+            first.setFocus()
+
     def refresh(self):
         cfg = self.ctl.cfg
+        self.keys.refresh()
         self.maps.refresh()
         now = time.monotonic()
         if now - self._helper_at > 5:

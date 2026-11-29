@@ -122,10 +122,29 @@ def main():
 
     ctl.start_wardrive()
     w.open_page("Wardrive")
-    run(28)
+    run(75)
     shot("Wardrive")
+    # The same page on an 8" laptop: the side bar folds to icons and nothing is cut off.
+    w.resize(960, 600)
+    run(1.5)
+    shot("Wardrive", "wardrive-small")
+    w.resize(*SIZE)
+    run(1.0)
     ctl.stop_wardrive()
     run(2)
+    if w.summary is not None:
+        w.summary.adjustSize()
+        app.processEvents()
+        w.summary.grab().save(str(out / "drive-summary.png"))
+        print("saved drive-summary")
+        w.summary.close()
+    w.show_keys()
+    app.processEvents()
+    w._keys.adjustSize()
+    app.processEvents()
+    w._keys.grab().save(str(out / "keys.png"))
+    w._keys.close()
+    print("saved keys")
     page = w.pages["Analyze"]
     w.open_page("Analyze")
     run(2)
@@ -140,7 +159,21 @@ def main():
     page.tabs.setCurrentIndex(2)
     shot("Analyze", "analyze-security")
     page.tabs.setCurrentIndex(0)
-    for name in ("Logs", "Uploads", "Hardware", "Nodes", "Settings", "About"):
+    # Sightings: a few past drives round the same blocks, with the same cameras on most of them.
+    from sightfixture import town
+    town(ctl.root, lat=lat, lon=lon)
+    page = w.pages["Sightings"]
+    w.open_page("Sightings")
+    page.load_now()
+    run(1)
+    page.fit()
+    shot("Sightings")
+    flock = [s for s in page.view if s.category == "flock"]
+    if flock:
+        page.open_spot(max(flock, key=lambda s: s.drives))
+        shot("Sightings", "sightings-detail")
+    page.back()
+    for name in ("Logs", "Hardware", "Nodes", "Settings", "About"):
         shot(name)
     ctl.stats = demo_stats(work)
     ctl.stats.refresh(wait=True)

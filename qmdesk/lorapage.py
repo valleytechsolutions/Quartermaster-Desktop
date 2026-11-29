@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QHeaderView, QLineEdit, QSplitter, QTabWidget, QVBoxLayout,
                                QWidget)
 
-from . import theme
+from . import theme, units
 from .locate import bearing_distance
 from .pages import cell, table
 from .tilemap import TileMap
@@ -80,11 +80,8 @@ def distance_words(metres, units="metric"):
 
 
 def units_for(ctl):
-    """Miles and feet where people drive by them, unless the settings say otherwise."""
-    chosen = ctl.prefs.get("units") if hasattr(ctl, "prefs") else None
-    if chosen in ("metric", "imperial"):
-        return chosen
-    return "imperial" if ctl.cfg.get("country") in ("US", "GB", "LR", "MM") else "metric"
+    """Miles and feet where people drive by them, as everywhere else in the app (Settings, Distance units)."""
+    return "imperial" if units.imperial(ctl.cfg, getattr(ctl, "prefs", None)) else "metric"
 
 
 def display_name(row):
@@ -459,15 +456,15 @@ class LoraPage(Page):
         if not self._fitted and self.map.rows and self.map.isVisible() and self.map.width() > 200:
             self._fitted = True
             self.fit()
-        units = units_for(ctl)
+        unit = units_for(ctl)
         now = time.time()
         if self.tabs.currentIndex() == 0 or force:
-            self._fill_nodes(self._visible(rows), here, now, units)
+            self._fill_nodes(self._visible(rows), here, now, unit)
         if self.tabs.currentIndex() == 1 or force:
             self._fill_packets(hub.recent(300), now, st)
         if self.tabs.currentIndex() == 2 or force:
             self._fill_radios(st)
-        self._detail(hub, here, now, units)
+        self._detail(hub, here, now, unit)
         self._columns()
 
     def _state(self, st):

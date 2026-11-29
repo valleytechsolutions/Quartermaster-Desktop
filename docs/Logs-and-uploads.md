@@ -24,3 +24,5 @@ and the state of every log is kept in a ledger.
    sends them at once.
 
 Keys are kept on this computer only, in a file only your user can read.
+
+The same keys show your own numbers on each site on the [Stats](Stats.md) page.

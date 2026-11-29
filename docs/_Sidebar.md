@@ -11,6 +11,7 @@
 - [Analyze](Analyze.md)
 - [Offline maps](Offline-maps.md)
 - [Logs and uploads](Logs-and-uploads.md)
+- [Stats](Stats.md)
 - [Hardware and nodes](Hardware-and-nodes.md)
 - [Settings](Settings.md)
 - [Troubleshooting](Troubleshooting.md)

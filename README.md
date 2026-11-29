@@ -62,6 +62,8 @@ of it sits a desktop app.
   connection.
 - **[Logs and uploads](docs/Logs-and-uploads.md)**: WigleWifi-1.6 CSV logs, uploaded to WiGLE, WDGWars and Wardrift
   with Quartermaster's own uploader.
+- **[Stats](docs/Stats.md)**: your own numbers, ranks and a month of growth on WiGLE, WDGWars and Wardrift, side by
+  side.
 - It only listens. It never connects to or sends anything to the networks and devices it hears.
 
 ## Screenshots
@@ -73,7 +75,8 @@ of it sits a desktop app.
 | ![Aircraft](docs/screenshots/aircraft.png) Aircraft | ![Plan a drive](docs/screenshots/plan.png) Plan a drive |
 | ![Settings and offline maps](docs/screenshots/settings.png) Settings and offline maps | ![Uploads](docs/screenshots/uploads.png) Uploads |
 | ![Hardware](docs/screenshots/hardware.png) Hardware | ![Nodes](docs/screenshots/nodes.png) Nodes |
-| ![Logs](docs/screenshots/logs.png) Logs | ![Boot](docs/screenshots/boot.png) Start |
+| ![Stats](docs/screenshots/stats.png) Stats | ![Logs](docs/screenshots/logs.png) Logs |
+| ![Boot](docs/screenshots/boot.png) Start | |
 
 ## Runs on
 

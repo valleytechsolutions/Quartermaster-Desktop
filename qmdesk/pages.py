@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QMenu,
+from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
                                QMessageBox, QStackedWidget, QTableWidget, QTableWidgetItem,
                                QTableWidgetSelectionRange, QVBoxLayout, QWidget)
 
@@ -14,7 +14,7 @@ from quartermaster import accounts
 
 from . import __version__, logbook, theme
 from .logview import LogAnalyzer
-from .widgets import Chip, FitLabel, Page, button, card, fmt_size, label
+from .widgets import Chip, EmptyHint, FitLabel, Page, button, card, fmt_size, label
 
 
 def table(columns, stretch=0):
@@ -131,6 +131,8 @@ class LogsPage(Page):
                             "and Wardrift.", "help", 9.5, wrap=True))
         self.table = table(("Log", "Kind", "Size", "Saved", "WiGLE", "WDGWars", "Wardrift"))
         fit_columns(self.table, (0, 4, 5, 6, 3, 1, 2))
+        self.table_hint = EmptyHint(self.table, "No logs yet. Every wardrive writes one here, and so do Aircraft and "
+                                                "LoRa while they listen.")
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)     # keep .wigle / .aircraft / .mesh in view
         self.table.cellDoubleClicked.connect(lambda row, col: self.open_logs())
@@ -456,22 +458,137 @@ class ApiKeysCard(QFrame):
         self.b_upload.setEnabled(bool(st["keys"]))
 
 
+REPO = "https://github.com/valleytechsolutions/Quartermaster-Desktop"
+FEATURES = (
+    ("Wardrive", "Every Wi-Fi network and Bluetooth device you pass, logged in WiGLE format on a live heat map."),
+    ("Recon and Foxhunt", "Devices that follow you, cameras and trackers, and a meter to walk to any of them."),
+    ("Aircraft, LoRa and Sensors", "Planes, Meshtastic and MeshCore nodes, tyre sensors and weather stations."),
+    ("Analyze, Sightings and Logs", "Reports of a drive, every alert of every drive on one map, every log opened."),
+    ("Stats and uploads", "Your WiGLE, WDGWars and Wardrift numbers, and your logs sent to them."),
+    ("Offline maps and plans", "Maps that work with no signal, and drives planned along the streets."),
+)
+
+
 class AboutPage(Page):
+    """Who made it, what it does, where to get help, and what it runs on."""
+
     title = "About"
 
     def __init__(self, ctl, parent=None):
         super().__init__(ctl, parent)
-        lay = page_layout(self)
-        c, cl = card()
-        cl.addWidget(FitLabel("Quartermaster Desktop", 20))      # shrinks on a narrow screen rather than being cut
-        cl.addWidget(label("Version %s  ·  engine %s" % (__version__, engine_version()), "muted", 10, wrap=True))
-        cl.addWidget(label("Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles. It only "
-                           "listens: it never sends anything to the networks and devices it hears.", None, 10.5,
-                           wrap=True))
-        cl.addWidget(label("Made by Valleytech Solutions. GPL-3.0. Maps © OpenStreetMap contributors.", "help", 9.5,
-                           wrap=True))
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QPixmap
+        from PySide6.QtWidgets import QScrollArea, QWidget
+        from .boot import ASSETS
+        from .widgets import Reflow
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        outer.addWidget(scroll)
+        body = QWidget()
+        scroll.setWidget(body)
+        lay = page_layout(body)
+
+        # Name, version and the one-line promise
+        c, cl = card(QHBoxLayout, spacing=14)
+        logo = QLabel()
+        logo.setPixmap(QPixmap(str(ASSETS / "icon.png")).scaled(QSize(64, 64), Qt.AspectRatioMode.KeepAspectRatio,
+                                                                  Qt.TransformationMode.SmoothTransformation))
+        logo.setFixedSize(68, 68)
+        cl.addWidget(logo, 0, Qt.AlignmentFlag.AlignTop)
+        names = QVBoxLayout()
+        names.setSpacing(2)
+        names.addWidget(FitLabel("Quartermaster Desktop", 20))      # shrinks on a narrow screen rather than being cut
+        names.addWidget(label("Version %s  ·  engine %s" % (__version__, engine_version()), "muted", 10, wrap=True))
+        names.addWidget(label("Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles. It only "
+                              "listens: it never sends anything to the networks and devices it hears.", None, 10.5,
+                              wrap=True))
+        cl.addLayout(names, 1)
         lay.addWidget(c)
+
+        # Help and updates
+        actions = Reflow(min_width=170)
+        for text, name, call in (("Check for updates", "primary", self._updates),
+                                 ("Keyboard shortcuts (F1)", None, self._keys),
+                                 ("Read the guide", None, lambda: self._open(REPO + "/tree/main/docs")),
+                                 ("Report a problem", None, lambda: self._open(REPO + "/issues")),
+                                 ("Release notes", None, lambda: self._open(REPO + "/releases"))):
+            actions.add(button(text, name, call))
+        lay.addWidget(actions)
+
+        # What it does
+        f, fl = card(spacing=6)
+        fl.addWidget(label("WHAT IT DOES", "section", 9))
+        for name, what in FEATURES:
+            line = label("<b>%s</b>  <span style='color:%s'>%s</span>" % (name, theme.MUTED, what), None, 9.5,
+                         wrap=True)
+            line.setTextFormat(Qt.TextFormat.RichText)
+            fl.addWidget(line)
+        lay.addWidget(f)
+
+        # What it runs on, for a bug report
+        sysc, sl = card(spacing=6)
+        sl.addWidget(label("THIS COMPUTER", "section", 9))
+        self.system = label(system_text(ctl), None, 9.5, wrap=True)
+        self.system.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        sl.addWidget(self.system)
+        sl.addWidget(button("Copy for a bug report", None, self._copy))
+        lay.addWidget(sysc)
+
+        # Credits
+        cr, crl = card(QHBoxLayout, spacing=14)
+        for name in ("vts-logo.png", "bwm-logo.png"):
+            pic = QLabel()
+            pix = QPixmap(str(ASSETS / name))
+            if not pix.isNull():
+                pic.setPixmap(pix.scaledToHeight(40, Qt.TransformationMode.SmoothTransformation))
+                crl.addWidget(pic, 0, Qt.AlignmentFlag.AlignVCenter)
+        crl.addWidget(label("Made by Valleytech Solutions. GPL-3.0. Maps © OpenStreetMap contributors, offline maps "
+                            "from Protomaps. Maker names from the IEEE registry.", "help", 9.5, wrap=True), 1)
+        lay.addWidget(cr)
         lay.addStretch(1)
+
+    def _updates(self):
+        win = self.window()
+        if hasattr(win, "update_app"):
+            win.update_app()
+
+    def _keys(self):
+        win = self.window()
+        if hasattr(win, "show_keys"):
+            win.show_keys()
+
+    def _open(self, url):
+        try:
+            subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            from PySide6.QtWidgets import QApplication
+            QApplication.clipboard().setText(url)
+            self.window().toast("Link copied: %s" % url)
+
+    def _copy(self):
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText(system_text(self.ctl, plain=True))
+        self.window().toast("Copied. Paste it into the problem report.", theme.GREEN)
+
+
+def system_text(ctl, plain=False):
+    """Version, Linux, Python, Qt and theme in a few words."""
+    import platform
+    import PySide6
+    from PySide6.QtCore import qVersion
+    try:
+        release = platform.freedesktop_os_release().get("PRETTY_NAME", "")
+    except (OSError, AttributeError):
+        release = ""
+    parts = [("Quartermaster Desktop", __version__), ("Engine", engine_version()),
+             ("System", release or platform.platform(terse=True)), ("Machine", platform.machine()),
+             ("Python", platform.python_version()), ("Qt", "%s (PySide6 %s)" % (qVersion(), PySide6.__version__)),
+             ("Theme", getattr(theme, "NAME", "default"))]
+    sep = "\n" if plain else "  ·  "
+    return sep.join("%s %s" % (k, v) for k, v in parts if v)
 
 
 def engine_version():

@@ -17,7 +17,7 @@ from quartermaster import recon
 
 from . import theme
 from .locate import rssi_distance
-from .widgets import Page, Reflow, StatCard, button, card, fmt_time, label, stack
+from .widgets import EmptyHint, Page, Reflow, StatCard, button, card, fmt_time, label, stack
 
 
 
@@ -384,6 +384,7 @@ class ReconPage(Page):
         sl.addWidget(self.flagged, 2)
         sl.addWidget(label("ALERTS", "section", 9))
         self.alerts = QListWidget()
+        self.alerts_hint = EmptyHint(self.alerts, "Alerts of this Recon session show here.")
         sl.addWidget(self.alerts, 1)
         body.addWidget(side, 3)
         root.addLayout(body, 1)

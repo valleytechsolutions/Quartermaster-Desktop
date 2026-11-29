@@ -17,7 +17,7 @@ from . import theme, units
 from .locate import bearing_distance
 from .pages import cell, fit_columns, table
 from .tilemap import TileMap
-from .widgets import Chip, Page, button, card, label
+from .widgets import EmptyHint, Chip, Page, button, card, label
 
 MESHTASTIC_COLOR, MESHCORE_COLOR = theme.MESHTASTIC, theme.MESHCORE
 NETWORK_COLORS = theme.Tokens({"meshtastic": "MESHTASTIC", "meshcore": "MESHCORE"})
@@ -297,6 +297,7 @@ class LoraPage(Page):
         filters.addWidget(self.search, 1)
         nl.addLayout(filters)
         self.table = table(NODE_COLUMNS)
+        self.table_hint = EmptyHint(self.table, "No LoRa nodes heard yet. Plug in a Meshtastic or MeshCore radio; nodes show here as they are heard.")
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.cellClicked.connect(self._picked)
@@ -309,6 +310,7 @@ class LoraPage(Page):
         pl = QVBoxLayout(packets)
         pl.setContentsMargins(0, 6, 0, 0)
         self.packets = table(PACKET_COLUMNS, stretch=1)
+        self.packets_hint = EmptyHint(self.packets, "Every LoRa packet heard shows here, newest first.")
         self.packets.cellClicked.connect(self._packet_picked)
         pl.addWidget(self.packets, 1)
         self.log_note = label("", "muted", 8.5, wrap=True)

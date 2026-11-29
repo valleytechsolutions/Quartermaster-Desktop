@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QHBoxLayout, QSplitter, QVBoxLayout
 from . import theme
 from .pages import cell, fit_columns, table
 from .tilemap import TileMap
-from .widgets import Chip, ElideLabel, Page, button, card, label
+from .widgets import EmptyHint, Chip, ElideLabel, Page, button, card, label
 
 FEET_COLORS = tuple(zip((2000, 10000, 20000, 30000, 40000, 99999), theme.ALTITUDE))
 
@@ -110,6 +110,7 @@ class AircraftPage(Page):
         side, sl = card()
         sl.addWidget(label("IN VIEW", "section", 9))
         self.table = table(("Flight", "Altitude", "Speed", "Away", "Heading", "Squawk"))
+        self.table_hint = EmptyHint(self.table, lambda: "Listening. Planes show here as soon as they are heard." if self.ctl.sky is not None else "Plug in an RTL-SDR stick and press Listen to see the planes around you.")
         self.table.cellClicked.connect(self._picked)
         # Flight, how far, altitude first; the squawk code is the first to go when the list is narrow.
         fit_columns(self.table, (0, 3, 1, 2, 4, 5))

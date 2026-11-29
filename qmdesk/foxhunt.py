@@ -8,13 +8,13 @@ import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QSplitter, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QSplitter, QVBoxLayout, QWidget)
 
 from . import theme
 from .geiger import Geiger
 from .locate import rssi_distance
 from .tilemap import TileMap
-from .widgets import Chip, Page, button, card, label, side_by_side
+from .widgets import EmptyHint, Chip, Page, button, card, label, side_by_side
 
 HISTORY_S = 90
 COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
@@ -48,24 +48,46 @@ class SignalGraph(QWidget):
         w, h = self.width(), self.height()
         p.fillRect(self.rect(), QColor(theme.PANEL))
         p.setFont(theme.ui_font(7.5))
+        pad = 8.0                       # room for the top and bottom labels
+        span = max(1.0, h - 2 * pad)
         for dbm in (-40, -60, -80, -100):
-            y = h * (-40 - dbm) / 60.0
+            y = pad + span * (-40 - dbm) / 60.0
             p.setPen(QPen(QColor(theme.LINE), 1))
             p.drawLine(QPointF(34, y), QPointF(w, y))
             p.setPen(QColor(theme.FAINT))
             p.drawText(QRectF(0, y - 7, 30, 14), Qt.AlignmentFlag.AlignRight, str(dbm))
         if len(self.points) < 2:
+            p.setPen(QColor(theme.MUTED))
+            p.setFont(theme.ui_font(9))
+            p.drawText(QRectF(34, 0, w - 34, h), Qt.AlignmentFlag.AlignCenter,
+                       "The signal of the device you hunt draws here, strongest at the top.")
             p.end()
             return
         now = self.points[-1][0]
         path = QPainterPath()
         for i, (when, rssi) in enumerate(self.points):
             x = 34 + (w - 34) * (1 - (now - when) / HISTORY_S)
-            y = h * (-40 - max(-100, min(-40, rssi))) / 60.0
+            y = pad + span * (-40 - max(-100, min(-40, rssi))) / 60.0
             path.moveTo(x, y) if i == 0 else path.lineTo(x, y)
         p.setPen(QPen(QColor(theme.GOLD), 2.2))
         p.drawPath(path)
         p.end()
+
+
+class Note(QLabel):
+    """A line of guidance that wraps rather than being cut short, coloured like the chips."""
+
+    COLORS = {"ok": "GREEN", "warn": "AMBER", "bad": "RED"}
+
+    def __init__(self):
+        super().__init__()
+        self.setWordWrap(True)
+        self.set("")
+
+    def set(self, text, state=""):
+        self.setText(text or "")
+        color = getattr(theme, self.COLORS.get(state, ""), None) or theme.TEXT
+        self.setStyleSheet("color: %s; font-weight: 600;" % color)
 
 
 class FoxhuntPage(Page):
@@ -92,6 +114,9 @@ class FoxhuntPage(Page):
         self.search.textChanged.connect(lambda _t: self._fill(force=True))
         pl.addWidget(self.search)
         self.list = QListWidget()
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)   # long names end in …
+        self.list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.list_hint = EmptyHint(self.list, "Start a wardrive or Recon: what they hear can be hunted here.")
         self.list.itemDoubleClicked.connect(self._chosen)
         pl.addWidget(self.list, 1)
         self.b_hunt = button("Hunt this one", "primary", lambda: self._chosen(self.list.currentItem()))
@@ -103,7 +128,10 @@ class FoxhuntPage(Page):
         # Hunt
         body = QVBoxLayout()
         body.setSpacing(10)
-        head, hl = card(QHBoxLayout)
+        head, hv = card()
+        hl = QHBoxLayout()
+        hl.setSpacing(10)
+        hv.addLayout(hl)
         names = QVBoxLayout()
         self.t_name = label("No target", None, 16, QFont.Weight.Bold)
         self.t_detail = label("Pick a device on the left, or tap one on the Recon radar.", "muted", 9.5, wrap=True)
@@ -111,18 +139,14 @@ class FoxhuntPage(Page):
         names.addWidget(self.t_detail)
         chips = QHBoxLayout()
         self.trend = Chip("")
-        self.away = Chip("")
         chips.addWidget(self.trend)
-        chips.addWidget(self.away)
         self.trend.hide()
-        self.away.hide()
         chips.addStretch(1)
         names.addLayout(chips)
         hl.addLayout(names, 1)
         self.signal = label("—", None, 30, QFont.Weight.Bold)
         self.signal.setFont(theme.mono_font(24, True))
         self.signal.setMinimumWidth(170)
-        self.head_layout = hl
         hl.addWidget(self.signal)
         self.b_sound = button("Sound on", "filter", self._sound, checkable=True)
         self.b_sound.setChecked(True)
@@ -130,6 +154,10 @@ class FoxhuntPage(Page):
         self.b_stop = button("Stop", "danger", self.stop_hunt)
         self.b_stop.hide()             # only while there is something to stop
         hl.addWidget(self.b_stop)
+        # Where the device is, in a whole sentence on its own line, so it is never cut short.
+        self.away = Note()
+        self.away.hide()
+        hv.addWidget(self.away)
         body.addWidget(head)
         split = QSplitter(Qt.Orientation.Vertical)
         self.map = TileMap()
@@ -248,7 +276,7 @@ class FoxhuntPage(Page):
                 self.map.fit([(fix["latitude"], fix["longitude"])] + corners)
         if self.target is None:
             self.t_name.setText("No target")
-            self.signal.setText("—")
+            self.signal.setText("")
             self.trend.set("")
             self.away.set("")
             self._tidy()

@@ -37,7 +37,7 @@
 | Hardware | Everything plugged in: Wi-Fi, Bluetooth, GPS, RTL-SDR and ESP32 boards, and the fix for any adapter that does not start. |
 | Nodes | Quartermaster Nodes: add, pair and flash ESP32 boards. See [Hardware and nodes](Hardware-and-nodes.md). |
 | Settings | API Keys for WiGLE, WDGWars and Wardrift with Upload now, every Quartermaster setting, scan profiles and offline maps. |
-| About | Version, engine version and credits. |
+| About | Version and engine, check for updates, keyboard shortcuts, the guide, reporting a problem, and the details of this computer to paste into a bug report. |
 
 ## Keyboard
 

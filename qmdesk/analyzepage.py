@@ -18,7 +18,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFrame
 
 from . import analysis, theme
 from .analysis import BLE, BT, SECURITY_NOTES, WIFI
-from .charts import Bars, Columns, Ring, Timeline, category_color, security_color
+from .charts import (Bars, Columns, Curve, GradeBadge, Ring, RouteSketch, Timeline, category_color, heat_color,
+                     security_color)
 from .oui import RANDOM, UNKNOWN, VENDORS
 from .tilemap import TileMap
 from .widgets import Page, button, card, fmt_time, label
@@ -258,6 +259,9 @@ class SortProxy(QSortFilterProxyModel):
         return any(text in (s or "").lower() for s in (d.name, d.mac, d.vendor, d.security, d.auth))
 
 
+TABLE_STYLE = "QTableView::item { padding-left: 6px; padding-right: 10px; }"
+
+
 def small_table(columns, stretch=1):
     t = QTableWidget(0, len(columns))
     t.setHorizontalHeaderLabels(columns)
@@ -267,7 +271,9 @@ def small_table(columns, stretch=1):
     t.setAlternatingRowColors(True)
     t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    t.setStyleSheet(TABLE_STYLE)
     h = t.horizontalHeader()
+    h.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     h.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
     h.setSectionResizeMode(stretch, QHeaderView.ResizeMode.Stretch)
     return t
@@ -328,9 +334,18 @@ class Stat(QFrame):
     def __init__(self, title, color=theme.TEXT, parent=None):
         super().__init__(parent)
         self.setObjectName("card")
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 7, 12, 8)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        accent = QFrame()
+        accent.setFixedWidth(3)
+        accent.setStyleSheet("background: %s; border-top-left-radius: 12px; border-bottom-left-radius: 12px;"
+                             % color)
+        outer.addWidget(accent)
+        lay = QVBoxLayout()
+        lay.setContentsMargins(10, 6, 10, 7)
         lay.setSpacing(0)
+        outer.addLayout(lay, 1)
         self.title = Elide(title.upper(), "statLabel", 7.5, QFont.Weight.DemiBold)
         self.value = Elide("—", "statValue", 17, QFont.Weight.Bold)
         self.value.setStyleSheet("color: %s;" % color)
@@ -385,7 +400,7 @@ class Flow(QWidget):
                 self.grid.addWidget(w, row, 0, 1, cols, Qt.AlignmentFlag.AlignTop)
                 row += 1
                 continue
-            self.grid.addWidget(w, row, col, Qt.AlignmentFlag.AlignTop)
+            self.grid.addWidget(w, row, col)        # cards side by side share the row's height
             col += 1
             if col == cols:
                 row, col = row + 1, 0
@@ -400,20 +415,45 @@ class Flow(QWidget):
         super().resizeEvent(event)
 
 
-class Finding(QLabel):
-    """One line of what the drive found. Clicking it opens the tab with the details."""
+FINDING_TINTS = {"bad": "#2a1217", "warn": "#2a210c", "ok": "#0f2419", "info": "#111a28"}
+FINDING_NAMES = {"bad": "HIGH", "warn": "MEDIUM", "ok": "GOOD", "info": "INFO"}
+
+
+class Finding(QFrame):
+    """One thing the drive found: a severity stripe and badge, the sentence, and the tab with the details.
+    Clicking it opens that tab."""
 
     clicked = Signal()
 
-    def __init__(self, html, parent=None):
-        super().__init__(html, parent)
-        self.setTextFormat(Qt.TextFormat.RichText)
-        self.setWordWrap(True)
-        self.setFont(theme.ui_font(10))
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
+    def __init__(self, level, text, tab, parent=None):
+        super().__init__(parent)
+        color = FINDING_COLORS[level]
         self.setObjectName("finding")
-        self.setStyleSheet("QLabel#finding { padding: 4px 6px; border-radius: 6px; }"
-                           "QLabel#finding:hover { background: %s; }" % theme.RAISED)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setStyleSheet(
+            "QFrame#finding { background: %s; border: 1px solid %s; border-left: 3px solid %s; border-radius: 7px; }"
+            "QFrame#finding:hover { border-color: %s; border-left: 3px solid %s; }"
+            % (FINDING_TINTS[level], theme.LINE, color, theme.FAINT, color))
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(8, 5, 8, 5)
+        lay.setSpacing(8)
+        badge = QLabel(FINDING_NAMES[level])
+        badge.setFont(theme.ui_font(6.5, QFont.Weight.Bold))
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setFixedWidth(50)
+        badge.setStyleSheet("color: %s; border: 1px solid %s; border-radius: 4px; padding: 1px 0; "
+                            "background: transparent;" % (color, color))
+        lay.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
+        words = QLabel(text)
+        words.setWordWrap(True)
+        words.setFont(theme.ui_font(9.5))
+        words.setStyleSheet("background: transparent; border: none;")
+        lay.addWidget(words, 1)
+        where = QLabel("%s  ›" % tab)
+        where.setFont(theme.ui_font(8, QFont.Weight.DemiBold))
+        where.setStyleSheet("color: %s; background: transparent; border: none;" % theme.FAINT)
+        lay.addWidget(where, 0, Qt.AlignmentFlag.AlignTop)
+        self.level = level
 
     def mousePressEvent(self, event):
         self.clicked.emit()
@@ -492,7 +532,9 @@ class AnalyzePage(Page):
         root.addLayout(bar)
 
         # Counters
-        stats = QHBoxLayout()
+        self.stats_row = QWidget()
+        stats = QHBoxLayout(self.stats_row)
+        stats.setContentsMargins(0, 0, 0, 0)
         stats.setSpacing(8)
         self.s_wifi = Stat("Wi-Fi", theme.WIFI_COLOR)
         self.s_bt = Stat("Bluetooth", theme.BLE_COLOR)
@@ -502,7 +544,7 @@ class AnalyzePage(Page):
         self.s_time = Stat("Time", theme.TEXT)
         for s in (self.s_wifi, self.s_bt, self.s_alerts, self.s_open, self.s_dist, self.s_time):
             stats.addWidget(s, 1)
-        root.addLayout(stats)
+        root.addWidget(self.stats_row)
 
         # The empty state, then the tabs
         self.stack = QStackedWidget()
@@ -554,37 +596,72 @@ class AnalyzePage(Page):
 
     # Tabs
     def _overview_tab(self):
-        flow = Flow(ratio=(3, 2))
+        flow = Flow(narrow=660, ratio=(1, 1))
+        # The drive at a glance: its grade, its shape and its pace.
+        hero, hl = card(QHBoxLayout, margins=(12, 10, 12, 10), spacing=14)
+        self.ov_grade = GradeBadge()
+        self.ov_grade.setMinimumWidth(250)
+        hl.addWidget(self.ov_grade, 5)
+        self.ov_sketch = RouteSketch()
+        self.ov_sketch.setFixedSize(150, 104)
+        self.ov_sketch.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.ov_sketch.setToolTip("Open the map")
+        self.ov_sketch.mousePressEvent = lambda event: self.open_tab("Map", busiest=False)
+        hl.addWidget(self.ov_sketch, 0)
+        facts = QGridLayout()
+        facts.setHorizontalSpacing(14)
+        facts.setVerticalSpacing(2)
+        self.ov_facts = {}
+        for i, (key, name) in enumerate((("pace", "Average speed"), ("top", "Top speed"), ("per_km", "Found per km"),
+                                         ("per_min", "Found per minute"))):
+            facts.addWidget(label(name.upper(), "statLabel", 7), (i // 2) * 2, i % 2)
+            value = Elide("—", None, 12, QFont.Weight.Bold)
+            facts.addWidget(value, (i // 2) * 2 + 1, i % 2)
+            self.ov_facts[key] = value
+        hl.addLayout(facts, 4)
+        flow.add(hero, wide=True)
+
         self.findings_box, fl = section("What this drive found", hint="click a line for the details")
         self.findings = QVBoxLayout()
-        self.findings.setSpacing(2)
+        self.findings.setSpacing(5)
         fl.addLayout(self.findings)
-        flow.add(self.findings_box)
-        right = QWidget()
-        rl = QVBoxLayout(right)
-        rl.setContentsMargins(0, 0, 0, 0)
-        rl.setSpacing(10)
+        flow.add(self.findings_box, wide=True)
+
         self.ov_ring = Ring()
         self.ov_ring.picked.connect(lambda name: self._goto_devices(name))
         box, _ = section("Security", self.ov_ring, "click to list")
-        rl.addWidget(box)
+        flow.add(box)
         self.ov_bands = Bars()
         box, _ = section("Bands and Bluetooth", self.ov_bands)
-        rl.addWidget(box)
-        flow.add(right)
+        flow.add(box)
+
+        self.ov_curve = Curve()
+        box, lay = section("Found over the drive", self.ov_curve, "running total")
+        lay.addWidget(self._legend_label([(theme.WIFI_COLOR, "Wi-Fi"), (theme.BLE_COLOR, "Bluetooth, stacked")]))
+        flow.add(box)
+        self.ov_signal = Bars(label_width=0.36)
+        box, lay = section("Signal strength", self.ov_signal, "best reading of each network, in dBm")
+        self.ov_signal_note = label("", "muted", 8.5, wrap=True)
+        lay.addWidget(self.ov_signal_note)
+        flow.add(box)
+
         self.ov_time = Timeline()
         self.ov_time.picked.connect(self._time_picked)
         box, lay = section("New devices over the drive", self.ov_time, "click a bar to see where you were")
-        self.ov_legend = label("", "muted", 8.5)
-        self.ov_legend.setTextFormat(Qt.TextFormat.RichText)
-        self.ov_legend.setText('<span style="color:%s">■</span> Wi-Fi &nbsp; <span style="color:%s">■</span> '
-                               'Bluetooth &nbsp; <span style="color:%s">●</span> alert' %
-                               (theme.WIFI_COLOR, theme.BLE_COLOR, theme.RED))
-        lay.addWidget(self.ov_legend)
+        lay.addWidget(self._legend_label([(theme.WIFI_COLOR, "Wi-Fi"), (theme.BLE_COLOR, "Bluetooth"),
+                                          (theme.RED, "alert", "●")]))
         flow.add(box, wide=True)
         self.ov_meta = label("", "muted", 8.5, wrap=True)
         flow.add(self.ov_meta, wide=True)
         return scroller(flow)
+
+    @staticmethod
+    def _legend_label(items):
+        w = label("", "muted", 8.5)
+        w.setTextFormat(Qt.TextFormat.RichText)
+        w.setText(" &nbsp; ".join('<span style="color:%s">%s</span> %s' % (i[0], i[2] if len(i) > 2 else "■",
+                                                                         html.escape(i[1])) for i in items))
+        return w
 
     def _map_tab(self):
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -658,6 +735,13 @@ class AnalyzePage(Page):
 
     def _security_tab(self):
         flow = Flow()
+        box, lay = card(QHBoxLayout, margins=(12, 8, 12, 8), spacing=16)
+        self.sec_grade = GradeBadge()
+        lay.addWidget(self.sec_grade, 1)
+        self.sec_scores = Bars(row_height=19, label_width=0.42)
+        self.sec_scores.setMinimumWidth(260)
+        lay.addWidget(self.sec_scores, 1)
+        flow.add(box, wide=True)
         self.sec_ring = Ring()
         self.sec_ring.picked.connect(lambda name: self._goto_devices(name))
         box, lay = section("Security of every Wi-Fi network", self.sec_ring, "click to list")
@@ -805,7 +889,9 @@ class AnalyzePage(Page):
         self.table.setShowGrid(False)
         self.table.setSortingEnabled(True)
         self.table.sortByColumn(8, Qt.SortOrder.DescendingOrder)
+        self.table.setStyleSheet(TABLE_STYLE)
         header = self.table.horizontalHeader()
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         for i, width in enumerate((76, 200, 140, 150, 90, 40, 70, 74, 60, 74, 74, 96)):
@@ -955,21 +1041,15 @@ class AnalyzePage(Page):
         self.stack.setCurrentIndex(1)
         if hasattr(self, "b_export"):
             self.b_export.setEnabled(True)
-        wifi, bt = r.wifi, r.bluetooth
-        sec = dict(r.security())
-        weak = sec.get("Open", 0) + sec.get("WEP", 0) + sec.get("WPA", 0)
-        alerts = [a for a in r.alerts if a["alert"]]
-        bands = dict(r.bands())
-        high = bands.get("5", 0) + bands.get("6", 0)
-        self.s_wifi.set(len(wifi), "%d on 5 or 6 GHz" % high)
-        rnd = sum(d.random for d in bt)
-        self.s_bt.set(len(bt), "%d private" % rnd)
-        more = len(r.alerts) - len(alerts)
-        self.s_alerts.set(len(alerts), "+%d detection%s" % (more, "" if more == 1 else "s"))
-        self.s_open.set(weak, "%d%% of Wi-Fi" % round(100.0 * weak / len(wifi)) if wifi else "")
-        speed = r.distance_m / r.moving_s * 3.6 if r.moving_s else 0
-        self.s_dist.set(metres(r.distance_m), ("avg %.0f km/h" % speed if speed else "") +
-                        (" · top %.0f" % (r.top_speed * 3.6) if r.top_speed else ""))
+        sm = r.summary()
+        self.s_wifi.set(sm["wifi"], "%d on 5 or 6 GHz" % (sm["band_5"] + sm["band_6"]))
+        self.s_bt.set(sm["bluetooth"], "%d private" % sm["private_bt"])
+        more = sm["detections"] - sm["alerts"]
+        self.s_alerts.set(sm["alerts"], "+%d detection%s" % (more, "" if more == 1 else "s"))
+        self.s_open.set(sm["at_risk"], "%d%% of Wi-Fi" % round(100.0 * sm["at_risk"] / sm["wifi"]) if sm["wifi"]
+                        else "")
+        self.s_dist.set(metres(r.distance_m), ("avg %.0f km/h" % sm["avg_kmh"] if sm["avg_kmh"] else "") +
+                        (" · top %.0f" % sm["top_kmh"] if sm["top_kmh"] else ""))
         self.s_time.set(fmt_time(r.duration), "%s – %s" % (when(r.started, "%H:%M"), when(r.ended, "%H:%M")))
         names = ", ".join(p.name for p in r.files[:2]) + (" and %d more" % (len(r.files) - 2) if len(r.files) > 2
                                                          else "")
@@ -985,31 +1065,41 @@ class AnalyzePage(Page):
 
     def _fill_overview(self):
         r = self.report
+        sm = r.summary()
         while self.findings.count():
             item = self.findings.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
         for level, text, tab in r.findings():
-            row = Finding('<span style="color:%s; font-weight:700">%s</span>&nbsp;&nbsp;%s'
-                          '&nbsp;<span style="color:%s">›</span>' % (FINDING_COLORS[level], FINDING_MARKS[level],
-                                                                    html.escape(text), theme.FAINT))
+            row = Finding(level, text, tab)
             row.clicked.connect(lambda t=tab: self.open_tab(t))
             self.findings.addWidget(row)
+        self.ov_grade.set(r.grade())
+        self.ov_sketch.set(r.route, r.route_heat, r.alerts)
+        self.ov_facts["pace"].setText("%.0f km/h" % sm["avg_kmh"] if sm["avg_kmh"] else "—")
+        self.ov_facts["top"].setText("%.0f km/h" % sm["top_kmh"] if sm["top_kmh"] else "—")
+        self.ov_facts["per_km"].setText("{:,.0f}".format(sm["per_km"]) if sm["per_km"] else "—")
+        self.ov_facts["per_min"].setText("{:,.0f}".format(sm["per_min"]) if sm["per_min"] else "—")
         total = len(r.wifi)
         self.ov_ring.set([(name, n, security_color(name)) for name, n in r.security()], "{:,}".format(total),
                          "networks")
         rows = [("%s GHz Wi-Fi" % b if b != "?" else "Wi-Fi, band unknown", n, theme.BAND_COLORS.get(b, theme.MUTED))
                 for b, n in r.bands()]
-        ble = len(r.of(BLE))
-        classic = len(r.of(BT))
-        if ble:
-            rows.append(("Bluetooth LE", ble, theme.BLE_COLOR))
-        if classic:
-            rows.append(("Bluetooth classic", classic, theme.BT_COLOR))
-        cell_n = len(r.of("CELL"))
-        if cell_n:
-            rows.append(("Cell towers", cell_n, theme.MUTED))
+        if sm["ble"]:
+            rows.append(("Bluetooth LE", sm["ble"], theme.BLE_COLOR))
+        if sm["classic"]:
+            rows.append(("Bluetooth classic", sm["classic"], theme.BT_COLOR))
+        if sm["cells"]:
+            rows.append(("Cell towers", sm["cells"], theme.MUTED))
         self.ov_bands.set(rows)
+        self.ov_curve.set(r.discovery())
+        spread = r.signal_spread()
+        self.ov_signal.set([(name, n, theme.rssi_color(floor + 5 if floor > -999 else -95),
+                             "%d network%s with a best reading of %s dBm" % (n, "" if n == 1 else "s", name))
+                            for name, n, floor in spread])
+        near = sum(n for _, n, floor in spread if floor >= -60)
+        self.ov_signal_note.setText("%d network%s within about a house or two of the road (-60 dBm or better)." % (
+            near, "" if near == 1 else "s") if total else "")
         self.ov_time.set(r.timeline, r.bin_seconds)
         meta = r.meta
         bits = []
@@ -1071,6 +1161,9 @@ class AnalyzePage(Page):
         else:
             parts = [dot(theme.BAND_COLORS[b], "%s GHz" % b) for b in ("2.4", "5", "6")]
         parts.append(dot(theme.BLE_COLOR, "Bluetooth"))
+        if self.layer["Route"].isChecked() if hasattr(self, "layer") else True:
+            ramp = "".join('<span style="color:%s">▬</span>' % heat_color(k / 5.0) for k in range(6))
+            parts.append("Route: quiet&nbsp;%s&nbsp;busy" % ramp)
         self.map_key.setText("&nbsp;&nbsp; ".join(parts))
 
     def _layers(self):
@@ -1078,6 +1171,7 @@ class AnalyzePage(Page):
         self.map.show_pins = self.layer["Alerts"].isChecked()
         self.map.show_heat = self.layer["Heat"].isChecked()
         self._paint_points()
+        self._update_key()
         self.map.update()
 
     def _set_colors(self, name):
@@ -1086,7 +1180,17 @@ class AnalyzePage(Page):
             self.color_box.setCurrentText(name)
         self._paint_points()
 
+    def _fit_header(self):
+        """On a short screen the counters show on the Overview only, so the map and the tables get the room."""
+        roomy = self.height() >= 700
+        self.stats_row.setVisible(roomy or self.stack.currentIndex() == 0 or self.tabs.currentIndex() == 0)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_header()
+
     def _tab_changed(self, index):
+        self._fit_header()
         # The map can only fit the drive once it has its real size.
         if index == 1 and self._fit_pending and self.map.selection is None:
             self.layout().activate()
@@ -1105,6 +1209,12 @@ class AnalyzePage(Page):
 
     def _fill_security(self):
         r = self.report
+        self.sec_grade.set(r.grade())
+        counts = dict(r.security())
+        self.sec_scores.set([(n, analysis.SECURITY_SCORE[n], security_color(n),
+                              "%s scores %d · %d network%s" % (n, analysis.SECURITY_SCORE[n], counts[n],
+                                                                "" if counts[n] == 1 else "s"),
+                              "%d pts" % analysis.SECURITY_SCORE[n]) for n in analysis.SECURITY_ORDER if counts.get(n)])
         self.sec_ring.set([(n, v, security_color(n)) for n, v in r.security()], "{:,}".format(len(r.wifi)),
                           "networks")
         notes = []
@@ -1148,7 +1258,7 @@ class AnalyzePage(Page):
                               "%d dBm · %s" % (d.best, d.mac), "%d dBm" % d.best) for d in self._strong])
         self._travel = r.travelled(15)
         self.top_travel.set([(self._label(d), int(d.spread), theme.RED if d.detection else theme.AMBER,
-                              "%s over %s · %s" % (metres(d.spread), fmt_time(d.seconds),
+                              "%s over %s · %s" % (metres(d.spread), analysis.clock(d.seconds),
                                                    d.detection["label"] if d.detection else d.vendor),
                               metres(d.spread)) for d in self._travel])
         for band, chart in self.ch.items():
@@ -1277,11 +1387,14 @@ class AnalyzePage(Page):
             self.al_table.setItem(i, 9, cell(a["evidence"], theme.MUTED))
 
     # Picking and jumping
-    def open_tab(self, name):
+    def open_tab(self, name, busiest=True):
         for i in range(self.tabs.count()):
             if self.tabs.tabText(i) == name:
                 self.tabs.setCurrentIndex(i)
-                if name == "Map" and self.report and self.report.busiest():
+                if name == "Map" and not busiest:
+                    self.layout().activate()
+                    self.fit_map()
+                elif name == "Map" and self.report and self.report.busiest():
                     self._time_picked(float(self.report.busiest()[0]))
                 return
 
@@ -1447,7 +1560,7 @@ class AnalyzePage(Page):
         lines += [("Best", "%d dBm" % d.best if d.best is not None else "—"), ("Seen", "%d×" % d.count),
                   ("First", when(d.first, "%Y-%m-%d %H:%M:%S")), ("Last", when(d.last, "%H:%M:%S"))]
         if d.spread >= 50:
-            lines.append(("Heard over", "%s in %s%s" % (metres(d.spread), fmt_time(d.seconds),
+            lines.append(("Heard over", "%s in %s%s" % (metres(d.spread), analysis.clock(d.seconds),
                                                         "  (travelled with you?)" if d.travelled else "")))
         if d.detection:
             lines.append(("Detection", "%s, %s: %s" % (d.detection["label"], d.detection["confidence"],
@@ -1477,16 +1590,36 @@ class AnalyzePage(Page):
         self.detail_grid.setColumnStretch(1, 1)
 
     # Report file
+    def map_picture(self, size=(1200, 680)):
+        """The whole drive on the map, without the buttons and key, for the report."""
+        if self.report is None:
+            return None
+        saved = (self.map.size(), self.map.center, self.map.zoom, self.map.selection)
+        hidden = [w for w in self.map.findChildren(QWidget) if w.parent() is self.map and not w.isHidden()]
+        for w in hidden:
+            w.hide()
+        try:
+            self.map.selection = None
+            self.map.resize(*size)
+            pts = self.report.bounds
+            if pts:
+                self.map.fit(pts, margin=60, max_zoom=17)
+            return self.map.grab().toImage()
+        finally:
+            for w in hidden:
+                w.show()
+            self.map.resize(saved[0])
+            self.map.center, self.map.zoom, self.map.selection = saved[1], saved[2], saved[3]
+            self.map.update()
+
     def export(self, open_after=True):
         """Save the report as one HTML file in the data folder's reports/, and open it in the browser."""
         if self.report is None:
             return None
         from .report import write_report
         folder = self.ctl.root / "reports"
-        picture = None
         try:
-            self.fit_map()
-            picture = self.map.grab().toImage()
+            picture = self.map_picture()
         except Exception:
             picture = None
         try:

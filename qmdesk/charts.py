@@ -340,3 +340,236 @@ def category_color(category):
 
 def security_color(security):
     return SECURITY_COLORS.get(security, theme.MUTED)
+
+
+class GradeBadge(QWidget):
+    """The security grade of a drive: a big letter in a ring that fills to the score, with the verdict beside it."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.grade = None
+        self.setMinimumHeight(96)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(104)
+
+    def set(self, grade):
+        self.grade = grade
+        self.setToolTip("" if not grade else
+                        "Each network scores what its security is worth (WPA3 and Enterprise 100, WPA2 70, WPA 25, "
+                        "WEP 5, Open 0), less a little for WPS or TKIP. The grade is the average over %d networks."
+                        % grade["networks"])
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        g = self.grade
+        d = min(self.height() - 8, 92)
+        box = QRectF(4, (self.height() - d) / 2, d, d)
+        thick = 8.0
+        inner = box.adjusted(thick / 2, thick / 2, -thick / 2, -thick / 2)
+        p.setPen(QPen(QColor(theme.LINE), thick, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawEllipse(inner)
+        if not g:
+            _text(p, box, "—", theme.FAINT, 26, QFont.Weight.Bold, Qt.AlignmentFlag.AlignHCenter)
+            _text(p, QRectF(box.right() + 16, 0, self.width() - box.right() - 16, self.height()),
+                  "No Wi-Fi to grade", theme.FAINT, 10)
+            p.end()
+            return
+        color = QColor(g["color"])
+        glow = QColor(color)
+        glow.setAlpha(40)
+        p.setPen(QPen(glow, thick + 8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(inner, 90 * 16, -int(360 * 16 * g["score"] / 100.0))
+        p.setPen(QPen(color, thick, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(inner, 90 * 16, -int(360 * 16 * max(1, g["score"]) / 100.0))
+        _text(p, box.adjusted(0, -6, 0, -6), g["letter"], g["color"], 30, QFont.Weight.Black,
+              Qt.AlignmentFlag.AlignHCenter)
+        _text(p, QRectF(box.left(), box.center().y() + 14, box.width(), 14), "%d / 100" % g["score"], theme.MUTED,
+              7.5, QFont.Weight.DemiBold, Qt.AlignmentFlag.AlignHCenter)
+        x = box.right() + 16
+        w = self.width() - x - 4
+        _text(p, QRectF(x, box.top() + 4, w, 16), "SECURITY GRADE", theme.MUTED, 7.5, QFont.Weight.Bold)
+        p.setPen(QColor(theme.TEXT))
+        p.setFont(theme.ui_font(10, QFont.Weight.DemiBold))
+        p.drawText(QRectF(x, box.top() + 22, w, box.height() - 22),
+                   int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap),
+                   g["verdict"])
+        p.end()
+
+
+class RouteSketch(QWidget):
+    """The shape of the drive in a small box, coloured by how much was new along the way, with start and end."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.pieces = []
+        self.heat = []
+        self.pins = []
+        self.setMinimumSize(120, 90)
+
+    def set(self, route, heat=(), pins=()):
+        self.pieces = [[(lat, lon) for lat, lon, *_ in piece] for piece in route]
+        self.heat = [h[2] for h in heat]
+        self.pins = [(a["lat"], a["lon"], category_color(a["category"]), a["alert"]) for a in pins
+                     if a.get("lat") is not None]
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(QPen(QColor(theme.LINE), 1))
+        p.setBrush(QColor("#0e1118"))
+        p.drawRoundedRect(r, 10, 10)
+        # A faint grid, like a chart plotter.
+        p.setPen(QPen(theme.qcolor(theme.LINE, 120), 1))
+        for k in range(1, 4):
+            x = r.left() + r.width() * k / 4
+            y = r.top() + r.height() * k / 4
+            p.drawLine(QPointF(x, r.top() + 4), QPointF(x, r.bottom() - 4))
+            p.drawLine(QPointF(r.left() + 4, y), QPointF(r.right() - 4, y))
+        pts = [pt for piece in self.pieces for pt in piece]
+        if len(pts) < 2:
+            _text(p, r, "No route in this log", theme.FAINT, 8.5, align=Qt.AlignmentFlag.AlignHCenter)
+            p.end()
+            return
+        lats = [a for a, _ in pts] + [a for a, _, _, _ in self.pins]
+        lons = [b for _, b in pts] + [b for _, b, _, _ in self.pins]
+        k = math.cos(math.radians(sum(lats) / len(lats)))
+        w = max(1e-7, (max(lons) - min(lons)) * k)
+        h = max(1e-7, max(lats) - min(lats))
+        pad = 12
+        scale = min((r.width() - 2 * pad) / w, (r.height() - 2 * pad) / h)
+        ox = r.left() + (r.width() - w * scale) / 2
+        oy = r.top() + (r.height() - h * scale) / 2
+
+        def xy(lat, lon):
+            return QPointF(ox + (lon - min(lons)) * k * scale, oy + (max(lats) - lat) * scale)
+
+        i = 0
+        for piece in self.pieces:
+            screen = [xy(*pt) for pt in piece]
+            p.setPen(QPen(QColor(0, 0, 0, 160), 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                          Qt.PenJoinStyle.RoundJoin))
+            for a, b in zip(screen, screen[1:]):
+                p.drawLine(a, b)
+            for a, b in zip(screen, screen[1:]):
+                v = self.heat[i] if i < len(self.heat) else 0.0
+                p.setPen(QPen(QColor(heat_color(v)), 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.drawLine(a, b)
+                i += 1
+            i += 1
+        for lat, lon, color, strong in self.pins:
+            p.setPen(QPen(QColor(0, 0, 0, 200), 1.2))
+            p.setBrush(QColor(color))
+            p.drawEllipse(xy(lat, lon), 3.6 if strong else 2.6, 3.6 if strong else 2.6)
+        start, end = xy(*self.pieces[0][0]), xy(*self.pieces[-1][-1])
+        for pt, color in ((start, theme.GREEN), (end, theme.RED)):
+            p.setPen(QPen(QColor("#0b0d12"), 2))
+            p.setBrush(QColor(color))
+            p.drawEllipse(pt, 4.5, 4.5)
+        p.end()
+
+
+def heat_color(v):
+    """The map's own route colours, so the sketch and the map agree: quiet stretches cool, busy ones hot."""
+    from .tilemap import ramp
+    return ramp(v).name()
+
+
+class Curve(QWidget):
+    """Devices found so far against time, as two filled lines (Wi-Fi and Bluetooth). points: [(t, wifi, bt)]."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.points = []
+        self.setMinimumHeight(150)
+        self.setMouseTracking(True)
+        self.hover = None
+
+    def set(self, points):
+        self.points = points
+        self.hover = None
+        self.update()
+
+    def _area(self):
+        return QRectF(46, 10, self.width() - 58, self.height() - 10 - 22)
+
+    def paintEvent(self, event):
+        from PySide6.QtGui import QLinearGradient, QPainterPath
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        area = self._area()
+        if len(self.points) < 2:
+            _text(p, QRectF(self.rect()), "Not enough times in this log", theme.FAINT, 9.5,
+                  align=Qt.AlignmentFlag.AlignHCenter)
+            p.end()
+            return
+        t0, t1 = self.points[0][0], self.points[-1][0]
+        top = max(1, max(w + b for _, w, b in self.points))
+        span = max(1e-6, t1 - t0)
+
+        def xy(t, v):
+            return QPointF(area.left() + area.width() * (t - t0) / span, area.bottom() - area.height() * v / top)
+
+        p.setPen(QPen(QColor(theme.LINE), 1, Qt.PenStyle.DashLine))
+        for f in (0.25, 0.5, 0.75, 1.0):
+            y = area.bottom() - area.height() * f
+            p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
+            _text(p, QRectF(0, y - 8, 40, 16), "{:,}".format(int(round(top * f))), theme.FAINT, 7.5,
+                  align=Qt.AlignmentFlag.AlignRight)
+        for values, color in (([w + b for _, w, b in self.points], theme.BLE_COLOR),
+                              ([w for _, w, _ in self.points], theme.WIFI_COLOR)):
+            line = QPainterPath(xy(self.points[0][0], values[0]))
+            for (t, _, _), v in zip(self.points[1:], values[1:]):
+                line.lineTo(xy(t, v))
+            fill = QPainterPath(line)
+            fill.lineTo(QPointF(area.right(), area.bottom()))
+            fill.lineTo(QPointF(area.left(), area.bottom()))
+            fill.closeSubpath()
+            grad = QLinearGradient(0, area.top(), 0, area.bottom())
+            grad.setColorAt(0, theme.qcolor(color, 110))
+            grad.setColorAt(1, theme.qcolor(color, 15))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(grad)
+            p.drawPath(fill)
+            p.setPen(QPen(QColor(color), 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(line)
+        p.setPen(QPen(QColor(theme.LINE), 1))
+        p.drawLine(QPointF(area.left(), area.bottom()), QPointF(area.right(), area.bottom()))
+        fmt = "%H:%M:%S" if span < 600 else ("%H:%M" if span < 86400 * 0.9 else "%d %b %H:%M")
+        n = max(2, min(6, int(area.width() // 90)))
+        for k in range(n):
+            t = t0 + span * k / (n - 1)
+            x = area.left() + area.width() * k / (n - 1)
+            x = min(max(x, area.left() + 30), self.width() - 38)     # the first and last label stay whole
+            _text(p, QRectF(x - 36, area.bottom() + 4, 72, 16), time.strftime(fmt, time.localtime(t)), theme.FAINT,
+                  7.5, align=Qt.AlignmentFlag.AlignHCenter)
+        if self.hover is not None:
+            t, w, b = self.points[self.hover]
+            x = xy(t, 0).x()
+            p.setPen(QPen(QColor(theme.GOLD), 1.2))
+            p.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()))
+            for v, color in ((w, theme.WIFI_COLOR), (w + b, theme.BLE_COLOR)):
+                p.setPen(QPen(QColor("#0b0d12"), 2))
+                p.setBrush(QColor(color))
+                p.drawEllipse(xy(t, v), 4, 4)
+        p.end()
+
+    def mouseMoveEvent(self, event):
+        area = self._area()
+        if len(self.points) < 2:
+            return
+        f = (event.position().x() - area.left()) / max(1.0, area.width())
+        i = min(len(self.points) - 1, max(0, int(round(f * (len(self.points) - 1)))))
+        self.hover = i
+        t, w, b = self.points[i]
+        QToolTip.showText(event.globalPosition().toPoint(), "%s\n%s Wi-Fi · %s Bluetooth found so far" % (
+            time.strftime("%H:%M:%S", time.localtime(t)), "{:,}".format(w), "{:,}".format(b)), self)
+        self.update()
+
+    def leaveEvent(self, event):
+        self.hover = None
+        self.update()

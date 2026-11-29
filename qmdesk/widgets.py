@@ -61,7 +61,7 @@ class StatCard(QFrame):
 
 
 class BandCard(QFrame):
-    """Wi-Fi networks by band: 2.4, 5 and 6 GHz, each big and in its own colour."""
+    """Wi-Fi networks: the total, biggest and in its own colour, then 2.4, 5 and 6 GHz, each in the band's colour."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -69,14 +69,22 @@ class BandCard(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 10, 14, 10)
         layout.setSpacing(2)
-        top = QHBoxLayout()
-        top.addWidget(label("WI-FI NETWORKS", "statLabel", 8, QFont.Weight.DemiBold))
-        top.addStretch(1)
-        self.total = label("0", "statSub", 8.5)
-        top.addWidget(self.total)
-        layout.addLayout(top)
+        layout.addWidget(label("WI-FI NETWORKS", "statLabel", 8, QFont.Weight.DemiBold))
         row = QHBoxLayout()
         row.setSpacing(14)
+        box = QVBoxLayout()
+        box.setSpacing(0)
+        self.total = label("0", "statValue", 24, QFont.Weight.Bold)
+        self.total.setStyleSheet("color: %s;" % theme.TOTAL_COLOR)
+        name = label("Total", None, 8.5, QFont.Weight.DemiBold)
+        name.setStyleSheet("color: %s;" % theme.TOTAL_COLOR)
+        box.addWidget(self.total)
+        box.addWidget(name)
+        row.addLayout(box)
+        rule = QFrame()
+        rule.setFixedWidth(1)
+        rule.setStyleSheet("background: %s;" % theme.LINE)
+        row.addWidget(rule)
         self.bands = {}
         for band in ("2.4", "5", "6"):
             box = QVBoxLayout()
@@ -85,7 +93,7 @@ class BandCard(QFrame):
             value.setStyleSheet("color: %s;" % theme.BAND_COLORS[band])
             name = label("%s GHz" % band, None, 8.5, QFont.Weight.DemiBold)
             name.setStyleSheet("color: %s;" % theme.BAND_COLORS[band])
-            box.addWidget(value)
+            box.addWidget(value, 0, Qt.AlignmentFlag.AlignBottom)
             box.addWidget(name)
             row.addLayout(box)
             self.bands[band] = value
@@ -93,7 +101,7 @@ class BandCard(QFrame):
         layout.addLayout(row)
 
     def set(self, total, bands):
-        self.total.setText("{:,} total".format(total))
+        self.total.setText("{:,}".format(total))
         for band, value in self.bands.items():
             value.setText("{:,}".format(bands.get(band, 0)))
 

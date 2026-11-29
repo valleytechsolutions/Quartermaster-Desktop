@@ -7,8 +7,14 @@ get a fix.
 **No Wi-Fi networks.** Make sure Wi-Fi is not switched off (`nmcli radio wifi on`) and that no other tool has the
 adapter in monitor mode. The Hardware page lists every adapter and its bands.
 
-**No 6 GHz networks.** Only Wi-Fi 6E and 7 adapters hear 6 GHz, and only where the regulatory domain allows it
-(`iw reg get`).
+**No 6 GHz networks.** Only Wi-Fi 6E and 7 adapters hear 6 GHz (an "AXE" adapter such as the Alfa AWUS036AXML; an
+"AC" adapter such as an AC1200 is 2.4 and 5 GHz only). Linux also keeps 6 GHz off until the computer's Wi-Fi country
+is set: the Hardware page then shows the adapter's bands with *6 GHz off*. The app sets the country from your time
+zone, or from Settings > Country, through the radio helper; without the helper run `sudo iw reg set US` with your
+country's code. `iw reg get` shows the country in force.
+
+**"Busy" next to an adapter.** NetworkManager was sweeping the same adapter. The app reads that sweep instead of
+starting its own, so nothing is missed; the word only shows while it waits.
 
 **"Radio helper not installed".** Run `./install.sh` again, then log out and back in.
 

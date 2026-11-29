@@ -223,35 +223,47 @@ class AdapterScanner:
         self.sleep = time.sleep
         self.poll_seconds = 1.0
         self.sweep_timeout = 12.0
+        self.busy_wait = 0.75
+        self._last_read = None
 
     def _run(self, args, timeout=20):
         return self.runner(args, capture_output=True, text=True, errors="replace", timeout=timeout, check=False)
 
     def scan(self):
         started = self.clock()
-        text = None
+        text, busy, fresh_ms = None, False, None
         helper = self.adapter.get("helper")
         if helper is not None:
-            text = self._helper_sweep(helper)
-        if text is None and not shutil.which("iw"):
+            text, busy = self._helper_sweep(helper)
+        if text is None and not busy and not shutil.which("iw"):
             raise ScanUnavailable("The iw tool is missing")
-        if text is None and self.direct is not False:
+        if text is None and not busy and self.direct is not False:
             # A direct trigger returns when the sweep ends, with fresh results. It needs
             # CAP_NET_ADMIN; without it NetworkManager triggers the sweep instead.
             result = self._run(["iw", "dev", self.interface, "scan"])
+            error = (result.stderr or "").lower()
             if result.returncode == 0:
                 self.direct, self.method, text = True, "iw", result.stdout
-            elif "not permitted" in (result.stderr or "").lower() or "(-1)" in (result.stderr or ""):
+            elif "busy" in error or "(-16)" in error:
+                busy = True
+            elif "not permitted" in error or "(-1)" in error:
                 self.direct = False
-            elif "busy" not in (result.stderr or "").lower() and self.direct is None:
+            elif self.direct is None:
                 self.direct = False
-        if text is None:
+        if text is None and busy:
+            # Another program (NetworkManager or wpa_supplicant) is sweeping this radio right now. Its sweep hears the
+            # same networks, so what it has heard is read as it comes in, and ours starts the moment it ends.
+            text = self._shared_sweep()
+            fresh_ms = int((self.clock() - self._last_read) * 1000) + 300 if self._last_read else None
+        elif text is None:
             text = self._managed_sweep(started)
             self.method = "nm+iw"
-        elapsed = self.clock() - started
+        now = self.clock()
+        elapsed = now - started
         self.sweeps += 1
         self.last_sweep_seconds = elapsed
-        limit = int(elapsed * 1000) + 1500
+        limit = fresh_ms if fresh_ms is not None else int(elapsed * 1000) + 1500
+        self._last_read = now
         networks = [n for n in parse_iw_scan(text)
                     if n["rssi"] is not None and (n["last_seen_ms"] is None or n["last_seen_ms"] <= limit)]
         for net in networks:
@@ -259,24 +271,39 @@ class AdapterScanner:
         return networks
 
     def _helper_sweep(self, helper):
-        """A sweep the radio helper starts, when Direct scans is on. None sends the adapter back to the usual way."""
+        """A sweep the radio helper starts. (text, busy): no text sends the adapter back to the usual way, unless the
+        radio is busy with another program's sweep."""
         from .radio_helper import HelperError
         try:
             text = helper.request("scan", iface=self.interface)["text"]
         except HelperError as exc:
+            words = str(exc).lower()
+            if "busy" in words or "(-16)" in words:
+                return None, True
             self.last_error = str(exc)[:80]
-            if "busy" not in str(exc).lower():
-                self.adapter = dict(self.adapter, helper=None)
-            return None
+            self.adapter = dict(self.adapter, helper=None)
+            return None, False
         self.method = "helper"
-        return text
+        return text, False
+
+    def _shared_sweep(self):
+        """What the radio has heard so far in another program's sweep, read after a short wait."""
+        self.sleep(self.busy_wait)
+        result = self._run(["iw", "dev", self.interface, "scan", "dump"])
+        if result.returncode != 0:
+            self.last_error = (result.stderr or "scan failed").strip().splitlines()[-1][:80]
+            raise ScanUnavailable("%s: %s" % (self.interface, self.last_error))
+        self.method = "shared"
+        return result.stdout
 
     def _managed_sweep(self, started):
         """Ask NetworkManager for a sweep, then read the kernel's results once they stop arriving.
 
         The request returns at once and the radio needs a few seconds to cover every band, so
         the results are polled until the number heard since the request holds steady."""
-        if shutil.which("nmcli"):
+        if shutil.which("nmcli") and self.adapter.get("helper") is None:
+            # Never alongside the helper: NetworkManager's sweep would still be running when the helper's next one
+            # starts, and the radio would answer that one with "resource busy".
             self._run(["nmcli", "device", "wifi", "rescan", "ifname", self.interface], timeout=10)
         previous, text, deadline = -1, "", started + self.sweep_timeout
         while True:

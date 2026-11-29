@@ -183,7 +183,7 @@ def _usb_parent(device):
 
 def parse_iw_phy(text):
     """Bands and modes from `iw phy <phy> info`."""
-    bands, modes, section = set(), set(), None
+    bands, modes, section, six_off = set(), set(), None, False
     for line in text.splitlines():
         stripped = line.strip()
         if re.match(r"Band \d+:", stripped):
@@ -199,7 +199,9 @@ def parse_iw_phy(text):
             section = None
         if section == "band":
             match = re.match(r"\* (\d+)(?:\.\d+)? MHz \[\d+\](.*)", stripped)
-            if match and "disabled" not in match.group(2):
+            if match and "disabled" in match.group(2) and 5925 <= int(match.group(1)) <= 7125:
+                six_off = True     # the radio has 6 GHz, but the Wi-Fi country in force turns it off
+            elif match and "disabled" not in match.group(2):
                 freq = int(match.group(1))
                 if freq < 3000:
                     bands.add("2.4")
@@ -208,7 +210,7 @@ def parse_iw_phy(text):
                 elif freq <= 7125:
                     bands.add("6")
     order = [b for b in ("2.4", "5", "6") if b in bands]
-    return {"bands": order, "monitor": "monitor" in modes}
+    return {"bands": order, "monitor": "monitor" in modes, "six_off": six_off and "6" not in bands}
 
 
 def band_label(bands):
@@ -235,7 +237,7 @@ def wifi_adapters(sys_net=SYS_NET, runner=subprocess.run):
         if usb is not None:
             usb_id = "%s:%s" % (_read(usb / "idVendor").lower(), _read(usb / "idProduct").lower())
             product = " ".join(x for x in (_read(usb / "manufacturer"), _read(usb / "product")) if x)
-        info = {"bands": [], "monitor": False}
+        info = {"bands": [], "monitor": False, "six_off": False}
         if phy and shutil.which("iw"):
             try:
                 result = runner(["iw", "phy", phy, "info"], capture_output=True, text=True, errors="replace", timeout=5,
@@ -249,7 +251,7 @@ def wifi_adapters(sys_net=SYS_NET, runner=subprocess.run):
             "interface": name, "phy": phy, "driver": driver, "external": usb is not None, "usb_id": usb_id,
             "product": product, "chipset": DRIVER_CHIPSETS.get(driver, ""), "label": label,
             "bands": info["bands"], "band_label": band_label(info["bands"]), "monitor": info["monitor"],
-            "mac": _read(base / "address").upper(), "type": _read(base / "type"),
+            "six_off": info["six_off"], "mac": _read(base / "address").upper(), "type": _read(base / "type"),
             "autosuspend": _read(usb / "power" / "control") if usb is not None else "",
         })
     # External adapters first: they are why the user plugged them in.

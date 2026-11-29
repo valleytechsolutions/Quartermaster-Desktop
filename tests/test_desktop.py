@@ -540,3 +540,121 @@ def test_radio_tools_are_found_from_a_menu_launch():
         assert "/sbin" in os.environ["PATH"].split(os.pathsep)
     finally:
         os.environ["PATH"] = saved
+
+
+DUMP = """BSS 11:22:33:44:55:66(on wlan1)
+\tfreq: 6115
+\tsignal: -61.00 dBm
+\tlast seen: 200 ms ago
+\tSSID: SixNet
+\tRSN:\t * Version: 1
+\t\t * Pairwise ciphers: CCMP
+\t\t * Authentication suites: SAE
+BSS 22:33:44:55:66:77(on wlan1)
+\tfreq: 2437
+\tsignal: -70.00 dBm
+\tlast seen: 90000 ms ago
+\tSSID: Stale
+"""
+
+
+class _Done:
+    def __init__(self, code=0, out="", err=""):
+        self.returncode, self.stdout, self.stderr = code, out, err
+
+
+def test_busy_radio_shares_the_running_scan_instead_of_failing():
+    """NetworkManager sweeping the same adapter answers ours with "resource busy". The scan in progress is read
+    instead: no error, no extra NetworkManager rescan, and the helper is kept for the next sweep."""
+    from quartermaster import radio_helper, wifi
+
+    class Helper:
+        def request(self, cmd, **args):
+            raise radio_helper.HelperError("command failed: Device or resource busy (-16)")
+
+    calls = []
+
+    def runner(args, **kw):
+        calls.append(args)
+        return _Done(out=DUMP) if args[-1] == "dump" else _Done(1, err="unexpected")
+
+    helper = Helper()
+    scanner = wifi.AdapterScanner({"interface": "wlan1", "helper": helper}, runner=runner)
+    scanner.sleep = lambda s: None
+    nets = scanner.scan()
+    assert [n["ssid"] for n in nets] == ["SixNet"] and nets[0]["band"] == "6"
+    assert scanner.method == "shared" and scanner.last_error == ""
+    assert scanner.adapter["helper"] is helper
+    assert not any(a[0] == "nmcli" for a in calls) and not any(a[-1] == "scan" for a in calls)
+
+
+def test_six_ghz_off_by_the_country_is_named():
+    from quartermaster import hardware
+    phy = """Wiphy phy1
+\tBand 1:
+\t\tFrequencies:
+\t\t\t* 2412.0 MHz [1] (20.0 dBm)
+\tBand 4:
+\t\tFrequencies:
+\t\t\t* 5955.0 MHz [1] (disabled)
+\t\t\t* 5975.0 MHz [5] (disabled)
+\tSupported interface modes:
+\t\t * managed
+\t\t * monitor
+"""
+    info = hardware.parse_iw_phy(phy)
+    assert info["bands"] == ["2.4"] and info["six_off"] and info["monitor"]
+    on = hardware.parse_iw_phy(phy.replace("(disabled)", "(23.0 dBm) (no IR)"))
+    assert on["bands"] == ["2.4", "6"] and not on["six_off"]
+
+
+def test_wifi_country_from_the_time_zone(tmp_path, monkeypatch):
+    from qmdesk import country
+    table = tmp_path / "zone.tab"
+    table.write_text("# comment\nUS\t+404251-0740023\tAmerica/New_York\tEastern\nCH,DE\t+4723+00832\tEurope/Zurich\n")
+    assert country.from_time_zone("America/New_York", [str(table)]) == "US"
+    assert country.from_time_zone("Europe/Zurich", [str(table)]) == ""
+    assert country.from_time_zone("", [str(table)]) == ""
+
+    class Client:
+        sent = []
+
+        def request(self, cmd, **args):
+            Client.sent.append((cmd, args))
+            return {"regdom": "US", "changed": True}
+
+        def close(self):
+            pass
+
+    assert country.apply({"country": "US", "country_set": False}, connect=lambda: (Client(), "ready", "")) is None
+    answer = country.apply({"country": "us", "country_set": True}, connect=lambda: (Client(), "ready", ""))
+    assert answer["changed"] and Client.sent == [("set_country", {"country": "US", "timeout": 10})]
+
+
+def test_helper_sets_a_country_only_when_none_is_set():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "radiod", Path(__file__).resolve().parent.parent / "engine" / "packaging" / "radiod.py")
+    radiod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(radiod)
+
+    class System:
+        def __init__(self, reg):
+            self.reg, self.ran = reg, []
+
+        def regdom(self):
+            return self.reg
+
+        def run(self, *words, timeout=10):
+            self.ran.append(words)
+            self.reg = words[-1]
+            return 0, "", ""
+
+    session = radiod.Session.__new__(radiod.Session)
+    session.system = System("00")
+    assert session.do_set_country("US") == {"regdom": "US", "changed": True}
+    session.system = System("GB")
+    assert session.do_set_country("US") == {"regdom": "GB", "changed": False} and session.system.ran == []
+    with pytest.raises(radiod.Refused):
+        session.do_set_country("../x")

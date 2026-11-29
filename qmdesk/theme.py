@@ -76,7 +76,7 @@ QToolTip { background: %(RAISED)s; color: %(TEXT)s; border: 1px solid %(LINE)s; 
 #brand { color: %(TEXT)s; font-weight: 700; letter-spacing: 1px; }
 #brandSub { color: %(MUTED)s; }
 QPushButton#nav {
-    text-align: left; padding: 7px 14px; border: none; border-radius: 8px; color: %(MUTED)s;
+    text-align: left; padding: 9px 14px; border: none; border-radius: 8px; color: %(MUTED)s;
     font-weight: 600;
 }
 QPushButton#nav:hover { background: %(RAISED)s; color: %(TEXT)s; }

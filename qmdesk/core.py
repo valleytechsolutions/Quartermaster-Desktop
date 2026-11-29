@@ -56,6 +56,7 @@ def device_row(device, now):
             "mac": device.mac, "channel": device.channel, "band": device.band or "", "security": device.security or "",
             "rssi": device.rssi, "best": best[0] if best else None, "sightings": device.sightings,
             "first": device.first_seen, "last": device.last_seen, "age": max(0.0, now - device.last_seen),
+            "since": max(0.0, now - device.first_seen),
             "lat": best[1] if best else None, "lon": best[2] if best else None, "ignored": device.ignored}
 
 

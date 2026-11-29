@@ -17,7 +17,7 @@ from quartermaster import recon
 
 from . import theme
 from .locate import rssi_distance
-from .widgets import Page, StatCard, button, card, fmt_time, label
+from .widgets import ElideLabel, Page, StatCard, button, card, fmt_time, label
 
 
 
@@ -369,7 +369,13 @@ class ReconPage(Page):
             dot = label("●")
             dot.setStyleSheet("color: %s;" % color)
             legend.addWidget(dot)
-            legend.addWidget(label(text, "muted", 8.5))
+            if color == theme.MUTED:        # the long one: ends in … on a small screen, whole in its tool tip
+                note = ElideLabel(text)
+                note.setObjectName("muted")
+                note.setFont(theme.ui_font(8.5))
+                legend.addWidget(note, 1)
+            else:
+                legend.addWidget(label(text, "muted", 8.5))
             legend.addSpacing(8)
         legend.addStretch(1)
         rl.addLayout(legend)

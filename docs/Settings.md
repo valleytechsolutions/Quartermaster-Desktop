@@ -31,6 +31,14 @@ hard as the hardware allows from the first drive.
 drive is never cut short. It works with Plasma, GNOME, MATE, Xfce, Cinnamon and the system itself, and lets go when
 you quit.
 
+**Distance units**: Automatic uses miles where the roads do (the US, the UK and a few others, from the Wi-Fi country),
+else kilometres. Or pick one.
+
+**Side bar**: Automatic shows icons only on screens under 1100 pixels wide, like an 8" laptop at 960x600, and names
+on wider ones. Ctrl+B or the logo switches it at any time.
+
+**Drive summary**: the card shown when a wardrive stops. See [Wardrive](Wardrive.md#when-the-drive-stops).
+
 The line under the profiles says whether the radio helper is ready. If it is not installed, run the installer again.
 
 ## Offline maps

@@ -3,10 +3,11 @@
 from collections import deque
 import time
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QFont, QIcon, QKeySequence, QPixmap, QShortcut
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QScrollArea,
-                               QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
+                               QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpacerItem, QStackedWidget,
+                               QVBoxLayout, QWidget)
 
 from quartermaster import drive_watch, recon
 
@@ -30,6 +31,15 @@ NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt
        ("Stats", "▲", StatsPage),
        ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),
        ("About", "ℹ", AboutPage))
+SIDE_WIDE, SIDE_RAIL = 212, 62
+SIDE_AUTO = 1100            # narrower windows start with the side bar folded to icons
+KEYS = (("Anywhere", (("F5", "Start or stop the wardrive"), ("Alt+1 … Alt+0", "Go to a page"),
+                      ("Ctrl+B", "Narrow or wide side bar"), ("F11", "Full screen or window"),
+                      ("F1", "These shortcuts"), ("Ctrl+Q", "Quit"))),
+        ("Wardrive page", (("M", "Map over the whole page, and back"), ("F", "Follow your position"),
+                           ("+  /  −", "Zoom the map"), ("Ctrl+F", "Filter the live list"),
+                           ("Esc", "Leave the big map, or clear the filter"),
+                           ("Right-click", "A row: show on map, foxhunt, copy. The header: choose columns"))))
 
 
 class MainWindow(QMainWindow):
@@ -51,26 +61,41 @@ class MainWindow(QMainWindow):
         # Side bar
         side = QWidget()
         side.setObjectName("sidebar")
-        side.setFixedWidth(212)
+        side.setFixedWidth(SIDE_WIDE)
+        self.side = side
+        self._side_labels = {}
+        self._rail = False
         sl = QVBoxLayout(side)
         sl.setContentsMargins(12, 16, 12, 12)
         sl.setSpacing(4)
+        self.side_layout = sl
         brand = QHBoxLayout()
-        logo = QLabel()
-        logo.setPixmap(QPixmap(str(ASSETS / "icon.png")).scaled(34, 34, Qt.AspectRatioMode.KeepAspectRatio,
-                                                                 Qt.TransformationMode.SmoothTransformation))
-        brand.addWidget(logo)
-        names = QVBoxLayout()
+        brand.setSpacing(8)
+        # The logo folds the side bar to icons and back (Ctrl+B); on a small screen it starts folded.
+        self.logo = QPushButton()
+        self.logo.setObjectName("logo")
+        self.logo.setIcon(QIcon(QPixmap(str(ASSETS / "icon.png"))))
+        self.logo.setIconSize(QSize(34, 34))
+        self.logo.setFixedSize(40, 40)
+        self.logo.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.logo.setToolTip("Narrow or wide side bar (Ctrl+B)")
+        self.logo.clicked.connect(self.toggle_sidebar)
+        brand.addWidget(self.logo)
+        self.brand_names = QWidget()
+        names = QVBoxLayout(self.brand_names)
+        names.setContentsMargins(0, 0, 0, 0)
         names.setSpacing(0)
         names.addWidget(label("QUARTERMASTER", "brand", 9.5, QFont.Weight.Bold))
         names.addWidget(label("DESKTOP", "brandSub", 8))
-        brand.addLayout(names)
+        brand.addWidget(self.brand_names)
         brand.addStretch(1)
         sl.addLayout(brand)
-        sl.addSpacing(18)
+        self.brand_gap = QSpacerItem(0, 14, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        sl.addItem(self.brand_gap)
 
         # The page buttons scroll when the screen is too short for all of them; Window, Update and Quit stay below.
         nav = QWidget()
+        self.nav_list = nav
         nav.setObjectName("navList")
         nl = QVBoxLayout(nav)
         nl.setContentsMargins(0, 0, 0, 0)
@@ -90,6 +115,7 @@ class MainWindow(QMainWindow):
             self.pages[name] = page
             self.stack.addWidget(page)
             b = QWidgetButton("%s   %s" % (glyph, name))
+            self._side_labels[b] = (glyph, name)
             b.clicked.connect(lambda _=False, n=name: self.open_page(n))
             group.addButton(b)
             self.navs[name] = b
@@ -103,12 +129,14 @@ class MainWindow(QMainWindow):
         sl.addSpacing(6)
         # Leaving: full screen has no title bar, so both ways out are always on screen.
         self.b_window = QWidgetButton("⤢   Window")
+        self._side_labels[self.b_window] = ("⤢", "Full screen")
         self.b_window.setCheckable(False)
         self.b_window.setToolTip("Switch between full screen and a window (F11)")
         self.b_window.clicked.connect(self.toggle_full_screen)
         sl.addWidget(self.b_window)
         # Update: gold once GitHub has a newer release; pressing it installs that release and reopens the app.
         self.b_update = QWidgetButton("↻   Update")
+        self._side_labels[self.b_update] = ("↻", "Update")
         self.b_update.setCheckable(False)
         self.b_update.setObjectName("update")
         self.b_update.setToolTip("Check for a new version of Quartermaster Desktop and install it")
@@ -120,6 +148,7 @@ class MainWindow(QMainWindow):
             self.updates.start()
         self._closing_for_update = False
         self.b_quit = QWidgetButton("✕   Quit")
+        self._side_labels[self.b_quit] = ("✕", "Quit")
         self.b_quit.setCheckable(False)
         self.b_quit.setObjectName("quit")
         self.b_quit.setToolTip("Close Quartermaster Desktop (Ctrl+Q). A running scan saves its log first.")
@@ -184,6 +213,11 @@ class MainWindow(QMainWindow):
                 self.action_box.addWidget(w)
         QShortcut(QKeySequence("F11"), self, activated=self.toggle_full_screen)
         QShortcut(QKeySequence("Ctrl+Q"), self, activated=self.close)
+        QShortcut(QKeySequence("Ctrl+B"), self, activated=self.toggle_sidebar)
+        QShortcut(QKeySequence("F5"), self, activated=self.pages["Wardrive"].toggle)
+        QShortcut(QKeySequence("F1"), self, activated=self.show_keys)
+        self._was_wardriving = False
+        self.summary = None
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -258,6 +292,7 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._fit_sidebar()
         if self.boot is not None:
             self.boot.setGeometry(self.centralWidget().rect())
 
@@ -270,6 +305,75 @@ class MainWindow(QMainWindow):
         self.awake.stop(int(self.winId()))
         return 0
 
+    # Side bar
+    def _fit_sidebar(self):
+        choice = self.ctl.prefs.get("sidebar", "auto")
+        rail = choice == "narrow" or (choice == "auto" and self.width() < SIDE_AUTO)
+        if rail != self._rail:
+            self.set_rail(rail)
+
+    def toggle_sidebar(self):
+        self.ctl.prefs.set("sidebar", "wide" if self._rail else "narrow")
+        self._fit_sidebar()
+        box = getattr(self.pages.get("Settings"), "side_box", None)
+        if box is not None:
+            box.blockSignals(True)
+            box.setCurrentIndex(max(0, box.findData(self.ctl.prefs.get("sidebar"))))
+            box.blockSignals(False)
+
+    def set_rail(self, rail):
+        """Icons only (rail) or icons with names. The names stay in each button's tool tip."""
+        self._rail = rail
+        self.side.setFixedWidth(SIDE_RAIL if rail else SIDE_WIDE)
+        self.side_layout.setContentsMargins(*((8, 10, 8, 8) if rail else (12, 16, 12, 12)))
+        self.side_layout.setSpacing(2 if rail else 4)
+        self.nav_list.layout().setSpacing(2 if rail else 4)
+        self.brand_gap.changeSize(0, 6 if rail else 14)
+        self.brand_names.setVisible(not rail)
+        for b in self._side_labels:
+            self._side_text(b)
+            b.setProperty("rail", rail)
+            b.style().unpolish(b)
+            b.style().polish(b)
+        self._rec_text()
+
+    def _side_text(self, b, glyph=None, name=None):
+        old = self._side_labels.get(b, ("", ""))
+        glyph, name = glyph or old[0], name or old[1]
+        self._side_labels[b] = (glyph, name)
+        b.setText(glyph if self._rail else "%s   %s" % (glyph, name))
+        if b in self.navs.values():
+            b.setToolTip(name if self._rail else "")
+
+    def _rec_text(self, text=None, color=None):
+        if text is not None:
+            self._rec = (text, color)
+        text, color = getattr(self, "_rec", ("", None))
+        if self._rail and text:
+            self.rec.setText(text.split()[0])
+            self.rec.setToolTip(text)
+            self.rec.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        else:
+            self.rec.setText(text)
+            self.rec.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        if color:
+            self.rec.setStyleSheet("color: %s;" % color)
+
+    def show_keys(self):
+        """Every keyboard shortcut on one card (F1)."""
+        if getattr(self, "_keys", None) is None:
+            self._keys = KeysCard(self)
+        self._keys.show()
+        self._keys.raise_()
+
+    def show_drive_summary(self, st, metres, peak):
+        from .drivesummary import DriveSummary
+        if self.summary is not None:
+            self.summary.close()
+        self.summary = DriveSummary(self, st, metres, peak)
+        self.summary.show()
+        self.summary.raise_()
+
     def toggle_full_screen(self):
         if self.isFullScreen():
             self.showNormal()
@@ -281,7 +385,7 @@ class MainWindow(QMainWindow):
     def changeEvent(self, event):
         super().changeEvent(event)
         if hasattr(self, "b_window"):
-            self.b_window.setText("⤢   %s" % ("Window" if self.isFullScreen() else "Full screen"))
+            self._side_text(self.b_window, name="Window" if self.isFullScreen() else "Full screen")
 
     def open_page(self, name):
         page = self.pages[name]
@@ -315,7 +419,8 @@ class MainWindow(QMainWindow):
                                        "padding: 8px 14px; font-weight: 600;" % (theme.RAISED, color, color))
         self.toast_label.adjustSize()
         r = self.centralWidget().rect()
-        self.toast_label.move((r.width() - self.toast_label.width()) // 2 + 106, r.height() - 64)
+        side = self.side.width()
+        self.toast_label.move(side + (r.width() - side - self.toast_label.width()) // 2, r.height() - 64)
         self.toast_label.raise_()
         self.toast_label.show()
         self._toast_until = time.monotonic() + seconds
@@ -337,15 +442,13 @@ class MainWindow(QMainWindow):
             self.chip_gps.set("No GPS fix", "warn" if ctl.wardriving else "")
         if ctl.wardriving:
             self.chip_scan.set("● Wardriving", "bad")
-            self.rec.setText("● REC  %s" % ("waiting for GPS" if ctl.drive.waiting else "logging"))
-            self.rec.setStyleSheet("color: %s;" % theme.RED)
+            self._rec_text("● REC  %s" % ("waiting for GPS" if ctl.drive.waiting else "logging"), theme.RED)
         elif ctl.recon_running:
             self.chip_scan.set("◎ Recon", "warn")
-            self.rec.setText("◎ RECON ON")
-            self.rec.setStyleSheet("color: %s;" % theme.AMBER)
+            self._rec_text("◎ RECON ON", theme.AMBER)
         else:
             self.chip_scan.set("Idle")
-            self.rec.setText("")
+            self._rec_text("")
         try:
             up = ctl.upload_status()
             self.chip_up.set("Uploading" if up["uploading"] else ("%d to send" % up["waiting"] if up["waiting"]
@@ -360,8 +463,15 @@ class MainWindow(QMainWindow):
         page = self.stack.currentWidget()
         page.refresh()
         self.show_alerts()
-        if page is not self.pages["Wardrive"] and ctl.wardriving:
-            self.pages["Wardrive"].ctl.tick()
+        drive = self.pages["Wardrive"]
+        if page is not drive:
+            if ctl.wardriving:
+                ctl.tick()
+            drive.sample()
+        if self._was_wardriving and not ctl.wardriving:
+            if ctl.prefs.get("drive_summary", True) and ctl.last_summary:
+                self.show_drive_summary(ctl.last_summary, drive.distance(), drive.rate.peak)
+        self._was_wardriving = ctl.wardriving
 
     # Battery
     battery_root = None      # tests point this at a pretend power supply folder
@@ -387,7 +497,7 @@ class MainWindow(QMainWindow):
 
     # Updates
     def _update_found(self, version):
-        self.b_update.setText("↻   Update to %s" % version)
+        self._side_text(self.b_update, name="Update to %s" % version)
         self.b_update.setProperty("available", True)
         self.b_update.style().unpolish(self.b_update)
         self.b_update.style().polish(self.b_update)
@@ -403,7 +513,7 @@ class MainWindow(QMainWindow):
             return
         if self.updates.checking:
             return
-        self.b_update.setText("↻   Checking…")
+        self._side_text(self.b_update, name="Checking…")
         self.updates.check_now(lambda state, version: self.later(lambda: self._checked(state, version)))
 
     def _checked(self, state, version):
@@ -412,7 +522,7 @@ class MainWindow(QMainWindow):
             self._update_found(version)
             self._offer_update(version)
             return
-        self.b_update.setText("↻   Update")
+        self._side_text(self.b_update, name="Update")
         if state == updater.UP_TO_DATE:
             self.toast("You have the latest version (%s)." % __version__, theme.GREEN)
         elif state == updater.OFFLINE:
@@ -464,3 +574,38 @@ def QWidgetButton(text):
     b = button(text, "nav", checkable=True)
     b.setFont(theme.ui_font(10.5, QFont.Weight.DemiBold))
     return b
+
+
+class KeysCard(QDialog):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Keyboard shortcuts")
+        self.setObjectName("keys")
+        self.setStyleSheet("#keys { background: %s; }" % theme.BG)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(10)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(5)
+        grid.setColumnStretch(1, 1)
+        line = 0
+        for section, keys in KEYS:
+            if line:
+                grid.setRowMinimumHeight(line, 8)
+                line += 1
+            grid.addWidget(label(section.upper(), "section", 9), line, 0, 1, 2)
+            line += 1
+            for key, what in keys:
+                grid.addWidget(label(key, "keyCap", 9, QFont.Weight.Bold), line, 0, Qt.AlignmentFlag.AlignLeft)
+                grid.addWidget(label(what, None, 9.5), line, 1)
+                line += 1
+        lay.addLayout(grid)
+        from .widgets import button
+        close = button("Close", None, self.close)
+        close.setDefault(True)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(close)
+        lay.addLayout(row)
+

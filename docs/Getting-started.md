@@ -44,11 +44,15 @@
 
 | Keys | |
 | --- | --- |
+| F5 | Start or stop the wardrive, from any page |
 | Alt+1 to Alt+9, Alt+0 | Open the first ten pages, in the order of the sidebar |
+| Ctrl+B, or the logo | Side bar with names, or icons only. Under 1100 pixels wide it starts as icons. |
+| F1 | Every shortcut on one card |
 | F11 | Full screen on and off |
 | Ctrl+Q, or **Quit** in the side bar | Quit. A running wardrive or Recon is saved first. |
 | Mouse wheel, + and − buttons | Zoom a map |
 | Drag | Move a map. **Follow** brings it back to you. |
+| M, F, Ctrl+F, Esc | On the Wardrive page: big map, follow, filter the list, back. See [Wardrive](Wardrive.md). |
 
 ## Start options
 

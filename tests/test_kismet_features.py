@@ -96,6 +96,8 @@ def test_karma_access_point_answers_to_many_names():
 def test_malformed_names():
     assert wids.bad_name("Normal Cafe") == ""
     assert wids.bad_name("50% off") == ""
+    assert wids.bad_name("100% secure") == "" and wids.bad_name("Free 50% public wifi") == ""
+    assert wids.bad_name("Deals%s") == ""                           # one conversion can be a typo
     assert wids.bad_name("Cafe\x00\x00") == ""                      # padding, not an attack
     assert "control" in wids.bad_name("bad\x1b[2Jname")
     assert "format" in wids.bad_name("%n%n%n%n")
@@ -216,7 +218,9 @@ def test_sensor_kinds_keys_and_readings():
     assert sensors.kind_of(tpms("1")) == sensors.TYRE
     assert sensors.kind_of({"model": "Acurite-Tower", "temperature_C": 20, "humidity": 50}) == sensors.WEATHER
     assert sensors.kind_of({"model": "ERT-SCM", "consumption_data": 5}) == sensors.METER
-    assert sensors.kind_of({"model": "Honeywell-ActivLink", "event": "ring"}) == sensors.SECURITY
+    assert sensors.kind_of({"model": "Honeywell-ActivLink", "event": "ring"}) == sensors.REMOTE
+    assert sensors.kind_of({"model": "Generic-Doorbell"}) == sensors.REMOTE
+    assert sensors.kind_of({"model": "Honeywell-Security", "state": "open"}) == sensors.SECURITY
     assert sensors.kind_of({"model": "Generic-Remote", "cmd": 3}) == sensors.REMOTE
     assert sensors.sensor_key({"model": "Acurite-Tower", "id": 7, "channel": "A"}) == "Acurite-Tower/7/A"
     assert sensors.sensor_key({"model": "No-Id"}) is None
@@ -236,13 +240,15 @@ def test_sensor_plans_and_stick_choice():
     assert args[:3] == ["rtl_433", "-d", "1"] and "315M" in args and "-H" in args and "json" in args
 
 
-def drive(hub, idents, minutes=14, step_s=30, km_per_min=0.6):
-    """Your drive with these tyre sensors heard every step, a little apart from each other."""
+def drive(hub, idents, minutes=14, step_s=30, km_per_min=0.6, start=0.0):
+    """Your drive with these tyre sensors heard every step, a little apart from each other. start is minutes into
+    the drive, so a drive can go on where the last call stopped."""
     out = []
     for i in range(int(minutes * 60 / step_s)):
-        t = 1000.0 + i * step_s
+        t = 1000.0 + start * 60 + i * step_s
+        km = km_per_min * (start + i * step_s / 60.0)
         for j, ident in enumerate(idents):
-            out.append(hub.feed(tpms(ident), fix_at(km_per_min * i * step_s / 60.0), now=t + j * 0.5))
+            out.append(hub.feed(tpms(ident), fix_at(km), now=t + j * 0.5))
     return out
 
 
@@ -265,6 +271,32 @@ def test_your_own_car_and_parked_sensors_never_alert():
     assert follows == []
     rows = {r["id"]: r for r in hub.rows()}
     assert rows["m1"]["mine"] and not rows["parked"]["mine"]
+
+
+def test_a_car_heard_now_and_then_all_day_is_not_following():
+    follows = []
+    hub = sensors.SensorHub(on_follow=follows.append)
+    for i, km in enumerate((0, 3, 6, 9, 12, 15)):            # heard once an hour, in a new place each time
+        hub.feed(tpms("n1"), fix_at(km), now=1000.0 + i * 3600)
+    assert follows == [] and not hub.rows()[0]["followed"]
+
+
+def test_follower_is_offered_again_until_drive_alerts_takes_it():
+    offered, wardriving = [], [False]
+
+    def take(follow):
+        offered.append(follow)
+        return wardriving[0]
+    hub = sensors.SensorHub(on_follow=take)
+    drive(hub, ["c1"], minutes=12)
+    early = len(offered)
+    assert 1 <= early <= 5 and hub.rows()[0]["followed"]     # offered every 30 s at most, shown at once
+    wardriving[0] = True
+    drive(hub, ["c1"], minutes=1, start=12)
+    assert len(offered) == early + 1 and "members" not in offered[-1]
+    count = len(offered)
+    drive(hub, ["c1"], minutes=10, start=13)
+    assert len(offered) == count          # taken: never again
 
 
 def test_sensor_log_lines_are_thinned_and_placed(tmp_path):
@@ -362,6 +394,10 @@ def test_exports_are_valid_kml_gpx_and_geojson(tmp_path):
     layers = [f["properties"]["layer"] for f in data["features"]]
     assert layers.count("wifi") == 9 and layers.count("bluetooth") == 1 and layers[0] == "route"
     assert exports.default_name([log], "gpx") == "WigleWifi_20231114.gpx"
+    assert exports.with_suffix("/x/drive.kml", "gpx") == "/x/drive.gpx"
+    assert exports.with_suffix("/x/drive", "geojson") == "/x/drive.geojson"
+    described = exports._describe({"channel": 0, "best_rssi": None, "alerted": False, "wps": False})
+    assert "Channel</b>: 0" in described and "Alerted</b>: no" in described and "Wps" not in described
     with pytest.raises(ValueError):
         exports.export([log], "pcap", tmp_path / "x")
 

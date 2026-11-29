@@ -28,7 +28,7 @@ shows them. These logs are kept on your computer: they are not uploaded.
 ## Car following you?
 
 Every car's tyre sensors send their own fixed number while it drives. A tyre sensor heard again and again along your
-route, in at least four places over 2 km apart and for at least 10 minutes, is a car keeping behind you. While you
+route, in at least four places over 2 km apart and for at least 10 minutes without a break of more than 7 minutes, is a car keeping behind you. While you
 wardrive, that raises a **Car following you?** Drive Alert, with its tone, once per car: the tyres heard at the same
 moments are counted as one car.
 

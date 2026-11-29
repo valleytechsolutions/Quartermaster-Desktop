@@ -31,7 +31,7 @@ KARMA_NAMES, KARMA_WINDOW = 4, 600.0
 NEAR_LAST_OCTET = 16       # the radios of one router: the same address but for the last octet, this close
 LIMIT = 4096               # access points remembered at once
 
-FORMAT = re.compile(r"%(?:\d+\$)?[-+ #0]*\d*(?:\.\d+)?(?:hh|h|ll|l|z)?[nspx]")
+FORMAT = re.compile(r"%(?:\d+\$)?[-+#0]*\d*(?:\.\d+)?(?:hh|h|ll|l|z)?[nspx]")
 SCRIPT = re.compile(r"<\s*/?\s*(?:script|img|svg|iframe)\b|javascript:|\$\(|`[^`]*`|\$\{", re.I)
 
 
@@ -108,8 +108,10 @@ def bad_name(ssid):
         return ""
     if any(ord(c) < 0x20 or ord(c) == 0x7f for c in text):
         return "control characters in the name"
-    if FORMAT.search(text):
-        return "format string in the name (%s)" % FORMAT.search(text).group(0)
+    found = FORMAT.findall(text)
+    # One "%s" can be a typo; "%n", which writes memory, or two conversions are made to attack.
+    if any(f.endswith("n") for f in found) or len(found) >= 2:
+        return "format string in the name (%s)" % "".join(found[:4])
     if SCRIPT.search(text):
         return "script or shell code in the name"
     return ""
@@ -138,7 +140,7 @@ class NetworkChecks:
 
     def __init__(self, my_networks=()):
         self.aps = OrderedDict()          # bssid -> {"ssid", "strong", "weak", "names"}
-        self._spoofers = {}
+        self._spoofers = OrderedDict()
         self._named = set()
         self.set_networks(my_networks)
 
@@ -243,12 +245,12 @@ class NetworkChecks:
         if mine is None or is_mine(bssid, *mine):
             return None
         times = self._spoofers.setdefault((ssid, bssid), deque(maxlen=8))
+        self._spoofers.move_to_end((ssid, bssid))
         times.append(now)
         while times and now - times[0] > SPOOF_WINDOW:
             times.popleft()
-        if len(self._spoofers) > 512:
-            for key in [k for k, v in self._spoofers.items() if not v][:256]:
-                del self._spoofers[key]
+        while len(self._spoofers) > 512:
+            self._spoofers.popitem(last=False)
         if len(times) < SPOOF_HITS:
             return None
         evidence = "Your network %s from %s, which is not one of your access points" % (shown_name(ssid), bssid)

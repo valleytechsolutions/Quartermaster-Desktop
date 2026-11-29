@@ -257,7 +257,7 @@ class Controller:
         self.route, self.heat, self.points, self._last_total, self._heading = [], [], [], 0, None
         self.locator = Locator()
         self.drive.start()
-        if self.prefs.get("sensors", "auto") == "auto" and self.sensor_listener is None:
+        if self.prefs.get("sensors", "auto") == "auto" and not self.sensors_running():
             self.sensor_by_drive = self.start_sensors() == ""
 
     def stop_wardrive(self, upload=True, save=True):
@@ -509,6 +509,8 @@ class Controller:
         """Start listening for sensors. Returns "" when it started, or words saying why not."""
         if self.sensors_running():
             return ""
+        if self.sensor_listener is not None:
+            self.stop_sensors()         # one that stopped by itself: close its log before a new one starts
         index, why = sensors.sdr_index(self.sensor_dongles(), self.cfg.get("adsb", "auto"))
         if index is None:
             self.sensor_note = why
@@ -521,10 +523,11 @@ class Controller:
                                         launcher=sensors.demo_launcher(self.gps), which=lambda name: name)
         else:
             listener = sensors.Listener(self.sensor_hub, self.gps, index, plan)
-        self.sensor_listener = listener
         if not listener.start():
             self.sensor_note = listener.error
+            self.sensor_hub.close()
             return listener.error
+        self.sensor_listener = listener
         self.sensor_note = ""
         return ""
 
@@ -551,8 +554,10 @@ class Controller:
     def _sensor_follow(self, follow):
         """From the sensor thread: a car seems to follow you. Drive Alerts takes it while you wardrive."""
         watch = self.drive.watch if self.wardriving else None
-        if hasattr(watch, "offer_follower"):
-            watch.offer_follower(follow)
+        if not hasattr(watch, "offer_follower"):
+            return False        # shown on the Sensors page; offered again while it keeps following
+        watch.offer_follower(follow)
+        return True
 
     def export(self, paths, fmt, out_path):
         from . import exports

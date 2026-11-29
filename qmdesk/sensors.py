@@ -29,6 +29,8 @@ HOP_SECONDS = 30             # rtl_433 hops between the frequencies of a plan th
 
 # A car that follows you: its tyre sensor heard in this many places, this far apart, over this long.
 FOLLOW_PLACES, FOLLOW_SPAN_M, FOLLOW_SECONDS = 4, 2000.0, 600.0
+FOLLOW_GAP = 420.0           # ... heard without a break longer than this: a car behind you is heard all along
+FOLLOW_RETRY = 30.0          # seconds before an alert nobody could take (no wardrive) is offered again
 SAME_CAR_SECONDS = 4.0       # sensors heard within this of each other belong to one car ...
 SAME_CAR_SHARE = 0.6         # ... when this share of their sightings line up
 
@@ -42,7 +44,8 @@ PLAN_NAMES = {"auto": "Auto, from your country", "315": "315 and 433.92 MHz (Ame
               "433": "433.92 and 868 MHz (Europe, Africa, most of Asia)", "915": "433.92 and 915 MHz (Australia, NZ)"}
 
 TYRE, WEATHER, METER, SECURITY, REMOTE, CAR_KEY, OTHER = ("Tyre sensor", "Weather sensor", "Utility meter",
-                                                         "Security sensor", "Remote", "Car key", "Sensor")
+                                                         "Security sensor", "Doorbell or remote", "Car key",
+                                                         "Sensor")
 READINGS = (("pressure_kPa", "%.0f kPa"), ("pressure_PSI", "%.1f psi"), ("pressure_bar", "%.2f bar"),
             ("temperature_C", "%.1f °C"), ("temperature_F", "%.1f °F"), ("humidity", "%.0f%%"),
             ("wind_avg_km_h", "wind %.0f km/h"), ("wind_avg_m_s", "wind %.1f m/s"), ("rain_mm", "rain %.1f mm"),
@@ -69,12 +72,13 @@ def kind_of(message):
         return METER
     if any(word in low for word in ("keyfob", "car-remote", "car remote", "honda-keyfob", "keeloq")):
         return CAR_KEY
+    if any(word in low for word in ("doorbell", "activlink", "chime", "remote", "button", "switch", "garage",
+                                    "gate")):
+        return REMOTE
     if any(word in low for word in ("door", "window", "contact", "motion", "pir", "smoke", "alarm", "security",
                                     "water-leak", "leak", "glass", "simplisafe", "honeywell", "dsc", "visonic",
                                     "interlogix", "ge-")):
         return SECURITY
-    if any(word in low for word in ("remote", "button", "doorbell", "switch", "chime", "garage", "gate")):
-        return REMOTE
     if any(k in message for k in ("temperature_C", "temperature_F", "humidity", "wind_avg_km_h", "wind_avg_m_s",
                                   "rain_mm", "pressure_hPa")):
         return WEATHER
@@ -128,7 +132,7 @@ def _level(message):
 
 class Sensor:
     __slots__ = ("key", "model", "ident", "kind", "first", "last", "count", "reading", "level", "best", "places",
-                 "times", "freq", "logged_at", "logged_reading", "followed")
+                 "times", "freq", "logged_at", "logged_reading", "followed", "alerted", "tried_at", "stretch")
 
     def __init__(self, key, message, kind, now):
         self.key, self.kind = key, kind
@@ -143,13 +147,22 @@ class Sensor:
         self.freq = None
         self.logged_at = None
         self.logged_reading = None
-        self.followed = False
+        self.followed = False      # it seemed to follow you: shown red on the Sensors page
+        self.alerted = False       # its Car following you? alert reached Drive Alerts
+        self.tried_at = None
+        self.stretch = now         # when the latest unbroken stretch of hearing it began
 
-    def spread(self):
-        if len(self.places) < 2:
+    def spread(self, places=None):
+        places = self.places if places is None else places
+        if len(places) < 2:
             return 0.0
-        first = self.places[0][:2]
-        return max(distance_m(first, p[:2]) for p in self.places)
+        first = places[0][:2]
+        return max(distance_m(first, p[:2]) for p in places)
+
+    def run(self):
+        """The places of the latest unbroken stretch it was heard, with no silence longer than FOLLOW_GAP. A car
+        heard this morning and again tonight is two stretches, not one car that followed you all day."""
+        return [p for p in self.places if p[2] >= self.stretch]
 
     def row(self, now, mine=()):
         return {"key": self.key, "kind": self.kind, "model": self.model, "id": self.ident, "reading": self.reading,
@@ -197,6 +210,8 @@ class SensorHub:
                     self.sensors.popitem(last=False)
             else:
                 self.sensors.move_to_end(key)
+            if now - sensor.last > FOLLOW_GAP:
+                sensor.stretch = now
             sensor.count += 1
             sensor.last = now
             sensor.times.append(now)
@@ -209,30 +224,39 @@ class SensorHub:
             here = None
             if fix and fix.get("valid") and isinstance(fix.get("latitude"), (int, float)):
                 here = (fix["latitude"], fix["longitude"])
-                if not sensor.places or distance_m(sensor.places[-1][:2], here) >= PLACE_STEP_M:
+                if not sensor.places or sensor.places[-1][2] < sensor.stretch or \
+                        distance_m(sensor.places[-1][:2], here) >= PLACE_STEP_M:
                     sensor.places.append((here[0], here[1], now))
                     del sensor.places[:-PLACES]
-            if sensor.kind == TYRE and not sensor.followed and key not in self.mine:
-                follow = self._following(sensor)
+            if sensor.kind == TYRE and not sensor.alerted and key not in self.mine and \
+                    (sensor.tried_at is None or now - sensor.tried_at >= FOLLOW_RETRY):
+                follow = self._following(sensor, now)
             log = sensor.logged_at is None or now - sensor.logged_at >= LOG_EVERY or \
                 sensor.reading != sensor.logged_reading
             if log:
                 sensor.logged_at, sensor.logged_reading = now, sensor.reading
         if log:
             self._write(message, key, kind, here, now)
-        if follow is not None and self.on_follow is not None:
-            try:
-                self.on_follow(follow)
-            except Exception:
-                pass
+        if follow is not None:
+            delivered = False
+            if self.on_follow is not None:
+                try:
+                    delivered = self.on_follow({k: v for k, v in follow.items() if k != "members"}) is not False
+                except Exception:
+                    delivered = False
+            if delivered:
+                with self._lock:
+                    for member in follow["members"]:
+                        member.alerted = True
         return sensor
 
-    def _following(self, sensor):
-        """A tyre sensor heard along your route like a car behind you. Called with the lock held."""
-        places = sensor.places
+    def _following(self, sensor, now):
+        """A tyre sensor heard along your route like a car behind you. Called with the lock held. The car's
+        sensors are shown as following you at once; the alert is offered again later if nobody took it."""
+        places = sensor.run()
         if len(places) < FOLLOW_PLACES or places[-1][2] - places[0][2] < FOLLOW_SECONDS:
             return None
-        spread = sensor.spread()
+        spread = sensor.spread(places)
         if spread < FOLLOW_SPAN_M:
             return None
         car = [sensor]
@@ -240,14 +264,17 @@ class SensorHub:
             if other is sensor or other.kind != TYRE:
                 continue
             if _same_car(sensor, other):
-                if other.followed or other.key in self.mine:
-                    sensor.followed = True       # this car is alerted already, or is yours
+                if other.alerted or other.key in self.mine:
+                    sensor.alerted = other.alerted       # this car is alerted already, or is yours
+                    sensor.followed = sensor.followed or other.alerted
                     return None
                 car.append(other)
         for member in car:
             member.followed = True
+            member.tried_at = now
         minutes = (places[-1][2] - places[0][2]) / 60.0
         return {"key": sensor.key, "model": sensor.model, "id": sensor.ident, "sensors": [s.key for s in car],
+                "members": car,
                 "places": len(places), "spread": spread, "minutes": minutes, "level": sensor.level,
                 "evidence": "%s tyre sensor %s heard in %d places over %.1f km and %d min%s" % (
                     sensor.model, sensor.ident, len(places), spread / 1000.0, round(minutes),
@@ -374,7 +401,7 @@ class Listener:
         self.state, self.error, self.started = "running", "", time.monotonic()
         self._stop.clear()
         for target, name in ((self._read, "sensors"), (self._errors, "sensors-err")):
-            thread = threading.Thread(target=target, daemon=True, name=name)
+            thread = threading.Thread(target=target, args=(self.process,), daemon=True, name=name)
             thread.start()
             self._threads.append(thread)
         return True
@@ -385,8 +412,8 @@ class Listener:
         except Exception:
             return None
 
-    def _read(self):
-        stream = self.process.stdout
+    def _read(self, process):
+        stream = process.stdout
         try:
             for line in stream:
                 if self._stop.is_set():
@@ -402,18 +429,18 @@ class Listener:
         except (OSError, ValueError):
             pass
         if not self._stop.is_set():
-            code = self.process.poll()
+            code = process.poll()
             if code is None:
                 try:
-                    code = self.process.wait(timeout=2)
+                    code = process.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     code = None
             self.state = "stopped"
             self.error = self._why(code)
 
-    def _errors(self):
+    def _errors(self, process):
         try:
-            for line in self.process.stderr:
+            for line in process.stderr:
                 line = line.strip()
                 if line:
                     self._tail.append(line)

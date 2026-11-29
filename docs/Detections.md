@@ -46,7 +46,7 @@ About the hacker hardware:
 | Security dropped | An access point that was protected (WPA2, WPA3 or Enterprise) now offers the same network open, with WEP or with old WPA. Heard both ways by turns, it is likely a copy of the access point | Any Wi-Fi adapter |
 | Spoofed network | One of [your own networks](Settings.md#network-watch-and-sensors) by name, from an address that is not one of your access points | Any Wi-Fi adapter |
 | Karma AP | One access point answering to four or more network names within 10 minutes, as Karma and MANA rogue access points do to catch phones | Any Wi-Fi adapter. Deep scan catches more |
-| Malformed network name | A network name with control characters, format strings (`%n`, `%s`) or script, made to break or take over whatever shows it | Any Wi-Fi adapter |
+| Malformed network name | A network name with control characters, format strings (`%n`, or several such as `%s%x`) or script, made to break or take over whatever shows it | Any Wi-Fi adapter |
 | Car following you? | A car's tyre sensors heard in four places over 2 km apart for at least 10 minutes. See [Sensors](Sensors.md) | An RTL-SDR stick and rtl_433 |
 
 The last five are the desktop app's own wireless checks, in the spirit of the alerts of the Kismet wireless IDS. Each

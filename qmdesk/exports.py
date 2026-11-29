@@ -30,7 +30,8 @@ _XML_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f￾￿]")
 
 def clean(text):
     """Text that is safe in XML: no control characters, which a malformed network name may carry."""
-    return _XML_BAD.sub(lambda m: "\\x%02x" % ord(m.group(0)) if ord(m.group(0)) < 256 else "", str(text or ""))
+    return _XML_BAD.sub(lambda m: "\\x%02x" % ord(m.group(0)) if ord(m.group(0)) < 256 else "",
+                        "" if text is None else str(text))
 
 
 def _x(text):
@@ -71,8 +72,10 @@ def _placed(devices):
 def _describe(props):
     lines = []
     for key, value in props.items():
-        if value in (None, "", False) and key != "alerted":
+        if value is None or value == "" or value is False and key != "alerted":
             continue
+        if isinstance(value, bool):
+            value = "yes" if value else "no"
         lines.append("<b>%s</b>: %s" % (escape(key.replace("_", " ").capitalize()), _x(value)))
     return "<br/>".join(lines)
 
@@ -209,6 +212,16 @@ def export(paths, fmt, out_path, root=None, report=None):
     temp.replace(out_path)
     return {"path": out_path, "wifi": len(report.wifi), "bluetooth": len(report.of(BLE, BT)),
             "alerts": len(report.alerts), "route": sum(len(p) for p in report.route), "bytes": len(text.encode())}
+
+
+def with_suffix(path, fmt):
+    """The file name with the format's suffix, in place of another export suffix: drive.kml as GPX is drive.gpx."""
+    text = str(path)
+    for _, suffix in FORMATS.values():
+        if text.lower().endswith(suffix):
+            text = text[:-len(suffix)]
+            break
+    return text + FORMATS[fmt][1]
 
 
 def default_name(paths, fmt):

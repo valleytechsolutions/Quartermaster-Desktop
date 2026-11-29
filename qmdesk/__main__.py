@@ -31,6 +31,7 @@ def main(argv=None):
     if args.check:
         return check()
     if args.export:
+        os.umask(0o077)     # an export holds where you drove: for your user only, as the app's own files are
         return export(args.export, args.format, args.out)
     os.umask(0o077)
 

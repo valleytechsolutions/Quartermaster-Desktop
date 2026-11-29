@@ -85,9 +85,7 @@ class LogsPage(Page):
         if not target:
             return
         fmt = filters.get(chosen, "kml")
-        suffix = exports.FORMATS[fmt][1]
-        if not target.endswith(suffix):
-            target += suffix
+        target = exports.with_suffix(target, fmt)
         window = self.window()
         window.toast("Exporting %d log%s..." % (len(paths), "" if len(paths) == 1 else "s"))
 

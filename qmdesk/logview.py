@@ -33,7 +33,7 @@ FLAG_COLORS = {"Open": theme.RED, "WEP": theme.RED, "Old WPA": theme.RED, "WPS":
                "Following": theme.RED, "Emergency": theme.RED, "Hijack": theme.RED, "Radio failure": theme.RED,
                "Recon match": theme.AMBER, "Travelled with you": theme.AMBER, "Likely military": theme.AMBER,
                "Detection": theme.AMBER}
-PORTRAIT_RATIO = 1.05     # taller than this times the width: stack the list over the map
+PORTRAIT_RATIO = 1.0      # taller than wide: stack the list over the map
 NARROW = 640              # narrower than this: stack too
 
 

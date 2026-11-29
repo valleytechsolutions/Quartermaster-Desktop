@@ -57,6 +57,7 @@ def device_row(device, now):
             "mac": device.mac, "channel": device.channel, "band": device.band or "", "security": device.security or "",
             "rssi": device.rssi, "best": best[0] if best else None, "sightings": device.sightings,
             "first": device.first_seen, "last": device.last_seen, "age": max(0.0, now - device.last_seen),
+            "since": max(0.0, now - device.first_seen),
             "lat": best[1] if best else None, "lon": best[2] if best else None, "ignored": device.ignored}
 
 
@@ -249,11 +250,17 @@ class Controller:
         self.locator = Locator()
         self.drive.start()
 
-    def stop_wardrive(self, upload=True):
+    def stop_wardrive(self, upload=True, save=True):
+        """End the wardrive. save=False throws it away: its log, summary, aircraft, mesh and alert files are removed,
+        nothing is uploaded and no summary is kept."""
         drive = self.drive
         if drive is None or drive.state != "running":
             return None
-        drive.stop()
+        drive.stop(save=save)
+        if not save:
+            self.last_summary = None
+            self.route, self.heat, self.points = [], [], []
+            return None
         self.last_summary = drive.status()
         if upload and self.cfg.get("auto_upload", True) and not self.demo:
             self.uploader.kick()

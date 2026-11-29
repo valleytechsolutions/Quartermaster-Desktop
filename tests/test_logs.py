@@ -213,6 +213,7 @@ def _controller(tmp_path):
 
 def test_logs_page_opens_filters_and_deletes(app, tmp_path):
     from qmdesk import theme
+    from qmdesk.logview import LogAnalyzer
     from qmdesk.window import MainWindow
     app.setStyleSheet(theme.STYLE)
     ctl = _controller(tmp_path)
@@ -261,17 +262,21 @@ def test_logs_page_opens_filters_and_deletes(app, tmp_path):
         path = an.export()
         assert path.exists() and "Callsign" in path.read_text()
 
-        # Portrait: the list goes over the map.
-        w.resize(600, 960)
-        app.processEvents()
-        an.resize(560, 880)
-        app.processEvents()
-        assert an.portrait()
+        # Portrait (a rotated screen): the list goes over the map, and still never scrolls sideways.
         from PySide6.QtCore import Qt
-        assert an.body.orientation() == Qt.Orientation.Vertical
-        assert an.table.horizontalScrollBar().maximum() == 0
-        w.resize(960, 600)
+        tall = LogAnalyzer(root=ctl.root)
+        tall.resize(560, 900)
+        tall.show()
+        tall.open(an.paths, wait=True)
+        tall.open_section("wifi")
         app.processEvents()
+        assert tall.portrait()
+        assert tall.body.orientation() == Qt.Orientation.Vertical
+        assert tall.table.horizontalScrollBar().maximum() == 0
+        tall.resize(1000, 600)
+        app.processEvents()
+        assert not tall.portrait() and tall.body.orientation() == Qt.Orientation.Horizontal
+        tall.close()
 
         page.show_list()
         assert page.stack.currentIndex() == 0

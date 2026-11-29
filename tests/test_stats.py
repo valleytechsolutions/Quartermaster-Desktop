@@ -269,3 +269,48 @@ def test_site_icons_come_from_the_site_and_are_kept(tmp_path):
     asked.clear()
     assert art.logo("wigle") == path and asked == []     # kept: not fetched again
     assert art.avatar("https://nowhere.example/a.png") is None
+
+
+def test_wardrift_character_is_read_with_its_picture_and_stats():
+    hero = {"id": 7, "name": "Calico Jack", "level": 17, "class_name": "Ranger", "faction_id": 3, "exp": 360,
+            "exp_to_next_level": 640, "sprite": "/img/classes/ranger.png", "user_id": 4,
+            "attributes": {"stealth": 12, "luck": 4}, "title": "Sea Dog", "created_at": "2024-01-01"}
+    n = stats.read_wardrift({"characters": [hero, {"name": "Alt"}], "wardrive": {}})
+    assert n["hero_art"] == "https://wardrift.net/img/classes/ranger.png"
+    assert n["heroes"] == 2
+    names = [name for name, _ in n["character"]]
+    assert ("Stealth", "12") in n["character"] and ("Title", "Sea Dog") in n["character"]
+    assert not any("id" in x.lower() or "created" in x.lower() for x in names)
+    lines = statspage.hero_lines(json.loads(json.dumps(n)))        # as kept on disk
+    assert lines[0] == ("Level", "17") and ("Characters", "2") in lines and ("Luck", "4") in lines
+    assert statspage.initials("Calico Jack") == "CJ"
+
+
+def test_character_card_opens_from_the_wardrift_card(app, tmp_path):
+    n = stats.read_wardrift(DASHBOARD)
+    card = statspage.CharacterCard(n, None)
+    assert card.lines[0] == ("Level", "17") and card.picture.letters == "Ca"
+    card.close()
+
+
+def test_site_logo_from_manifest_or_your_own_file(tmp_path):
+    from qmdesk import siteart
+    html = '<link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/fav.png">'
+    manifest = json.dumps({"icons": [{"src": "/i/192.png", "sizes": "192x192"},
+                                     {"src": "/i/512.png", "sizes": "512x512"}]})
+    png = b"\x89PNG\r\n\x1a\n" + b"1" * 64
+    asked = []
+
+    def fetch(url):
+        asked.append(url)
+        return {"https://wdgwars.pl/": html.encode(), "https://wdgwars.pl/site.webmanifest": manifest.encode(),
+                "https://wdgwars.pl/i/512.png": png}.get(url, b"")
+    art = siteart.Art(tmp_path / "cache", fetch=fetch, own=tmp_path / "logos")
+    done = threading.Event()
+    art.on_change = done.set
+    assert art.logo("wdgwars") is None and done.wait(5)
+    assert art.logo("wdgwars").read_bytes() == png and asked[2] == "https://wdgwars.pl/i/512.png"
+    (tmp_path / "logos").mkdir()
+    mine = tmp_path / "logos" / "wdgwars.svg"
+    mine.write_text("<svg/>")
+    assert art.logo("wdgwars") == mine

@@ -87,19 +87,64 @@ def _day(value):
     return text[:10] if len(text) >= 10 and text[4] == "-" and text[7] == "-" else ""
 
 
-def _url(*sources):
-    """A picture's address from the first source that names one over https."""
+PICTURE_KEYS = ("avatar_url", "avatar", "avatarUrl", "picture", "image_url", "image", "imageUrl", "portrait_url",
+                "portrait", "photo", "profile_image")
+ART_KEYS = PICTURE_KEYS + ("sprite_url", "sprite", "spriteUrl", "art_url", "art", "artwork", "model_image",
+                           "character_image", "class_image", "icon_url", "icon", "thumbnail", "thumb")
+
+
+def _url(*sources, keys=PICTURE_KEYS, base=""):
+    """A picture's address from the first source that names one over https. With a base, a site path such as
+    /img/ranger.png is read on that site."""
     for source in sources:
         if not isinstance(source, dict):
             continue
-        for key in ("avatar_url", "avatar", "avatarUrl", "picture", "image_url", "image", "portrait_url",
-                    "portrait", "photo", "profile_image"):
+        for key in keys:
             value = source.get(key)
             if isinstance(value, dict):
-                value = value.get("url") or value.get("src")
-            if isinstance(value, str) and value.startswith("https://") and len(value) < 600:
+                value = value.get("url") or value.get("src") or value.get("href")
+            if not isinstance(value, str) or len(value) >= 600:
+                continue
+            if base and value.startswith("/") and not value.startswith("//"):
+                value = base.rstrip("/") + value
+            if value.startswith("https://"):
                 return value
     return ""
+
+
+HIDDEN = {"id", "ids", "uuid", "user", "owner", "token", "key", "secret", "url", "image", "sprite", "avatar", "icon",
+          "created", "updated", "deleted", "art", "thumb", "thumbnail", "portrait", "picture", "photo", "email",
+          "password", "ip", "at", "imageurl", "avatarurl", "userid"}
+
+
+def _hidden(key):
+    words = [w for w in key.lower().replace("-", "_").split("_") if w]
+    return not words or any(w in HIDDEN for w in words) or key.endswith(("Id", "ID", "Url", "URL"))
+
+
+def character(hero):
+    """Everything a character says about itself that a person would read: (name, value) pairs, nested stats
+    included, ids and links left out."""
+    out = []
+
+    def walk(data, prefix, depth):
+        for key, value in list(data.items())[:80]:
+            k = str(key)
+            if _hidden(k) or k in ("name", "class_name", "faction", "faction_id", "level",
+                                                             "exp", "exp_to_next_level", "currency"):
+                continue
+            label = (prefix + " " if prefix else "") + k.replace("_", " ").strip().capitalize()
+            if isinstance(value, bool):
+                out.append((label[:32], "Yes" if value else "No"))
+            elif isinstance(value, (int, float)):
+                out.append((label[:32], "{:,}".format(value) if isinstance(value, int) else "%.4g" % value))
+            elif isinstance(value, str) and _text(value) and not value.startswith(("http", "/")):
+                out.append((label[:32], _text(value)))
+            elif isinstance(value, dict) and depth < 2:
+                walk(value, k.replace("_", " ").capitalize() if depth else "", depth + 1)
+    if isinstance(hero, dict):
+        walk(hero, "", 0)
+    return out[:24]
 
 
 def shape(data, depth=0):
@@ -204,7 +249,10 @@ def read_wardrift(data):
         "threats": _first(life, "threats_flagged"),
         "streak": _first(drive, "streak_days"),
         "exp": _first(hero, "exp", "experience", "xp", "current_exp"),
-        "avatar": _url(hero, user, data),
+        "avatar": _url(user, data) or _url(hero),
+        "hero_art": _url(hero, keys=ART_KEYS, base=ENDPOINTS["wardrift"]),
+        "heroes": len([c for c in people if isinstance(c, dict)]),
+        "character": character(hero),
         "since": _day(user.get("created_at") or data.get("created_at")),
     }
 
@@ -286,7 +334,7 @@ def _guarded(call):
 
 def fetch_wigle(accounts, base=ENDPOINTS["wigle"], session=None):
     if not keys.configured(accounts, "wigle"):
-        return Answer(NO_KEY, "Add your WiGLE API name and token on the Uploads page")
+        return Answer(NO_KEY, "Add your WiGLE API name and token in Settings > API Keys")
 
     def call():
         status, data = _ask("GET", base + "/api/v2/stats/user",
@@ -301,7 +349,7 @@ def fetch_wigle(accounts, base=ENDPOINTS["wigle"], session=None):
 
 def fetch_wdgwars(accounts, base=ENDPOINTS["wdgwars"], session=None):
     if not keys.configured(accounts, "wdgwars"):
-        return Answer(NO_KEY, "Add your WDGWars API key on the Uploads page")
+        return Answer(NO_KEY, "Add your WDGWars API key in Settings > API Keys")
 
     def call():
         status, data = _ask("GET", base + "/api/me", {"X-API-Key": accounts["wdgwars_key"]})
@@ -422,7 +470,7 @@ class Stats:
         """Whether to ask this site now."""
         stamp = keys.stamp(self.accounts_path)
         if stamp != self._stamp:
-            # New keys on the Uploads page: read with them right away.
+            # New keys in Settings > API Keys: read with them right away.
             self._stamp = stamp
             self._asked = {k: v for k, v in self._asked.items() if k == "wardrift"}
             with self._lock:

@@ -539,7 +539,7 @@ LORA_DETAIL = [("name", "Name"), ("short", "Short name"), ("network", "Network")
                ("role", "Role"), ("best", "Strongest signal"), ("snr", "SNR (dB)"), ("hops", "Hops away"),
                ("count", "Packets heard"), ("first", "First heard"), ("last", "Last heard"),
                ("heard_for", "Heard for"), ("packet_mix", "Packets sent"), ("channel_list", "Channels"),
-               ("battery_text", "Battery"), ("position", "Where it is"), ("place", "On the map"),
+               ("battery_text", "Battery"), ("temperature", "Temperature"), ("position", "Where it is"), ("place", "On the map"),
                ("public_key", "Public key"), ("evidence", "Details"), ("flags", "Flags"), ("logs", "In logs")]
 NETWORK_NAMES = {"meshtastic": "Meshtastic", "meshcore": "MeshCore", "lorawan": "LoRaWAN"}
 
@@ -617,7 +617,7 @@ def read_lora_packets(path):
             if n is None:
                 n = nodes[key] = {"kind": "LORA", "network": network, "mac": node_id, "name": "", "short": "",
                                   "role": "", "best": None, "snr": None, "hops": None, "count": 0, "first": t,
-                                  "last": t, "packets": Counter(), "battery": None, "voltage": None,
+                                  "last": t, "packets": Counter(), "battery": None, "voltage": None, "temperature": "",
                                   "own": None, "heard": [], "best_at": None, "logs": path.name, "evidence": "",
                                   "public_key": "", "channels": set(), "direct_to_you": 0}
             n["count"] += 1
@@ -634,6 +634,8 @@ def read_lora_packets(path):
                 n["battery"] = r["battery"]
             if _num(r.get("voltage")) is not None:
                 n["voltage"] = r["voltage"]
+            if _num(r.get("temperature")) is not None:
+                n["temperature"] = "%.1f °C" % _num(r["temperature"])
             rssi, snr = _num(r.get("rssi")), _num(r.get("snr"))
             lat, lon = _num(r.get("lat")), _num(r.get("lon"))
             if rssi is not None and (n["best"] is None or rssi > n["best"]):

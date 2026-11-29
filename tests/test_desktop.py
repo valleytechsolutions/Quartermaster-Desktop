@@ -707,3 +707,29 @@ def test_update_button_sits_above_quit(app, tmp_path):
     finally:
         w.updates.stop()
         ctl.close()
+
+
+def test_side_bar_scrolls_on_a_short_screen(app, tmp_path):
+    from qmdesk import theme
+    from qmdesk.window import MainWindow
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    window = MainWindow(ctl, splash=False)
+    window.setStyleSheet(theme.STYLE)     # the real button sizes
+    window.show()
+    window.resize(1280, 800)
+    run(app, 0.3)
+    assert not window.nav_area.verticalScrollBar().isVisible()
+    window.resize(960, 600)
+    run(app, 0.3)
+    bar = window.nav_area.verticalScrollBar()
+    assert bar.isVisible()
+    # Window, Update and Quit stay inside the window, below the page buttons.
+    for b in (window.b_window, window.b_update, window.b_quit):
+        assert b.isVisible() and b.mapTo(window, b.rect().bottomLeft()).y() <= window.height()
+    window.open_page("About")
+    run(app, 0.3)
+    about = window.navs["About"]
+    top = about.mapTo(window.nav_area.viewport(), about.rect().topLeft()).y()
+    assert 0 <= top and top + about.height() <= window.nav_area.viewport().height()
+    window.close()
+    ctl.close()

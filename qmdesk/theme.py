@@ -149,6 +149,7 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QSplitter::handle { background: %(LINE)s; }
 QSplitter::handle:vertical { height: 1px; }
 QScrollArea { border: none; }
+#navArea, #navList { background: transparent; }
 QListWidget { background: %(PANEL)s; border: 1px solid %(LINE)s; border-radius: 10px; padding: 4px; }
 QListWidget::item { padding: 8px; border-radius: 6px; }
 QListWidget::item:selected { background: #2a2208; color: %(GOLD)s; }

@@ -23,17 +23,18 @@ from .settingspage import SettingsPage
 from .wardrive import WardrivePage
 from .widgets import Banner, Chip, label
 
-NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "⌖", FoxhuntPage),
+NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "✛", FoxhuntPage),
        ("Aircraft", "✈", AircraftPage), ("Plan", "⤳", PlanPage),
-       ("Analyze", "▦", AnalyzePage), ("Logs", "≡", LogsPage), ("Uploads", "⇪", UploadsPage), ("Hardware", "⌁", HardwarePage),
-       ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage), ("About", "ⓘ", AboutPage))
+       ("Analyze", "▦", AnalyzePage), ("Logs", "≡", LogsPage), ("Uploads", "⇪", UploadsPage),
+       ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),
+       ("About", "ℹ", AboutPage))
 
 
 class MainWindow(QMainWindow):
     def __init__(self, ctl, splash=True):
         super().__init__()
         self.ctl = ctl
-        self.setWindowTitle("Quartermaster Desktop%s" % ("  ·  DEMO" if ctl.demo else ""))
+        self.setWindowTitle("Quartermaster Desktop")
         self.setWindowIcon(QIcon(str(ASSETS / "icon.png")))
         self.setMinimumSize(960, 600)
         self._calls = deque()
@@ -60,7 +61,7 @@ class MainWindow(QMainWindow):
         names = QVBoxLayout()
         names.setSpacing(0)
         names.addWidget(label("QUARTERMASTER", "brand", 9.5, QFont.Weight.Bold))
-        names.addWidget(label("DESKTOP" + ("  ·  DEMO" if ctl.demo else ""), "brandSub", 8))
+        names.addWidget(label("DESKTOP", "brandSub", 8))
         brand.addLayout(names)
         brand.addStretch(1)
         sl.addLayout(brand)
@@ -84,6 +85,19 @@ class MainWindow(QMainWindow):
         sl.addStretch(1)
         self.rec = label("", None, 9, QFont.Weight.Bold)
         sl.addWidget(self.rec)
+        sl.addSpacing(6)
+        # Leaving: full screen has no title bar, so both ways out are always on screen.
+        self.b_window = QWidgetButton("⤢   Window")
+        self.b_window.setCheckable(False)
+        self.b_window.setToolTip("Switch between full screen and a window (F11)")
+        self.b_window.clicked.connect(self.toggle_full_screen)
+        sl.addWidget(self.b_window)
+        self.b_quit = QWidgetButton("✕   Quit")
+        self.b_quit.setCheckable(False)
+        self.b_quit.setObjectName("quit")
+        self.b_quit.setToolTip("Close Quartermaster Desktop (Ctrl+Q). A running scan saves its log first.")
+        self.b_quit.clicked.connect(self.close)
+        sl.addWidget(self.b_quit)
         outer.addWidget(side)
 
         # Header and pages
@@ -146,6 +160,9 @@ class MainWindow(QMainWindow):
         self.fast.timeout.connect(self._run_calls)
         self.fast.start(100)
         self.open_page("Wardrive")
+        from .awake import KeepAwake
+        self.awake = KeepAwake()
+        QTimer.singleShot(800, self.keep_awake)
         self.boot = None
         if splash and ctl.cfg.get("splash", True):
             self.boot = BootScreen(root)
@@ -212,8 +229,27 @@ class MainWindow(QMainWindow):
         if self.boot is not None:
             self.boot.setGeometry(self.centralWidget().rect())
 
+    def keep_awake(self, on=None):
+        """Screen on and no sleep while the app is open, unless turned off in Settings."""
+        if on is None:
+            on = self.ctl.prefs.get("keep_awake", True)
+        if on:
+            return self.awake.start(int(self.winId()))
+        self.awake.stop(int(self.winId()))
+        return 0
+
     def toggle_full_screen(self):
-        self.showNormal() if self.isFullScreen() else self.showFullScreen()
+        if self.isFullScreen():
+            self.showNormal()
+            if self.width() < 400:
+                self.resize(1280, 800)
+        else:
+            self.showFullScreen()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if hasattr(self, "b_window"):
+            self.b_window.setText("⤢   %s" % ("Window" if self.isFullScreen() else "Full screen"))
 
     def open_page(self, name):
         page = self.pages[name]
@@ -302,6 +338,7 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         self.timer.stop()
+        self.awake.stop(int(self.winId()))
         self.ctl.close()
         event.accept()
 

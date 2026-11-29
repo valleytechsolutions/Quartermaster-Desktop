@@ -10,15 +10,6 @@
 | An RTL-SDR stick | For Aircraft | Any RTL2832U stick with a 1090 MHz antenna. |
 | Quartermaster Nodes | Optional | ESP32-C5, C3, C6 and S3 boards scanning beside your adapters. |
 
-## The demo first
-
-```sh
-quartermaster-desktop --demo
-```
-
-The demo plays a made-up drive through the real engine, with made-up networks, cameras, trackers and planes. Nothing
-is uploaded. It is the quickest way to learn the pages.
-
 ![The boot screen](screenshots/boot.png)
 
 ## Your first drive
@@ -53,7 +44,7 @@ is uploaded. It is the quickest way to learn the pages.
 | --- | --- |
 | Alt+1 to Alt+9, Alt+0 | Open the first ten pages, in the order of the sidebar |
 | F11 | Full screen on and off |
-| Ctrl+Q | Quit. A running wardrive is saved first. |
+| Ctrl+Q, or **Quit** in the side bar | Quit. A running wardrive or Recon is saved first. |
 | Mouse wheel, + and − buttons | Zoom a map |
 | Drag | Move a map. **Follow** brings it back to you. |
 
@@ -61,7 +52,6 @@ is uploaded. It is the quickest way to learn the pages.
 
 | Option | |
 | --- | --- |
-| `--demo` | A made-up drive. Nothing is uploaded. |
 | `--windowed` | Start in a window instead of full screen. |
 | `--no-splash` | Skip the boot animation. |
 | `--version` | Print the version. |

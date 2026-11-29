@@ -80,6 +80,8 @@ QPushButton#nav {
 }
 QPushButton#nav:hover { background: %(RAISED)s; color: %(TEXT)s; }
 QPushButton#nav:checked { background: #2a2208; color: %(GOLD)s; }
+QPushButton#quit { color: %(RED)s; }
+QPushButton#quit:hover { background: #3a1016; color: %(RED)s; }
 
 #topbar { background: %(PANEL)s; border-bottom: 1px solid %(LINE)s; }
 #pageTitle { font-weight: 700; }
@@ -97,6 +99,7 @@ QPushButton#nav:checked { background: #2a2208; color: %(GOLD)s; }
 #statLabel { color: %(MUTED)s; font-weight: 600; letter-spacing: 1px; }
 #statSub { color: %(FAINT)s; }
 #section { color: %(GOLD)s; font-weight: 700; letter-spacing: 1px; }
+#stepNumber { color: #1a1300; background: %(GOLD)s; border-radius: 11px; min-width: 22px; max-width: 22px; min-height: 22px; max-height: 22px; qproperty-alignment: AlignCenter; }
 #muted { color: %(MUTED)s; }
 #help { color: %(MUTED)s; }
 

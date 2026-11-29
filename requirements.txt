@@ -1,5 +1,5 @@
 # The window. PySide6-Essentials holds QtWidgets, QtGui and QtNetwork, which is all the app needs.
-PySide6-Essentials>=6.5
+PySide6-Essentials>=6.7,<6.9   # 6.9 and later crash at start on Python 3.11 and older
 # The Quartermaster engine, in engine/.
 pyserial
 numpy

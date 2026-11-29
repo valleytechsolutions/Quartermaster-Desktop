@@ -25,7 +25,14 @@ echo "Adding Quartermaster Desktop to your apps menu..."
 mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/256x256/apps"
 ln -sf "$here/bin/quartermaster-desktop" "$HOME/.local/bin/quartermaster-desktop"
 cp "$here/qmdesk/assets/icon.png" "$HOME/.local/share/icons/hicolor/256x256/apps/quartermaster-desktop.png"
-cp "$here/packaging/quartermaster-desktop.desktop" "$HOME/.local/share/applications/"
+# Full paths in the menu entry: menus hide an entry whose command they cannot find, and ~/.local/bin is only on the
+# PATH after the next login on most systems.
+sed -e "s|^Exec=.*|Exec=\"$here/bin/quartermaster-desktop\"|" \
+    -e "s|^Icon=.*|Icon=$HOME/.local/share/icons/hicolor/256x256/apps/quartermaster-desktop.png|" \
+    "$here/packaging/quartermaster-desktop.desktop" > "$HOME/.local/share/applications/quartermaster-desktop.desktop"
+chmod +x "$HOME/.local/share/applications/quartermaster-desktop.desktop"
+command -v update-desktop-database >/dev/null && update-desktop-database -q "$HOME/.local/share/applications" || true
+command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$HOME/.local/share/icons/hicolor" || true
 
 # The radio helper: a small root-owned service with only the network capabilities, for the most powerful scanning
 # (Deep scan, direct scans, radio tuning). The app talks to it through a socket only your user's group can open.
@@ -58,4 +65,5 @@ fi
 if [ "${relogin:-0}" = "1" ]; then
     echo "You were added to the groups for radios, GPS and Bluetooth. Log out and back in once so they apply."
 fi
-echo "Done. Start it from your apps menu, or run: quartermaster-desktop  (try --demo first)"
+echo "Done. Start Quartermaster Desktop from your apps menu (under Internet or Utilities), or run:"
+echo "  $here/bin/quartermaster-desktop --demo"

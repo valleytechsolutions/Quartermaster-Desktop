@@ -1,6 +1,6 @@
 """Small building blocks shared by the pages."""
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
@@ -39,11 +39,16 @@ def button(text, name=None, on_click=None, checkable=False):
 
 class ElideLabel(QLabel):
     """A one-line label that ends in … when it is too narrow, with the whole text in its tool tip. Never clipped
-    mid-letter on a small screen."""
+    mid-letter on a small screen. With shrink, it first tightens its letters and gives up to that many points of
+    its size before it cuts anything off, so a short title stays whole."""
 
-    def __init__(self, text="", parent=None):
+    def __init__(self, text="", parent=None, shrink=0.0):
         super().__init__(parent)
         self._full = ""
+        self._shrink = shrink
+        self._base = None           # the font the label was given; the shrunk one is never remembered as it
+        self._own = False
+        self._shrunk = False
         self.setMinimumWidth(10)
         self.setText(text)
 
@@ -53,6 +58,16 @@ class ElideLabel(QLabel):
 
     def text(self):
         return self._full
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange and not self._own:
+            font = QFont(self.font())
+            if self._base is not None and self._shrunk and font.pointSizeF() == self.font().pointSizeF() \
+                    and font.pointSizeF() < self._base.pointSizeF():
+                font.setPointSizeF(self._base.pointSizeF())     # a restyle of the shrunk font: keep the real size
+            self._base = font
+            self._elide()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -65,10 +80,54 @@ class ElideLabel(QLabel):
 
     def sizeHint(self):
         hint = super().sizeHint()
-        hint.setWidth(self.fontMetrics().horizontalAdvance(self._full) + 4)
+        hint.setWidth(QFontMetrics(self._base or self.font()).horizontalAdvance(self._full) + 4)
         return hint
 
+    def join(self, group):
+        """Labels in one group (the card names of one row) shrink together, so they keep one size."""
+        group.append(self)
+        self._group = group
+        self._elide()
+
+    def _need(self, width):
+        """The point size and letter spacing this label needs to show its whole text, within its shrink."""
+        base = self._base or self.font()
+        size = base.pointSizeF()
+        if not self._shrink or QFontMetrics(base).horizontalAdvance(self._full) <= width:
+            return size, False
+        font = QFont(base)
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0)
+        floor = size - self._shrink
+        while QFontMetrics(font).horizontalAdvance(self._full) > width and size - 0.5 >= floor and size > 1:
+            size -= 0.5
+            font.setPointSizeF(size)
+        return size, True
+
     def _elide(self):
+        width = max(10, self.width())
+        if self._shrink:
+            self._needs = self._need(width)
+            group = [g for g in getattr(self, "_group", [self]) if g.isVisible() or g is self]
+            size = min(g._needs[0] for g in group if hasattr(g, "_needs"))
+            tight = any(g._needs[1] for g in group if hasattr(g, "_needs"))
+            for g in group:
+                g._apply(size, tight)
+        self._cut()
+
+    def _apply(self, size, tight):
+        base = self._base or self.font()
+        font = QFont(base)
+        font.setPointSizeF(min(size, base.pointSizeF()))
+        if tight:
+            font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0)
+        if font != self.font():
+            self._own = True
+            self.setFont(font)
+            self._own = False
+            self._cut()
+        self._shrunk = font.pointSizeF() < base.pointSizeF()
+
+    def _cut(self):
         shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, max(10, self.width()))
         QLabel.setText(self, shown)
         self.setToolTip(self._full if shown != self._full else "")
@@ -175,7 +234,7 @@ class StatCard(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 9, 12, 9)
         layout.setSpacing(1)
-        self.title = ElideLabel(title.upper())
+        self.title = ElideLabel(title.upper(), shrink=1.5)
         self.title.setObjectName("statLabel")
         self.title.setFont(theme.ui_font(8, QFont.Weight.DemiBold))
         self.value = FitLabel("0", 21)
@@ -293,17 +352,66 @@ class BandCard(QFrame):
 class Chip(QLabel):
     STATES = {"ok": "chipOk", "warn": "chipWarn", "bad": "chipBad", "": "chip"}
 
+    PAD = 22            # the padding and border of the chip styles in theme.py
+
     def __init__(self, text="", state=""):
         super().__init__(text)
+        self._full = ""
+        self._tip = None
         self.set(text, state)
 
     def set(self, text, state=""):
-        self.setText(text)
+        """A long text ends in … when the chip is squeezed, with the whole of it in the tool tip."""
+        if text != self._full:
+            self._full = text or ""
+            self.updateGeometry()
+            self._elide()
         name = self.STATES.get(state, "chip")
         if self.objectName() != name:
             self.setObjectName(name)
             self.style().unpolish(self)
             self.style().polish(self)
+
+
+    def text(self):
+        return self._full
+
+    def _room(self):
+        m = self.contentsMargins()
+        return self.width() - self.PAD - m.left() - m.right()
+
+    def _elide(self):
+        full = self._full
+        if self.fontMetrics().horizontalAdvance(full) > self._room() and self.width() > 1:
+            shown = self.fontMetrics().elidedText(full, Qt.TextElideMode.ElideRight, max(0, self._room()))
+        else:
+            shown = full
+        QLabel.setText(self, shown)
+        if shown != full:
+            if self._tip is None:
+                self._tip = self.toolTip()
+            QLabel.setToolTip(self, full)
+        elif self._tip is not None:
+            QLabel.setToolTip(self, self._tip)
+            self._tip = None
+
+    def setToolTip(self, tip):
+        self._tip = None
+        QLabel.setToolTip(self, tip)
+
+    def sizeHint(self):
+        from PySide6.QtCore import QSize
+        m = self.contentsMargins()
+        return QSize(self.fontMetrics().horizontalAdvance(self._full) + self.PAD + m.left() + m.right() + 2,
+                     super().sizeHint().height())
+
+    def minimumSizeHint(self):
+        from PySide6.QtCore import QSize
+        return QSize(min(self.sizeHint().width(), 56), super().minimumSizeHint().height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._elide()
 
 
 class BatteryChip(Chip):
@@ -385,20 +493,217 @@ class Banner(QFrame):
 
 
 class Page(QWidget):
-    """A page of the main window. refresh() runs once a second while the page is in view."""
+    """A page of the main window. refresh() runs once a second while the page is in view.
+
+    set_shape(shape) is called whenever the window changes shape: "wide" (a landscape laptop), "narrow" (a portrait
+    screen, or a window under NARROW pixels across) or "short" (landscape, but under SHORT pixels high). A page
+    turns its side-by-side parts into a column there instead of squeezing them."""
 
     title = ""
     subtitle = ""
+    shape = "wide"
+    counters = None         # a Reflow of StatCards, made smaller on a short screen
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.counters is not None:
+            # A short screen (800 x 480) keeps the counters to one row so what is under them has room.
+            tight = event.size().height() < 520
+            self.counters.set_min_width(88 if tight else 112)
+            self.counters.set_compact(tight)
 
     def __init__(self, ctl, parent=None):
         super().__init__(parent)
         self.ctl = ctl
+
+    def set_shape(self, shape):
+        self.shape = shape
+
+    @property
+    def narrow(self):
+        return self.shape == "narrow"
 
     def refresh(self):
         pass
 
     def shown(self):
         self.refresh()
+
+
+NARROW = 640        # page width under which side-by-side parts always stack
+SHORT = 500         # page height under which a landscape page keeps to the essentials
+
+
+def shape_of(width, height):
+    """The shape a page has to fill. A portrait screen is narrow: its side-by-side parts go under each other.
+    A short landscape one (800 x 480) keeps them side by side, since stacking would leave each a sliver."""
+    if width < NARROW or (height > width and width < 1000):
+        return "narrow"
+    if height < SHORT:
+        return "short"
+    return "wide"
+
+
+def stack(layout, vertical):
+    """Turn a QBoxLayout between a row and a column."""
+    from PySide6.QtWidgets import QBoxLayout
+    layout.setDirection(QBoxLayout.Direction.TopToBottom if vertical else QBoxLayout.Direction.LeftToRight)
+
+
+def side_by_side(layout, panel, shape, width, height):
+    """A page of a fixed-width panel beside a map: on a narrow screen the map goes on top and the panel under it,
+    as wide as the page and at most `height` high."""
+    from PySide6.QtWidgets import QBoxLayout
+    narrow = shape == "narrow"
+    layout.setDirection(QBoxLayout.Direction.BottomToTop if narrow else QBoxLayout.Direction.LeftToRight)
+    if narrow:
+        panel.setMinimumWidth(0)
+        panel.setMaximumWidth(16777215)
+        panel.setMaximumHeight(height)
+    else:
+        panel.setFixedWidth(width)
+        panel.setMaximumHeight(16777215)
+
+
+def ease(root, narrow, cap=150):
+    """Lets drop-down lists and text boxes under `root` shrink to `cap` pixels on a narrow screen, and gives them
+    their own minimum width back on a wide one."""
+    from PySide6.QtWidgets import QComboBox, QLineEdit
+    for w in root.findChildren(QComboBox) + root.findChildren(QLineEdit):
+        wide = w.property("wideMin")
+        if wide is None:
+            wide = w.minimumWidth()
+            w.setProperty("wideMin", wide)
+        w.setMinimumWidth(min(wide, cap) if narrow else wide)
+
+
+class Regrid:
+    """A settings grid laid out as name | help | control on a laptop, and as name and control on one line with
+    the help under them, across the whole card, on a narrow screen. Lines that span the grid stay whole."""
+
+    def __init__(self, grid):
+        self.grid = grid
+        self.narrow = False
+        self.places = []
+        for i in range(grid.count()):
+            row, col, rows, cols = grid.getItemPosition(i)
+            self.places.append((grid.itemAt(i), row, col, rows, cols))
+        self.stretch = [grid.columnStretch(c) for c in range(grid.columnCount())]
+
+    def set_narrow(self, narrow):
+        if narrow == self.narrow:
+            return
+        self.narrow = narrow
+        g = self.grid
+        while g.count():
+            g.takeAt(0)
+        named = {row for _item, row, col, _rows, _cols in self.places if col == 0 and _cols < 3}
+        for item, row, col, rows, cols in self.places:
+            if not narrow:
+                g.addItem(item, row, col, rows, cols)
+                if col == 0 and cols < 3 and isinstance(item.widget(), QLabel):
+                    item.widget().setWordWrap(False)
+            elif col == 0 and cols >= 3:
+                g.addItem(item, row * 2, 0, rows, 2)
+            elif col == 0:
+                g.addItem(item, row * 2, 0, rows, 1)
+                if isinstance(item.widget(), QLabel):
+                    item.widget().setWordWrap(True)     # a long name takes two lines rather than room
+            elif col == 1 and cols == 1:
+                g.addItem(item, row * 2 + 1, 0, rows, 2)
+            elif col == 1:      # a control as wide as help and control: under its name, or alone on its line
+                g.addItem(item, row * 2 + (1 if row in named else 0), 0, rows, 2)
+            else:
+                g.addItem(item, row * 2, 1, rows, 1)
+        for c in range(max(3, len(self.stretch))):
+            g.setColumnStretch(c, (1 if c == 0 else 0) if narrow else (self.stretch[c] if c < len(self.stretch)
+                                                                         else 0))
+        g.invalidate()
+
+
+class Reflow(QWidget):
+    """Cards in as many columns as fit, in even rows that always fill the width: six counters sit in one row on
+    a laptop and in two rows of three on a portrait screen. An item can count as wider (span) than the rest.
+    Never scrolls sideways."""
+
+    def __init__(self, min_width=118, spacing=8, max_columns=None, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QSizePolicy
+        self.box = QVBoxLayout(self)
+        self.box.setContentsMargins(0, 0, 0, 0)
+        self.box.setSpacing(spacing)
+        self.spacing = spacing
+        self.min_width, self.max_columns = min_width, max_columns
+        self.items = []         # (widget, span)
+        self.titles = []        # the card names, which shrink together
+        self.rows = []
+        self.columns = 0
+        self.setMinimumWidth(min_width)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+
+    def add(self, widget, span=1):
+        self.items.append((widget, span))
+        self.columns = 0
+        title = getattr(widget, "title", None)
+        if isinstance(title, ElideLabel) and title._shrink:
+            title.join(self.titles)
+        self._place(self.width() if self.width() > 100 else 4000)
+
+    def widgets(self):
+        return [w for w, _ in self.items]
+
+    def set_compact(self, on):
+        """Short screens: the cards keep their names and numbers and drop the small print under them."""
+        for card in self.widgets():
+            for part in ("sub", "spark"):
+                w = getattr(card, part, None)
+                if w is not None:
+                    w.setVisible(not on)
+
+    def set_min_width(self, width):
+        if width != self.min_width:
+            self.min_width = width
+            self.setMinimumWidth(width)
+            self.columns = 0
+            self._place(self.width())
+
+    def fits(self, width):
+        """How many columns fit in this width, evened out so the last row is not left with one card."""
+        units = sum(span for _, span in self.items) or 1
+        cols = max(1, (width + self.spacing) // (self.min_width + self.spacing))
+        if self.max_columns:
+            cols = min(cols, self.max_columns)
+        cols = min(cols, units)
+        rows = -(-units // cols)
+        return max(1, -(-units // rows))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place(event.size().width())
+
+    def _place(self, width):
+        cols = self.fits(width)
+        if cols == self.columns:
+            return
+        self.columns = cols
+        for row in self.rows:
+            while row.count():
+                row.takeAt(0)
+            self.box.removeItem(row)
+            row.deleteLater()
+        self.rows = []
+        row, used = None, cols
+        for w, span in self.items:
+            span = min(span, cols)
+            if used + span > cols:
+                row, used = QHBoxLayout(), 0
+                row.setSpacing(self.spacing)
+                self.box.addLayout(row)
+                self.rows.append(row)
+            row.addWidget(w, span)
+            used += span
+        self.box.invalidate()
+        self.updateGeometry()
 
 
 def fmt_time(seconds):

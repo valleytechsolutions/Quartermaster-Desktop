@@ -250,7 +250,7 @@ QPushButton#nav {
 }
 QPushButton#nav:hover { background: %(RAISED)s; color: %(TEXT)s; }
 QPushButton#nav:checked { background: %(ACCENT_TINT)s; color: %(GOLD)s; }
-QPushButton#nav[rail="true"] { text-align: center; padding: 4px 0; font-size: 12pt; }
+QPushButton#nav[rail="true"] { text-align: center; padding: 3px 0; font-size: 12pt; }
 QPushButton#logo { background: transparent; border: none; padding: 0; border-radius: 8px; }
 QPushButton#logo:hover { background: %(RAISED)s; }
 QPushButton#quit { color: %(RED)s; }
@@ -291,6 +291,11 @@ QPushButton#danger { background: %(DANGER_BG)s; color: %(RED)s; border: 1px soli
 QPushButton#danger:hover { background: %(DANGER_HOVER)s; }
 QPushButton#ghostDanger { background: transparent; color: %(MUTED)s; border: 1px solid %(LINE)s; }
 QPushButton#ghostDanger:hover { color: %(RED)s; border-color: %(BAD_LINE)s; }
+QToolButton#rotTile { background: %(RAISED)s; border: 1px solid %(LINE)s; border-radius: 10px; padding: 8px 6px 6px;
+    color: %(MUTED)s; font-weight: 600; }
+QToolButton#rotTile:hover { border-color: %(FAINT)s; color: %(TEXT)s; }
+QToolButton#rotTile:checked { background: %(ACCENT_TINT)s; border-color: %(GOLD_DIM)s; color: %(GOLD)s; }
+QToolButton#rotTile:disabled { color: %(FAINT)s; }
 QPushButton#filter { border-radius: 14px; padding: 4px 12px; color: %(MUTED)s; }
 QPushButton#filter:checked { background: %(ACCENT_TINT)s; color: %(GOLD)s; border-color: %(GOLD_DIM)s; }
 QPushButton#mapTool { background: rgba(%(BG_RGB)s,205); border: 1px solid %(LINE)s; border-radius: 13px;

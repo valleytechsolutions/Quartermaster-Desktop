@@ -47,6 +47,15 @@ on wider ones. Ctrl+B or the logo switches it at any time.
 
 The line under the profiles says whether the radio helper is ready. If it is not installed, run the installer again.
 
+## Display
+
+![Screen rotation in Settings](screenshots/settings-display.png)
+
+**Screen rotation** turns the whole screen: Landscape, Portrait right, Landscape flipped or Portrait left, or
+**Automatic**, which follows a convertible's tilt sensor. **Leave it to the system** (the default) never touches the
+screen. After a turn you pick by hand, a card asks whether to keep it and turns the screen back by itself after 15
+seconds if nobody answers. See [Screen rotation](Screen-rotation.md).
+
 ## Appearance
 
 Seven themes, each shown as a small picture of the app in its colours. Click one to choose it: it is saved straight

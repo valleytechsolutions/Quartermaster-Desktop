@@ -3,7 +3,7 @@
 import subprocess
 import time
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QMenu,
                                QMessageBox, QStackedWidget, QTableWidget, QTableWidgetItem,
@@ -13,7 +13,7 @@ from quartermaster import accounts
 
 from . import __version__, logbook, theme
 from .logview import LogAnalyzer
-from .widgets import Chip, Page, button, card, fmt_size, label
+from .widgets import Chip, FitLabel, Page, button, card, fmt_size, label
 
 
 def table(columns, stretch=0):
@@ -28,6 +28,63 @@ def table(columns, stretch=0):
     t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
     t.horizontalHeader().setSectionResizeMode(stretch, QHeaderView.ResizeMode.Stretch)
     return t
+
+
+class ColumnFitter(QObject):
+    """Keeps a table from scrolling sideways: when its columns do not fit, the least useful ones step aside, and
+    come back when there is room. `order` lists the columns from most to least useful; columns not in it stay."""
+
+    def __init__(self, table, order, widths=None):
+        super().__init__(table)
+        self.table, self.order, self.widths = table, list(order), dict(widths or {})
+        self.user_hidden = set()
+        table.viewport().installEventFilter(self)
+        model = table.model()
+        for signal in (model.rowsInserted, model.modelReset, model.layoutChanged):
+            signal.connect(self._soon)
+        self._pending = False
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Resize:
+            self._soon()
+        return False
+
+    def _soon(self, *_):
+        if not self._pending:
+            self._pending = True
+            QTimer.singleShot(0, self.fit)
+
+    def fit(self):
+        self._pending = False
+        t = self.table
+        room = t.viewport().width()
+        if room <= 0:
+            return
+        header = t.horizontalHeader()
+        need = {}
+        for c in range(header.count()):
+            need[c] = self.widths.get(c) or max(t.sizeHintForColumn(c), header.sectionSizeHint(c))
+        count = header.count()
+        keep = [c for c in range(count) if c not in self.order]
+        used = sum(need[c] for c in keep)
+        shown = set(keep)
+        for c in self.order:
+            if c in self.user_hidden:
+                continue
+            if used + need[c] <= room or c == self.order[0]:
+                shown.add(c)
+                used += need[c]
+        for c in range(count):
+            hide = c not in shown
+            if t.isColumnHidden(c) != hide:
+                t.setColumnHidden(c, hide)
+
+
+def fit_columns(table, order, widths=None):
+    """See ColumnFitter."""
+    table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    table._fitter = ColumnFitter(table, order, widths)
+    return table._fitter
 
 
 def cell(text, color=None, mono=False):
@@ -69,6 +126,7 @@ class LogsPage(Page):
                             "WiGLE logs upload to WiGLE, WDGWars and Wardrift; aircraft and mesh logs to WDGWars "
                             "and Wardrift.", "help", 9.5, wrap=True))
         self.table = table(("Log", "Kind", "Size", "Saved", "WiGLE", "WDGWars", "Wardrift"))
+        fit_columns(self.table, (0, 4, 5, 6, 3, 1, 2))
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)     # keep .wigle / .aircraft / .mesh in view
         self.table.cellDoubleClicked.connect(lambda row, col: self.open_logs())
@@ -132,6 +190,15 @@ class LogsPage(Page):
     def open_paths(self, paths):
         self.analyzer.open(paths)
         self.stack.setCurrentIndex(1)
+
+    def set_shape(self, shape):
+        """A narrow screen gets short button names, so the tools stay on one line."""
+        super().set_shape(shape)
+        narrow = shape == "narrow"
+        self.b_report.setText("Report" if narrow else "Drive report")
+        self.b_folder.setText("Folder" if narrow else "Open folder")
+        self.b_folder.setToolTip("Open the logs folder" if narrow else "")
+        self.analyzer.set_narrow(narrow)
 
     def show_list(self):
         if self.stack.currentIndex() != 0:
@@ -260,9 +327,9 @@ class ApiKeysCard(QFrame):
         kl.setColumnStretch(1, 1)
         head = QHBoxLayout()
         head.addWidget(label("API KEYS", "section", 9.5))
-        head.addStretch(1)
-        self.state = label("", "muted", 9)
-        head.addWidget(self.state)
+        self.state = label("", "muted", 9, wrap=True)      # wraps on a narrow screen rather than pushing it wide
+        self.state.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        head.addWidget(self.state, 1)
         self.b_upload = button("Upload now", "primary", self.upload)
         self.b_upload.setToolTip("Send every finished log to the sites with a key")
         head.addWidget(self.b_upload)
@@ -301,7 +368,7 @@ class ApiKeysCard(QFrame):
         bottom = QHBoxLayout()
         bottom.setSpacing(12)
         bottom.addWidget(button("Save keys", "primary", self.save_keys))
-        bottom.addWidget(label("Kept on this computer only, readable by your user alone.", "help", 9), 1)
+        bottom.addWidget(label("Kept on this computer only, readable by your user alone.", "help", 9, wrap=True), 1)
         kl.addLayout(bottom, row, 0, 1, 3)
 
     def upload(self):
@@ -352,8 +419,8 @@ class AboutPage(Page):
         super().__init__(ctl, parent)
         lay = page_layout(self)
         c, cl = card()
-        cl.addWidget(label("Quartermaster Desktop", None, 20, QFont.Weight.Bold))
-        cl.addWidget(label("Version %s  ·  engine %s" % (__version__, engine_version()), "muted", 10))
+        cl.addWidget(FitLabel("Quartermaster Desktop", 20))      # shrinks on a narrow screen rather than being cut
+        cl.addWidget(label("Version %s  ·  engine %s" % (__version__, engine_version()), "muted", 10, wrap=True))
         cl.addWidget(label("Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles. It only "
                            "listens: it never sends anything to the networks and devices it hears.", None, 10.5,
                            wrap=True))

@@ -7,7 +7,8 @@ import html
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
-from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
+from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
+                               QMainWindow,
                                QGraphicsOpacityEffect, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpacerItem, QStackedWidget,
                                QVBoxLayout, QWidget)
 
@@ -18,6 +19,7 @@ from .boot import ASSETS, BootScreen
 from .hwpages import HardwarePage, NodesPage
 from .pages import AboutPage, LogsPage
 from .skypage import AircraftPage
+from .lorapage import LoraPage
 from .analyzepage import AnalyzePage
 from .foxhunt import FoxhuntPage
 from .plans import PlanPage
@@ -26,10 +28,10 @@ from .settingspage import SettingsPage
 from .sightingspage import SightingsPage
 from .statspage import StatsPage
 from .wardrive import WardrivePage
-from .widgets import Banner, BatteryChip, Chip, fmt_time, label
+from .widgets import Banner, BatteryChip, Chip, ElideLabel, fmt_time, label, shape_of
 
 NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "✛", FoxhuntPage),
-       ("Aircraft", "✈", AircraftPage), ("Plan", "⤳", PlanPage),
+       ("Aircraft", "✈", AircraftPage), ("LoRa", "⌇", LoraPage), ("Plan", "⤳", PlanPage),
        ("Analyze", "▦", AnalyzePage), ("Sightings", "⌖", SightingsPage), ("Logs", "≡", LogsPage),
        ("Stats", "▲", StatsPage),
        ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),
@@ -39,6 +41,7 @@ TOAST_ICONS = {theme.GREEN: "✓", theme.AMBER: "!", theme.RED: "✕", theme.GOL
 SIDE_AUTO = 1100            # narrower windows start with the side bar folded to icons
 KEYS = (("Anywhere", (("F5", "Start or stop the wardrive"), ("Alt+1 … Alt+0", "Go to a page"),
                       ("Ctrl+B", "Narrow or wide side bar"), ("F11", "Full screen or window"),
+                      ("Ctrl+Shift+R", "Turn the screen a quarter, clockwise"),
                       ("F1", "These shortcuts"), ("Ctrl+Q", "Quit"))),
         ("Wardrive page", (("M", "Map over the whole page, and back"), ("F", "Follow your position"),
                            ("+  /  −", "Zoom the map"), ("Ctrl+F", "Filter the live list"),
@@ -52,7 +55,9 @@ class MainWindow(QMainWindow):
         self.ctl = ctl
         self.setWindowTitle("Quartermaster Desktop")
         self.setWindowIcon(QIcon(str(ASSETS / "icon.png")))
-        self.setMinimumSize(960, 600)
+        # Small enough for a 480 x 800 touch screen either way up; every page fits itself to the shape (Page.set_shape).
+        self.setMinimumSize(480, 480)
+        self.shape = None
         self._calls = deque()
 
         root = QWidget()
@@ -165,15 +170,30 @@ class MainWindow(QMainWindow):
         main = QVBoxLayout()
         main.setContentsMargins(0, 0, 0, 0)
         main.setSpacing(0)
+        # The header: the page title, the status chips and the page's own buttons in one row on a laptop. On a
+        # narrow screen the chips get a row of their own under the title, and the ones that matter least step
+        # aside when even that is too tight.
         top = QWidget()
         top.setObjectName("topbar")
         top.setFixedHeight(58)
-        self.top = QHBoxLayout(top)
-        self.top.setContentsMargins(18, 0, 16, 0)
+        self.topbar = top
+        top_rows = QVBoxLayout(top)
+        top_rows.setContentsMargins(18, 0, 16, 0)
+        top_rows.setSpacing(0)
+        self.top = QHBoxLayout()
         self.top.setSpacing(10)
-        self.title = label("", "pageTitle", 15, QFont.Weight.Bold)
-        self.top.addWidget(self.title)
-        self.top.addStretch(1)
+        top_rows.addLayout(self.top, 1)
+        self.chip_row = QHBoxLayout()
+        self.chip_row.setContentsMargins(0, 0, 0, 10)
+        top_rows.addLayout(self.chip_row)
+        self.chips = QWidget()
+        chips = QHBoxLayout(self.chips)
+        chips.setContentsMargins(0, 0, 0, 0)
+        chips.setSpacing(10)
+        self.title = ElideLabel("")
+        self.title.setObjectName("pageTitle")
+        self.title.setFont(theme.ui_font(15, QFont.Weight.Bold))
+        self.top.addWidget(self.title, 1)
         self.chip_gps = Chip("GPS")
         self.chip_scan = Chip("Idle")
         self.chip_up = Chip("Uploads")
@@ -186,8 +206,10 @@ class MainWindow(QMainWindow):
         self.chip_battery.hide()
         self._battery_read = 0.0
         self._battery_percent = None
+        self._battery_shown = False
         for chip in (self.chip_gps, self.chip_scan, self.chip_up, self.chip_battery, self.chip_clock):
-            self.top.addWidget(chip, 0, Qt.AlignmentFlag.AlignVCenter)
+            chips.addWidget(chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.top.addWidget(self.chips, 0, Qt.AlignmentFlag.AlignVCenter)
         self.action_box = QHBoxLayout()
         self.action_box.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         self.action_box.setSpacing(8)
@@ -203,6 +225,7 @@ class MainWindow(QMainWindow):
         alert_box.addWidget(self.alert)
         main.addLayout(alert_box)
         main.addWidget(self.stack, 1)
+        self.stack.installEventFilter(self)
         self._recon_hidden = None
         holder = QWidget()
         holder.setLayout(main)
@@ -223,6 +246,12 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+B"), self, activated=self.toggle_sidebar)
         QShortcut(QKeySequence("F5"), self, activated=self.pages["Wardrive"].toggle)
         QShortcut(QKeySequence("F1"), self, activated=self.show_keys)
+        # Turning the screen: Settings > Display, Ctrl+Shift+R, or Automatic with the device's own sensor.
+        from .rotation import Rotation
+        self.rotation = Rotation(self, ctl.prefs)
+        QShortcut(QKeySequence("Ctrl+Shift+R"), self, activated=lambda: self.rotation.step(90))
+        if not getattr(ctl, "demo", False):
+            QTimer.singleShot(300, self.rotation.start)
         self._was_wardriving = False
         self.summary = None
 
@@ -300,7 +329,7 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._fit_sidebar()
-        self._fit_chips()
+        self._fit_header()
         if self.toasts:
             self._place_toasts()
         if self.boot is not None:
@@ -314,25 +343,6 @@ class MainWindow(QMainWindow):
             return self.awake.start(int(self.winId()))
         self.awake.stop(int(self.winId()))
         return 0
-
-    def _fit_chips(self):
-        """On a narrow top bar the clock goes first, then the upload chip; the rest always show."""
-        if not hasattr(self, "chip_clock"):
-            return
-        title = self.title.sizeHint().width() + 40
-        actions = sum(w.sizeHint().width() + 8 for ws in self._actions.values() for w in ws if not w.isHidden()) \
-            if hasattr(self, "_actions") else 0
-        room = self.width() - self.side.width() - title - actions - 40
-        chips = [self.chip_gps, self.chip_scan, self.chip_battery, self.chip_up, self.chip_clock]
-        need = {c: c.sizeHint().width() + 10 for c in chips}
-        hide = set()
-        total = sum(need[c] for c in chips if c is not self.chip_battery or self._battery_percent is not None)
-        for chip in (self.chip_clock, self.chip_up):
-            if total > room:
-                hide.add(chip)
-                total -= need[chip]
-        self.chip_clock.setVisible(self.chip_clock not in hide)
-        self.chip_up.setVisible(self.chip_up not in hide)
 
     def _badges(self):
         """A small dot on a page's button while something runs there, so it shows from any page."""
@@ -353,10 +363,79 @@ class MainWindow(QMainWindow):
         for name, b in self.navs.items():
             b.set_badge(marks.get(name))
 
+    # The shape of the window
+    def eventFilter(self, watched, event):
+        if watched is self.stack and event.type() == event.Type.Resize:
+            self.fit_pages()
+        return super().eventFilter(watched, event)
+
+    def fit_pages(self, force=False):
+        """Tell every page the shape it has to fill: wide, narrow (portrait) or short."""
+        shape = shape_of(self.stack.width(), self.stack.height())
+        if shape == self.shape and not force:
+            return shape
+        self.shape = shape
+        for page in self.pages.values():
+            page.set_shape(shape)
+            # A hidden tab keeps the sizes of its old shape until it is next shown, and its stale minimum would
+            # hold the whole page wider than the screen: forget them all.
+            for layout in page.findChildren(QLayout):
+                layout.invalidate()
+            for widget in page.findChildren(QWidget):
+                widget.updateGeometry()
+            page.updateGeometry()
+        self._fit_header()
+        return shape
+
+    @property
+    def portrait(self):
+        return self.height() > self.width()
+
+    def _fit_header(self):
+        if not hasattr(self, "chips") or not hasattr(self, "_actions"):
+            return
+        # Two rows only when one is too tight and the screen is tall enough to spare the height.
+        actions = sum(w.sizeHint().width() + 10 for w in self._current_actions() if not w.isHidden())
+        chips = sum(c.sizeHint().width() + 10 for c in (self.chip_gps, self.chip_scan, self.chip_up,
+                                                        self.chip_battery, self.chip_clock)
+                    if c is not self.chip_battery or self._battery_shown)
+        title = self.title.fontMetrics().horizontalAdvance(self.title.text()) + 24
+        now_two = self.chip_row.indexOf(self.chips) >= 0
+        slack = 40 if now_two else 0        # so a chip changing its words does not flip the header every second
+        two = title + chips + actions > self.topbar.width() - 34 - slack and self.height() >= 640
+        if two != now_two:
+            if two:
+                self.top.removeWidget(self.chips)
+                self.chip_row.addWidget(self.chips, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                self.chip_row.addStretch(1)
+            else:
+                while self.chip_row.count():
+                    self.chip_row.takeAt(0)
+                self.top.insertWidget(1, self.chips, 0, Qt.AlignmentFlag.AlignVCenter)
+            self.topbar.setFixedHeight(92 if two else 58)
+        # The chips that matter least step aside when there is still not room: the clock, then uploads.
+        room = self.topbar.width() - 34
+        if not two:
+            room -= min(title, 150) + actions
+        used = 0
+        for chip in (self.chip_scan, self.chip_gps, self.chip_battery, self.chip_up, self.chip_clock):
+            if chip is self.chip_battery and not self._battery_shown:
+                chip.hide()
+                continue
+            used += chip.sizeHint().width() + 10
+            chip.setVisible(used <= room or chip is self.chip_scan)
+
+    def _current_actions(self):
+        page = self.stack.currentWidget()
+        for name, p in self.pages.items():
+            if p is page:
+                return self._actions.get(name, [])
+        return []
+
     # Side bar
     def _fit_sidebar(self):
         choice = self.ctl.prefs.get("sidebar", "auto")
-        rail = choice == "narrow" or (choice == "auto" and self.width() < SIDE_AUTO)
+        rail = choice == "narrow" or (choice == "auto" and (self.width() < SIDE_AUTO or self.portrait))
         if rail != self._rail:
             self.set_rail(rail)
 
@@ -445,6 +524,7 @@ class MainWindow(QMainWindow):
             for w in widgets:
                 w.setVisible(n == name)
         page.shown()
+        self._fit_header()
 
     def open_api_keys(self):
         """Settings, scrolled to API Keys (where the Uploads page used to be)."""
@@ -565,8 +645,8 @@ class MainWindow(QMainWindow):
             self.chip_up.set("Uploads")
         self.chip_clock.set(time.strftime("%H:%M"))
         self._badges()
-        self._fit_chips()
         self.refresh_battery()
+        self._fit_header()
         page = self.stack.currentWidget()
         page.refresh()
         self.show_alerts()
@@ -592,11 +672,15 @@ class MainWindow(QMainWindow):
         state = battery.read(self.battery_root or battery.ROOT)
         if state is None:
             self.chip_battery.hide()
+            self._battery_shown = False
             self._battery_percent = None
             return
         text, color, tip = battery.describe(state)
         self.chip_battery.show_battery(state["percent"], text, color, tip)
         self.chip_battery.show()
+        if not self._battery_shown:
+            self._battery_shown = True
+            self._fit_header()
         warn = battery.warning(self._battery_percent, state)
         if warn:
             self.toast(warn, theme.RED if state["percent"] <= 10 else theme.AMBER, 8)
@@ -684,6 +768,7 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         self.timer.stop()
+        self.rotation.stop()
         self.updates.stop()
         self.awake.stop(int(self.winId()))
         self.ctl.close()

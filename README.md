@@ -50,11 +50,13 @@ of it sits a desktop app.
   device that climbs as you get closer.
 - **[What it detects](docs/Detections.md)**: Flock and other plate cameras, Axon body cameras, trackers, drones,
   skimmers, Wi-Fi Pineapples, Flipper Zeros, Biscuits, Pwnagotchis, deauth floods and evil twins. All on from the start.
-- **[Hardware and nodes](docs/Hardware-and-nodes.md)**: plug in any Wi-Fi adapter, Bluetooth dongle, GPS, RTL-SDR or
-  ESP32 board and it is used straight away. Add, pair and flash Quartermaster Nodes from the app.
+- **[Hardware and nodes](docs/Hardware-and-nodes.md)**: plug in any Wi-Fi adapter, Bluetooth dongle, GPS, RTL-SDR,
+  LoRa radio or ESP32 board and it is used straight away. Add, pair and flash Quartermaster Nodes from the app.
 - **[Foxhunt](docs/Recon-and-Foxhunt.md#foxhunt)**: walk or drive to one device, with a signal meter, warmer or
   colder, Geiger clicks and its likely place on the map.
 - **[Aircraft](docs/Aircraft.md)**: a live map of the planes an RTL-SDR stick hears, each pointing where it flies.
+- **[LoRa](docs/LoRa.md)**: plug in a Meshtastic or MeshCore radio and every node it hears is mapped, listed and
+  logged packet by packet, ready for WDGWars and Wardrift.
 - **[Plan a drive](docs/Plan-a-drive.md)**: draw the streets you mean to cover and see how much you have done.
 - **[Analyze](docs/Analyze.md)**: after a drive, the route, security, most seen networks, vendors (OUI) and every
   alert on the map, from your logs or any WiGLE CSV, and a report to share.
@@ -81,7 +83,7 @@ of it sits a desktop app.
 | ![Settings and offline maps](docs/screenshots/settings.png) Settings and offline maps | ![Drive summary](docs/screenshots/drive-summary.png) Drive summary |
 | ![Hardware](docs/screenshots/hardware.png) Hardware | ![Nodes](docs/screenshots/nodes.png) Nodes |
 | ![Stats](docs/screenshots/stats.png) Stats | ![Logs](docs/screenshots/logs.png) Logs |
-| ![Boot](docs/screenshots/boot.png) Start | |
+| ![LoRa](docs/screenshots/lora.png) LoRa | ![Boot](docs/screenshots/boot.png) Start |
 
 ## Runs on
 

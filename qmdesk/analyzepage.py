@@ -22,7 +22,7 @@ from .charts import (Bars, Columns, Curve, GradeBadge, Ring, RouteSketch, Timeli
                      security_color)
 from .oui import RANDOM, UNKNOWN, VENDORS
 from .tilemap import TileMap
-from .widgets import Page, button, card, fmt_time, label
+from .widgets import Page, Reflow, button, card, fmt_time, label
 
 LATEST, EVERY = "latest", "every"
 COLOR_MODES = ("Band", "Security", "Signal")
@@ -531,10 +531,7 @@ class AnalyzePage(Page):
         root.addLayout(bar)
 
         # Counters
-        self.stats_row = QWidget()
-        stats = QHBoxLayout(self.stats_row)
-        stats.setContentsMargins(0, 0, 0, 0)
-        stats.setSpacing(8)
+        stats = self.counters = self.stats_row = Reflow(min_width=112)
         self.s_wifi = Stat("Wi-Fi", theme.WIFI_COLOR)
         self.s_bt = Stat("Bluetooth", theme.BLE_COLOR)
         self.s_alerts = Stat("Alerts", theme.RED)
@@ -542,7 +539,7 @@ class AnalyzePage(Page):
         self.s_dist = Stat("Driven", theme.TEXT)
         self.s_time = Stat("Time", theme.TEXT)
         for s in (self.s_wifi, self.s_bt, self.s_alerts, self.s_open, self.s_dist, self.s_time):
-            stats.addWidget(s, 1)
+            stats.add(s)
         root.addWidget(self.stats_row)
 
         # The empty state, then the tabs
@@ -585,6 +582,28 @@ class AnalyzePage(Page):
         self.tabs.addTab(self._devices_tab(), "Devices")
         self._fit_pending = False
         self.tabs.currentChanged.connect(self._tab_changed)
+
+    def set_shape(self, shape):
+        """Portrait: the map tab puts the map on top and what is picked under it."""
+        super().set_shape(shape)
+        narrow = shape == "narrow"
+        self.picker.setMinimumWidth(140 if narrow else 220)
+        self.map_split.setOrientation(Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal)
+        self.map_side.setMinimumWidth(0 if narrow else 236)
+        self.map_side.setMaximumWidth(16777215 if narrow else 340)
+        self.map_side.setMaximumHeight(380 if narrow else 16777215)
+        self.map_side.layout().setContentsMargins(0 if narrow else 10, 10, 0, 0)
+        # The device filter gets a line of its own under the kind buttons.
+        if narrow != (self.dev_find.indexOf(self.search) >= 0):
+            for w in (self.dev_count, self.search):
+                (self.dev_bar if narrow else self.dev_find).removeWidget(w)
+            target = self.dev_find if narrow else self.dev_bar
+            if narrow:
+                target.addWidget(self.search, 1)
+                target.addWidget(self.dev_count)
+            else:
+                target.addWidget(self.dev_count)
+                target.addWidget(self.search)
 
     # Header buttons, shown by the main window
     def actions(self):
@@ -665,6 +684,7 @@ class AnalyzePage(Page):
     def _map_tab(self):
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
+        self.map_split = split
         holder = QWidget()
         hl = QVBoxLayout(holder)
         hl.setContentsMargins(0, 10, 0, 0)
@@ -693,6 +713,7 @@ class AnalyzePage(Page):
         side = QWidget()
         side.setMinimumWidth(236)
         side.setMaximumWidth(340)
+        self.map_side = side
         sl = QVBoxLayout(side)
         sl.setContentsMargins(10, 10, 0, 0)
         sl.setSpacing(10)
@@ -866,15 +887,18 @@ class AnalyzePage(Page):
             self.kind_filters[name] = b
             bar.addWidget(b)
         bar.addStretch(1)
+        self.dev_bar = bar
+        self.dev_find = QHBoxLayout()
         self.dev_count = label("", "muted", 9)
         bar.addWidget(self.dev_count)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Filter by name, address, vendor or security")
         self.search.setClearButtonEnabled(True)
-        self.search.setMinimumWidth(300)
+        self.search.setMinimumWidth(160)
         self.search.textChanged.connect(self._search)
         bar.addWidget(self.search)
         lay.addLayout(bar)
+        lay.addLayout(self.dev_find)
         self.model = DeviceModel()
         self.proxy = SortProxy()
         self.proxy.setSourceModel(self.model)
@@ -893,9 +917,13 @@ class AnalyzePage(Page):
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        for i, width in enumerate((76, 200, 140, 150, 90, 40, 70, 74, 60, 74, 74, 96)):
+        widths = (76, 200, 140, 150, 90, 40, 70, 74, 60, 74, 74, 96)
+        for i, width in enumerate(widths):
             if i != 1:
                 header.resizeSection(i, width)
+        # The columns that fit, the most telling first, so the list never scrolls sideways.
+        from .pages import fit_columns          # here, not at the top: pages imports the log analyzer, which imports this
+        fit_columns(self.table, (1, 0, 2, 4, 7, 6, 3, 8, 5, 10, 9, 11), {**dict(enumerate(widths)), 1: 160})
         self.table.doubleClicked.connect(lambda index: self._show_device(
             self.model.rows[self.proxy.mapToSource(index).row()]))
         lay.addWidget(self.table, 1)

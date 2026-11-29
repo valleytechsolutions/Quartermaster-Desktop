@@ -8,11 +8,14 @@ Every answer is kept with the time it came, so the page shows the last numbers w
 of each site's main number draws its growth. No Qt here: the page reads Stats.view() and calls refresh().
 """
 
+import http.client
 import json
 import os
 from pathlib import Path
+import ssl
 import threading
 import time
+import urllib.parse
 
 from quartermaster import accounts as keys, uploads
 
@@ -136,7 +139,19 @@ def read_wdgwars(data):
     }
 
 
+def _unwrap(data, *wanted):
+    """Some answers hold the useful part one level down, under data or similar."""
+    if any(k in data for k in wanted):
+        return data
+    for key in ("data", "dashboard", "result", "user", "profile"):
+        inner = data.get(key)
+        if isinstance(inner, dict) and any(k in inner for k in wanted):
+            return inner
+    return data
+
+
 def read_wardrift(data):
+    data = _unwrap(data, "characters", "wardrive")
     people = data.get("characters") if isinstance(data.get("characters"), list) else []
     hero = next((c for c in people if isinstance(c, dict)), {})
     drive = data.get("wardrive") if isinstance(data.get("wardrive"), dict) else {}
@@ -166,14 +181,44 @@ HEADLINE = {"wigle": "wifi", "wdgwars": "total", "wardrift": "networks"}
 
 # Asking the sites
 
+MAX_REPLY = 8 * 1024 * 1024
+
+
+def _request(method, url, headers, body=None, timeout=30, agent=AGENT):
+    """Like the uploader's request, but reads the whole answer: a dashboard runs far past the 64 KiB an upload reply
+    needs, and a cut answer is not JSON at all."""
+    target = urllib.parse.urlsplit(url)
+    if target.scheme == "https":
+        conn = http.client.HTTPSConnection(target.hostname, target.port or 443, timeout=timeout,
+                                           context=ssl.create_default_context())
+    else:
+        conn = http.client.HTTPConnection(target.hostname, target.port or 80, timeout=timeout)
+    try:
+        conn.putrequest(method, target.path + ("?" + target.query if target.query else "") or "/",
+                        skip_accept_encoding=True)
+        for name, value in headers.items():
+            conn.putheader(name, value)
+        conn.putheader("User-Agent", agent)
+        conn.putheader("Accept", "application/json")
+        conn.putheader("Connection", "close")
+        if body is not None:
+            conn.putheader("Content-Length", str(len(body)))
+        conn.endheaders()
+        if body is not None:
+            conn.send(body)
+        response = conn.getresponse()
+        return response.status, response.read(MAX_REPLY)
+    finally:
+        conn.close()
+
+
 def _ask(method, url, headers, body=None, timeout=30, picky=False):
     """picky: a site whose front door turns away what does not look like a browser (Wardrift's does on some
     routes). A refusal that is a web page rather than an answer is then asked once more as a browser."""
-    parts = [body] if body is not None else []
-    status, reply = uploads._request(method, url, headers, parts, timeout=timeout, agent=AGENT)
+    status, reply = _request(method, url, headers, body, timeout=timeout)
     data = _decode(reply)
     if picky and status == 403 and data is None:
-        status, reply = uploads._request(method, url, headers, parts, timeout=timeout, agent=uploads.BROWSER_AGENT)
+        status, reply = _request(method, url, headers, body, timeout=timeout, agent=uploads.BROWSER_AGENT)
         data = _decode(reply)
     return status, data
 
@@ -244,6 +289,8 @@ def fetch_wardrift(accounts, base=ENDPOINTS["wardrift"], session=None):
         status, data = _ask("GET", base + "/v1/dashboard", {"Authorization": "Bearer " + token}, picky=True)
         if status == 200 and isinstance(data, dict):
             return Answer(OK, "", read_wardrift(data))
+        if status == 200:
+            return Answer(ERROR, "Wardrift sent an answer this version cannot read")
         if status in (401, 403):
             return Answer(SIGN_IN, "Wardrift ended the sign-in. Sign in again")
         return _refused("Wardrift", status, data)

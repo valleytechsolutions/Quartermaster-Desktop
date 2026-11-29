@@ -190,6 +190,11 @@ class HardwareWatch:
         names |= {"GPS %s" % g["label"] for g in self.gps_ports if g.get("likely")}
         return names
 
+    def add_change(self, kind, name):
+        """Something another watcher found or lost ("added" or "removed"), shown with the rest."""
+        with self._lock:
+            self.changes.append((kind, name))
+
     def take_changes(self):
         with self._lock:
             changes, self.changes = self.changes, []
@@ -242,7 +247,7 @@ def flash_targets(nodes, watch, gps_source="auto"):
                             "mode": "update", "configured": node["configured"]})
     gps = os.path.realpath(gps_source) if str(gps_source).startswith("/") else None
     for port in ports.values():
-        if hardware.port_mark(port["real"]) in ("gps", "node") or port["real"] == gps:
+        if hardware.port_mark(port["real"]) in ("gps", "node", "lora") or port["real"] == gps:
             continue
         targets.append({"node": None, "path": port["path"], "native": port["native"],
                         "title": "%s on %s" % ("ESP32 board" if port["native"] else "USB serial board", port["name"]),

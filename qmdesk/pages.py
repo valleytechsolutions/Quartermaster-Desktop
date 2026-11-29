@@ -134,7 +134,7 @@ class LogsPage(Page):
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._menu)
-        tools = QHBoxLayout()
+        tools = self.tools = QHBoxLayout()
         tools.setSpacing(8)
         self.b_open = button("Open", "primary", lambda: self.open_logs())
         self.b_report = button("Drive report", None, self.analyze)
@@ -151,7 +151,8 @@ class LogsPage(Page):
         lay.addLayout(tools)
         lay.addWidget(self.table, 1)
         self.hint = label("Double-click a log to open it. Ctrl or Shift + click picks several. Delete removes the "
-                          "picked logs. Export saves Wi-Fi logs for Google Earth (KML), GPS tools (GPX) or web maps (GeoJSON).", "muted", 8.5, wrap=True)
+                          "picked logs. Export saves Wi-Fi logs for Google Earth (KML), GPS tools (GPX) or web maps "
+                          "(GeoJSON).", "muted", 8.5, wrap=True)
         lay.addWidget(self.hint)
         self.stack.addWidget(lst)
 
@@ -203,6 +204,8 @@ class LogsPage(Page):
         self.b_report.setText("Report" if narrow else "Drive report")
         self.b_folder.setText("Folder" if narrow else "Open folder")
         self.b_folder.setToolTip("Open the logs folder" if narrow else "")
+        self.tools.setSpacing(4 if narrow else 8)
+        self.b_delete.setText("Delete" if narrow else "Delete…")
         self.analyzer.set_narrow(narrow)
 
     def show_list(self):
@@ -301,6 +304,7 @@ class LogsPage(Page):
         m.addAction("Open merged" if len(picked) > 1 else "Open", self.open_logs)
         if any(f["kind"] == "Wi-Fi + BT" for f in picked):
             m.addAction("Drive report", self.analyze)
+            m.addAction("Export…", self.export)
         m.addAction("Copy file path", lambda: QGuiApplication.clipboard().setText(
             "\n".join(str(f["path"]) for f in picked)))
         m.addSeparator()

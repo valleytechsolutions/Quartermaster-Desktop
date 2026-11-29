@@ -148,6 +148,12 @@ QListWidget::item { padding: 8px; border-radius: 6px; }
 QListWidget::item:selected { background: #2a2208; color: %(GOLD)s; }
 QCheckBox::indicator { width: 16px; height: 16px; }
 
+QTabWidget::pane { border: none; }
+QTabBar::tab { background: transparent; color: %(MUTED)s; padding: 8px 16px; border: none;
+               border-bottom: 2px solid transparent; font-weight: 600; }
+QTabBar::tab:hover { color: %(TEXT)s; }
+QTabBar::tab:selected { color: %(GOLD)s; border-bottom: 2px solid %(GOLD)s; }
+
 #banner { border-radius: 10px; padding: 0; }
 #bannerTitle { font-weight: 700; }
 """ % {k: v for k, v in globals().items() if k.isupper() and isinstance(v, str)}

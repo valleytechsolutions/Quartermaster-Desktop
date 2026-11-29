@@ -28,9 +28,9 @@ grown over the last month.
 
 ## Logos
 
-Each site's logo comes from the site itself: the largest icon its web manifest or home page names, or its favicon.
-Wardrift's site is a web app whose favicon is not its logo, so for Wardrift the app first looks for the logo picture
-that Wardrift's own app draws. Nothing branded ships with the app.
+WiGLE's and WDGWars' logos come from the sites themselves: the largest icon each one's web manifest or home page
+names, or its favicon. Wardrift's site does not hand its logo out as a file, so the official Wardrift logo ships with
+the app (`qmdesk/assets/logos/wardrift.png`).
 
 To use a different picture, choose **⋯ → Choose a picture for this logo…** on the card, and **Use … own logo again**
 to go back. The picture is kept in `~/.config/quartermaster-desktop/logos` under the site's name (for example

@@ -114,6 +114,8 @@ class FoxhuntPage(Page):
         self.away = Chip("")
         chips.addWidget(self.trend)
         chips.addWidget(self.away)
+        self.trend.hide()
+        self.away.hide()
         chips.addStretch(1)
         names.addLayout(chips)
         hl.addLayout(names, 1)
@@ -125,7 +127,9 @@ class FoxhuntPage(Page):
         self.b_sound = button("Sound on", "filter", self._sound, checkable=True)
         self.b_sound.setChecked(True)
         hl.addWidget(self.b_sound)
-        hl.addWidget(button("Stop", "danger", self.stop_hunt))
+        self.b_stop = button("Stop", "danger", self.stop_hunt)
+        self.b_stop.hide()             # only while there is something to stop
+        hl.addWidget(self.b_stop)
         body.addWidget(head)
         split = QSplitter(Qt.Orientation.Vertical)
         self.map = TileMap()
@@ -247,6 +251,7 @@ class FoxhuntPage(Page):
             self.signal.setText("—")
             self.trend.set("")
             self.away.set("")
+            self._tidy()
             return
         key = self.target["key"]
         rssi, age = ctl.hunt_reading(key)
@@ -285,6 +290,13 @@ class FoxhuntPage(Page):
                           % rssi_distance(rssi if steady is None else steady, key[0]), "warn")
         else:
             self.away.set("")
+        self._tidy()
+
+    def _tidy(self):
+        """No empty chips and no Stop button while nothing is being hunted."""
+        self.trend.setVisible(bool(self.trend.text()))
+        self.away.setVisible(bool(self.away.text()))
+        self.b_stop.setVisible(self.target is not None)
 
     def _trend(self):
         pts = list(self.graph.points)

@@ -1,6 +1,6 @@
 """Small building blocks shared by the pages."""
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
@@ -39,11 +39,16 @@ def button(text, name=None, on_click=None, checkable=False):
 
 class ElideLabel(QLabel):
     """A one-line label that ends in … when it is too narrow, with the whole text in its tool tip. Never clipped
-    mid-letter on a small screen."""
+    mid-letter on a small screen. With shrink, it first tightens its letters and gives up to that many points of
+    its size before it cuts anything off, so a short title stays whole."""
 
-    def __init__(self, text="", parent=None):
+    def __init__(self, text="", parent=None, shrink=0.0):
         super().__init__(parent)
         self._full = ""
+        self._shrink = shrink
+        self._base = None           # the font the label was given; the shrunk one is never remembered as it
+        self._own = False
+        self._shrunk = False
         self.setMinimumWidth(10)
         self.setText(text)
 
@@ -53,6 +58,16 @@ class ElideLabel(QLabel):
 
     def text(self):
         return self._full
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange and not self._own:
+            font = QFont(self.font())
+            if self._base is not None and self._shrunk and font.pointSizeF() == self.font().pointSizeF() \
+                    and font.pointSizeF() < self._base.pointSizeF():
+                font.setPointSizeF(self._base.pointSizeF())     # a restyle of the shrunk font: keep the real size
+            self._base = font
+            self._elide()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -65,10 +80,54 @@ class ElideLabel(QLabel):
 
     def sizeHint(self):
         hint = super().sizeHint()
-        hint.setWidth(self.fontMetrics().horizontalAdvance(self._full) + 4)
+        hint.setWidth(QFontMetrics(self._base or self.font()).horizontalAdvance(self._full) + 4)
         return hint
 
+    def join(self, group):
+        """Labels in one group (the card names of one row) shrink together, so they keep one size."""
+        group.append(self)
+        self._group = group
+        self._elide()
+
+    def _need(self, width):
+        """The point size and letter spacing this label needs to show its whole text, within its shrink."""
+        base = self._base or self.font()
+        size = base.pointSizeF()
+        if not self._shrink or QFontMetrics(base).horizontalAdvance(self._full) <= width:
+            return size, False
+        font = QFont(base)
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0)
+        floor = size - self._shrink
+        while QFontMetrics(font).horizontalAdvance(self._full) > width and size - 0.5 >= floor and size > 1:
+            size -= 0.5
+            font.setPointSizeF(size)
+        return size, True
+
     def _elide(self):
+        width = max(10, self.width())
+        if self._shrink:
+            self._needs = self._need(width)
+            group = [g for g in getattr(self, "_group", [self]) if g.isVisible() or g is self]
+            size = min(g._needs[0] for g in group if hasattr(g, "_needs"))
+            tight = any(g._needs[1] for g in group if hasattr(g, "_needs"))
+            for g in group:
+                g._apply(size, tight)
+        self._cut()
+
+    def _apply(self, size, tight):
+        base = self._base or self.font()
+        font = QFont(base)
+        font.setPointSizeF(min(size, base.pointSizeF()))
+        if tight:
+            font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0)
+        if font != self.font():
+            self._own = True
+            self.setFont(font)
+            self._own = False
+            self._cut()
+        self._shrunk = font.pointSizeF() < base.pointSizeF()
+
+    def _cut(self):
         shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, max(10, self.width()))
         QLabel.setText(self, shown)
         self.setToolTip(self._full if shown != self._full else "")
@@ -175,7 +234,7 @@ class StatCard(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 9, 12, 9)
         layout.setSpacing(1)
-        self.title = ElideLabel(title.upper())
+        self.title = ElideLabel(title.upper(), shrink=1.5)
         self.title.setObjectName("statLabel")
         self.title.setFont(theme.ui_font(8, QFont.Weight.DemiBold))
         self.value = FitLabel("0", 21)
@@ -576,6 +635,7 @@ class Reflow(QWidget):
         self.spacing = spacing
         self.min_width, self.max_columns = min_width, max_columns
         self.items = []         # (widget, span)
+        self.titles = []        # the card names, which shrink together
         self.rows = []
         self.columns = 0
         self.setMinimumWidth(min_width)
@@ -584,6 +644,9 @@ class Reflow(QWidget):
     def add(self, widget, span=1):
         self.items.append((widget, span))
         self.columns = 0
+        title = getattr(widget, "title", None)
+        if isinstance(title, ElideLabel) and title._shrink:
+            title.join(self.titles)
         self._place(self.width() if self.width() > 100 else 4000)
 
     def widgets(self):

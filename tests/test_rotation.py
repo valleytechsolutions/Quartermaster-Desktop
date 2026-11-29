@@ -384,3 +384,21 @@ def test_the_choice_is_kept_between_runs(tmp_path):
     Prefs(path).set("rotation", "270")
     assert Prefs(path)["rotation"] == "270"
     assert Prefs(tmp_path / "new.json")["rotation"] == "system"
+
+
+def test_card_names_shrink_together_before_they_are_cut(app):
+    from qmdesk.widgets import StatCard
+    row = Reflow(min_width=100)
+    cards = [StatCard(name) for name in ("Flagged now", "Strong signatures", "Bluetooth around", "Watching for")]
+    for card in cards:
+        row.add(card)
+    row.resize(560, 120)
+    row.show()
+    app.processEvents()
+    sizes = {card.title.font().pointSizeF() for card in cards}
+    assert len(sizes) == 1 and sizes.pop() < 8.0           # one smaller size for the whole row
+    assert all(card.title.toolTip() == "" for card in cards)   # nothing ends in …
+    row.resize(1400, 120)
+    app.processEvents()
+    assert {card.title.font().pointSizeF() for card in cards} == {8.0}   # back to full size when there is room
+    row.close()

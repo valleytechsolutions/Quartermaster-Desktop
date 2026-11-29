@@ -96,17 +96,14 @@ class AircraftPage(Page):
         self.count.setObjectName("muted")
         self.count.setFont(theme.ui_font(10))
         top.addWidget(self.count, 1)
-        # The altitude colours: beside the state on a laptop, on a line of their own on a portrait screen.
+        # The altitude colours, on a line of their own under the state.
         self.legend = label("", None, 8.5, QFont.Weight.Bold, wrap=True)
         self.legend.setTextFormat(Qt.TextFormat.RichText)
         self.legend.setText(" &nbsp; ".join(
             '<span style="color:%s; white-space:nowrap">▲ %s</span>' % (
                 color, "{:,} ft".format(feet) if feet < 99999 else "higher") for feet, color in FEET_COLORS))
-        top.addWidget(self.legend)
-        self.top_row = top
         root.addLayout(top)
-        self.legend_row = QHBoxLayout()
-        root.addLayout(self.legend_row)
+        root.addWidget(self.legend)
         split = QSplitter(Qt.Orientation.Horizontal)
         self.split = split
         self.map = SkyMap()
@@ -134,16 +131,8 @@ class AircraftPage(Page):
         super().set_shape(shape)
         narrow = shape == "narrow"
         self.side.setMinimumWidth(0 if narrow else (300 if shape == "short" else 440))
-        if narrow == (self.legend_row.indexOf(self.legend) >= 0):
+        if (self.split.orientation() == Qt.Orientation.Vertical) == narrow:
             return
-        (self.top_row if narrow else self.legend_row).removeWidget(self.legend)
-        if narrow:
-            self.legend_row.addWidget(self.legend)
-            self.legend_row.addStretch(1)
-        else:
-            while self.legend_row.count():
-                self.legend_row.takeAt(0)
-            self.top_row.addWidget(self.legend)
         self.split.setOrientation(Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal)
         self.side.setMinimumWidth(0 if narrow else (300 if shape == "short" else 440))
         total = max(400, (self.split.height() if narrow else self.split.width()))

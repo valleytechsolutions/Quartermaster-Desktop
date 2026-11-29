@@ -4,11 +4,11 @@ through rtl_433, and a warning when a car's tyre sensors keep turning up along y
 import subprocess
 import time
 
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout
+from PySide6.QtWidgets import QHBoxLayout
 
 from . import sensors, theme
-from .pages import cell, page_layout, table
-from .widgets import Chip, Page, StatCard, button, card, label
+from .pages import cell, fit_columns, page_layout, table
+from .widgets import Chip, Page, Reflow, StatCard, button, label
 
 COLUMNS = ("Kind", "Model", "ID", "Reading", "Signal", "Heard", "Places", "Spread", "Last heard")
 
@@ -33,24 +33,25 @@ class SensorsPage(Page):
                             "turning up along your route, kilometres apart, raises a Car following you? alert "
                             "while you wardrive. Mark your own car's sensors as yours so they never do.", "help",
                             9.5, wrap=True))
-        stats, sl = card(QGridLayout, spacing=10)
+        stats = self.counters = Reflow(min_width=112)
         self.cards = {}
-        for i, (key, title, color) in enumerate((("all", "Sensors", theme.GOLD), (sensors.TYRE, "Tyre sensors",
-                                                                                  theme.CYAN),
-                                                 (sensors.WEATHER, "Weather", theme.GREEN),
-                                                 (sensors.METER, "Meters", theme.VIOLET),
-                                                 ("other", "Other", theme.BLUE))):
+        for key, title, color in (("all", "Sensors", theme.GOLD), (sensors.TYRE, "Tyre sensors", theme.CYAN),
+                                  (sensors.WEATHER, "Weather", theme.GREEN), (sensors.METER, "Meters", theme.VIOLET),
+                                  ("other", "Other", theme.BLUE)):
             self.cards[key] = StatCard(title, color)
-            sl.addWidget(self.cards[key], 0, i)
+            stats.add(self.cards[key])
         lay.addWidget(stats)
-        row = QHBoxLayout()
+        self.status_row = row = QHBoxLayout()
         self.state = Chip("Not listening")
         row.addWidget(self.state)
         self.note = label("", "muted", 9, wrap=True)
         row.addWidget(self.note, 1)
-        row.addWidget(button("Open folder", None, self.open_folder))
+        self.b_folder = button("Open folder", None, self.open_folder)
+        row.addWidget(self.b_folder)
         lay.addLayout(row)
         self.table = table(COLUMNS, stretch=3)
+        # Too narrow for every column: the least useful step aside first, and come back when there is room.
+        fit_columns(self.table, (0, 3, 2, 8, 4, 1, 5, 7, 6))
         lay.addWidget(self.table, 1)
         lay.addWidget(label("Select your car's tyre sensors and press Mine (again to undo), or press My car while "
                             "driving to mark the four strongest. Gold rows are yours; red rows seemed to follow you.",
@@ -61,6 +62,11 @@ class SensorsPage(Page):
 
     def actions(self):
         return [self.b_listen, button("Mine", None, self.mark_mine), button("My car", None, self.my_car_now)]
+
+    def set_shape(self, shape):
+        """Portrait: a shorter name on the folder button, so the state and its note keep the room."""
+        super().set_shape(shape)
+        self.b_folder.setText("Folder" if shape == "narrow" else "Open folder")
 
     def toggle(self):
         if self.ctl.sensors_running():

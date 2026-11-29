@@ -17,7 +17,7 @@ from quartermaster import recon
 
 from . import theme
 from .locate import rssi_distance
-from .widgets import ElideLabel, Page, StatCard, button, card, fmt_time, label
+from .widgets import Page, Reflow, StatCard, button, card, fmt_time, label, stack
 
 
 
@@ -347,7 +347,7 @@ class ReconPage(Page):
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
         root.setSpacing(10)
-        stats = QHBoxLayout()
+        stats = Reflow(min_width=112)
         self.s_flag = StatCard("Flagged now", theme.AMBER)
         self.s_strong = StatCard("Strong signatures", theme.RED)
         self.s_follow = StatCard("Following you?", theme.RED)
@@ -355,33 +355,30 @@ class ReconPage(Page):
         self.s_ble = StatCard("Bluetooth around", theme.BLE_COLOR)
         self.s_time = StatCard("Watching for", theme.TEXT)
         for s in (self.s_flag, self.s_strong, self.s_follow, self.s_wifi, self.s_ble, self.s_time):
-            stats.addWidget(s, 1)
-        root.addLayout(stats)
+            stats.add(s)
+        self.counters = stats
+        root.addWidget(stats)
+        # Radar beside the lists on a laptop; radar above the lists on a portrait screen.
         body = QHBoxLayout()
+        self.body = body
         body.setSpacing(12)
         radar_card, rl = card()
         self.radar = Radar()
         rl.addWidget(self.radar, 1)
-        legend = QHBoxLayout()
-        for color, text in ((theme.RED, "Strong / following"), (theme.AMBER, "Flagged"),
-                            (theme.WIFI_COLOR, "Wi-Fi"), (theme.BLE_COLOR, "Bluetooth"),
-                            (theme.MUTED, "Filled: found  ·  Pair: either side  ·  Hollow: distance only")):
-            dot = label("●")
-            dot.setStyleSheet("color: %s;" % color)
-            legend.addWidget(dot)
-            if color == theme.MUTED:        # the long one: ends in … on a small screen, whole in its tool tip
-                note = ElideLabel(text)
-                note.setObjectName("muted")
-                note.setFont(theme.ui_font(8.5))
-                legend.addWidget(note, 1)
-            else:
-                legend.addWidget(label(text, "muted", 8.5))
-            legend.addSpacing(8)
-        legend.addStretch(1)
-        rl.addLayout(legend)
+        # The key: one line on a laptop, wrapped onto two on a narrow screen, never cut off.
+        legend = label("", "muted", 8.5, wrap=True)
+        legend.setTextFormat(Qt.TextFormat.RichText)
+        legend.setText(" &nbsp;&nbsp; ".join(
+            '<span style="white-space:nowrap"><span style="color:%s">●</span> %s</span>' % (color, text)
+            for color, text in ((theme.RED, "Strong / following"), (theme.AMBER, "Flagged"),
+                                (theme.WIFI_COLOR, "Wi-Fi"), (theme.BLE_COLOR, "Bluetooth"),
+                                (theme.MUTED, "Filled: found"), (theme.MUTED, "Pair: either side"),
+                                (theme.MUTED, "Hollow: distance only"))))
+        rl.addWidget(legend)
         body.addWidget(radar_card, 5)
         side, sl = card()
         side.setMinimumWidth(320)
+        self.side = side
         sl.addWidget(label("FLAGGED DEVICES", "section", 9))
         self.flagged = SignalList()
         sl.addWidget(self.flagged, 2)
@@ -391,6 +388,16 @@ class ReconPage(Page):
         body.addWidget(side, 3)
         root.addLayout(body, 1)
 
+
+    def set_shape(self, shape):
+        super().set_shape(shape)
+        narrow = shape == "narrow"
+        stack(self.body, narrow)
+        self.side.setMinimumWidth(0 if narrow else 320)
+        small = shape != "wide"
+        self.radar.setMinimumSize(220 if small else 320, 200 if small else 320)
+        self.body.setStretch(0, 6 if narrow else 5)
+        self.body.setStretch(1, 4 if narrow else 3)
 
     def actions(self):
         self.b_start = button("Start Recon", "primary", self.toggle)

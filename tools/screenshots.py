@@ -98,6 +98,17 @@ def main():
     shot("Aircraft")
     w.pages["Aircraft"].toggle()
 
+    start = ctl.gps.t0
+    for i in range(160):          # let the demo mesh be heard along the streets
+        ctl.gps.t0 = start - i * 4
+        ctl.demo_lora.step()
+    ctl.gps.t0 = start
+    w.open_page("LoRa")
+    run(1.0)
+    w.pages["LoRa"]._picked(1, 0)
+    w.pages["LoRa"].fit_map()
+    shot("LoRa")
+
     route = [(lat, lon), (lat, lon + 0.006), (lat + 0.004, lon + 0.006), (lat + 0.004, lon - 0.004),
              (lat - 0.003, lon - 0.004)]
     page = w.pages["Plan"]
@@ -118,6 +129,21 @@ def main():
     w.resize(960, 600)
     run(1.5)
     shot("Wardrive", "wardrive-small")
+    # And turned on its side: every page fits a portrait screen.
+    w.resize(600, 960)
+    run(1.5)
+    shot("Wardrive", "wardrive-portrait")
+    shot("Recon", "recon-portrait")
+    w.rotation.display = PictureDisplay()
+    ctl.prefs["rotation"] = "90"
+    w.rotation.read()
+    w.open_page("Settings")
+    page = w.pages["Settings"]
+    page.scroll.verticalScrollBar().setValue(page.rot_box.mapTo(page.body, page.rot_box.rect().topLeft()).y() - 90)
+    run(0.5)
+    w.grab().save(str(out / "settings-display.png"))
+    print("saved settings-display")
+    page.scroll.verticalScrollBar().setValue(0)
     w.resize(*SIZE)
     run(1.0)
     ctl.stop_wardrive()
@@ -163,13 +189,38 @@ def main():
         page.open_spot(max(flock, key=lambda s: s.drives))
         shot("Sightings", "sightings-detail")
     page.back()
-    for name in ("Logs", "Hardware", "Nodes", "Settings", "About"):
+    shot("Logs")
+    logs = w.pages["Logs"]
+    wifi_logs = [f for f in logs._paths if f["kind"] == "Wi-Fi + BT"]
+    if wifi_logs:
+        logs.open_logs(wifi_logs[:1])
+        logs.analyzer.open(logs.analyzer.paths, wait=True)
+        logs.analyzer.open_section("wifi")
+        w.open_page("Logs")
+        run(0.5)
+        logs.analyzer.table.selectRow(2)
+        logs.analyzer.map.fit_rows()
+        shot("Logs", "logs-analyzer")
+        logs.show_list()
+    for name in ("Hardware", "Nodes", "Settings", "About"):
         shot(name)
     ctl.stats = demo_stats(work)
     ctl.stats.refresh(wait=True)
     shot("Stats")
     ctl.close()
     print("pictures in", out)
+
+
+class PictureDisplay:
+    """A laptop screen turned to portrait with KDE's tool, for the picture of Settings > Display."""
+    can_rotate = True
+    tool = type("Tool", (), {"name": "KDE display settings (kscreen-doctor)"})()
+
+    def current(self, hint=None):
+        return 90
+
+    def why_not(self):
+        return ""
 
 
 def demo_stats(work):

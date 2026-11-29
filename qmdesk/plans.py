@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QListWidget, QListWidgetIt
 from . import theme
 from .core import distance_m
 from .tilemap import TileMap
-from .widgets import Page, button, card, label
+from .widgets import Page, button, card, label, side_by_side
 
 PLAN_COLOR = "#c38bff"
 COVERED_M = 40.0
@@ -85,6 +85,7 @@ class PlanPage(Page):
         root.setSpacing(12)
         side, sl = card()
         side.setFixedWidth(290)
+        self.root, self.side = root, side
         sl.addWidget(label("YOUR PLANS", "section", 9))
         self.list = QListWidget()
         self.list.itemClicked.connect(self._open)
@@ -117,6 +118,11 @@ class PlanPage(Page):
         root.addLayout(body, 1)
         self._listed = None
         self._centered = False
+
+    def set_shape(self, shape):
+        """Portrait: the map on top and the plans under it."""
+        super().set_shape(shape)
+        side_by_side(self.root, self.side, shape, 290, 340)
 
     def _paths(self):
         return sorted(plans_dir(self.ctl.root).glob("*.geojson"))

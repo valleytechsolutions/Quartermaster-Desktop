@@ -13,6 +13,8 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto", "map_files": [
             "live_hidden": [],          # live list columns turned off by the user
             "wardrive_split": [],       # map and live list heights
             "map_focus": False,         # the Wardrive map over the whole page
+            "lora": True,               # listen with a LoRa radio when one is plugged in
+            "rotation": "system",       # "system", "auto" or 0, 90, 180, 270 (display.py)
             # Kismet-style extras: your own networks (spoof alerts), sub-GHz sensors and your car's tyre sensors.
             "my_networks": [], "sensors": "auto", "sensor_plan": "auto", "my_sensors": []}
 

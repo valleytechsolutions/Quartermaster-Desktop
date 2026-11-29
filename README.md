@@ -52,11 +52,13 @@ of it sits a desktop app.
   skimmers, Wi-Fi Pineapples, Flipper Zeros, Biscuits, Pwnagotchis, deauth floods and evil twins, plus wireless IDS
   checks: networks that drop their security, spoofed copies of your own networks, Karma access points and malformed
   network names. All on from the start.
-- **[Hardware and nodes](docs/Hardware-and-nodes.md)**: plug in any Wi-Fi adapter, Bluetooth dongle, GPS, RTL-SDR or
-  ESP32 board and it is used straight away. Add, pair and flash Quartermaster Nodes from the app.
+- **[Hardware and nodes](docs/Hardware-and-nodes.md)**: plug in any Wi-Fi adapter, Bluetooth dongle, GPS, RTL-SDR,
+  LoRa radio or ESP32 board and it is used straight away. Add, pair and flash Quartermaster Nodes from the app.
 - **[Foxhunt](docs/Recon-and-Foxhunt.md#foxhunt)**: walk or drive to one device, with a signal meter, warmer or
   colder, Geiger clicks and its likely place on the map.
 - **[Aircraft](docs/Aircraft.md)**: a live map of the planes an RTL-SDR stick hears, each pointing where it flies.
+- **[LoRa](docs/LoRa.md)**: plug in a Meshtastic or MeshCore radio and every node it hears is mapped, listed and
+  logged packet by packet, ready for WDGWars and Wardrift.
 - **[Sensors](docs/Sensors.md)**: tyre pressure sensors, weather stations, meters and remotes heard through rtl_433,
   and a **Car following you?** alert when a car's tyre sensors keep turning up along your route.
 - **[Plan a drive](docs/Plan-a-drive.md)**: draw the streets you mean to cover and see how much you have done.
@@ -83,7 +85,8 @@ of it sits a desktop app.
 | ![Settings and offline maps](docs/screenshots/settings.png) Settings and offline maps | ![Drive summary](docs/screenshots/drive-summary.png) Drive summary |
 | ![Hardware](docs/screenshots/hardware.png) Hardware | ![Nodes](docs/screenshots/nodes.png) Nodes |
 | ![Stats](docs/screenshots/stats.png) Stats | ![Logs](docs/screenshots/logs.png) Logs |
-| ![Sensors](docs/screenshots/sensors.png) Sensors | ![Boot](docs/screenshots/boot.png) Start |
+| ![LoRa](docs/screenshots/lora.png) LoRa | ![Sensors](docs/screenshots/sensors.png) Sensors |
+| ![Boot](docs/screenshots/boot.png) Start | |
 
 ## Runs on
 

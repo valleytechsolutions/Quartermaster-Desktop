@@ -18,14 +18,16 @@ Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles, 
 | [What it detects](Detections.md) | Every camera, tracker, hacker tool and attack it alerts on, and what each needs. |
 | [Hardware and nodes](Hardware-and-nodes.md) | Adapters, dongles and GPS found as you plug them in; adding, pairing and flashing ESP32 nodes. |
 | [Aircraft](Aircraft.md) | A live map of the planes an RTL-SDR stick hears. |
+| [LoRa](LoRa.md) | Meshtastic and MeshCore nodes a LoRa radio on USB hears, mapped and logged. |
 | [Sensors](Sensors.md) | Tyre sensors, weather stations and meters an RTL-SDR stick hears, and cars that follow you. |
 | [Plan a drive](Plan-a-drive.md) | Draw the streets you mean to cover and see how much you have done. |
 | [Analyze](Analyze.md) | After a drive: the route, security, most seen networks, vendors and every alert on the map, and a report to share. |
 | [Sightings](Sightings.md) | Every alert from every drive on one map: where the Flock and Ring cameras, ALPR, skimmers and trackers are, and how often you pass them. |
 | [Offline maps](Offline-maps.md) | Download the streets of an area so the maps work with no connection. |
-| [Logs and uploads](Logs-and-uploads.md) | WiGLE CSV logs, uploads to WiGLE, WDGWars and Wardrift, and exports to KML, GPX and GeoJSON. |
+| [Logs and uploads](Logs-and-uploads.md) | Every log, the log analyzer (Wi-Fi, Bluetooth, LoRa, aircraft and alerts), and uploads., and exports to KML, GPX and GeoJSON. |
 | [Stats](Stats.md) | Your own numbers, ranks and growth on WiGLE, WDGWars and Wardrift. |
 | [Settings](Settings.md) | Every Quartermaster setting, the Maximum coverage profile and the map source. |
+| [Screen rotation](Screen-rotation.md) | Turn the screen any way up, or let a convertible turn it by itself; every page fits portrait too. |
 
 ## Help
 

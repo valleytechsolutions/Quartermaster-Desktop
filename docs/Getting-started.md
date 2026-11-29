@@ -33,7 +33,7 @@
 | Foxhunt | Walk or drive to one device. |
 | Aircraft | Live plane map from an RTL-SDR stick. |
 | Plan | Draw a drive to cover. |
-| Logs | Every log and where it has been uploaded. |
+| Logs | Every log and where it has been uploaded. Open one to see everything in it, kind by kind, on a map. |
 | Hardware | Everything plugged in: Wi-Fi, Bluetooth, GPS, RTL-SDR and ESP32 boards, and the fix for any adapter that does not start. |
 | Nodes | Quartermaster Nodes: add, pair and flash ESP32 boards. See [Hardware and nodes](Hardware-and-nodes.md). |
 | Settings | API Keys for WiGLE, WDGWars and Wardrift with Upload now, every Quartermaster setting, scan profiles and offline maps. |
@@ -47,6 +47,7 @@
 | Alt+1 to Alt+9, Alt+0 | Open the first ten pages, in the order of the sidebar |
 | Ctrl+B, or the logo | Side bar with names, or icons only. Under 1100 pixels wide it starts as icons. |
 | F1 | Every shortcut on one card |
+| Ctrl+Shift+R | Turn the screen a quarter, clockwise. See [Screen rotation](Screen-rotation.md). |
 | F11 | Full screen on and off |
 | Ctrl+Q, or **Quit** in the side bar | Quit. A running wardrive or Recon is saved first. |
 | Mouse wheel, + and − buttons | Zoom a map |

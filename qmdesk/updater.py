@@ -98,8 +98,12 @@ def terminal(which=shutil.which):
     return None
 
 
-def script(pid, version, installer=INSTALLER, launcher=LAUNCHER):
-    """The steps the terminal window runs: wait for the app to close, install, open the new version."""
+APP = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "quartermaster-desktop" / "app"
+
+
+def script(pid, version, installer=INSTALLER, launcher=LAUNCHER, app=APP):
+    """The steps the terminal window runs: wait for the app to close, install, check that the version it installed is
+    the one wanted, and open it."""
     target = "version %s" % version if version else "the latest version"
     return """#!/bin/bash
 echo
@@ -107,6 +111,14 @@ echo "  Updating Quartermaster Desktop to %(target)s"
 echo
 while kill -0 %(pid)d 2>/dev/null; do sleep 0.5; done
 if curl -fsSL %(installer)s | bash; then
+    got="$(sed -n 's/^__version__ = "\\(.*\\)"/\\1/p' %(init)s 2>/dev/null)"
+    if [ -n %(want)s ] && [ "$got" != %(want)s ]; then
+        echo
+        echo "  The installer put in version ${got:-unknown}, not %(want_text)s."
+        echo "  GitHub may still be catching up. Wait a minute and press Update again."
+        echo "  Press Enter to open the app."
+        read -r _
+    fi
     echo
     echo "  Opening Quartermaster Desktop..."
     if [ -x %(launcher)s ]; then
@@ -119,7 +131,9 @@ else
     echo "  Press Enter to close this window."
     read -r _
 fi
-""" % {"target": target, "pid": int(pid), "installer": shlex.quote(installer), "launcher": shlex.quote(str(launcher))}
+""" % {"target": target, "pid": int(pid), "installer": shlex.quote(installer), "launcher": shlex.quote(str(launcher)),
+       "init": shlex.quote(str(Path(app) / "qmdesk" / "__init__.py")), "want": shlex.quote(version or ""),
+       "want_text": version or "the latest"}
 
 
 def command_line(installer=INSTALLER):

@@ -16,6 +16,8 @@ if [ -z "${BASH_VERSION:-}" ]; then
 fi
 set -u
 REPO="https://github.com/valleytechsolutions/Quartermaster-Desktop.git"
+# Releases are cut from main. Always take main, whatever branch GitHub shows first.
+BRANCH="${QMDESK_BRANCH:-main}"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 HOME_DIR="$DATA/quartermaster-desktop"
 APP="$HOME_DIR/app"
@@ -50,7 +52,7 @@ else
     say "Downloading Quartermaster Desktop"
     command -v git >/dev/null || sudo apt-get install -y -q git || fail "could not install git."
     work="$(mktemp -d)"
-    git clone -q --depth 1 "$REPO" "$work/src" || fail "could not download it from GitHub. Check your connection."
+    git clone -q --depth 1 --branch "$BRANCH" "$REPO" "$work/src" || fail "could not download it from GitHub. Check your connection."
     src="$work/src"
 fi
 version="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$src/qmdesk/__init__.py")"

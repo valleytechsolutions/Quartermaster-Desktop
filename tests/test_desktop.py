@@ -694,6 +694,28 @@ def test_update_check_and_the_update_script(tmp_path):
     assert (tmp_path / "update.sh").stat().st_mode & 0o777 == 0o700
 
 
+def test_update_installs_main_and_checks_the_version_it_got(tmp_path):
+    """GitHub's default branch is not always main: the installer must clone main, where releases are cut, and the
+    update window must notice when the version it installed is not the one it went for."""
+    import subprocess
+    from pathlib import Path
+    from qmdesk import updater
+    installer = (Path(__file__).resolve().parent.parent / "install.sh").read_text()
+    assert 'BRANCH="${QMDESK_BRANCH:-main}"' in installer
+    assert 'git clone -q --depth 1 --branch "$BRANCH"' in installer
+    app = tmp_path / "app"
+    (app / "qmdesk").mkdir(parents=True)
+    for installed, warned in (("0.3.0", False), ("0.2.3", True)):
+        (app / "qmdesk" / "__init__.py").write_text('__version__ = "%s"\n' % installed)
+        text = updater.script(1, "0.3.0", installer="file:///dev/null", launcher=tmp_path / "none", app=app)
+        # Run it with curl and the wait loop stubbed out, answering the "press Enter" prompt.
+        text = text.replace("while kill -0 1", "while false").replace("curl -fsSL file:///dev/null", "true")
+        text = text.replace("sleep 4", "true")
+        out = subprocess.run(["bash", "-c", text], input="\n", capture_output=True, text=True, timeout=20).stdout
+        assert ("not 0.3.0" in out) == warned, out
+        assert "Opening Quartermaster Desktop" in out
+
+
 def test_update_button_sits_above_quit(app, tmp_path):
     from qmdesk.window import MainWindow
     ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)

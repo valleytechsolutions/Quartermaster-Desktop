@@ -1,0 +1,381 @@
+"""Turning the screen (display.py, rotation.py) and every page fitting a portrait, landscape or small screen."""
+
+import os
+import time
+
+import pytest
+from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QWidget
+
+from quartermaster import config
+
+from qmdesk import display
+from qmdesk.core import Controller
+from qmdesk.widgets import Reflow, shape_of
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+class Runner:
+    """Stands in for the display tools: answers from a table and remembers what was asked."""
+
+    def __init__(self, answers):
+        self.answers, self.calls = answers, []
+
+    def __call__(self, command, timeout=None):
+        self.calls.append(list(command))
+        for start, answer in self.answers.items():
+            if " ".join(command).startswith(start):
+                return answer(command) if callable(answer) else answer
+        return 0, ""
+
+
+XRANDR = """Screen 0: minimum 320 x 200, current 800 x 1280, maximum 16384 x 16384
+eDP-1 connected primary 800x1280+0+0 left (normal left inverted right x axis y axis) 108mm x 172mm
+   1280x800      60.00*+
+HDMI-1 disconnected (normal left inverted right x axis y axis)
+DP-1 connected 1920x1080+800+0 (normal left inverted right x axis y axis) 527mm x 296mm
+"""
+
+
+# The words of each tool
+def test_angles_and_choices():
+    assert display.turned(270, 90) == 0 and display.turned(90, 180) == 270
+    assert display.portrait(90) and display.portrait(270) and not display.portrait(180)
+    assert display.normalize("auto") == "auto" and display.normalize(" System ") == "system"
+    assert display.normalize("90") == "90" and display.normalize(450) == "90"
+    assert display.normalize("45") == "system" and display.normalize("sideways") == "system"
+    assert display.describe(90) == "Portrait right (90°)"
+
+
+def test_xrandr_reads_and_turns_and_maps_the_touch_screen(monkeypatch):
+    monkeypatch.setattr(display.shutil, "which", lambda name: "/usr/bin/" + name)
+    run = Runner({"xrandr --query": (0, XRANDR),
+                  "xinput list": (0, "Virtual core pointer\nGoodix Capacitive TouchScreen\nSYNA Touchpad\n"
+                                     "Wacom Pen stylus\nAT Translated Set 2 keyboard\n")})
+    tool = display.XRandr(run, {"DISPLAY": ":0"})
+    assert tool.usable()
+    screens = tool.screens()
+    assert [(s.name, s.angle, s.primary) for s in screens] == [("eDP-1", 270, True), ("DP-1", 0, False)]
+    s = display.pick(screens)
+    assert s.name == "eDP-1"                                    # the built-in panel first
+    assert display.pick(screens, hint="DP-1").name == "DP-1"    # unless the app is on another screen
+    assert tool.rotate(s, 90) == (True, "")
+    assert ["xrandr", "--output", "eDP-1", "--rotate", "right"] in run.calls
+    mapped = [c for c in run.calls if c[:2] == ["xinput", "map-to-output"]]
+    assert mapped == [["xinput", "map-to-output", "Goodix Capacitive TouchScreen", "eDP-1"],
+                      ["xinput", "map-to-output", "Wacom Pen stylus", "eDP-1"]]
+    # Not on Wayland, where xrandr only reaches XWayland.
+    assert not display.XRandr(run, {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}).usable()
+
+
+def test_xrandr_on_a_bare_x_server():
+    out = "Screen 0: minimum 1 x 1, current 1280 x 800, maximum 1280 x 800\nscreen connected 1280x800+0+0 0mm x 0mm\n"
+    tool = display.XRandr(Runner({"xrandr --query": (0, out)}), {"DISPLAY": ":7"})
+    assert [(s.name, s.angle) for s in tool.screens()] == [("screen", 0)]
+
+
+def test_kscreen_doctor(monkeypatch):
+    data = ('{"outputs": [{"id": 1, "name": "eDP-1", "connected": true, "enabled": true, "rotation": 8, '
+            '"type": 7, "priority": 1}, {"id": 2, "name": "HDMI-A-1", "connected": false, "enabled": false, '
+            '"rotation": 1}]}')
+    run = Runner({"kscreen-doctor -j": (0, "kscreen.doctor: some log line\n" + data)})
+    tool = display.KScreen(run, {})
+    screens = tool.screens()
+    assert [(s.name, s.angle, s.internal) for s in screens] == [("eDP-1", 90, True)]
+    assert tool.rotate(screens[0], 270) == (True, "")
+    assert run.calls[-1] == ["kscreen-doctor", "output.eDP-1.rotation.left"]
+    assert tool.rotate(screens[0], 0)[0] and run.calls[-1] == ["kscreen-doctor", "output.eDP-1.rotation.normal"]
+
+
+def test_wlr_randr_json_and_text():
+    run = Runner({"wlr-randr --json": (0, '[{"name": "DSI-1", "enabled": true, "transform": "270"}]')})
+    tool = display.Wlr(run, {"WAYLAND_DISPLAY": "wayland-1"})
+    assert [(s.name, s.angle) for s in tool.screens()] == [("DSI-1", 270)]
+    tool.rotate(tool.screens()[0], 180)
+    assert run.calls[-1] == ["wlr-randr", "--output", "DSI-1", "--transform", "180"]
+    old = Runner({"wlr-randr --json": (1, "unknown option"),
+                  "wlr-randr": (0, 'HDMI-A-1 "Some Monitor"\n  Enabled: yes\n  Transform: 90\n')})
+    assert [(s.name, s.angle) for s in display.Wlr(old, {}).screens()] == [("HDMI-A-1", 90)]
+
+
+def test_the_right_tool_for_each_desktop(monkeypatch):
+    monkeypatch.setattr(display.shutil, "which", lambda name: "/usr/bin/" + name)
+    kde = display.choose(Runner({}), {"XDG_CURRENT_DESKTOP": "KDE", "WAYLAND_DISPLAY": "wayland-0"})
+    assert isinstance(kde, display.KScreen)
+    assert isinstance(display.choose(Runner({}), {"XDG_CURRENT_DESKTOP": "XFCE", "DISPLAY": ":0"}), display.XRandr)
+    assert isinstance(display.choose(Runner({}), {"XDG_CURRENT_DESKTOP": "labwc:wlroots",
+                                                  "WAYLAND_DISPLAY": "wayland-0"}), display.Wlr)
+    gnome = {"XDG_CURRENT_DESKTOP": "GNOME", "WAYLAND_DISPLAY": "wayland-0", "XDG_SESSION_TYPE": "wayland"}
+    assert display.choose(Runner({}), gnome) is None
+    d = display.Display(Runner({}), gnome)
+    assert not d.can_rotate and "GNOME" in d.why_not()
+    assert d.rotate(90)[0] is False
+    monkeypatch.setattr(display.shutil, "which", lambda name: None)
+    assert display.choose(Runner({}), {"XDG_CURRENT_DESKTOP": "XFCE", "DISPLAY": ":0"}) is None
+
+
+def test_display_turns_only_when_needed(monkeypatch):
+    monkeypatch.setattr(display.shutil, "which", lambda name: "/usr/bin/" + name)
+    run = Runner({"xrandr --query": (0, XRANDR),
+                  "xrandr --output": (1, "xrandr: output eDP-1 cannot use rotation \"right\" reflection \"none\"")})
+    d = display.Display(run, {"DISPLAY": ":0", "XDG_CURRENT_DESKTOP": "MATE"})
+    assert d.current() == 270
+    assert d.rotate(270) == (True, "", "eDP-1")
+    assert not any(c[:2] == ["xrandr", "--output"] for c in run.calls)
+    ok, message, name = d.rotate(90)
+    assert not ok and "cannot use rotation" in message and name == "eDP-1"
+    assert d.rotate(45)[0] is False
+
+
+# Automatic
+@pytest.mark.parametrize("x, y, z, want", [
+    (0.0, -9.8, 0.0, 0),        # held the usual way
+    (9.8, 0.0, 0.0, 270),       # left edge up
+    (-9.8, 0.0, 0.0, 90),       # right edge up
+    (0.0, 9.8, 0.0, 180),       # upside down
+    (6.9, -6.9, 0.0, None),     # halfway: stays as it was
+    (0.3, -0.2, 9.8, None),     # lying flat on the desk
+])
+def test_which_way_up(x, y, z, want):
+    assert display.orientation_from(x, y, z, last=None) == want
+
+
+def test_accelerometer_from_sysfs(tmp_path):
+    dev = tmp_path / "iio:device0"
+    dev.mkdir()
+    for name, value in (("name", "accel_3d"), ("in_accel_x_raw", "0"), ("in_accel_y_raw", "512"),
+                        ("in_accel_z_raw", "30"), ("mount_matrix", "1, 0, 0; 0, -1, 0; 0, 0, 1")):
+        (dev / name).write_text(value + "\n")
+    base = tmp_path / "iio:device1"
+    base.mkdir()
+    for name, value in (("in_accel_x_raw", "0"), ("in_accel_y_raw", "0"), ("label", "accel-base")):
+        (base / name).write_text(value)
+    accel = display.Accelerometer(tmp_path)
+    assert accel and accel.path == dev
+    x, y, z = accel.reading()
+    assert (x, y) == (0, -512)                          # the mount matrix puts it the usual way up
+    assert display.orientation_from(x, y, z) == 0
+    assert not display.Accelerometer(tmp_path / "none")
+    assert display.mount_matrix("rubbish") == [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+
+
+# The window's side
+class FakeDisplay:
+    can_rotate = True
+
+    def __init__(self, angle=0, works=True):
+        self.angle, self.works, self.turns = angle, works, []
+        self.tool = type("T", (), {"name": "a test tool"})()
+
+    def current(self, hint=None):
+        return self.angle
+
+    def rotate(self, angle, hint=None):
+        if not self.works:
+            return False, "the tool said no", "eDP-1"
+        self.turns.append(angle)
+        self.angle = angle
+        return True, "", "eDP-1"
+
+    def why_not(self):
+        return ""
+
+
+def window_with(tmp_path, app):
+    from qmdesk.window import MainWindow
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    w = MainWindow(ctl, splash=False)
+    w.resize(960, 600)
+    w.show()
+    app.processEvents()
+    return w
+
+
+def test_turn_keep_and_turn_back(app, tmp_path):
+    from qmdesk import rotation
+    w = window_with(tmp_path, app)
+    try:
+        fake = FakeDisplay(0)
+        w.rotation.display = fake
+        assert w.rotation.choose("90")
+        assert fake.angle == 90 and w.ctl.prefs["rotation"] == "90"
+        card = w.rotation.confirm
+        assert isinstance(card, rotation.KeepCard)
+        card._answer(False)                         # "Turn back"
+        assert fake.angle == 0 and w.ctl.prefs["rotation"] == "system"
+        assert w.rotation.confirm is None
+
+        w.rotation.step(90)                         # Ctrl+Shift+R
+        assert fake.angle == 90
+        w.rotation.confirm._answer(True)            # "Keep"
+        assert fake.angle == 90 and w.ctl.prefs["rotation"] == "90"
+
+        w.rotation.step(90)
+        card = w.rotation.confirm
+        for _ in range(rotation.CONFIRM_SECONDS):   # nobody answers: it turns back by itself
+            card._tick()
+        assert fake.angle == 90 and w.ctl.prefs["rotation"] == "90"
+
+        fake.works = False
+        assert not w.rotation.choose("270")
+        assert w.ctl.prefs["rotation"] == "90" and "said no" in w.rotation.message
+    finally:
+        w.close()
+
+
+def test_opening_puts_back_the_turn(app, tmp_path):
+    w = window_with(tmp_path, app)
+    try:
+        fake = FakeDisplay(0)
+        w.rotation.display = fake
+        w.ctl.prefs["rotation"] = "270"
+        w.rotation.start()
+        assert fake.turns == [270] and w.rotation.confirm is None     # no question when the app opens
+        w.ctl.prefs["rotation"] = "system"
+        fake.turns.clear()
+        w.rotation.start()
+        assert fake.turns == []                                         # left alone
+    finally:
+        w.close()
+
+
+def test_automatic_follows_the_sensor(app, tmp_path, monkeypatch):
+    from qmdesk import rotation
+    w = window_with(tmp_path, app)
+    try:
+        fake = FakeDisplay(0)
+        w.rotation.display = fake
+
+        class Sensor:
+            def __init__(self):
+                self.value = 0
+
+            def __bool__(self):
+                return True
+
+            def angle(self):
+                return self.value
+
+            def release(self):
+                pass
+
+        sensor = Sensor()
+        monkeypatch.setattr(rotation, "SensorProxy", lambda: sensor)
+        clock = [100.0]
+        monkeypatch.setattr(rotation.time, "monotonic", lambda: clock[0])
+        assert w.rotation.choose("auto")
+        assert w.ctl.prefs["rotation"] == "auto"
+        sensor.value = 90
+        w.rotation._follow()
+        clock[0] += 0.5
+        w.rotation._follow()
+        assert fake.turns == []                     # not yet: it has to stay there a moment
+        clock[0] += rotation.SETTLE
+        w.rotation._follow()
+        assert fake.turns == [90] and w.ctl.prefs["rotation"] == "auto" and w.rotation.confirm is None
+        w.rotation.choose("0")
+        assert not w.rotation.auto_timer.isActive()
+    finally:
+        w.close()
+
+
+# Every page on every shape
+SIZES = ((600, 960), (960, 600), (480, 800), (800, 480), (1280, 800), (800, 1280))
+
+
+def overflow(page):
+    """Widgets that stick out past the page's right edge, or the bottom of a page that does not scroll."""
+    bad = []
+    for w in page.findChildren(QWidget):
+        if not w.isVisibleTo(page) or w.width() <= 0 or w.height() <= 0:
+            continue
+        top_left = w.mapTo(page, w.rect().topLeft())
+        right = top_left.x() + w.width()
+        scrolled = False
+        p = w.parentWidget()
+        while p is not None and p is not page:
+            if isinstance(p, QAbstractScrollArea):
+                scrolled = True
+                break
+            p = p.parentWidget()
+        if scrolled:
+            continue
+        if right > page.width() + 1 or top_left.y() + w.height() > page.height() + 1:
+            bad.append("%s %s at %d,%d %dx%d" % (type(w).__name__, w.objectName() or "", top_left.x(), top_left.y(),
+                                                  w.width(), w.height()))
+    return bad
+
+
+def test_every_page_fits_every_shape(app, tmp_path):
+    from qmdesk.window import NAV
+    w = window_with(tmp_path, app)
+    try:
+        w.ctl.start_wardrive()
+        for size in SIZES:
+            w.resize(*size)
+            for _ in range(5):
+                app.processEvents()
+                time.sleep(0.01)
+            assert w.width() == size[0] and w.height() == size[1]
+            want = shape_of(w.stack.width(), w.stack.height())
+            assert w.shape == want
+            if size[1] > size[0]:
+                assert w.shape == "narrow" and w._rail
+            for name, *_ in NAV:
+                w.open_page(name)
+                w.refresh()
+                for _ in range(3):
+                    app.processEvents()
+                page = w.pages[name]
+                assert page.shape == w.shape
+                assert page.minimumSizeHint().width() <= page.width(), (name, size)
+                bad = overflow(page)
+                assert not bad, (name, size, bad[:5])
+            # The header never runs off the window either.
+            assert not overflow(w.topbar), (size, overflow(w.topbar)[:5])
+    finally:
+        w.ctl.stop_wardrive()
+        w.close()
+
+
+def test_portrait_stacks_side_by_side_parts(app, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QBoxLayout
+    w = window_with(tmp_path, app)
+    try:
+        w.resize(600, 960)
+        app.processEvents()
+        assert w.shape == "narrow" and not overflow(w.topbar)
+        assert w.pages["Recon"].body.direction() == QBoxLayout.Direction.TopToBottom
+        assert w.pages["Aircraft"].split.orientation() == Qt.Orientation.Vertical
+        assert w.pages["Foxhunt"].root.direction() == QBoxLayout.Direction.BottomToTop
+        assert w.pages["Wardrive"].counters.columns == 4
+        w.resize(960, 600)
+        app.processEvents()
+        assert w.shape == "wide" and w.topbar.height() == 58
+        assert w.pages["Recon"].body.direction() == QBoxLayout.Direction.LeftToRight
+        assert w.pages["Aircraft"].split.orientation() == Qt.Orientation.Horizontal
+        assert w.pages["Wardrive"].counters.columns == 7          # every counter in one row on the 8" laptop
+    finally:
+        w.close()
+
+
+def test_reflow_rows_are_even(app):
+    box = Reflow(min_width=100, spacing=8)
+    for _ in range(6):
+        box.add(QWidget())
+    assert box.fits(1000) == 6
+    assert box.fits(600) == 3            # 5 would fit, but 3 + 3 beats 5 + 1
+    assert box.fits(300) == 2
+    assert box.fits(50) == 1
+
+
+def test_the_choice_is_kept_between_runs(tmp_path):
+    from qmdesk.prefs import Prefs
+    path = tmp_path / "desktop.json"
+    Prefs(path).set("rotation", "270")
+    assert Prefs(path)["rotation"] == "270"
+    assert Prefs(tmp_path / "new.json")["rotation"] == "system"

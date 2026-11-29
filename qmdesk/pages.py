@@ -3,14 +3,15 @@
 import subprocess
 import time
 
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout)
+                               QTableWidgetItem, QVBoxLayout, QWidget)
 
 from quartermaster import accounts
 
 from . import __version__, theme
-from .widgets import Chip, Page, StatCard, button, card, fmt_size, label
+from .widgets import Chip, Page, Reflow, StatCard, button, card, fmt_size, label
 
 
 def table(columns, stretch=0):
@@ -25,6 +26,63 @@ def table(columns, stretch=0):
     t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
     t.horizontalHeader().setSectionResizeMode(stretch, QHeaderView.ResizeMode.Stretch)
     return t
+
+
+class ColumnFitter(QObject):
+    """Keeps a table from scrolling sideways: when its columns do not fit, the least useful ones step aside, and
+    come back when there is room. `order` lists the columns from most to least useful; columns not in it stay."""
+
+    def __init__(self, table, order, widths=None):
+        super().__init__(table)
+        self.table, self.order, self.widths = table, list(order), dict(widths or {})
+        self.user_hidden = set()
+        table.viewport().installEventFilter(self)
+        model = table.model()
+        for signal in (model.rowsInserted, model.modelReset, model.layoutChanged):
+            signal.connect(self._soon)
+        self._pending = False
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Resize:
+            self._soon()
+        return False
+
+    def _soon(self, *_):
+        if not self._pending:
+            self._pending = True
+            QTimer.singleShot(0, self.fit)
+
+    def fit(self):
+        self._pending = False
+        t = self.table
+        room = t.viewport().width()
+        if room <= 0:
+            return
+        header = t.horizontalHeader()
+        need = {}
+        for c in range(header.count()):
+            need[c] = self.widths.get(c) or max(t.sizeHintForColumn(c), header.sectionSizeHint(c))
+        count = header.count()
+        keep = [c for c in range(count) if c not in self.order]
+        used = sum(need[c] for c in keep)
+        shown = set(keep)
+        for c in self.order:
+            if c in self.user_hidden:
+                continue
+            if used + need[c] <= room or c == self.order[0]:
+                shown.add(c)
+                used += need[c]
+        for c in range(count):
+            hide = c not in shown
+            if t.isColumnHidden(c) != hide:
+                t.setColumnHidden(c, hide)
+
+
+def fit_columns(table, order, widths=None):
+    """See ColumnFitter."""
+    table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    table._fitter = ColumnFitter(table, order, widths)
+    return table._fitter
 
 
 def cell(text, color=None, mono=False):
@@ -52,6 +110,7 @@ class LogsPage(Page):
         lay.addWidget(label("WigleWifi-1.6 CSV logs, ready for WiGLE, WDGWars and Wardrift. Aircraft and mesh logs go "
                             "to WDGWars and Wardrift only.", "help", 9.5, wrap=True))
         self.table = table(("Log", "Kind", "Size", "Saved", "WiGLE", "WDGWars", "Wardrift"))
+        fit_columns(self.table, (0, 4, 5, 6, 3, 1, 2))
         self.table.cellDoubleClicked.connect(lambda row, col: self.analyze())
         lay.addWidget(self.table, 1)
         lay.addWidget(label("Double-click a Wi-Fi log to analyze it.", "muted", 8.5))
@@ -105,14 +164,14 @@ class UploadsPage(Page):
     def __init__(self, ctl, parent=None):
         super().__init__(ctl, parent)
         lay = page_layout(self)
-        stats = QHBoxLayout()
+        stats = self.counters = Reflow(min_width=112)
         self.cards = {}
         for service, name in accounts.SERVICE_NAMES.items():
             c = StatCard(name, theme.GOLD)
             self.cards[service] = c
-            stats.addWidget(c, 1)
-        lay.addLayout(stats)
-        self.state = label("", "muted", 9.5)
+            stats.add(c)
+        lay.addWidget(stats)
+        self.state = label("", "muted", 9.5, wrap=True)
         lay.addWidget(self.state)
 
         keys_card, kl = card(QGridLayout, spacing=10)
@@ -130,19 +189,43 @@ class UploadsPage(Page):
             self.fields[field] = edit
             kl.addWidget(edit, row, 1)
         row = len(accounts.FIELDS) + 1
-        buttons = QHBoxLayout()
-        buttons.addWidget(button("Save keys", "primary", self.save_keys))
+        # Save, then a test for each site: one row on a laptop, the tests on rows of their own when narrow.
+        buttons = QVBoxLayout()
+        buttons.setSpacing(8)
+        self.key_buttons = QHBoxLayout()
+        self.key_buttons.addWidget(button("Save keys", "primary", self.save_keys))
+        buttons.addLayout(self.key_buttons)
+        self.test_rows = []
         for service, name in accounts.SERVICE_NAMES.items():
-            buttons.addWidget(button("Test %s" % name, None, lambda _=False, s=service: self.test(s)))
+            test = QWidget()
+            tl = QHBoxLayout(test)
+            tl.setContentsMargins(0, 0, 0, 0)
+            tl.addWidget(button("Test %s" % name, None, lambda _=False, s=service: self.test(s)))
             chip = Chip("")
             self.tests[service] = chip
-            buttons.addWidget(chip)
-        buttons.addStretch(1)
+            tl.addWidget(chip)
+            tl.addStretch(1)
+            self.test_rows.append(test)
+            self.key_buttons.addWidget(test)
+        self.key_buttons.addStretch(1)
+        self.key_column = buttons
         kl.addLayout(buttons, row, 0, 1, 2)
-        kl.addWidget(label("Keys are kept on this computer only, readable by your user alone.", "help", 9), row + 1,
+        kl.addWidget(label("Keys are kept on this computer only, readable by your user alone.", "help", 9, wrap=True), row + 1,
                      0, 1, 2)
         lay.addWidget(keys_card)
         lay.addStretch(1)
+
+    def fit(self, shape):
+        super().fit(shape)
+        narrow = shape == "narrow"
+        if narrow == (self.key_buttons.indexOf(self.test_rows[0]) < 0):
+            return
+        for test in self.test_rows:
+            (self.key_buttons if narrow else self.key_column).removeWidget(test)
+            if narrow:
+                self.key_column.addWidget(test)
+            else:
+                self.key_buttons.insertWidget(self.key_buttons.count() - 1, test)
 
     def actions(self):
         return [button("Upload now", "primary", self.upload)]

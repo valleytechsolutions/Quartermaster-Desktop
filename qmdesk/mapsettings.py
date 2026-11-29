@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QHBoxLayout,
                                QListWidgetItem, QProgressBar, QWidget)
 
 from . import offline, theme, tilemap
-from .widgets import button, card, fmt_size, label
+from .widgets import button, card, fmt_size, label, stack
 
 SOURCES = (("auto", "Offline files first, then online"), ("offline", "Offline files only"),
            ("online", "Online only"))
@@ -66,6 +66,7 @@ class MapsCard(QWidget):
                           "Only that area is fetched, from the free Protomaps builds, and kept as one file.",
                           "help", 9, wrap=True), 2, 1)
         form = QHBoxLayout()
+        self.form = form
         self.name = QLineEdit()
         self.name.setPlaceholderText("Name, like Home or Denver")
         self.name.setMinimumWidth(170)
@@ -110,6 +111,10 @@ class MapsCard(QWidget):
         g.addWidget(holder, 6, 1, 1, 2)
         self._listed = None
         tilemap.set_source(mode)
+
+    def fit(self, narrow):
+        """A narrow screen puts the name, area, detail and Download under each other."""
+        stack(self.form, narrow)
 
     # Where the area comes from
     def _bbox(self):

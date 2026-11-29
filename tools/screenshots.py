@@ -117,6 +117,21 @@ def main():
     w.resize(960, 600)
     run(1.5)
     shot("Wardrive", "wardrive-small")
+    # And turned on its side: every page fits a portrait screen.
+    w.resize(600, 960)
+    run(1.5)
+    shot("Wardrive", "wardrive-portrait")
+    shot("Recon", "recon-portrait")
+    w.rotation.display = PictureDisplay()
+    ctl.prefs["rotation"] = "90"
+    w.rotation.read()
+    w.open_page("Settings")
+    page = w.pages["Settings"]
+    page.scroll.verticalScrollBar().setValue(page.rot_box.mapTo(page.body, page.rot_box.rect().topLeft()).y() - 90)
+    run(0.5)
+    w.grab().save(str(out / "settings-display.png"))
+    print("saved settings-display")
+    page.scroll.verticalScrollBar().setValue(0)
     w.resize(*SIZE)
     run(1.0)
     ctl.stop_wardrive()
@@ -155,6 +170,18 @@ def main():
     shot("Stats")
     ctl.close()
     print("pictures in", out)
+
+
+class PictureDisplay:
+    """A laptop screen turned to portrait with KDE's tool, for the picture of Settings > Display."""
+    can_rotate = True
+    tool = type("Tool", (), {"name": "KDE display settings (kscreen-doctor)"})()
+
+    def current(self, hint=None):
+        return 90
+
+    def why_not(self):
+        return ""
 
 
 def demo_stats(work):

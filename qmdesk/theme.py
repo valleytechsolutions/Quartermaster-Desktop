@@ -119,6 +119,11 @@ QPushButton#primary { background: %(GOLD)s; color: #1a1300; border: 1px solid %(
 QPushButton#primary:hover { background: #ffc626; }
 QPushButton#danger { background: #3a1016; color: %(RED)s; border: 1px solid #6b1d27; }
 QPushButton#danger:hover { background: #4a141c; }
+QToolButton#rotTile { background: %(RAISED)s; border: 1px solid %(LINE)s; border-radius: 10px; padding: 8px 6px 6px;
+    color: %(MUTED)s; font-weight: 600; }
+QToolButton#rotTile:hover { border-color: %(FAINT)s; color: %(TEXT)s; }
+QToolButton#rotTile:checked { background: #2a2208; border-color: %(GOLD_DIM)s; color: %(GOLD)s; }
+QToolButton#rotTile:disabled { color: %(FAINT)s; }
 QPushButton#filter { border-radius: 14px; padding: 4px 12px; color: %(MUTED)s; }
 QPushButton#filter:checked { background: #2a2208; color: %(GOLD)s; border-color: %(GOLD_DIM)s; }
 QPushButton#mapTool { background: rgba(11,13,18,205); border: 1px solid %(LINE)s; border-radius: 13px;

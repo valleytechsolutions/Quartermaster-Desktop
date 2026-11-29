@@ -3,12 +3,12 @@ a list beside it. It shares the wardrive's receiver when a wardrive is listening
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QHBoxLayout, QSplitter, QVBoxLayout
+from PySide6.QtWidgets import QHBoxLayout, QSplitter, QVBoxLayout, QWidget
 
 from . import theme
-from .pages import cell, table
+from .pages import cell, fit_columns, table
 from .tilemap import TileMap
-from .widgets import Chip, Page, button, card, label
+from .widgets import Chip, ElideLabel, Page, button, card, label
 
 FEET_COLORS = ((2000, "#2fd27a"), (10000, "#b7e34a"), (20000, "#ffd400"), (30000, "#ff9a1f"), (40000, "#ff5ad1"),
                (99999, "#a77bff"))
@@ -92,31 +92,62 @@ class AircraftPage(Page):
         top = QHBoxLayout()
         self.state = Chip("Not listening")
         top.addWidget(self.state)
-        self.count = label("", "muted", 10)
-        top.addWidget(self.count)
-        top.addStretch(1)
-        for feet, color in FEET_COLORS:
-            key = label("▲ %s" % ("{:,} ft".format(feet) if feet < 99999 else "higher"), None, 8.5, QFont.Weight.Bold)
-            key.setStyleSheet("color: %s;" % color)
-            top.addWidget(key)
+        self.count = ElideLabel("")
+        self.count.setObjectName("muted")
+        self.count.setFont(theme.ui_font(10))
+        top.addWidget(self.count, 1)
+        # The altitude colours: beside the state on a laptop, on a line of their own on a portrait screen.
+        self.legend = label("", None, 8.5, QFont.Weight.Bold, wrap=True)
+        self.legend.setTextFormat(Qt.TextFormat.RichText)
+        self.legend.setText(" &nbsp; ".join(
+            '<span style="color:%s; white-space:nowrap">▲ %s</span>' % (
+                color, "{:,} ft".format(feet) if feet < 99999 else "higher") for feet, color in FEET_COLORS))
+        top.addWidget(self.legend)
+        self.top_row = top
         root.addLayout(top)
+        self.legend_row = QHBoxLayout()
+        root.addLayout(self.legend_row)
         split = QSplitter(Qt.Orientation.Horizontal)
+        self.split = split
         self.map = SkyMap()
         split.addWidget(self.map)
         side, sl = card()
         sl.addWidget(label("IN VIEW", "section", 9))
         self.table = table(("Flight", "Altitude", "Speed", "Away", "Heading", "Squawk"))
         self.table.cellClicked.connect(self._picked)
+        # Flight, how far, altitude first; the squawk code is the first to go when the list is narrow.
+        fit_columns(self.table, (0, 3, 1, 2, 4, 5))
         sl.addWidget(self.table, 1)
         self.detail = label("Pick a plane to follow it.", "help", 9.5, wrap=True)
         sl.addWidget(self.detail)
         split.addWidget(side)
         side.setMinimumWidth(440)
+        self.side = side
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
         split.setSizes([760, 460])
         root.addWidget(split, 1)
         self.codes = []
+
+    def fit(self, shape):
+        """Portrait: the sky map on top, the list of planes under it."""
+        super().fit(shape)
+        narrow = shape == "narrow"
+        self.side.setMinimumWidth(0 if narrow else (300 if shape == "short" else 440))
+        if narrow == (self.legend_row.indexOf(self.legend) >= 0):
+            return
+        (self.top_row if narrow else self.legend_row).removeWidget(self.legend)
+        if narrow:
+            self.legend_row.addWidget(self.legend)
+            self.legend_row.addStretch(1)
+        else:
+            while self.legend_row.count():
+                self.legend_row.takeAt(0)
+            self.top_row.addWidget(self.legend)
+        self.split.setOrientation(Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal)
+        self.side.setMinimumWidth(0 if narrow else (300 if shape == "short" else 440))
+        total = max(400, (self.split.height() if narrow else self.split.width()))
+        self.split.setSizes([total * 3 // 5, total * 2 // 5])
 
     def actions(self):
         self.b_listen = button("Listen", "primary", self.toggle)
@@ -152,8 +183,8 @@ class AircraftPage(Page):
         if here is not None:
             self.map.set_position(here[0], here[1], ctl.heading(), center=self.map.selected is None)
         if sky is None:
-            self.state.set("Not listening. Plug in an RTL-SDR stick and press Listen.")
-            self.count.setText("")
+            self.state.set("Not listening")
+            self.count.setText("Plug in an RTL-SDR stick and press Listen.")
             self.table.setRowCount(0)
             return
         st = sky.status()

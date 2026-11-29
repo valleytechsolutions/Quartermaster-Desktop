@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLineEdit, QScr
 
 from . import stats, theme
 from .pages import page_layout
-from .widgets import Chip, Page, button, label
+from .widgets import Chip, Page, button, label, stack
 
 COLORS = {"wigle": theme.BLUE, "wdgwars": theme.GREEN, "wardrift": theme.VIOLET}
 WHAT = {"wigle": "Wi-Fi networks", "wdgwars": "Total found", "wardrift": "Networks"}
@@ -361,6 +361,7 @@ class StatsPage(Page):
         holder = QWidget()
         holder.setLayout(row)
         row.setContentsMargins(0, 0, 0, 0)
+        self.card_row = row
         area = QScrollArea()
         area.setWidgetResizable(True)
         area.setFrameShape(QFrame.Shape.NoFrame)
@@ -370,7 +371,18 @@ class StatsPage(Page):
         area.viewport().setObjectName("statsViewport")
         area.setStyleSheet("#statsViewport, #statsHolder { background: transparent; }")
         lay.addWidget(area, 1)
+        self.area = area
         self._sig = None
+
+    def fit(self, shape):
+        """Portrait: the three sites under each other, scrolling down, instead of side by side."""
+        super().fit(shape)
+        narrow = shape == "narrow"
+        stack(self.card_row, narrow)
+        for c in self.cards.values():
+            c.setMinimumHeight(390 if narrow else 0)
+        self.area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff if narrow
+                                               else Qt.ScrollBarPolicy.ScrollBarAsNeeded)
 
     def actions(self):
         self.b_refresh = button("↻  Refresh", "primary", self.refresh_now)

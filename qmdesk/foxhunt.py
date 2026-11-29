@@ -14,7 +14,7 @@ from . import theme
 from .geiger import Geiger
 from .locate import rssi_distance
 from .tilemap import TileMap
-from .widgets import Chip, Page, button, card, label
+from .widgets import Chip, Page, button, card, label, side_by_side
 
 HISTORY_S = 90
 COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
@@ -79,10 +79,12 @@ class FoxhuntPage(Page):
         root = QHBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
         root.setSpacing(12)
+        self.root = root
 
         # Picker
         pick, pl = card()
         pick.setFixedWidth(290)
+        self.pick = pick
         pl.addWidget(label("PICK A DEVICE", "section", 9))
         self.search = QLineEdit()
         self.search.setPlaceholderText("Name, address or kind")
@@ -104,7 +106,7 @@ class FoxhuntPage(Page):
         head, hl = card(QHBoxLayout)
         names = QVBoxLayout()
         self.t_name = label("No target", None, 16, QFont.Weight.Bold)
-        self.t_detail = label("Pick a device on the left, or tap one on the Recon radar.", "muted", 9.5)
+        self.t_detail = label("Pick a device on the left, or tap one on the Recon radar.", "muted", 9.5, wrap=True)
         names.addWidget(self.t_name)
         names.addWidget(self.t_detail)
         chips = QHBoxLayout()
@@ -118,6 +120,7 @@ class FoxhuntPage(Page):
         self.signal = label("—", None, 30, QFont.Weight.Bold)
         self.signal.setFont(theme.mono_font(24, True))
         self.signal.setMinimumWidth(170)
+        self.head_layout = hl
         hl.addWidget(self.signal)
         self.b_sound = button("Sound on", "filter", self._sound, checkable=True)
         self.b_sound.setChecked(True)
@@ -142,6 +145,18 @@ class FoxhuntPage(Page):
             self.b_sound.setText("No sound")
             self.b_sound.setToolTip("Install alsa-utils for the Foxhunt clicks")
             self.b_sound.setEnabled(False)
+
+    def fit(self, shape):
+        """Portrait: the hunt on top, where the eye goes, and the list of devices under it."""
+        super().fit(shape)
+        narrow = shape == "narrow"
+        side_by_side(self.root, self.pick, shape, 290, 330)
+        small = shape != "wide"
+        self.signal.setMinimumWidth(0 if small else 170)
+        self.signal.setFont(theme.mono_font(19 if small else 24, True))
+        self.graph.setMinimumHeight(64 if shape == "short" else 120)
+        self.t_detail.setText(self.t_detail.text().replace("on the left", "below") if narrow
+                              else self.t_detail.text().replace("below", "on the left"))
 
     def actions(self):
         self.b_scan = button("Start Recon", "primary", self._scan)

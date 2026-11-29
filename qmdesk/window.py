@@ -92,6 +92,18 @@ class MainWindow(QMainWindow):
         self.b_window.setToolTip("Switch between full screen and a window (F11)")
         self.b_window.clicked.connect(self.toggle_full_screen)
         sl.addWidget(self.b_window)
+        # Update: gold once GitHub has a newer release; pressing it installs that release and reopens the app.
+        self.b_update = QWidgetButton("↻   Update")
+        self.b_update.setCheckable(False)
+        self.b_update.setObjectName("update")
+        self.b_update.setToolTip("Check for a new version of Quartermaster Desktop and install it")
+        self.b_update.clicked.connect(self.update_app)
+        sl.addWidget(self.b_update)
+        from .updater import Checker
+        self.updates = Checker(on_found=lambda version: self.later(lambda: self._update_found(version)))
+        if not getattr(ctl, "demo", False):
+            self.updates.start()
+        self._closing_for_update = False
         self.b_quit = QWidgetButton("✕   Quit")
         self.b_quit.setCheckable(False)
         self.b_quit.setObjectName("quit")
@@ -329,8 +341,67 @@ class MainWindow(QMainWindow):
         if page is not self.pages["Wardrive"] and ctl.wardriving:
             self.pages["Wardrive"].ctl.tick()
 
+    # Updates
+    def _update_found(self, version):
+        self.b_update.setText("↻   Update to %s" % version)
+        self.b_update.setProperty("available", True)
+        self.b_update.style().unpolish(self.b_update)
+        self.b_update.style().polish(self.b_update)
+        self.b_update.setToolTip("Quartermaster Desktop %s is out. Press to install it; the app reopens by itself."
+                                 % version)
+        self.toast("Quartermaster Desktop %s is out. Press Update at the bottom left to install it." % version,
+                   seconds=6)
+
+    def update_app(self):
+        from . import updater
+        if self.updates.state == updater.AVAILABLE:
+            self._offer_update(self.updates.version)
+            return
+        if self.updates.checking:
+            return
+        self.b_update.setText("↻   Checking…")
+        self.updates.check_now(lambda state, version: self.later(lambda: self._checked(state, version)))
+
+    def _checked(self, state, version):
+        from . import __version__, updater
+        if state == updater.AVAILABLE:
+            self._update_found(version)
+            self._offer_update(version)
+            return
+        self.b_update.setText("↻   Update")
+        if state == updater.UP_TO_DATE:
+            self.toast("You have the latest version (%s)." % __version__, theme.GREEN)
+        elif state == updater.OFFLINE:
+            self.toast("Could not reach GitHub to check for updates. Is the internet connected?", theme.AMBER)
+        else:
+            self.toast("Could not check for updates just now. Try again in a minute.", theme.AMBER)
+
+    def _offer_update(self, version):
+        from . import __version__, updater
+        scanning = self.ctl.wardriving or self.ctl.recon_running
+        text = ("Quartermaster Desktop %s is out (you have %s).\n\n"
+                "The app closes, a terminal window installs the update (it may ask for your password), "
+                "and the app opens again by itself." % (version, __version__))
+        if scanning:
+            text += "\n\nThe running scan stops and its log is saved first."
+        box = QMessageBox(QMessageBox.Icon.Question, "Update Quartermaster Desktop?", text,
+                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, self)
+        box.button(QMessageBox.StandardButton.Yes).setText("Update now")
+        if box.exec() != QMessageBox.StandardButton.Yes:
+            return
+        if not updater.start_update(version):
+            from PySide6.QtWidgets import QApplication
+            QApplication.clipboard().setText(updater.command_line())
+            QMessageBox.information(self, "Update Quartermaster Desktop",
+                                    "No terminal window was found, so the update command is copied. Open a "
+                                    "terminal, paste it (Ctrl+Shift+V), press Enter, then open the app again:"
+                                    "\n\n" + updater.command_line())
+            return
+        self._closing_for_update = True
+        self.close()
+
     def closeEvent(self, event):
-        if self.ctl.wardriving or self.ctl.recon_running:
+        if (self.ctl.wardriving or self.ctl.recon_running) and not self._closing_for_update:
             answer = QMessageBox.question(self, "Quit Quartermaster Desktop?",
                                           "The scan stops and its log is saved.",
                                           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
@@ -338,6 +409,7 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         self.timer.stop()
+        self.updates.stop()
         self.awake.stop(int(self.winId()))
         self.ctl.close()
         event.accept()

@@ -658,3 +658,52 @@ def test_helper_sets_a_country_only_when_none_is_set():
     assert session.do_set_country("US") == {"regdom": "GB", "changed": False} and session.system.ran == []
     with pytest.raises(radiod.Refused):
         session.do_set_country("../x")
+
+
+def test_update_check_and_the_update_script(tmp_path):
+    import json
+    from qmdesk import updater
+
+    def answer(tag):
+        return lambda url, current: json.dumps({"tag_name": tag}).encode()
+
+    assert updater.latest("0.2.2", answer("v0.2.3")) == (updater.AVAILABLE, "0.2.3")
+    assert updater.latest("0.2.2", answer("v0.2.2")) == (updater.UP_TO_DATE, "0.2.2")
+    assert updater.latest("0.2.10", answer("v0.2.9"))[0] == updater.UP_TO_DATE
+
+    def offline(url, current):
+        raise OSError("no network")
+
+    assert updater.latest("0.2.2", offline) == (updater.OFFLINE, None)
+    found = []
+    checker = updater.Checker("0.2.2", answer("v0.3.0"), on_found=found.append)
+    checker.check()
+    assert checker.state == updater.AVAILABLE and found == ["0.3.0"]
+    checker.opener = offline
+    checker.check()
+    assert checker.state == updater.AVAILABLE and checker.version == "0.3.0"   # a failed check keeps what was found
+
+    text = updater.script(4242, "0.3.0")
+    assert "kill -0 4242" in text and "| bash" in text and "setsid" in text and "0.3.0" in text
+    assert updater.terminal(lambda name: None) is None
+    assert updater.terminal(lambda name: "/usr/bin/" + name if name == "konsole" else None) == ["/usr/bin/konsole", "-e"]
+    ran = []
+    assert updater.start_update("0.3.0", pid=1, folder=tmp_path, popen=lambda cmd, **kw: ran.append(cmd),
+                                which=lambda name: "/usr/bin/xterm" if name == "xterm" else None)
+    assert ran == [["/usr/bin/xterm", "-e", "bash", str(tmp_path / "update.sh")]]
+    assert (tmp_path / "update.sh").stat().st_mode & 0o777 == 0o700
+
+
+def test_update_button_sits_above_quit(app, tmp_path):
+    from qmdesk.window import MainWindow
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    w = MainWindow(ctl, splash=False)
+    try:
+        side = w.b_quit.parentWidget().layout()
+        assert side.indexOf(w.b_update) == side.indexOf(w.b_quit) - 1
+        assert w.b_update.text().endswith("Update")
+        w._update_found("9.9.9")
+        assert w.b_update.text().endswith("Update to 9.9.9") and w.b_update.property("available")
+    finally:
+        w.updates.stop()
+        ctl.close()

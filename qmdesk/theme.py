@@ -83,6 +83,8 @@ QPushButton#nav:hover { background: %(RAISED)s; color: %(TEXT)s; }
 QPushButton#nav:checked { background: #2a2208; color: %(GOLD)s; }
 QPushButton#quit { color: %(RED)s; }
 QPushButton#quit:hover { background: #3a1016; color: %(RED)s; }
+QPushButton#update[available="true"] { color: %(BG)s; background: %(GOLD)s; border-color: %(GOLD)s; }
+QPushButton#update[available="true"]:hover { background: #ffc933; }
 
 #topbar { background: %(PANEL)s; border-bottom: 1px solid %(LINE)s; }
 #pageTitle { font-weight: 700; }

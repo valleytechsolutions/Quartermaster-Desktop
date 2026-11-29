@@ -19,8 +19,8 @@ curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-D
 ```
 
 It asks for your password, installs everything, and puts **Quartermaster Desktop** in your apps menu and on your
-desktop. Log out and back in once if it says so, so the app can use your radios, GPS and Bluetooth. To update, run the
-same line again.
+desktop. Log out and back in once if it says so, so the app can use your radios, GPS and Bluetooth. To update, press
+**Update** at the bottom of the side bar (it turns gold when a new version is out), or run the same line again.
 
 The full guide, updating and uninstalling are in the [install page of the wiki](docs/Install.md).
 

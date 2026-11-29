@@ -104,6 +104,20 @@ class SortProxy(QSortFilterProxyModel):
                 self.sourceModel().data(right, Qt.ItemDataRole.UserRole))
 
 
+def scan_fix(error):
+    """A scan error in words, with what to do about it."""
+    low = error.lower()
+    if "not permitted" in low or "permission" in low or "(-1)" in low:
+        return "no permission to scan. Log out and back in once after installing, then start again"
+    if "network is down" in low or "(-100)" in low:
+        return "the adapter is switched off. Turn Wi-Fi on, or unplug it and plug it in again"
+    if "no such device" in low or "(-19)" in low:
+        return "unplugged"
+    if "busy" in low:
+        return "busy, trying again"
+    return error
+
+
 class WardrivePage(Page):
     title = "Wardrive"
 
@@ -186,6 +200,11 @@ class WardrivePage(Page):
         self.gps_chip = Chip("GPS: searching", "warn")
         row.addWidget(self.gps_chip, 0, Qt.AlignmentFlag.AlignVCenter)
         col.addLayout(row)
+        # What each radio is doing, and why one is not: shown on the map while a wardrive runs.
+        self.radio_line = label("", None, 9, QFont.Weight.DemiBold, wrap=True)
+        self.radio_line.setStyleSheet("background: rgba(0,0,0,170); border-radius: 8px; padding: 5px 9px;")
+        self.radio_line.hide()
+        col.addWidget(self.radio_line, 0, Qt.AlignmentFlag.AlignLeft)
         col.addStretch(1)
         zoom = QHBoxLayout()
         zoom.addStretch(1)
@@ -316,6 +335,36 @@ class WardrivePage(Page):
         self.map.set_markers([(m.lat, m.lon, theme.GOLD, m.instruction())] if m is not None else [])
         return out
 
+    def _radio_line(self, st, running):
+        """Each Wi-Fi adapter's state in a few words, with the fix when one cannot scan."""
+        if not running:
+            self.radio_line.hide()
+            return
+        parts, trouble = [], False
+        for radio in st.get("adapters") or ():
+            if "interface" not in radio or "sweeps" not in radio:
+                continue
+            bands = "/".join(radio.get("bands") or ()) or "?"
+            if radio.get("error"):
+                trouble = True
+                parts.append("%s (%s GHz): %s" % (radio["interface"], bands, scan_fix(radio["error"])))
+            else:
+                parts.append("%s (%s GHz): %s" % (radio["interface"], bands, "scanning, sweep %d" % radio["sweeps"]
+                                                  if radio["sweeps"] else "starting"))
+        if not parts:
+            parts.append("No Wi-Fi adapter is scanning. Check the Hardware page.")
+            trouble = True
+        if st.get("waiting_for_fix") and st.get("skipped_no_fix"):
+            parts.append("{:,} sightings heard; counting starts at the GPS fix".format(st["skipped_no_fix"]))
+        if self.ctl.nav is not None and not trouble:
+            # While directions are on, the map needs the room: the line shows only when a radio needs a hand.
+            self.radio_line.hide()
+            return
+        self.radio_line.setText("Wi-Fi  ·  " + "   ·   ".join(parts))
+        self.radio_line.setStyleSheet("background: rgba(0,0,0,170); border-radius: 8px; padding: 5px 9px; color: %s;"
+                                      % (theme.AMBER if trouble else theme.TEXT))
+        self.radio_line.show()
+
     def _plan_points(self):
         from .plans import load_plan
         path = self.ctl.prefs.get("plan")
@@ -375,9 +424,10 @@ class WardrivePage(Page):
             self.gps_chip.set("GPS fix · %s sats" % sats if sats else "GPS fix", "ok")
             self.map.set_position(fix["latitude"], fix["longitude"], ctl.heading())
         elif running and st.get("waiting_for_fix"):
-            self.gps_chip.set("Waiting for GPS fix: nothing is logged yet", "warn")
+            self.gps_chip.set("Waiting for GPS fix: nothing is counted or logged yet", "warn")
         else:
             self.gps_chip.set("No GPS", "bad" if running else "")
+        self._radio_line(st, running)
         self.map.set_route(ctl.route_heat())
         shown = bool(ctl.prefs.get("show_plan"))
         if self.b_plan.isChecked() != shown:

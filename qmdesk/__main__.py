@@ -2,16 +2,19 @@
 
 import argparse
 import os
+from pathlib import Path
 import signal
 import sys
 import threading
 
 
+DEFAULTS_VERSION = 2   # raised when the desktop defaults change, so an existing install takes the new ones once
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="quartermaster-desktop",
                                      description="Wardriving and counter-surveillance for Linux laptops and cyberdecks")
-    parser.add_argument("--demo", action="store_true",
-                        help="try the app with a made-up drive: no radios, GPS or uploads needed")
+    parser.add_argument("--check", action="store_true", help="check that everything it needs loads, then exit")
     parser.add_argument("--windowed", action="store_true", help="start in a window instead of full screen")
     parser.add_argument("--no-splash", action="store_true", help="skip the boot animation")
     parser.add_argument("--version", action="store_true", help="print the version, then exit")
@@ -21,6 +24,8 @@ def main(argv=None):
     if args.version:
         print(__version__)
         return 0
+    if args.check:
+        return check()
     os.umask(0o077)
 
     from PySide6.QtWidgets import QApplication
@@ -31,7 +36,7 @@ def main(argv=None):
 
     from . import theme
     from .boot import ASSETS
-    from .core import Controller, demo_root
+    from .core import Controller
     from .window import MainWindow
 
     app = QApplication(sys.argv[:1])
@@ -42,28 +47,33 @@ def main(argv=None):
     app.setStyleSheet(theme.STYLE)
 
     stopped = threading.Event()
-    if args.demo:
-        from .settingspage import EVERYTHING
-        cfg = config.load(os.devnull)
-        cfg.update(EVERYTHING)
-        ctl = Controller(cfg=cfg, root=demo_root(), demo=True)
-    else:
-        from quartermaster import hardware
-        from quartermaster.gnss import GPS
-        faults.path = DEFAULT_ROOT / "errors.log"
-        first_run = not config.PATH.exists()
-        cfg = config.load()
-        if first_run:
-            # A new desktop install watches for every kind of device; Settings can narrow it.
-            from .settingspage import EVERYTHING
-            cfg.update(EVERYTHING)
-            config.save(cfg)
-        if cfg.get("gps_source") == "/dev/ttyS0":
-            cfg["gps_source"] = "auto"  # carried over from a CardputerZero's Cap / Grove port
-        gps = GPS(cfg.get("gps_source", "auto"), candidates=lambda: hardware.gps_candidates(cardputer=False),
-                  power=False)
-        threading.Thread(target=gps.run, args=(stopped,), daemon=True, name="gps").start()
-        ctl = Controller(cfg=cfg, gps=gps, root=DEFAULT_ROOT)
+    from quartermaster import hardware
+    from quartermaster.gnss import GPS
+    faults.path = DEFAULT_ROOT / "errors.log"
+    cfg = config.load()
+    # The first time the desktop app runs (and once after an update that changes them), it starts on its own
+    # defaults: every adapter on every band through the radio helper with Deep scan (Maximum coverage), and every
+    # kind of device watched for, each with its alert sound. Settings can change any of it later.
+    from .prefs import PATH as PREFS_PATH
+    marker = Path(PREFS_PATH).parent / "defaults-applied"
+    try:
+        applied = int(marker.read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        applied = 0
+    if applied < DEFAULTS_VERSION:
+        from .settingspage import MAXIMUM, everything
+        if applied < 2:
+            cfg.update(MAXIMUM)
+        cfg.update(everything(cfg))
+        config.save(cfg)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("%d %s\n" % (DEFAULTS_VERSION, __version__))
+    if cfg.get("gps_source") == "/dev/ttyS0":
+        cfg["gps_source"] = "auto"  # carried over from a CardputerZero's Cap / Grove port
+    gps = GPS(cfg.get("gps_source", "auto"), candidates=lambda: hardware.gps_candidates(cardputer=False),
+              power=False)
+    threading.Thread(target=gps.run, args=(stopped,), daemon=True, name="gps").start()
+    ctl = Controller(cfg=cfg, gps=gps, root=DEFAULT_ROOT)
     ctl.start()
 
     window = MainWindow(ctl, splash=not args.no_splash)
@@ -79,6 +89,35 @@ def main(argv=None):
         return app.exec()
     finally:
         stopped.set()
+
+
+def check():
+    """Loads the window toolkit, the engine and every page, as the installer's last step."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        import importlib
+        from PySide6.QtWidgets import QApplication
+        import quartermaster
+        for name in ("quartermaster.config", "quartermaster.engine", "quartermaster.hardware", "quartermaster.recon",
+                     "quartermaster.uploads", "quartermaster.nodes", "quartermaster.flasher"):
+            importlib.import_module(name)
+        for name in ("core", "devices", "foxhunt", "hwpages", "locate", "mapsettings", "offline", "pages", "plans",
+                     "reconpage", "settingspage", "skypage", "tilemap", "vector", "wardrive", "window"):
+            importlib.import_module("qmdesk." + name)
+        app = QApplication.instance() or QApplication([])
+        app.processEvents()
+    except Exception as exc:  # report anything, in words, to the installer
+        print("Quartermaster Desktop cannot start: %s: %s" % (type(exc).__name__, exc))
+        return 1
+    import shutil
+    from . import __version__
+    for tool, need in (("iw", "Wi-Fi scanning"), ("nmcli", "Wi-Fi scanning through NetworkManager"),
+                       ("aplay", "alert sounds"), ("bluetoothctl", "Bluetooth")):
+        if not shutil.which(tool):
+            print("Warning: %s is missing, which %s needs." % (tool, need))
+    print("Quartermaster Desktop %s and the Quartermaster %s engine load." % (__version__,
+                                                                              getattr(quartermaster, "__version__", "")))
+    return 0
 
 
 if __name__ == "__main__":

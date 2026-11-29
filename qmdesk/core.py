@@ -206,14 +206,15 @@ class Controller:
     def flash_targets(self):
         return flash_targets(self.nodes, self.hw, self.cfg.get("gps_source", "auto"))
 
-    def flash(self, target, mode):
-        """Start flashing a board. Returns the job, or words saying why not."""
+    def flash(self, target, mode, chip=None):
+        """Start flashing a board, which must be the chip picked (when one was). Returns the job, or words saying
+        why not."""
         blocked = self.flash_blocked()
         if blocked:
             return blocked + ". Flashing restarts the board."
         if self.flashing():
             return "Another board is being flashed"
-        self.flash_job = FlashJob(self.nodes, target, mode, self.flasher_class).start()
+        self.flash_job = FlashJob(self.nodes, target, mode, self.flasher_class, chip=chip).start()
         return self.flash_job
 
     # Wardrive

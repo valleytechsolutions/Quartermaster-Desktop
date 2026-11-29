@@ -12,21 +12,15 @@ Every feature of Quartermaster, on a full screen made for daily use.
 
 ## Install
 
-On Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS or Armbian, open a terminal and paste:
+On Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS or Armbian, open a terminal, paste this line and press Enter:
 
 ```sh
-sudo apt install -y git
-git clone https://github.com/valleytechsolutions/Quartermaster-Desktop.git
-cd Quartermaster-Desktop
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/install.sh | bash
 ```
 
-Log out and back in once if the installer says so, then start **Quartermaster Desktop** from your apps menu. To look
-around first with no radios or GPS:
-
-```sh
-quartermaster-desktop --demo
-```
+It asks for your password, installs everything, and puts **Quartermaster Desktop** in your apps menu and on your
+desktop. Log out and back in once if it says so, so the app can use your radios, GPS and Bluetooth. To update, run the
+same line again.
 
 The full guide, updating and uninstalling are in the [install page of the wiki](docs/Install.md).
 

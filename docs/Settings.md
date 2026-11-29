@@ -10,6 +10,9 @@ While a wardrive runs, the scanning, Deep scan, logging and GPS settings are loc
 
 ## Scan profile
 
+A new install starts on **Maximum coverage** and **Watch for everything**, with alert sounds on, so the app scans as
+hard as the hardware allows from the first drive.
+
 **Use Maximum coverage** sets everything for the most thorough scanning so no access point is missed:
 
 - every adapter, on every band, with no pause between scans;
@@ -21,7 +24,14 @@ While a wardrive runs, the scanning, Deep scan, logging and GPS settings are loc
 
 **Use defaults** puts back the settings Quartermaster ships with, which are lighter on battery.
 
-The line under the profiles says whether the radio helper is ready. If it is not installed, run `./install.sh` again.
+**Watch for everything** turns on every Recon kind and every Drive Alert, each with its alert sound. See
+[What it detects](Detections.md).
+
+**Keep the screen on** (on by default) stops the screensaver, screen blanking and sleep while the app is open, so a
+drive is never cut short. It works with Plasma, GNOME, MATE, Xfce, Cinnamon and the system itself, and lets go when
+you quit.
+
+The line under the profiles says whether the radio helper is ready. If it is not installed, run the installer again.
 
 ## Offline maps
 

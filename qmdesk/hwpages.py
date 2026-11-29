@@ -9,8 +9,10 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, 
 from quartermaster import config, hardware
 
 from . import theme
-from .devices import BOOT_HELP, board_name, bundled_firmware, default_name, foreign, lights_of, node_state, \
-    old_firmware
+import os
+
+from .devices import (BOOT_HELP, CHIP_LABELS, FLASH_BOARDS, board_choices_for, board_name, bundled_firmware,
+                      default_name, foreign, lights_of, node_state, old_firmware)
 from .pages import cell, table
 from .widgets import Page, StatCard, button, card, label
 
@@ -284,11 +286,30 @@ class NodesPage(Page):
         fl.addWidget(label("Puts the Quartermaster node firmware %s on an ESP32-C5, C3, C6 or S3 board over USB. A "
                            "first install erases the board; an update keeps its settings. It takes about a minute."
                            % (bundled_firmware() or ""), "help", 9, wrap=True))
+        steps = QGridLayout()
+        steps.setHorizontalSpacing(12)
+        steps.setVerticalSpacing(6)
+        steps.setColumnStretch(1, 1)
+        steps.addWidget(label("1", "stepNumber", 13, QFont.Weight.Bold), 0, 0)
+        steps.addWidget(label("Pick the board you plugged in", None, 10.5, QFont.Weight.DemiBold), 0, 1)
         self.targets = table(("Board", "Port", "Now", ""))
         self.targets.setMaximumHeight(140)
-        fl.addWidget(self.targets)
+        self.targets.itemSelectionChanged.connect(self._target_picked)
+        steps.addWidget(self.targets, 1, 1)
+        steps.addWidget(label("2", "stepNumber", 13, QFont.Weight.Bold), 2, 0)
+        steps.addWidget(label("Say which ESP32 board it is", None, 10.5, QFont.Weight.DemiBold), 2, 1)
+        self.board = QComboBox()
+        self.board.addItem("Choose your board…", None)
+        for i, (name, chip, _light, _boot) in enumerate(FLASH_BOARDS):
+            self.board.addItem("%s   (%s)" % (name, CHIP_LABELS[chip]), i)
+        self.board.currentIndexChanged.connect(self._board_picked)
+        steps.addWidget(self.board, 3, 1)
+        self.board_help = label("", "help", 9, wrap=True)
+        steps.addWidget(self.board_help, 4, 1)
+        steps.addWidget(label("3", "stepNumber", 13, QFont.Weight.Bold), 5, 0)
         row = QHBoxLayout()
-        self.b_flash = button("Flash the selected board", "primary", self._flash_selected)
+        self.b_flash = button("Flash", "primary", self._flash_selected)
+        self.b_flash.setMinimumWidth(160)
         row.addWidget(self.b_flash)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
@@ -297,10 +318,12 @@ class NodesPage(Page):
         row.addWidget(self.progress, 1)
         self.flash_words = label("", "muted", 9.5, wrap=True)
         row.addWidget(self.flash_words, 2)
-        fl.addLayout(row)
+        steps.addLayout(row, 5, 1)
+        fl.addLayout(steps)
         self.boot = label("If a board does not show up or does not answer: " + "  ·  ".join(BOOT_HELP), "help", 9,
                           wrap=True)
         fl.addWidget(self.boot)
+        self._picked_boards, self._pending_lights, self._target_path = {}, {}, None
         lay.addWidget(flash)
         lay.addStretch(1)
         self.rows, self.selected, self._targets, self._joins = [], None, [], []
@@ -425,6 +448,7 @@ class NodesPage(Page):
             self.ctl.nodes.add(node["id"], default_name(node))
         except ValueError as exc:
             return self._toast(str(exc), theme.AMBER)
+        self._apply_light(node)
         self._toast("%s added. It scans in the next wardrive or Recon." % default_name(node))
         self.refresh()
 
@@ -560,31 +584,80 @@ class NodesPage(Page):
             self.joins.setItem(i, 2, cell("Adding…" if j.get("adding") else "Double-click to add"))
 
     # Flashing
-    def _flash_selected(self):
+    def _target(self):
         row = self.targets.currentRow()
-        if not 0 <= row < len(self._targets):
-            if len(self._targets) == 1:
-                row = 0
-            else:
-                return self._toast("Pick a board in the list first", theme.AMBER)
-        target = self._targets[row]
-        self._start_flash(target, target["mode"])
+        if 0 <= row < len(self._targets):
+            return self._targets[row]
+        return self._targets[0] if len(self._targets) == 1 else None
 
-    def _start_flash(self, target, mode):
-        if mode == "first" and not self.confirm("Install the node firmware?", "This erases %s and makes it a "
-                                                "Quartermaster Node. It takes about a minute. Do not unplug it."
-                                                % target["title"], "Install"):
+    def _board(self):
+        index = self.board.currentData()
+        return FLASH_BOARDS[index] if index is not None else None
+
+    def _target_picked(self):
+        """A board picked in step 1: step 2 shows the board it was told it is, or what a known node is."""
+        target = self._target()
+        path = target["path"] if target else None
+        if path == self._target_path:
             return
-        job = self.ctl.flash(target, mode)
+        self._target_path = path
+        choice = self._picked_boards.get(path) if path else None
+        if choice is None and target is not None and target["node"] is not None:
+            try:
+                choice = board_choices_for(self.ctl.nodes.node(target["node"]))
+            except KeyError:
+                choice = None
+        self.board.blockSignals(True)
+        self.board.setCurrentIndex(0 if choice is None else choice + 1)
+        self.board.blockSignals(False)
+        self._board_picked()
+
+    def _board_picked(self, *_):
+        board = self._board()
+        if self._target_path and board is not None:
+            self._picked_boards[self._target_path] = self.board.currentData()
+        self.board_help.setText("If it does not answer, put it in download mode: %s" % board[3] if board else
+                                "The firmware is made for each chip, so pick the board first. Flashing stops "
+                                "before writing anything if the board turns out to be another chip.")
+        self._flash_state()
+
+    def _flash_selected(self):
+        target = self._target()
+        if target is None:
+            return self._toast("Pick the board in step 1 first", theme.AMBER)
+        board = self._board()
+        if board is None:
+            return self._toast("Say which ESP32 board it is in step 2 first", theme.AMBER)
+        self._start_flash(target, target["mode"], board)
+
+    def _start_flash(self, target, mode, board=None):
+        name = board[0] if board else target["title"]
+        if mode == "first" and not self.confirm("Install the node firmware?", "This erases the %s on %s and makes "
+                                                "it a Quartermaster Node. It takes about a minute. Do not unplug it."
+                                                % (name, target["path"].rsplit("/", 1)[-1]), "Install"):
+            return
+        job = self.ctl.flash(target, mode, chip=board[1] if board else None)
         if isinstance(job, str):
             return self._toast(job, theme.AMBER)
+        if board is not None and board[2]:
+            self._pending_lights[os.path.realpath(target["path"])] = board[2]
         self.refresh()
+
+    def _apply_light(self, node):
+        """The status light of the board picked when it was flashed, once it is a node of yours."""
+        led = self._pending_lights.pop(os.path.realpath(node.get("port") or "/nonexistent"), None)
+        if led:
+            try:
+                self.ctl.nodes.set_led(node["id"], led)
+            except (ValueError, KeyError):
+                pass
 
     def _flash_state(self):
         job = self.ctl.flash_job
         blocked = self.ctl.flash_blocked()
         busy = self.ctl.flashing()
-        self.b_flash.setEnabled(not blocked and not busy and bool(self._targets))
+        self.b_flash.setEnabled(not blocked and not busy and self._target() is not None and
+                                self._board() is not None)
         if job is None:
             self.progress.hide()
             self.flash_words.setText(blocked + ". Flashing restarts the board." if blocked else
@@ -602,6 +675,11 @@ class NodesPage(Page):
         elif job.state == "done":
             words, color = "Done. %s starts again as a node by itself.%s" % (
                 job.target["title"], "" if job.target["configured"] else " Add it above."), theme.GREEN
+            if job.target["configured"] and job.target["node"]:
+                try:
+                    self._apply_light(self.ctl.nodes.node(job.target["node"]))
+                except KeyError:
+                    pass
         else:
             words, color = "It did not work: %s" % job.error, theme.RED
         self.flash_words.setText(words)
@@ -617,6 +695,9 @@ class NodesPage(Page):
             self.targets.setItem(i, 2, cell(t["detail"], theme.AMBER if "can update" in t["detail"] or
                                             "No node" in t["detail"] else theme.MUTED))
             self.targets.setItem(i, 3, cell("First install" if t["mode"] == "first" else "Update"))
+        if self.targets.currentRow() < 0 and len(self._targets) == 1:
+            self.targets.selectRow(0)
+        self._target_picked()
 
     def refresh(self):
         self._fill()

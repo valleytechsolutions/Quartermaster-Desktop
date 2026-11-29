@@ -129,9 +129,9 @@ class AircraftPage(Page):
         root.addWidget(split, 1)
         self.codes = []
 
-    def fit(self, shape):
+    def set_shape(self, shape):
         """Portrait: the sky map on top, the list of planes under it."""
-        super().fit(shape)
+        super().set_shape(shape)
         narrow = shape == "narrow"
         self.side.setMinimumWidth(0 if narrow else (300 if shape == "short" else 440))
         if narrow == (self.legend_row.indexOf(self.legend) >= 0):

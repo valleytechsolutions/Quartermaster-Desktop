@@ -146,9 +146,9 @@ class FoxhuntPage(Page):
             self.b_sound.setToolTip("Install alsa-utils for the Foxhunt clicks")
             self.b_sound.setEnabled(False)
 
-    def fit(self, shape):
+    def set_shape(self, shape):
         """Portrait: the hunt on top, where the eye goes, and the list of devices under it."""
-        super().fit(shape)
+        super().set_shape(shape)
         narrow = shape == "narrow"
         side_by_side(self.root, self.pick, shape, 290, 330)
         small = shape != "wide"

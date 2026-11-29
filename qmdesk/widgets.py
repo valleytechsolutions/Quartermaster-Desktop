@@ -436,7 +436,7 @@ class Banner(QFrame):
 class Page(QWidget):
     """A page of the main window. refresh() runs once a second while the page is in view.
 
-    fit(shape) is called whenever the window changes shape: "wide" (a landscape laptop), "narrow" (a portrait
+    set_shape(shape) is called whenever the window changes shape: "wide" (a landscape laptop), "narrow" (a portrait
     screen, or a window under NARROW pixels across) or "short" (landscape, but under SHORT pixels high). A page
     turns its side-by-side parts into a column there instead of squeezing them."""
 
@@ -457,7 +457,7 @@ class Page(QWidget):
         super().__init__(parent)
         self.ctl = ctl
 
-    def fit(self, shape):
+    def set_shape(self, shape):
         self.shape = shape
 
     @property

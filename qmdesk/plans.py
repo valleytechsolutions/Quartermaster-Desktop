@@ -119,9 +119,9 @@ class PlanPage(Page):
         self._listed = None
         self._centered = False
 
-    def fit(self, shape):
+    def set_shape(self, shape):
         """Portrait: the map on top and the plans under it."""
-        super().fit(shape)
+        super().set_shape(shape)
         side_by_side(self.root, self.side, shape, 290, 340)
 
     def _paths(self):

@@ -53,7 +53,7 @@ class MainWindow(QMainWindow):
         self.ctl = ctl
         self.setWindowTitle("Quartermaster Desktop")
         self.setWindowIcon(QIcon(str(ASSETS / "icon.png")))
-        # Small enough for a 480 x 800 touch screen either way up; every page fits itself to the shape (Page.fit).
+        # Small enough for a 480 x 800 touch screen either way up; every page fits itself to the shape (Page.set_shape).
         self.setMinimumSize(480, 480)
         self.shape = None
         self._calls = deque()
@@ -373,7 +373,7 @@ class MainWindow(QMainWindow):
             return shape
         self.shape = shape
         for page in self.pages.values():
-            page.fit(shape)
+            page.set_shape(shape)
         self._fit_header()
         return shape
 

@@ -118,8 +118,8 @@ class HardwarePage(Page):
         lay.addStretch(1)
         self._shown = None
 
-    def fit(self, shape):
-        super().fit(shape)
+    def set_shape(self, shape):
+        super().set_shape(shape)
         stack(self.radio_row, shape == "narrow")
 
     def _attention(self, items):
@@ -349,9 +349,9 @@ class NodesPage(Page):
         self._loading = False
 
     # Asking first
-    def fit(self, shape):
+    def set_shape(self, shape):
         """Portrait: the node's details under the list instead of beside it."""
-        super().fit(shape)
+        super().set_shape(shape)
         narrow = shape == "narrow"
         stack(self.top_row, narrow)
         self.detail.setMinimumWidth(0 if narrow else 340)

@@ -467,9 +467,9 @@ class WardrivePage(Page):
             self.b_focus.setChecked(True)
             self._focus_toggle(True)
 
-    def fit(self, shape):
+    def set_shape(self, shape):
         """Portrait: the filter gets its own line under the kind buttons."""
-        super().fit(shape)
+        super().set_shape(shape)
         narrow = shape == "narrow"
         if narrow == (self.find_row.indexOf(self.search) >= 0):
             return

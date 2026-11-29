@@ -389,8 +389,8 @@ class ReconPage(Page):
         root.addLayout(body, 1)
 
 
-    def fit(self, shape):
-        super().fit(shape)
+    def set_shape(self, shape):
+        super().set_shape(shape)
         narrow = shape == "narrow"
         stack(self.body, narrow)
         self.side.setMinimumWidth(0 if narrow else 320)

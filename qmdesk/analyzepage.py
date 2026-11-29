@@ -585,9 +585,9 @@ class AnalyzePage(Page):
         self._fit_pending = False
         self.tabs.currentChanged.connect(self._tab_changed)
 
-    def fit(self, shape):
+    def set_shape(self, shape):
         """Portrait: the map tab puts the map on top and what is picked under it."""
-        super().fit(shape)
+        super().set_shape(shape)
         narrow = shape == "narrow"
         self.map_split.setOrientation(Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal)
         self.map_side.setMinimumWidth(0 if narrow else 236)

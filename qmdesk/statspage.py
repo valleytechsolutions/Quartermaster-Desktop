@@ -955,9 +955,9 @@ class StatsPage(Page):
     def _art_ready(self):
         self._art_changed = True      # picked up on the window's thread by the next refresh
 
-    def fit(self, shape):
+    def set_shape(self, shape):
         """Portrait: the three sites under each other, scrolling down, instead of side by side."""
-        super().fit(shape)
+        super().set_shape(shape)
         narrow = shape == "narrow"
         stack(self.card_row, narrow)
         for c in self.cards.values():

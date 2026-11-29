@@ -51,10 +51,11 @@ RESET_GAP, RESET_MAX, RESET_WINDOW = 5.0, 3, 600.0
 USBDEVFS_RESET = 0x5514
 COMMANDS = {"hello": (), "adapters": (), "scan": ("iface", "freqs"), "tune": ("iface",), "untune": ("iface",),
             "monitor_start": ("iface",), "hop_plan": ("vif", "plan"), "capture": ("vif", "mgmt_only"),
-            "monitor_stop": ("vif",), "usb_reset": ("port",), "biscuit_node": ("vif", "device")}
+            "monitor_stop": ("vif",), "usb_reset": ("port",), "biscuit_node": ("vif", "device"),
+            "set_country": ("country",)}
 REQUIRED = {"scan": ("iface",), "tune": ("iface",), "untune": ("iface",), "monitor_start": ("iface",),
             "hop_plan": ("vif", "plan"), "capture": ("vif",), "monitor_stop": ("vif",), "usb_reset": ("port",),
-            "biscuit_node": ("vif", "device")}
+            "biscuit_node": ("vif", "device"), "set_country": ("country",)}
 TOOLS = {"iw": ("/usr/sbin/iw", "/sbin/iw", "/usr/bin/iw"), "ip": ("/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")}
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}")
 _VIF = re.compile(r"qmmon[0-9]")
@@ -588,6 +589,19 @@ class Session:
         if code:
             raise Refused(err.splitlines()[-1][:100] if err else "scan failed")
         return {"text": out}
+
+    def do_set_country(self, country):
+        """Tells the kernel which country it is in, only when no country is set yet ("00", the world rules, keep 6 GHz
+        and many 5 GHz channels off). A country already set, by the system or by the user, is never changed."""
+        if not isinstance(country, str) or not re.fullmatch(r"[A-Z]{2}", country) or country == "00":
+            raise Refused("bad country")
+        current = self.system.regdom()
+        if current not in ("", "00"):
+            return {"regdom": current, "changed": False}
+        code, _, err = self.system.run("iw", "reg", "set", country)
+        if code:
+            raise Refused(err.splitlines()[-1][:100] if err else "could not set the country")
+        return {"regdom": self.system.regdom() or country, "changed": True}
 
     def do_tune(self, iface):
         iface = self._external(iface)

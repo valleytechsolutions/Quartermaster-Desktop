@@ -20,6 +20,11 @@ TONE = {"ok": theme.GREEN, "warn": theme.AMBER, "bad": theme.RED, "": theme.MUTE
 BAND_TEXT = {"2.4": "2.4", "5": "5", "6": "6"}
 
 
+SIX_OFF = ("This adapter has 6 GHz, but the computer's Wi-Fi country is not set, so Linux keeps 6 GHz off. "
+           "Choose your country in Settings > Country; with the radio helper installed, 6 GHz turns on at once. "
+           "Without it: sudo iw reg set US (with your country's code).")
+
+
 def bands_text(bands):
     return " / ".join(BAND_TEXT.get(b, b) for b in bands) + " GHz" if bands else "?"
 
@@ -158,8 +163,13 @@ class HardwarePage(Page):
             deep = "Yes" if a["monitor"] and len(adapters) > 1 else ("Can listen" if a["monitor"] else "No")
             self.wifi.setItem(i, 0, cell(a.get("label", ""), theme.TEXT))
             self.wifi.setItem(i, 1, cell(a["interface"], mono=True))
-            self.wifi.setItem(i, 2, cell(bands_text(a["bands"]), theme.BAND_COLORS.get(a["bands"][-1])
-                                         if a["bands"] else None))
+            if a.get("six_off"):
+                # The adapter has 6 GHz, but the Wi-Fi country in force keeps it off.
+                band_cell = cell(bands_text(a["bands"]) + "  ·  6 GHz off", theme.AMBER)
+                band_cell.setToolTip(SIX_OFF)
+            else:
+                band_cell = cell(bands_text(a["bands"]), theme.BAND_COLORS.get(a["bands"][-1]) if a["bands"] else None)
+            self.wifi.setItem(i, 2, band_cell)
             self.wifi.setItem(i, 3, cell(a.get("chipset") or a.get("driver", "")))
             self.wifi.setItem(i, 4, cell(a.get("usb_id") or "built-in", mono=True))
             self.wifi.setItem(i, 5, cell(deep, theme.GREEN if deep == "Yes" else None))

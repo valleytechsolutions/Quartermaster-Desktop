@@ -113,7 +113,7 @@ def scan_fix(error):
     if "no such device" in low or "(-19)" in low:
         return "unplugged"
     if "busy" in low:
-        return "busy, trying again"
+        return "sharing the radio with NetworkManager's scan"
     return error
 
 
@@ -188,8 +188,9 @@ class WardrivePage(Page):
         row.addWidget(self.gps_chip, 0, Qt.AlignmentFlag.AlignVCenter)
         col.addLayout(row)
         # What each radio is doing, and why one is not: shown on the map while a wardrive runs.
-        self.radio_line = label("", None, 9, QFont.Weight.DemiBold, wrap=True)
-        self.radio_line.setStyleSheet("background: rgba(0,0,0,170); border-radius: 8px; padding: 5px 9px;")
+        # One line per adapter, never wrapped, so the box always fits its text.
+        self.radio_line = label("", None, 9, QFont.Weight.DemiBold)
+        self.radio_line.setTextFormat(Qt.TextFormat.PlainText)
         self.radio_line.hide()
         col.addWidget(self.radio_line, 0, Qt.AlignmentFlag.AlignLeft)
         col.addStretch(1)
@@ -277,29 +278,39 @@ class WardrivePage(Page):
         self.refresh()
 
     def _radio_line(self, st, running):
-        """Each Wi-Fi adapter's state in a few words, with the fix when one cannot scan."""
+        """Each Wi-Fi adapter's state in a few words, one line each, with the fix when one cannot scan."""
         if not running:
             self.radio_line.hide()
             return
-        parts, trouble = [], False
+        known = {a["interface"]: a for a in self.ctl.hw.adapters}
+        lines, trouble = [], False
         for radio in st.get("adapters") or ():
             if "interface" not in radio or "sweeps" not in radio:
                 continue
+            name = radio["interface"]
             bands = "/".join(radio.get("bands") or ()) or "?"
             if radio.get("error"):
                 trouble = True
-                parts.append("%s (%s GHz): %s" % (radio["interface"], bands, scan_fix(radio["error"])))
+                state = scan_fix(radio["error"])
+            elif radio["sweeps"]:
+                seconds = radio.get("sweep_seconds")
+                state = "scanning · sweep %d%s" % (radio["sweeps"], " · %.1f s each" % seconds if seconds else "")
             else:
-                parts.append("%s (%s GHz): %s" % (radio["interface"], bands, "scanning, sweep %d" % radio["sweeps"]
-                                                  if radio["sweeps"] else "starting"))
-        if not parts:
-            parts.append("No Wi-Fi adapter is scanning. Check the Hardware page.")
+                state = "starting"
+            lines.append("%s  %s GHz  ·  %s" % (name, bands, state))
+            if known.get(name, {}).get("six_off"):
+                trouble = True
+                lines.append("%s  6 GHz is off: set your country in Settings > Country" % name)
+        if not lines:
+            lines.append("No Wi-Fi adapter is scanning. Check the Hardware page.")
             trouble = True
         if st.get("waiting_for_fix") and st.get("skipped_no_fix"):
-            parts.append("{:,} sightings heard; counting starts at the GPS fix".format(st["skipped_no_fix"]))
-        self.radio_line.setText("Wi-Fi  ·  " + "   ·   ".join(parts))
-        self.radio_line.setStyleSheet("background: rgba(0,0,0,170); border-radius: 8px; padding: 5px 9px; color: %s;"
-                                      % (theme.AMBER if trouble else theme.TEXT))
+            lines.append("{:,} sightings heard; counting starts at the GPS fix".format(st["skipped_no_fix"]))
+        self.radio_line.setText("\n".join(lines))
+        self.radio_line.setStyleSheet("background: rgba(11,13,18,215); border: 1px solid %s; border-radius: 8px; "
+                                      "padding: 6px 10px; color: %s;" % (theme.LINE, theme.AMBER if trouble
+                                                                          else theme.TEXT))
+        self.radio_line.adjustSize()
         self.radio_line.show()
 
     def _plan_points(self):

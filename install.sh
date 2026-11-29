@@ -169,6 +169,8 @@ if [ "${QMDESK_NO_HELPER:-0}" != "1" ]; then
         sudo udevadm control --reload-rules >/dev/null 2>&1
         sudo udevadm trigger >/dev/null 2>&1
         sudo systemctl daemon-reload
+        # A helper still running from an earlier install picks up the new one now, not after its next idle exit.
+        sudo systemctl try-restart quartermaster-radio.service >/dev/null 2>&1 || true
     fi
     sudo systemctl enable --now quartermaster-radio.socket >/dev/null 2>&1 \
         || warn "The radio helper did not start. Normal scanning still works; Deep scan may not."

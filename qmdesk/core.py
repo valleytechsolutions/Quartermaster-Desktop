@@ -74,6 +74,7 @@ class Controller:
         self.cap = None
         self._calls = deque()
         self.flash_job = None
+        self.wifi_country = None
         if demo:
             self.cfg.update(auto_upload=False, adsb=False, lora=False, power_guard=False, deep_scan=False,
                             country_set=True)
@@ -86,6 +87,13 @@ class Controller:
                                fleet=self.world.fleet, sound=AlertSound(self.player), deep=None)
         else:
             from quartermaster.nodes import NodeManager
+            if not self.cfg.get("country_set"):
+                # The country decides the Wi-Fi channels: without one, 6 GHz stays off. The time zone names it.
+                from . import country
+                found = country.guess({code for code, _ in config.COUNTRIES})
+                if found:
+                    self.cfg.update(country=found, country_set=True)
+                    self.save()
             self.gps = gps
             self.world = None
             try:
@@ -123,11 +131,22 @@ class Controller:
 
     # Life
     def start(self):
+        if not self.demo:
+            threading.Thread(target=self._set_wifi_country, daemon=True, name="wifi-country").start()
         self.hw.start()
         if self.nodes is not None:
             self.nodes.start()
         if not self.demo:
             self.uploader.start()
+
+    def _set_wifi_country(self):
+        from . import country
+        try:
+            self.wifi_country = country.apply(self.cfg)
+        except Exception:
+            self.wifi_country = {"error": "could not reach the radio helper"}
+        if self.wifi_country and self.wifi_country.get("changed"):
+            self.hw.refresh()   # the adapters' bands, with 6 GHz now on
 
     def later(self, call):
         """Run call on the window's thread, at the next tick."""
@@ -173,6 +192,8 @@ class Controller:
             self.cfg["country_set"] = True
             if self.nodes is not None:
                 self.nodes.set_country(value)
+            if not self.demo:
+                threading.Thread(target=self._set_wifi_country, daemon=True, name="wifi-country").start()
         if key == "adsb":
             self.cfg["adsb_set"] = True
         saved = self.save()

@@ -10,7 +10,7 @@ Double-click a Wi-Fi log, or press **Analyze**, to open it on the [Analyze](Anal
 
 ## Uploads
 
-![Uploads](screenshots/uploads.png)
+![API Keys at the top of Settings](screenshots/settings.png)
 
 Uploads use Quartermaster's own uploader: each log is sent once to each site, a failed upload is tried again later,
 and the state of every log is kept in a ledger.
@@ -19,9 +19,10 @@ and the state of every log is kept in a ledger.
    - **WiGLE**: wigle.net, Account page, *Show My Token*. You need the API name and the API token.
    - **WDGWars**: wdgwars.pl, Profile, *Generate API key*.
    - **Wardrift**: wardrift.net, Dashboard, *API Keys*.
-2. Paste them on the **Uploads** page and press **Save keys**. **Test** checks each one.
+2. Paste them in **Settings > API Keys** (the top of Settings; the upload chip in the top bar opens it) and press
+   **Save keys**. **Test** checks each one, and each site's line shows how many logs it has been sent.
 3. With **Automatic** uploads on in Settings, finished logs go up whenever the computer is online. **Upload now**
-   sends them at once.
+   (next to API Keys) sends them at once.
 
 Keys are kept on this computer only, in a file only your user can read.
 

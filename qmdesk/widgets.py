@@ -1,7 +1,7 @@
 """Small building blocks shared by the pages."""
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from . import theme
@@ -37,21 +37,159 @@ def button(text, name=None, on_click=None, checkable=False):
     return b
 
 
-class StatCard(QFrame):
-    """A big live number with its name above and a line of detail below."""
+class ElideLabel(QLabel):
+    """A one-line label that ends in … when it is too narrow, with the whole text in its tool tip. Never clipped
+    mid-letter on a small screen."""
 
-    def __init__(self, title, color=theme.TEXT, parent=None):
+    def __init__(self, text="", parent=None):
+        super().__init__(parent)
+        self._full = ""
+        self.setMinimumWidth(10)
+        self.setText(text)
+
+    def setText(self, text):
+        self._full = text or ""
+        self._elide()
+
+    def text(self):
+        return self._full
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._elide()
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        hint.setWidth(10)
+        return hint
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        hint.setWidth(self.fontMetrics().horizontalAdvance(self._full) + 4)
+        return hint
+
+    def _elide(self):
+        shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, max(10, self.width()))
+        QLabel.setText(self, shown)
+        self.setToolTip(self._full if shown != self._full else "")
+
+
+class FitLabel(QLabel):
+    """A big number that shrinks its font to fit its box instead of being cut off."""
+
+    def __init__(self, text="", size=22, parent=None):
+        super().__init__(parent)
+        self.size = size
+        self.setFont(theme.ui_font(size, QFont.Weight.Bold))
+        self.setMinimumWidth(10)
+        self.setText(text)
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        hint.setWidth(10)
+        return hint
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        font = theme.ui_font(self.size, QFont.Weight.Bold)
+        metrics = QFontMetrics(font)
+        hint.setWidth(metrics.horizontalAdvance(self.text()) + 4)
+        hint.setHeight(metrics.height())
+        return hint
+
+    def setText(self, text):
+        super().setText(text)
+        self._fit()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self):
+        size = self.size
+        font = theme.ui_font(size, QFont.Weight.Bold)
+        width = max(10, self.width() - 2)
+        while size > 9 and QFontMetrics(font).horizontalAdvance(self.text()) > width:
+            size -= 1
+            font = theme.ui_font(size, QFont.Weight.Bold)
+        if font.pointSizeF() != self.font().pointSizeF():
+            self.setFont(font)
+
+
+class Sparkline(QWidget):
+    """A small filled line of the last few minutes, newest on the right. Values are counts, so it starts at 0."""
+
+    def __init__(self, color=theme.GOLD, parent=None):
+        super().__init__(parent)
+        self.color = color
+        self.values = []
+        self.setMinimumHeight(18)
+        self.setMaximumHeight(22)
+
+    def set_values(self, values):
+        values = list(values)
+        if values != self.values:
+            self.values = values
+            self.update()
+
+    def paintEvent(self, event):
+        if len(self.values) < 2:
+            return
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QLinearGradient, QPainterPath
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height() - 2
+        top = max(self.values) or 1
+        step = w / (len(self.values) - 1)
+        pts = [QPointF(i * step, 1 + h - h * v / top) for i, v in enumerate(self.values)]
+        line = QPainterPath(pts[0])
+        for pt in pts[1:]:
+            line.lineTo(pt)
+        fill = QPainterPath(line)
+        fill.lineTo(w, h + 1)
+        fill.lineTo(0, h + 1)
+        fill.closeSubpath()
+        grad = QLinearGradient(0, 0, 0, h)
+        grad.setColorAt(0, theme.qcolor(self.color, 90))
+        grad.setColorAt(1, theme.qcolor(self.color, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(grad)
+        p.drawPath(fill)
+        p.setPen(QPen(QColor(self.color), 1.6))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(line)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(self.color))
+        p.drawEllipse(pts[-1], 2.2, 2.2)
+        p.end()
+
+
+class StatCard(QFrame):
+    """A big live number with its name above and a line of detail below. On a narrow screen the name ends in …
+    and the number shrinks rather than being cut off. spark=True adds a small line of the last minutes."""
+
+    def __init__(self, title, color=theme.TEXT, parent=None, spark=False):
         super().__init__(parent)
         self.setObjectName("card")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 10, 14, 10)
-        layout.setSpacing(2)
-        self.title = label(title.upper(), "statLabel", 8, QFont.Weight.DemiBold)
-        self.value = label("0", "statValue", 22, QFont.Weight.Bold)
+        layout.setContentsMargins(12, 9, 12, 9)
+        layout.setSpacing(1)
+        self.title = ElideLabel(title.upper())
+        self.title.setObjectName("statLabel")
+        self.title.setFont(theme.ui_font(8, QFont.Weight.DemiBold))
+        self.value = FitLabel("0", 21)
+        self.value.setObjectName("statValue")
         self.value.setStyleSheet("color: %s;" % color)
-        self.sub = label("", "statSub", 8.5)
+        self.sub = ElideLabel("")
+        self.sub.setObjectName("statSub")
+        self.sub.setFont(theme.ui_font(8.5))
         layout.addWidget(self.title)
         layout.addWidget(self.value)
+        self.spark = None
+        if spark:
+            self.spark = Sparkline(color)
+            layout.addWidget(self.spark)
         layout.addWidget(self.sub)
 
     def set(self, value, sub=None):
@@ -59,51 +197,97 @@ class StatCard(QFrame):
         if sub is not None:
             self.sub.setText(sub)
 
+    def set_color(self, color):
+        self.value.setStyleSheet("color: %s;" % color)
+
+
+class BandBar(QWidget):
+    """One thin bar split into the share of each Wi-Fi band, in the band colours."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.counts = {}
+        self.setFixedHeight(6)
+
+    def set_counts(self, counts):
+        if counts != self.counts:
+            self.counts = dict(counts)
+            self.update()
+
+    def paintEvent(self, event):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QPainterPath
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(0, 0, w, h), h / 2, h / 2)
+        p.setClipPath(clip)
+        p.fillRect(self.rect(), QColor(theme.LINE))
+        total = sum(self.counts.get(b, 0) for b in ("2.4", "5", "6"))
+        x = 0.0
+        if total:
+            for band in ("2.4", "5", "6"):
+                part = w * self.counts.get(band, 0) / total
+                if part > 0:
+                    p.fillRect(QRectF(x, 0, part, h), QColor(theme.BAND_COLORS[band]))
+                    x += part
+        p.end()
+
 
 class BandCard(QFrame):
-    """Wi-Fi networks: the total, biggest and in its own colour, then 2.4, 5 and 6 GHz, each in the band's colour."""
+    """Wi-Fi networks: the total, biggest and in its own colour, then 2.4, 5 and 6 GHz, each in the band's colour,
+    with a bar of how they split."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("card")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setContentsMargins(12, 9, 12, 9)
         layout.setSpacing(2)
-        layout.addWidget(label("WI-FI NETWORKS", "statLabel", 8, QFont.Weight.DemiBold))
+        head = QHBoxLayout()
+        head.setSpacing(6)
+        title = ElideLabel("WI-FI NETWORKS")
+        title.setObjectName("statLabel")
+        title.setFont(theme.ui_font(8, QFont.Weight.DemiBold))
+        head.addWidget(title, 1)
+        self.extra = ElideLabel("")
+        self.extra.setObjectName("statSub")
+        self.extra.setFont(theme.ui_font(8.5))
+        self.extra.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        head.addWidget(self.extra)
+        layout.addLayout(head)
         row = QHBoxLayout()
-        row.setSpacing(14)
-        box = QVBoxLayout()
-        box.setSpacing(0)
-        self.total = label("0", "statValue", 24, QFont.Weight.Bold)
+        row.setSpacing(10)
+        self.total = FitLabel("0", 22)
+        self.total.setObjectName("statValue")
         self.total.setStyleSheet("color: %s;" % theme.TOTAL_COLOR)
-        name = label("Total", None, 8.5, QFont.Weight.DemiBold)
-        name.setStyleSheet("color: %s;" % theme.TOTAL_COLOR)
-        box.addWidget(self.total)
-        box.addWidget(name)
-        row.addLayout(box)
-        rule = QFrame()
-        rule.setFixedWidth(1)
-        rule.setStyleSheet("background: %s;" % theme.LINE)
-        row.addWidget(rule)
+        row.addWidget(self.total, 3, Qt.AlignmentFlag.AlignBottom)
         self.bands = {}
         for band in ("2.4", "5", "6"):
             box = QVBoxLayout()
             box.setSpacing(0)
-            value = label("0", "statValue", 20, QFont.Weight.Bold)
+            value = FitLabel("0", 14)
+            value.setObjectName("statValue")
             value.setStyleSheet("color: %s;" % theme.BAND_COLORS[band])
-            name = label("%s GHz" % band, None, 8.5, QFont.Weight.DemiBold)
+            name = label("%s GHz" % band, None, 7.5, QFont.Weight.DemiBold)
             name.setStyleSheet("color: %s;" % theme.BAND_COLORS[band])
-            box.addWidget(value, 0, Qt.AlignmentFlag.AlignBottom)
+            box.addStretch(1)
+            box.addWidget(value)
             box.addWidget(name)
-            row.addLayout(box)
+            row.addLayout(box, 2)
             self.bands[band] = value
-        row.addStretch(1)
         layout.addLayout(row)
+        self.bar = BandBar()
+        layout.addWidget(self.bar)
 
-    def set(self, total, bands):
+    def set(self, total, bands, extra=None):
         self.total.setText("{:,}".format(total))
         for band, value in self.bands.items():
             value.setText("{:,}".format(bands.get(band, 0)))
+        self.bar.set_counts(bands)
+        if extra is not None:
+            self.extra.setText(extra)
 
 
 class Chip(QLabel):

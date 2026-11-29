@@ -334,7 +334,7 @@ def _guarded(call):
 
 def fetch_wigle(accounts, base=ENDPOINTS["wigle"], session=None):
     if not keys.configured(accounts, "wigle"):
-        return Answer(NO_KEY, "Add your WiGLE API name and token on the Uploads page")
+        return Answer(NO_KEY, "Add your WiGLE API name and token in Settings > API Keys")
 
     def call():
         status, data = _ask("GET", base + "/api/v2/stats/user",
@@ -349,7 +349,7 @@ def fetch_wigle(accounts, base=ENDPOINTS["wigle"], session=None):
 
 def fetch_wdgwars(accounts, base=ENDPOINTS["wdgwars"], session=None):
     if not keys.configured(accounts, "wdgwars"):
-        return Answer(NO_KEY, "Add your WDGWars API key on the Uploads page")
+        return Answer(NO_KEY, "Add your WDGWars API key in Settings > API Keys")
 
     def call():
         status, data = _ask("GET", base + "/api/me", {"X-API-Key": accounts["wdgwars_key"]})
@@ -470,7 +470,7 @@ class Stats:
         """Whether to ask this site now."""
         stamp = keys.stamp(self.accounts_path)
         if stamp != self._stamp:
-            # New keys on the Uploads page: read with them right away.
+            # New keys in Settings > API Keys: read with them right away.
             self._stamp = stamp
             self._asked = {k: v for k, v in self._asked.items() if k == "wardrift"}
             with self._lock:

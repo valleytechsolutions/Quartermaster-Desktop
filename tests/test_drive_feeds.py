@@ -328,3 +328,48 @@ def test_upgrade_puts_back_continuous_scanning_and_the_axon_siren():
     assert upgrade(cfg, 4) == {}
     fresh = upgrade(config.load(os.devnull), 0)
     assert fresh["wifi_pause"] == 0.0 and fresh["drive_alert_sounds"].get("axon", "siren") == "siren"
+
+
+# The aircraft list: exact types
+
+def test_aircraft_list_in_either_format_gives_the_exact_type(tmp_path):
+    import gzip
+    from qmdesk import acdb
+    lines = ["a061d9;N12345;B738;00;BOEING 737-800;2015;United Airlines"]
+    lines += ["ae%04x;;C130;10;LOCKHEED C-130 Hercules;;USAF" % i for i in range(150)]
+    source = tmp_path / "aircraft.csv.gz"
+    with gzip.open(source, "wt") as out:
+        out.write("\n".join(lines) + "\nnot a row\n")
+    db = acdb.Aircraft(db=tmp_path / "aircraft.sqlite", sources=(source,))
+    assert not db.available() and db.find("a061d9") == {}
+    assert db.prepare() and db.available() and db.count == 151
+    assert db.find("A061D9") == {"reg": "N12345", "type": "B738", "desc": "BOEING 737-800", "military": 0,
+                                 "year": "2015", "owner": "United Airlines"}
+    assert db.find("ae0001")["military"] == 1 and db.find("ffffff") == {}
+    info = planeid.describe("a061d9", "UAL1234", "A3", "", db.find("a061d9"))
+    assert info["model"] == "Boeing 737-800" and info["type_code"] == "B738" and info["what"] == "Boeing 737-800"
+    assert "Boeing 737-800" in info["line"]
+    assert planeid.describe("ae0001", "", "", "", db.find("ae0001"))["military"]
+    # The OpenSky database, with its own columns.
+    sky = tmp_path / "opensky.csv"
+    rows = ['"icao24","registration","manufacturername","model","typecode","operator","owner","built"']
+    rows += ['"%06x","G-%04d","Airbus","A320-214","A320","British Airways","","2010-05-01"' % (0x400000 + i, i)
+             for i in range(120)]
+    sky.write_text("\n".join(rows) + "\n")
+    db2 = acdb.Aircraft(db=tmp_path / "sky.sqlite", sources=(sky,))
+    assert db2.prepare()
+    assert db2.find("400001") == {"reg": "G-0001", "type": "A320", "desc": "Airbus A320-214", "military": 0,
+                                  "year": "2010", "owner": "British Airways"}
+
+
+def test_plane_detail_says_everything():
+    info = planeid.describe("a061d9", "UAL1234", "A3", "1200",
+                            {"reg": "N12345", "type": "B738", "desc": "BOEING 737-800", "year": "2015",
+                             "owner": "United Airlines"})
+    plane = {"code": "a061d9", "km": 12.0, "feet": 34000, "gs": 450, "heading": 270, "rate": -800,
+             "squawk": "1200", "info": info, "rssi": -12.5, "messages": 1234, "placed": True}
+    text = drivefeeds.plane_detail(plane, False)
+    for words in ("UAL1234", "United", "Boeing 737-800", "B738", "Airliner", "built 2015", "reg N12345",
+                  "hex A061D9", "United States", "34,000 ft", "450 kt", "270°", "descending 800 ft/min",
+                  "12.0 km away", "squawk 1200", "1,234 messages"):
+        assert words in text, words

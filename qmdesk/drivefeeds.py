@@ -35,8 +35,12 @@ SKY, MESH = "sky", "mesh"
 
 
 # The data, once a second
-def sky_planes(sky, here, now=None):
-    """The aircraft heard in the last minute, nearest first, as dicts the map and the bar draw from."""
+def sky_planes(sky, here, now=None, lookup=None):
+    """The aircraft heard in the last minute, nearest first, as dicts the map, the bar and the Aircraft page draw
+    from. lookup(hex) gives what the aircraft list says of each (acdb.py), or {}."""
+    if lookup is None:
+        from .acdb import AIRCRAFT
+        lookup = AIRCRAFT.find
     if sky is None:
         return []
     clock = getattr(sky, "mono", None)
@@ -51,8 +55,12 @@ def sky_planes(sky, here, now=None):
         last = getattr(seen, "last", None) or at
         if last is None or now - last > NOW_SECONDS:
             continue
+        try:
+            record = lookup(seen.hex)
+        except Exception:
+            record = {}
         info = planeid.describe(seen.hex, getattr(seen, "flight", "") or "", getattr(seen, "category", "") or "",
-                                getattr(seen, "squawk", "") or "")
+                                getattr(seen, "squawk", "") or "", record)
         placed = seen.lat is not None and seen.lon is not None and at is not None and now - at <= PLACED_SECONDS
         trail = []
         if placed:
@@ -63,7 +71,11 @@ def sky_planes(sky, here, now=None):
         out.append({"code": seen.hex, "lat": seen.lat if placed else None, "lon": seen.lon if placed else None,
                     "at": at, "heading": seen.heading, "feet": seen.altitude, "gs": getattr(seen, "gs", None),
                     "rate": getattr(seen, "rate", None), "km": km, "squawk": getattr(seen, "squawk", "") or "",
-                    "info": info, "trail": trail, "last": last})
+                    "info": info, "trail": trail, "last": last, "first": getattr(seen, "first", None),
+                    "rssi": getattr(seen, "rssi", None), "messages": getattr(seen, "messages", None),
+                    "category": getattr(seen, "category", "") or "", "ias": getattr(seen, "ias", None),
+                    "tas": getattr(seen, "tas", None), "geo_feet": getattr(seen, "alt_geom", None),
+                    "placed": placed})
     return out
 
 
@@ -116,7 +128,7 @@ def plane_lines(plane):
     who = info["military"] or info["operator"]
     if who:
         first += "  " + who
-    second = [w for w in (feet_words(plane["feet"]), "%d kt" % plane["gs"] if plane["gs"] else "", info["kind"]) if w]
+    second = [w for w in (feet_words(plane["feet"]), "%d kt" % plane["gs"] if plane["gs"] else "", info["what"]) if w]
     return first, "  ·  ".join(second)
 
 
@@ -634,7 +646,7 @@ def sky_bar(planes, logged, state, miles):
     if nearest is None:
         return values, ("Listening" if not planes else "%d heard, no position yet" % len(planes)), False
     info = nearest["info"]
-    who = info["military"] or info["operator"] or info["kind"]
+    who = info["military"] or info["operator"] or info["what"]
     bits = [info["name"] + ((" " + who) if who else ""), units.distance(nearest["km"] * 1000.0, miles),
             feet_words(nearest["feet"])]
     return values, "Nearest " + "  ·  ".join(b for b in bits if b), False
@@ -660,21 +672,41 @@ def mesh_bar(nodes, status, logged, miles, now=None):
     return values, "Last  %s  ·  %s" % (display_name(last), "  ·  ".join(w for w in (rssi, age) if w)), False
 
 
-def plane_detail(plane, miles):
-    """Everything about one plane in a few lines, for the bar's tool tip and the chosen-plane note."""
+def plane_detail(plane, miles, now=None):
+    """Everything about one plane in a few lines: who, what, how it flies, where, and how well it is heard."""
     info = plane["info"]
-    lines = [info["name"] + ("  ·  " + info["line"] if info["line"] else "")]
+    who = [info["name"]]
+    owner = info["owner"]
+    if owner and info["operator"] and owner.lower().startswith(info["operator"].lower()):
+        who[0] = "%s  ·  %s" % (info["name"], owner)       # "United Airlines" says it better than "United"
+        owner = ""
+    for word in (info["military"], "" if len(who[0]) > len(info["name"]) else info["operator"], owner):
+        if word and word not in who:
+            who.append(word)
+    if info["emergency"]:
+        who.insert(0, "SQUAWK %s %s" % (plane["squawk"], info["emergency"].upper()))
+    what = [info["model"], info["type_code"] if info["type_code"] and info["type_code"] not in info["model"] else "",
+            info["kind"] if info["kind"] and info["kind"] != info["model"] else "",
+            "built %s" % info["year"] if info["year"] else ""]
+    ident = [("reg " + info["registration"]) if info["registration"] else "", "hex " + plane["code"].upper(),
+             info["country"]]
     how = [feet_words(plane["feet"]), "%d kt" % plane["gs"] if plane["gs"] else "",
            "%03d°" % plane["heading"] if plane["heading"] is not None else "",
            ("climbing %d ft/min" % plane["rate"] if plane["rate"] and plane["rate"] > 64 else
-            "descending %d ft/min" % -plane["rate"] if plane["rate"] and plane["rate"] < -64 else "")]
+            "descending %d ft/min" % -plane["rate"] if plane["rate"] and plane["rate"] < -64 else "level"
+            if plane["rate"] is not None else "")]
+    where = []
     if plane["km"] is not None:
-        how.append(units.distance(plane["km"] * 1000.0, miles) + " away")
-    lines.append("  ·  ".join(w for w in how if w))
-    where = [("hex " + plane["code"].upper()), info["country"]]
-    if plane["squawk"]:
+        where.append(units.distance(plane["km"] * 1000.0, miles) + " away")
+    elif not plane.get("placed"):
+        where.append("no position heard yet")
+    if plane["squawk"] and not info["emergency"]:
         where.append("squawk " + plane["squawk"])
-    lines.append("  ·  ".join(w for w in where if w))
+    if plane.get("rssi") is not None:
+        where.append("%.0f dBFS" % plane["rssi"])
+    if plane.get("messages"):
+        where.append("{:,} messages".format(plane["messages"]))
+    lines = ["  ·  ".join(w for w in part if w) for part in (who, what, ident, how, where)]
     return "\n".join(line for line in lines if line)
 
 

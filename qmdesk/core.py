@@ -162,6 +162,8 @@ class Controller:
     def start(self):
         if not self.demo:
             threading.Thread(target=self._set_wifi_country, daemon=True, name="wifi-country").start()
+            from .acdb import AIRCRAFT
+            threading.Thread(target=AIRCRAFT.prepare, daemon=True, name="aircraft-types").start()
         self.hw.start()
         if self.nodes is not None:
             self.nodes.start()

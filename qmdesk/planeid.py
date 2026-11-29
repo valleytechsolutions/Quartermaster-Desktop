@@ -156,27 +156,45 @@ def category(code):
     return CATEGORIES.get((code or "").strip().upper(), ("", ""))
 
 
-def describe(hex_code, callsign="", category_code="", squawk=""):
-    """Everything known of one aircraft, for a label, a tool tip or a row.
+def model_words(desc):
+    """"BOEING 737-800" as "Boeing 737-800": the lists shout."""
+    words = []
+    for word in (desc or "").split():
+        if word.isupper() and word.isalpha() and len(word) > 3:
+            word = word.capitalize()
+        words.append(word)
+    return " ".join(words)
+
+
+def describe(hex_code, callsign="", category_code="", squawk="", record=None):
+    """Everything known of one aircraft, for a label, a tool tip or a row. record: what the aircraft list
+    (acdb.py) says of it, when there is one.
 
     Returns a dict: name (callsign, else registration, else the address), callsign, registration, operator,
-    kind (words), family (light, small, large, heavy, fast, heli, glider, balloon, drone, ground, other or ""),
-    country, military (words or ""), emergency (words or "") and line, one short line of the most useful of these."""
+    model (the exact type, from the list: "Boeing 737-800"), type_code ("B738"), owner, year, kind (the class it
+    sends: "Airliner"), family (light, small, large, heavy, fast, heli, glider, balloon, drone, ground, other or ""),
+    what (model, else kind), country, military (words or ""), emergency (words or "") and line, one short line of
+    the most useful of these."""
+    record = record or {}
     callsign = (callsign or "").strip().upper()
     code = (hex_code or "").strip().lower()
-    registration = n_number(code)
+    registration = (record.get("reg") or "").strip().upper() or n_number(code)
     if not registration and callsign[:1] == "N" and len(callsign) >= 2 and callsign[1].isdigit():
         registration = callsign
     operator = airline(callsign)
     kind, family = category(category_code)
-    forces = military(code, callsign)
+    model = model_words(record.get("desc"))
+    type_code = (record.get("type") or "").strip().upper()
+    forces = military(code, callsign) or ("Military" if record.get("military") else "")
     if operator and callsign[:3] in MILITARY_CALLSIGNS:
         forces, operator = operator, ""       # "US Air Force (Reach)" says more than the address block
     emergency = SQUAWKS.get((squawk or "").strip(), "")
-    parts = [p for p in (emergency.upper() if emergency else "", forces, operator, kind) if p]
+    what = model or (type_code if type_code else "") or kind
+    parts = [p for p in (emergency.upper() if emergency else "", forces, operator, what) if p]
     if registration and registration != callsign:
         parts.append(registration)
     name = callsign or registration or code.upper()
     return {"name": name, "callsign": callsign, "registration": registration, "operator": operator, "kind": kind,
-            "family": family, "country": country(code), "military": forces, "emergency": emergency,
-            "line": "  ·  ".join(parts)}
+            "model": model, "type_code": type_code, "owner": (record.get("owner") or "").strip(),
+            "year": record.get("year") or "", "what": what, "family": family, "country": country(code),
+            "military": forces, "emergency": emergency, "line": "  ·  ".join(parts)}

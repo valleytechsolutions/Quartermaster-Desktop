@@ -43,10 +43,11 @@ FACTIONS = {1: "Arcanum", 2: "Crusade", 3: "Technocracy"}
 class Answer:
     """What one question to a site gave: a state, a line for people, and the numbers when it worked."""
 
-    __slots__ = ("state", "detail", "data", "retry_after")
+    __slots__ = ("state", "detail", "data", "retry_after", "raw")
 
-    def __init__(self, state, detail="", data=None, retry_after=0):
+    def __init__(self, state, detail="", data=None, retry_after=0, raw=None):
         self.state, self.detail, self.data, self.retry_after = state, str(detail)[:160], data, retry_after
+        self.raw = raw
 
     def __repr__(self):
         return "Answer(%r, %r)" % (self.state, self.detail)
@@ -86,6 +87,32 @@ def _day(value):
     return text[:10] if len(text) >= 10 and text[4] == "-" and text[7] == "-" else ""
 
 
+def _url(*sources):
+    """A picture's address from the first source that names one over https."""
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        for key in ("avatar_url", "avatar", "avatarUrl", "picture", "image_url", "image", "portrait_url",
+                    "portrait", "photo", "profile_image"):
+            value = source.get(key)
+            if isinstance(value, dict):
+                value = value.get("url") or value.get("src")
+            if isinstance(value, str) and value.startswith("https://") and len(value) < 600:
+                return value
+    return ""
+
+
+def shape(data, depth=0):
+    """The layout of an answer with no values in it: names and kinds only, safe to copy into a bug report."""
+    if depth > 4:
+        return "…"
+    if isinstance(data, dict):
+        return {str(k)[:40]: shape(v, depth + 1) for k, v in list(data.items())[:60]}
+    if isinstance(data, list):
+        return [shape(data[0], depth + 1), "×%d" % len(data)] if data else []
+    return type(data).__name__
+
+
 def read_wigle(data):
     stats = data.get("statistics") if isinstance(data.get("statistics"), dict) else {}
     both = dict(stats, **{k: v for k, v in data.items() if k != "statistics"})
@@ -101,6 +128,7 @@ def read_wigle(data):
         "rank": _first(both, "rank"),
         "month_rank": _first(both, "monthRank"),
         "prev_rank": _first(both, "prevRank"),
+        "prev_month_rank": _first(both, "prevMonthRank"),
         "first": _day(stats.get("first")),
         "last": _day(stats.get("last")),
     }
@@ -136,6 +164,8 @@ def read_wdgwars(data):
         "rank": _first(both, "rank", "position", "global_rank"),
         "level": _first(both, "level"),
         "new_used": used, "new_cap": cap,
+        "avatar": _url(both, user),
+        "since": _day(both.get("created_at") or both.get("joined") or both.get("member_since")),
     }
 
 
@@ -173,6 +203,9 @@ def read_wardrift(data):
         "routes": _first(life, "routes_logged"),
         "threats": _first(life, "threats_flagged"),
         "streak": _first(drive, "streak_days"),
+        "exp": _first(hero, "exp", "experience", "xp", "current_exp"),
+        "avatar": _url(hero, user, data),
+        "since": _day(user.get("created_at") or data.get("created_at")),
     }
 
 
@@ -259,7 +292,7 @@ def fetch_wigle(accounts, base=ENDPOINTS["wigle"], session=None):
         status, data = _ask("GET", base + "/api/v2/stats/user",
                             {"Authorization": "Basic " + keys.wigle_basic(accounts)})
         if status == 200 and isinstance(data, dict) and data.get("success") is not False:
-            return Answer(OK, "", read_wigle(data))
+            return Answer(OK, "", read_wigle(data), raw=shape(data))
         if status == 200:
             return Answer(AUTH, "WiGLE did not accept the name and token")
         return _refused("WiGLE", status, data)
@@ -273,7 +306,7 @@ def fetch_wdgwars(accounts, base=ENDPOINTS["wdgwars"], session=None):
     def call():
         status, data = _ask("GET", base + "/api/me", {"X-API-Key": accounts["wdgwars_key"]})
         if status == 200 and isinstance(data, dict):
-            return Answer(OK, "", read_wdgwars(data))
+            return Answer(OK, "", read_wdgwars(data), raw=shape(data))
         if status == 200:
             return Answer(ERROR, "WDGWars sent an answer this version cannot read")
         return _refused("WDGWars", status, data)
@@ -288,7 +321,7 @@ def fetch_wardrift(accounts, base=ENDPOINTS["wardrift"], session=None):
     def call():
         status, data = _ask("GET", base + "/v1/dashboard", {"Authorization": "Bearer " + token}, picky=True)
         if status == 200 and isinstance(data, dict):
-            return Answer(OK, "", read_wardrift(data))
+            return Answer(OK, "", read_wardrift(data), raw=shape(data))
         if status == 200:
             return Answer(ERROR, "Wardrift sent an answer this version cannot read")
         if status in (401, 403):
@@ -353,6 +386,7 @@ class Stats:
                 pass
         # Asked since the app started: a fresh start asks again, a saved answer is only shown meanwhile.
         self._asked = {}
+        self.shapes = {}          # the layout of each site's last answer, kept in memory for bug reports
         self._stamp = keys.stamp(self.accounts_path)
 
     # The file
@@ -448,6 +482,8 @@ class Stats:
                          wait_until=now + answer.retry_after if answer.retry_after else 0)
             if answer.state == OK and isinstance(answer.data, dict):
                 entry.update(numbers=answer.data, time=now)
+                if answer.raw is not None:
+                    self.shapes[service] = answer.raw
                 self._grow(service, answer.data.get(HEADLINE[service]), now)
             elif answer.state in (NO_KEY, SIGN_IN, AUTH):
                 # A key that is gone or refused shows nothing old as if it were current.
@@ -518,7 +554,18 @@ class Stats:
         return {"service": service, "name": NAMES[service], "ready": ready, "busy": busy, "state": state,
                 "detail": entry.get("detail", ""), "numbers": numbers or {}, "time": entry.get("time", 0),
                 "checked": entry.get("checked", 0), "history": points if numbers else [],
-                "growth": growth(points, self.clock()) if numbers else None, "site": SITES[service]}
+                "growth": growth(points, self.clock()) if numbers else None, "site": SITES[service],
+                "last_find": last_find(points) if numbers else 0}
+
+
+def last_find(points):
+    """When the main number last went up, from the daily points: 0 when it never moved."""
+    points = sorted((p for p in points if isinstance(p, (list, tuple)) and len(p) == 2), key=lambda p: p[0])
+    found = 0
+    for (t0, v0), (t1, v1) in zip(points, points[1:]):
+        if v1 > v0:
+            found = t1
+    return found
 
 
 def growth(points, now, span=WEEK):

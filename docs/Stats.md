@@ -11,6 +11,18 @@ grown over the last month.
 | WDGWars | Everything you found | Wi-Fi, Bluetooth, aircraft, mesh nodes, badges, your gang, and how many new access points today counts against the daily limit |
 | Wardrift | Networks you found | Your character, level, class and faction, routes, threats, streak, coin and what the next level needs |
 
+## What is on it
+
+- **Profile strip**: your name and picture, new finds this week across all sites, your best rank, how many sites are
+  connected, and your Wardrift streak.
+- **One card per site**: the site's own icon (read from the site and kept in `~/.cache/quartermaster-desktop/art`),
+  who you are there, the big number with its gain this week, rank pills with arrows when your rank moves, one
+  progress bar, six more numbers, and a growth chart for 7 days, 30 days or everything. Hover over the chart for
+  each day's number.
+- **Share**, at the top, saves the page as a picture in `~/quartermaster/reports` and copies it to the clipboard.
+- **⋯** on each card: copy its numbers as text, read that site again, open the site, sign out of Wardrift, or copy
+  the layout of the site's answer (field names only, no numbers) to send with a bug report.
+
 ## Setting it up
 
 - **WiGLE and WDGWars** use the keys you already saved on the [Uploads](Logs-and-uploads.md#uploads) page. Nothing

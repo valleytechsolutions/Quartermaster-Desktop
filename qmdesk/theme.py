@@ -352,6 +352,7 @@ QMenu::separator { height: 1px; background: %(LINE)s; margin: 4px 6px; }
 
 #themeCard { background: %(PANEL)s; border: 1px solid %(LINE)s; border-radius: 12px; }
 #themeCard:hover { border-color: %(FAINT)s; }
+#themeCard:focus { border-color: %(GOLD_DIM)s; }
 #themeCard[chosen="true"] { border: 2px solid %(GOLD)s; }
 """
 

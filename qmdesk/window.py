@@ -5,8 +5,8 @@ import time
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont, QIcon, QKeySequence, QPixmap, QShortcut
-from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QStackedWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QScrollArea,
+                               QStackedWidget, QVBoxLayout, QWidget)
 
 from quartermaster import drive_watch, recon
 
@@ -67,6 +67,18 @@ class MainWindow(QMainWindow):
         sl.addLayout(brand)
         sl.addSpacing(18)
 
+        # The page buttons scroll when the screen is too short for all of them; Window, Update and Quit stay below.
+        nav = QWidget()
+        nav.setObjectName("navList")
+        nl = QVBoxLayout(nav)
+        nl.setContentsMargins(0, 0, 0, 0)
+        nl.setSpacing(4)
+        self.nav_area = QScrollArea()
+        self.nav_area.setObjectName("navArea")
+        self.nav_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.nav_area.setWidgetResizable(True)
+        self.nav_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.nav_area.setWidget(nav)
         self.stack = QStackedWidget()
         self.pages, self.navs = {}, {}
         group = QButtonGroup(self)
@@ -79,10 +91,11 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _=False, n=name: self.open_page(n))
             group.addButton(b)
             self.navs[name] = b
-            sl.addWidget(b)
+            nl.addWidget(b)
             if i < 10:
                 QShortcut(QKeySequence("Alt+%d" % ((i + 1) % 10)), self, activated=lambda n=name: self.open_page(n))
-        sl.addStretch(1)
+        nl.addStretch(1)
+        sl.addWidget(self.nav_area, 1)
         self.rec = label("", None, 9, QFont.Weight.Bold)
         sl.addWidget(self.rec)
         sl.addSpacing(6)
@@ -267,6 +280,7 @@ class MainWindow(QMainWindow):
         page = self.pages[name]
         self.stack.setCurrentWidget(page)
         self.navs[name].setChecked(True)
+        self.nav_area.ensureWidgetVisible(self.navs[name], 0, 4)
         self.title.setText(page.title)
         for n, widgets in self._actions.items():
             for w in widgets:

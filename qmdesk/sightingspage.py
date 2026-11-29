@@ -77,11 +77,11 @@ class SightingsMap(TileMap):
         b.setToolTip(tip)
         b.setCursor(Qt.CursorShape.PointingHandCursor)
         b.setFixedSize(34, 34)
-        b.setStyleSheet("QToolButton { background: rgba(18,21,28,225); border: 1px solid %s; border-radius: 8px; "
+        b.setStyleSheet("QToolButton { background: rgba(%s,225); border: 1px solid %s; border-radius: 8px; "
                         "color: %s; font-size: 15px; font-weight: 700; }"
                         "QToolButton:hover { border-color: %s; }"
-                        "QToolButton:checked { color: %s; border-color: %s; background: #2a2208; }" % (
-                            theme.LINE, theme.TEXT, theme.FAINT, theme.GOLD, theme.GOLD_DIM))
+                        "QToolButton:checked { color: %s; border-color: %s; background: %s; }" % (
+                            theme.PANEL_RGB, theme.LINE, theme.TEXT, theme.FAINT, theme.GOLD, theme.GOLD_DIM, theme.ACCENT_TINT))
         return b
 
     def resizeEvent(self, event):
@@ -178,7 +178,7 @@ class SightingsMap(TileMap):
                 if all(not box.intersects(o) for o in boxes) and 0 <= box.left() and box.right() <= self.width():
                     boxes.append(box)
                     p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(QColor(0, 0, 0, 185))
+                    p.setBrush(theme.qcolor(theme.BG, 205))
                     p.drawRoundedRect(box, 4, 4)
                     p.setPen(QColor(category_color(members[0]["category"])))
                     p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
@@ -195,7 +195,7 @@ class SightingsMap(TileMap):
         p.drawPath(path)
         center = QPointF(pt.x(), pt.y() - 20)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#0b0d12"))
+        p.setBrush(QColor(theme.BG))
         if count > 1:
             p.drawEllipse(center, 7, 7)
             p.setPen(QColor(theme.TEXT))
@@ -204,7 +204,7 @@ class SightingsMap(TileMap):
                        str(count) if count < 100 else "99+")
         elif moving:
             # A small ring, not a dot: this one was heard in more than one place.
-            p.setPen(QPen(QColor("#0b0d12"), 2))
+            p.setPen(QPen(QColor(theme.BG), 2))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(center, 4, 4)
         else:
@@ -308,8 +308,8 @@ class SpotDelegate(QStyledItemDelegate):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
-        p.fillRect(r, QColor("#2a2208") if selected else QColor(theme.RAISED) if hover else
-                   QColor(theme.PANEL if index.row() % 2 == 0 else "#141821"))
+        p.fillRect(r, QColor(theme.ACCENT_TINT) if selected else QColor(theme.RAISED) if hover else
+                   QColor(theme.PANEL if index.row() % 2 == 0 else theme.ALT))
         color = QColor(category_color(s.category))
         bar = QRectF(r.left() + 6, r.top() + 8, 4, r.height() - 16)
         p.setPen(Qt.PenStyle.NoPen)

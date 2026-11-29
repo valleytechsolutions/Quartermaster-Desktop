@@ -7,6 +7,7 @@ from pathlib import Path
 PATH = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "quartermaster-desktop" / "desktop.json"
 DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto", "map_files": [], "keep_awake": True,
             # Look and feel
+            "theme": "default",         # one of theme.ORDER: default, light, dark, wdgwars, tactical, arctic, night
             "sidebar": "auto",          # "auto" (narrow under 1100 px), "wide" or "narrow"
             "units": "auto",            # "auto" (from the Wi-Fi country), "metric" or "imperial"
             "drive_summary": True,      # the summary of a drive when it stops

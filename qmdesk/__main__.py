@@ -8,7 +8,7 @@ import sys
 import threading
 
 
-DEFAULTS_VERSION = 2   # raised when the desktop defaults change, so an existing install takes the new ones once
+DEFAULTS_VERSION = 3   # raised when the desktop defaults change, so an existing install takes the new ones once
 
 
 def main(argv=None):
@@ -18,6 +18,10 @@ def main(argv=None):
     parser.add_argument("--windowed", action="store_true", help="start in a window instead of full screen")
     parser.add_argument("--no-splash", action="store_true", help="skip the boot animation")
     parser.add_argument("--version", action="store_true", help="print the version, then exit")
+    parser.add_argument("--export", nargs="+", metavar="LOG", help="export WiGLE logs as one drive, then exit")
+    parser.add_argument("--format", choices=("kml", "gpx", "geojson"), default="kml",
+                        help="the export format: kml (Google Earth), gpx (GPS track) or geojson (default kml)")
+    parser.add_argument("--out", metavar="FILE", help="where the export goes (default: next to the first log)")
     args = parser.parse_args(argv)
 
     from . import __version__
@@ -26,6 +30,8 @@ def main(argv=None):
         return 0
     if args.check:
         return check()
+    if args.export:
+        return export(args.export, args.format, args.out)
     os.umask(0o077)
 
     from PySide6.QtWidgets import QApplication
@@ -61,10 +67,13 @@ def main(argv=None):
     except (OSError, ValueError, IndexError):
         applied = 0
     if applied < DEFAULTS_VERSION:
-        from .settingspage import MAXIMUM, everything
+        from .settingspage import MAXIMUM, everything, with_new_kinds
         if applied < 2:
             cfg.update(MAXIMUM)
-        cfg.update(everything(cfg))
+            cfg.update(everything(cfg))
+        else:
+            # Version 3 brought new Drive Alert kinds: they are added, and the kinds you chose stay as they are.
+            cfg.update(with_new_kinds(cfg))
         config.save(cfg)
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text("%d %s\n" % (DEFAULTS_VERSION, __version__))
@@ -91,6 +100,27 @@ def main(argv=None):
         stopped.set()
 
 
+def export(paths, fmt, out=None):
+    """Export logs from the command line, as Kismet's log tools do: no window needed."""
+    from quartermaster.engine import DEFAULT_ROOT
+    from . import enginefit, exports
+    enginefit.apply()
+    paths = [Path(p).expanduser() for p in paths]
+    missing = [str(p) for p in paths if not p.is_file()]
+    if missing:
+        print("Not found: %s" % ", ".join(missing))
+        return 2
+    target = Path(out).expanduser() if out else paths[0].with_name(exports.default_name(paths, fmt))
+    try:
+        done = exports.export(paths, fmt, target, root=DEFAULT_ROOT)
+    except (OSError, ValueError) as exc:
+        print("Export failed: %s" % exc)
+        return 1
+    print("Wrote %s: %d Wi-Fi networks, %d Bluetooth devices, %d alerts, %d route points." % (
+        done["path"], done["wifi"], done["bluetooth"], done["alerts"], done["route"]))
+    return 0
+
+
 def check():
     """Loads the window toolkit, the engine and every page, as the installer's last step."""
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -102,7 +132,8 @@ def check():
                      "quartermaster.uploads", "quartermaster.nodes", "quartermaster.flasher"):
             importlib.import_module(name)
         for name in ("core", "devices", "foxhunt", "hwpages", "locate", "mapsettings", "offline", "pages", "plans",
-                     "reconpage", "settingspage", "skypage", "tilemap", "vector", "wardrive", "window"):
+                     "reconpage", "sensorspage", "settingspage", "skypage", "tilemap", "vector", "wardrive", "window",
+                     "exports", "wids", "deskwatch", "sensors"):
             importlib.import_module("qmdesk." + name)
         app = QApplication.instance() or QApplication([])
         app.processEvents()
@@ -112,7 +143,8 @@ def check():
     import shutil
     from . import __version__
     for tool, need in (("iw", "Wi-Fi scanning"), ("nmcli", "Wi-Fi scanning through NetworkManager"),
-                       ("aplay", "alert sounds"), ("bluetoothctl", "Bluetooth")):
+                       ("aplay", "alert sounds"), ("bluetoothctl", "Bluetooth"),
+                       ("rtl_433", "the Sensors page (tyre sensors, weather stations, meters)")):
         if not shutil.which(tool):
             print("Warning: %s is missing, which %s needs." % (tool, need))
     print("Quartermaster Desktop %s and the Quartermaster %s engine load." % (__version__,

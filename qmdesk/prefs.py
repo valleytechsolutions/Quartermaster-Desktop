@@ -5,7 +5,9 @@ import os
 from pathlib import Path
 
 PATH = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "quartermaster-desktop" / "desktop.json"
-DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto", "map_files": [], "keep_awake": True}
+DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto", "map_files": [], "keep_awake": True,
+            # Kismet-style extras: your own networks (spoof alerts), sub-GHz sensors and your car's tyre sensors.
+            "my_networks": [], "sensors": "auto", "sensor_plan": "auto", "my_sensors": []}
 
 
 class Prefs(dict):

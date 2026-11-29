@@ -33,6 +33,16 @@ you quit.
 
 The line under the profiles says whether the radio helper is ready. If it is not installed, run the installer again.
 
+## Network watch and sensors
+
+- **My networks**: your own Wi-Fi networks, each as `Name = address, address`. The same name from any other address
+  raises a **Spoofed network** alert. **Add the network I'm on** fills in the network this computer is connected to.
+  An address may be cut short (`AA:BB:CC:DD`) to cover a mesh of one maker, and radios of the same router a few
+  numbers apart count as yours.
+- **Sensors**: **Auto** listens for sub-GHz sensors with every wardrive when an RTL-SDR stick is free. **Only when I
+  press Listen** leaves it to the [Sensors](Sensors.md) page.
+- **Sensor frequencies**: Auto picks them from your country. See [Sensors](Sensors.md#listening).
+
 ## Offline maps
 
 The map source and region downloads. See [Offline maps](Offline-maps.md).

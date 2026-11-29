@@ -113,6 +113,7 @@ def main():
     w.open_page("Wardrive")
     run(28)
     shot("Wardrive")
+    shot("Sensors")
     ctl.stop_wardrive()
     run(2)
     page = w.pages["Analyze"]

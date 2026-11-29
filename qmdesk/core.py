@@ -18,7 +18,8 @@ from quartermaster.engine import DEFAULT_ROOT, Wardrive
 from quartermaster.recon_engine import AlertSound, Recon
 from quartermaster.tracker import BLE, BT, WIFI
 
-from . import enginefit
+from . import enginefit, sensors
+from .deskwatch import factory as alerts_factory
 from .devices import FlashJob, HardwareWatch, flash_targets
 from .locate import Locator, bearing_distance
 from .prefs import PATH as PREFS_PATH, Prefs
@@ -82,7 +83,8 @@ class Controller:
             self.world = DemoWorld(self.gps)
             self._factory = lambda: Wardrive(self.cfg, self.gps, root=self.root, adapters=DEMO_ADAPTERS,
                                              ble=DemoBle(self.world), fleet=self.world.fleet, player=self.player,
-                                             deep=None, guard=None, display_profile="desktop")
+                                             deep=None, guard=None, display_profile="desktop",
+                                             alerts=alerts_factory(self.my_networks))
             self.recon = Recon(self.cfg, self.gps, root=self.root, adapters=DEMO_ADAPTERS, ble=DemoBle(self.world),
                                fleet=self.world.fleet, sound=AlertSound(self.player), deep=None)
         else:
@@ -104,7 +106,8 @@ class Controller:
             except Exception:
                 self.nodes = None
             self._factory = lambda: Wardrive(self.cfg, self.gps, root=self.root, nodes=self.nodes, cap=self.cap,
-                                             player=self.player, display_profile="desktop")
+                                             player=self.player, display_profile="desktop",
+                                             alerts=alerts_factory(self.my_networks))
             self.recon = Recon(self.cfg, self.gps, root=self.root, nodes=self.nodes, sound=AlertSound(self.player))
         if demo:
             from .demohw import DemoFlasher, DemoNodes, demo_hardware
@@ -130,6 +133,11 @@ class Controller:
         self._ticked = 0.0
         self.locator = Locator()
         self._lock = threading.Lock()
+        # Sub-GHz sensors through rtl_433, as Kismet takes them in: one hub for the whole run of the app.
+        self.sensor_hub = sensors.SensorHub(mine=self.prefs.get("my_sensors", []), on_follow=self._sensor_follow)
+        self.sensor_listener = None
+        self.sensor_by_drive = False
+        self.sensor_note = ""
 
     # Life
     def start(self):
@@ -155,6 +163,7 @@ class Controller:
         self._calls.append(call)
 
     def close(self):
+        self.stop_sensors()
         if self.sky is not None:
             self.sky.stop()
             self.sky = None
@@ -247,12 +256,16 @@ class Controller:
         self.route, self.heat, self.points, self._last_total, self._heading = [], [], [], 0, None
         self.locator = Locator()
         self.drive.start()
+        if self.prefs.get("sensors", "auto") == "auto" and self.sensor_listener is None:
+            self.sensor_by_drive = self.start_sensors() == ""
 
     def stop_wardrive(self, upload=True):
         drive = self.drive
         if drive is None or drive.state != "running":
             return None
         drive.stop()
+        if self.sensor_by_drive:
+            self.stop_sensors()
         self.last_summary = drive.status()
         if upload and self.cfg.get("auto_upload", True) and not self.demo:
             self.uploader.kick()
@@ -464,6 +477,79 @@ class Controller:
     def drive_alerts(self):
         watch = self.drive.watch if self.drive is not None else None
         return watch.alert_list() if watch is not None else []
+
+    # Kismet-style extras: your own networks, and sub-GHz sensors
+    def my_networks(self):
+        return list(self.prefs.get("my_networks", []))
+
+    def set_my_networks(self, entries):
+        saved = self.prefs.set("my_networks", list(entries))
+        watch = self.drive.watch if self.drive is not None else None
+        if hasattr(watch, "set_networks"):
+            watch.set_networks(entries)
+        return saved
+
+    def sensor_dongles(self):
+        if self.demo:
+            return [{"usb_id": "0bda:2838", "label": "RTL2838 (demo)", "port": "1-2"}] * 2
+        from quartermaster import hardware
+        return hardware.rtl_sdr_dongles()
+
+    def sensors_running(self):
+        return self.sensor_listener is not None and self.sensor_listener.state == "running"
+
+    def start_sensors(self):
+        """Start listening for sensors. Returns "" when it started, or words saying why not."""
+        if self.sensors_running():
+            return ""
+        index, why = sensors.sdr_index(self.sensor_dongles(), self.cfg.get("adsb", "auto"))
+        if index is None:
+            self.sensor_note = why
+            return why
+        plan = sensors.plan_for(self.prefs.get("sensor_plan", "auto"), self.cfg.get("country"))
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+        self.sensor_hub.log_path = self.root / "sensors" / ("sensors_%s.jsonl" % stamp)
+        if self.demo:
+            listener = sensors.Listener(self.sensor_hub, self.gps, index, plan,
+                                        launcher=sensors.demo_launcher(self.gps), which=lambda name: name)
+        else:
+            listener = sensors.Listener(self.sensor_hub, self.gps, index, plan)
+        self.sensor_listener = listener
+        if not listener.start():
+            self.sensor_note = listener.error
+            return listener.error
+        self.sensor_note = ""
+        return ""
+
+    def stop_sensors(self):
+        listener, self.sensor_listener = self.sensor_listener, None
+        self.sensor_by_drive = False
+        if listener is not None:
+            listener.stop()
+
+    def sensor_status(self):
+        listener = self.sensor_listener
+        status = listener.status() if listener is not None else {"state": "idle", "error": "", "messages": 0,
+                                                                 "sensors": len(self.sensor_hub.sensors)}
+        if not status.get("error") and status["state"] != "running":
+            status["error"] = self.sensor_note
+        status["by_drive"] = self.sensor_by_drive
+        return status
+
+    def set_my_sensors(self, keys):
+        keys = list(dict.fromkeys(keys))[-64:]
+        self.sensor_hub.set_mine(keys)
+        return self.prefs.set("my_sensors", keys)
+
+    def _sensor_follow(self, follow):
+        """From the sensor thread: a car seems to follow you. Drive Alerts takes it while you wardrive."""
+        watch = self.drive.watch if self.wardriving else None
+        if hasattr(watch, "offer_follower"):
+            watch.offer_follower(follow)
+
+    def export(self, paths, fmt, out_path):
+        from . import exports
+        return exports.export(paths, fmt, out_path, root=self.root)
 
     # Logs and uploads
     def log_files(self):

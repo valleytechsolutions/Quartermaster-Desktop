@@ -7,6 +7,7 @@
 - [Recon and Foxhunt](Recon-and-Foxhunt.md)
 - [What it detects](Detections.md)
 - [Aircraft](Aircraft.md)
+- [Sensors](Sensors.md)
 - [Plan a drive](Plan-a-drive.md)
 - [Analyze](Analyze.md)
 - [Offline maps](Offline-maps.md)

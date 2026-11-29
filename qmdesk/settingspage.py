@@ -9,9 +9,12 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 
 from quartermaster import config, drive_watch, hardware, radio_helper, recon, tones
 
-from . import __version__, theme
+from . import __version__, enginefit, sensors, theme, wids
+from .deskwatch import NEW_TYPES
 from .mapsettings import MapsCard
 from .widgets import Page, button, card, label
+
+enginefit.apply()   # the desktop app's own alert kinds are in drive_watch.TYPES before anything reads them
 
 # CardputerZero only: the Cap LoRa-1262 and the power of the Cap and Grove port.
 DEVICE_ONLY = {"lora", "gps_power"}
@@ -66,6 +69,18 @@ def everything(cfg):
     return dict(EVERYTHING, drive_alert_sounds=sounds)
 
 
+def with_new_kinds(cfg):
+    """The desktop app's own alert kinds added to the ones chosen, each with its tone; nothing else changes."""
+    chosen = list(cfg.get("drive_alert_types") or ())
+    sounds = dict(cfg.get("drive_alert_sounds") or {})
+    for kind in NEW_TYPES:
+        if kind not in chosen:
+            chosen.append(kind)
+        if sounds.get(kind) in (None, "silent"):
+            sounds[kind] = drive_watch.DEFAULT_TONES.get(kind, "blip")
+    return {"drive_alert_types": [k for k in drive_watch.TYPES if k in chosen], "drive_alert_sounds": sounds}
+
+
 def watching_everything(cfg):
     sounds = cfg.get("drive_alert_sounds") or {}
     return set(cfg.get("recon_categories") or ()) >= set(recon.CATEGORIES) and \
@@ -113,6 +128,46 @@ class ListEditor(QDialog):
 
     def items(self):
         return [self.list.item(i).text() for i in range(self.list.count())]
+
+
+class MyNetworksEditor(ListEditor):
+    """Your own networks, each with the addresses of your access points, for the Spoofed network alert."""
+
+    def __init__(self, items, parent=None):
+        super().__init__("My networks", "Your own Wi-Fi networks, as Name = address, address. A network with your "
+                         "name from any other address raises a Spoofed network alert. An address may be cut short "
+                         "(AA:BB:CC:DD) to cover a mesh of one maker. Radios of the same router, a few numbers "
+                         "apart, count as yours.", items, 16, 200, parent)
+        self.entry.setPlaceholderText("HomeNet = AA:BB:CC:DD:EE:F0, AA:BB:CC:DD:EE:F1")
+        here = button("Add the network I'm on", None, self._add_connected)
+        self.layout().insertWidget(2, here)
+
+    def _add(self):
+        text = self.entry.text().strip()
+        if text and wids.parse_my_network(text) is None:
+            self.entry.setStyleSheet("color: %s;" % theme.RED)
+            self.entry.setToolTip("Write it as Name = AA:BB:CC:DD:EE:FF")
+            return
+        self.entry.setStyleSheet("")
+        super()._add()
+
+    def _add_connected(self):
+        found = wids.connected_networks()
+        if not found:
+            self.entry.setPlaceholderText("Not connected to Wi-Fi. Type it in instead.")
+            return
+        entries = self.items()
+        for ssid, bssid in found:
+            merged = False
+            for i, entry in enumerate(entries):
+                parsed = wids.parse_my_network(entry)
+                if parsed and parsed[0] == ssid:
+                    if bssid not in parsed[1]:
+                        self.list.item(i).setText(entry + ", " + bssid)
+                    merged = True
+                    break
+            if not merged and self.list.count() < self.limit:
+                self.list.addItem(wids.my_network_entry(ssid, [bssid]))
 
 
 class CheckEditor(QDialog):
@@ -201,7 +256,9 @@ class SettingsPage(Page):
                            "body cameras, Raven sensors, Ring cameras, drones, Meta glasses, card skimmers, AirTags, "
                            "Samsung, Google and Tile trackers, beacons, smart speakers, and hacker hardware (WiFi "
                            "Pineapple, Flipper Zero, Pwnagotchi, Biscuit and more), with deauth floods and evil "
-                           "twins when Deep scan listens.", "help", 9, wrap=True), 3, 1)
+                           "twins when Deep scan listens, networks that drop their security, spoofed copies of "
+                           "your own networks, Karma access points, malformed network names and cars that follow "
+                           "you.", "help", 9, wrap=True), 3, 1)
         self.b_all = button("Watch for everything", "primary", self._everything)
         pl.addWidget(self.b_all, 3, 2)
         pl.addWidget(label("Keep the screen on", None, 10.5, QFont.Weight.DemiBold), 4, 0)
@@ -217,6 +274,7 @@ class SettingsPage(Page):
         lay.addWidget(prof)
         self.maps = MapsCard(ctl)
         lay.addWidget(self.maps)
+        lay.addWidget(self._watch_card())
         self._helper_at = 0.0
         self.combos, self.values, self.rows = {}, {}, {}
         for section, entries in config.SECTIONS:
@@ -253,6 +311,50 @@ class SettingsPage(Page):
             lay.addWidget(box)
         lay.addStretch(1)
         self._loading = False
+
+    def _watch_card(self):
+        """Your own networks for the Spoofed network alert, and the sub-GHz sensors."""
+        box, bl = card(QGridLayout, spacing=10)
+        bl.setColumnStretch(1, 1)
+        bl.addWidget(label("NETWORK WATCH AND SENSORS", "section", 9.5), 0, 0, 1, 3)
+        bl.addWidget(label("My networks", None, 10.5, QFont.Weight.DemiBold), 1, 0)
+        bl.addWidget(label("Your own Wi-Fi networks and their access points. The same name from any other "
+                           "address raises a Spoofed network alert.", "help", 9, wrap=True), 1, 1)
+        holder = QHBoxLayout()
+        self.my_nets = label("", "muted", 9.5)
+        holder.addWidget(self.my_nets)
+        holder.addWidget(button("Open", None, self._my_networks))
+        w = QWidget()
+        w.setLayout(holder)
+        bl.addWidget(w, 1, 2)
+        bl.addWidget(label("Sensors", None, 10.5, QFont.Weight.DemiBold), 2, 0)
+        bl.addWidget(label("Tyre sensors, weather stations and meters through rtl_433. Auto listens with every "
+                           "wardrive when an RTL-SDR stick is free: a second stick, or the only one with Aircraft "
+                           "off.", "help", 9, wrap=True), 2, 1)
+        self.sensor_mode = QComboBox()
+        self.sensor_mode.setMinimumWidth(190)
+        self.sensor_mode.values = ["auto", "manual"]
+        self.sensor_mode.addItems(["Auto, with every wardrive", "Only when I press Listen"])
+        self.sensor_mode.currentIndexChanged.connect(
+            lambda i: None if self._loading else self.ctl.prefs.set("sensors", self.sensor_mode.values[i]))
+        bl.addWidget(self.sensor_mode, 2, 2)
+        bl.addWidget(label("Sensor frequencies", None, 10.5, QFont.Weight.DemiBold), 3, 0)
+        bl.addWidget(label("Tyre sensors send on 315 MHz in the Americas and Japan and on 433.92 MHz almost "
+                           "everywhere else. Auto picks from your country.", "help", 9, wrap=True), 3, 1)
+        self.sensor_plan = QComboBox()
+        self.sensor_plan.setMinimumWidth(190)
+        self.sensor_plan.values = list(sensors.PLAN_NAMES)
+        self.sensor_plan.addItems(list(sensors.PLAN_NAMES.values()))
+        self.sensor_plan.currentIndexChanged.connect(
+            lambda i: None if self._loading else self.ctl.prefs.set("sensor_plan", self.sensor_plan.values[i]))
+        bl.addWidget(self.sensor_plan, 3, 2)
+        return box
+
+    def _my_networks(self):
+        dlg = MyNetworksEditor(self.ctl.my_networks(), self)
+        if dlg.exec():
+            self.ctl.set_my_networks(dlg.items())
+        self.refresh()
 
     def _profile(self, values):
         if self.ctl.wardriving:
@@ -336,6 +438,14 @@ class SettingsPage(Page):
         locked = self.ctl.wardriving
         self.lock_note.setVisible(locked)
         self._loading = True
+        prefs = self.ctl.prefs
+        count = len(prefs.get("my_networks", ()))
+        self.my_nets.setText("%d network%s" % (count, "" if count == 1 else "s"))
+        for combo, value in ((self.sensor_mode, prefs.get("sensors", "auto")),
+                             (self.sensor_plan, prefs.get("sensor_plan", "auto"))):
+            index = combo.values.index(value) if value in combo.values else 0
+            if combo.currentIndex() != index:
+                combo.setCurrentIndex(index)
         for key, combo in self.combos.items():
             index = next((i for i, v in enumerate(combo.values) if same(v, cfg.get(key))), -1)
             if index < 0 and combo.count():

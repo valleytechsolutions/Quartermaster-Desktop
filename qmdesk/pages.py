@@ -1,6 +1,7 @@
 """Logs, Uploads and keys, and About. Shared table helpers."""
 
 import subprocess
+import threading
 import time
 
 from PySide6.QtGui import QColor, QFont
@@ -54,12 +55,52 @@ class LogsPage(Page):
         self.table = table(("Log", "Kind", "Size", "Saved", "WiGLE", "WDGWars", "Wardrift"))
         self.table.cellDoubleClicked.connect(lambda row, col: self.analyze())
         lay.addWidget(self.table, 1)
-        lay.addWidget(label("Double-click a Wi-Fi log to analyze it.", "muted", 8.5))
+        lay.addWidget(label("Double-click a Wi-Fi log to analyze it. Export saves the selected logs as one drive "
+                            "for Google Earth (KML), GPS tools (GPX) or web maps and QGIS (GeoJSON).", "muted",
+                            8.5, wrap=True))
         self._sig = None
         self._paths = []
 
     def actions(self):
-        return [button("Analyze", None, self.analyze), button("Open folder", None, self.open_folder)]
+        return [button("Analyze", None, self.analyze), button("Export", None, self.export),
+                button("Folder", None, self.open_folder)]
+
+    def _chosen_logs(self):
+        rows = sorted({i.row() for i in self.table.selectedIndexes()})
+        return [self._paths[r]["path"] for r in rows if r < len(self._paths) and self._paths[r]["kind"] == "Wi-Fi + BT"]
+
+    def export(self):
+        """The selected Wi-Fi logs, as one drive, to KML, GPX or GeoJSON for other mapping tools."""
+        from PySide6.QtWidgets import QFileDialog
+
+        from . import exports
+        paths = self._chosen_logs() or [f["path"] for f in self._paths if f["kind"] == "Wi-Fi + BT"][:1]
+        if not paths:
+            self.window().toast("There is no Wi-Fi log to export yet", theme.AMBER)
+            return
+        filters = {"KML for Google Earth (*.kml)": "kml", "GPX track (*.gpx)": "gpx",
+                   "GeoJSON for web maps and QGIS (*.geojson)": "geojson"}
+        start = str(self.ctl.root / "exports" / exports.default_name(paths, "kml"))
+        target, chosen = QFileDialog.getSaveFileName(self, "Export the drive", start, ";;".join(filters))
+        if not target:
+            return
+        fmt = filters.get(chosen, "kml")
+        suffix = exports.FORMATS[fmt][1]
+        if not target.endswith(suffix):
+            target += suffix
+        window = self.window()
+        window.toast("Exporting %d log%s..." % (len(paths), "" if len(paths) == 1 else "s"))
+
+        def work():
+            try:
+                done = self.ctl.export(paths, fmt, target)
+                words = "Saved %s: %d networks, %d Bluetooth, %d alerts" % (done["path"].name, done["wifi"],
+                                                                            done["bluetooth"], done["alerts"])
+                window.later(lambda: window.toast(words, theme.GREEN, 5))
+            except Exception as exc:
+                failed = "Export failed: %s" % exc
+                window.later(lambda: window.toast(failed, theme.RED, 6))
+        threading.Thread(target=work, daemon=True, name="export").start()
 
     def analyze(self):
         rows = sorted({i.row() for i in self.table.selectedIndexes()})

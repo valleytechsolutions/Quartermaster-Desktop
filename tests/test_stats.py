@@ -10,7 +10,7 @@ import pytest
 
 from quartermaster import accounts
 
-from qmdesk import stats
+from qmdesk import stats, statspage
 
 WIGLE = {"success": True, "user": "blackbeard", "rank": 1520, "monthRank": 88,
          "statistics": {"discoveredWiFiGPS": 48211, "discoveredWiFi": 49002, "discoveredBtGPS": 9120,
@@ -228,7 +228,7 @@ def test_stats_page_shows_numbers_and_sign_in(app, site, keyfile, tmp_path):
     page.refresh(ask=False)
     app.processEvents()
     card = page.cards["wigle"]
-    assert card.value.text() == "48,211" and card.chip.text() == "Live"
+    assert card.value.text() == "48,211" and card.chip.text() == "● Live"
     assert page.cards["wdgwars"].value.text() == "39,174"
     wardrift = page.cards["wardrift"]
     assert wardrift.body.currentIndex() == 1 and wardrift.password.isVisibleTo(w)
@@ -236,4 +236,36 @@ def test_stats_page_shows_numbers_and_sign_in(app, site, keyfile, tmp_path):
     # Everything fits the 8-inch screen: no card is cut off at 960 x 600.
     for c in page.cards.values():
         assert c.geometry().bottom() <= page.height() and c.width() >= 214
+    assert page.profile.name.text() in ("blackbeard", "anne")
+    assert [p.text for p in card.pills if p.isVisibleTo(w)] == ["World #1,520", "Month #88"]
+    assert "48,211" in statspage.as_text(ctl.stats.view("wigle"))
+    page.share()
+    assert page.last_share is not None and page.last_share.exists()
     ctl.close()
+
+
+def test_site_icons_come_from_the_site_and_are_kept(tmp_path):
+    from qmdesk import siteart
+    html = ('<html><head><link rel="icon" href="/fav.png" sizes="32x32">'
+            '<link rel="apple-touch-icon" sizes="180x180" href="https://cdn.example/touch.png">'
+            '<link rel="mask-icon" href="/mask.svg"></head></html>')
+    links = siteart.icon_links(html, "https://wigle.net/")
+    assert links == ["https://cdn.example/touch.png", "https://wigle.net/fav.png", "https://wigle.net/favicon.ico"]
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 64
+    asked = []
+
+    def fetch(url):
+        asked.append(url)
+        return {"https://wigle.net/": html.encode(), "https://cdn.example/touch.png": b"<html>nope</html>",
+                "https://wigle.net/fav.png": png}.get(url, b"")
+    art = siteart.Art(tmp_path, fetch=fetch)
+    done = threading.Event()
+    art.on_change = done.set
+    assert art.logo("wigle") is None            # not there yet: the page shows letters meanwhile
+    assert done.wait(5)
+    path = art.logo("wigle")
+    assert path.read_bytes() == png             # the web page that was not a picture was passed over
+    assert asked[:3] == ["https://wigle.net/", "https://cdn.example/touch.png", "https://wigle.net/fav.png"]
+    asked.clear()
+    assert art.logo("wigle") == path and asked == []     # kept: not fetched again
+    assert art.avatar("https://nowhere.example/a.png") is None

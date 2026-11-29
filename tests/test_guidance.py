@@ -294,5 +294,5 @@ def test_guidance_comes_back_after_a_restart(app, tmp_path):
     run(app, 0.3)
     assert ctl.nav is not None and ctl.prefs["plan"] == str(path)
     window.pages["Wardrive"].refresh()
-    assert window.pages["Wardrive"].nav.isVisible()
+    assert window.pages["Wardrive"].nav.isVisibleTo(window)
     ctl.close()

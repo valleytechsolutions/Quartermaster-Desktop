@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QHBoxLayout
 
 from . import sensors, theme
 from .pages import cell, fit_columns, page_layout, table
-from .widgets import Chip, Page, Reflow, StatCard, button, label
+from .widgets import EmptyHint, Chip, Page, Reflow, StatCard, button, label
 
 COLUMNS = ("Kind", "Model", "ID", "Reading", "Signal", "Heard", "Places", "Spread", "Last heard")
 
@@ -50,6 +50,7 @@ class SensorsPage(Page):
         row.addWidget(self.b_folder)
         lay.addLayout(row)
         self.table = table(COLUMNS, stretch=3)
+        self.table_hint = EmptyHint(self.table, "Plug in an RTL-SDR stick and press Listen: tyre sensors, weather stations and meters nearby show here.")
         # Too narrow for every column: the least useful step aside first, and come back when there is room.
         fit_columns(self.table, (0, 3, 2, 8, 4, 1, 5, 7, 6))
         lay.addWidget(self.table, 1)

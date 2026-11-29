@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QListWidget, QListWidgetIt
 from . import theme
 from .core import distance_m
 from .tilemap import TileMap
-from .widgets import Page, button, card, label, side_by_side
+from .widgets import EmptyHint, Page, button, card, label, side_by_side
 
 PLAN_COLOR = theme.PLAN
 COVERED_M = 40.0
@@ -88,6 +88,7 @@ class PlanPage(Page):
         self.root, self.side = root, side
         sl.addWidget(label("YOUR PLANS", "section", 9))
         self.list = QListWidget()
+        self.list_hint = EmptyHint(self.list, "No plans yet. Click the map to add stops, name the plan and press Save.")
         self.list.itemClicked.connect(self._open)
         sl.addWidget(self.list, 1)
         sl.addWidget(label("Click the map to add stops along the streets you want to cover. The plan shows on the "

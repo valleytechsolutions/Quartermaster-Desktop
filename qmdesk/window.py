@@ -38,7 +38,7 @@ NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt
        ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),
        ("About", "ℹ", AboutPage))
 SIDE_WIDE, SIDE_RAIL = 212, 62
-TOAST_ICONS = {theme.GREEN: "✓", theme.AMBER: "!", theme.RED: "✕", theme.GOLD: "●"}
+TOAST_ICONS = {"GREEN": "✓", "AMBER": "!", "RED": "✕", "GOLD": "●"}   # looked up in the theme in use
 SIDE_AUTO = 1100            # narrower windows start with the side bar folded to icons
 KEYS = (("Anywhere", (("F5", "Start or stop the wardrive"), ("Alt+1 … Alt+0", "Go to a page"),
                       ("Ctrl+B", "Narrow or wide side bar"), ("F11", "Full screen or window"),
@@ -562,7 +562,7 @@ class MainWindow(QMainWindow):
                 self.toasts = keep
                 self._place_toasts()
 
-    def toast(self, text, color=theme.GOLD, seconds=3.5):
+    def toast(self, text, color=None, seconds=3.5):
         """A note at the bottom of the page. Up to three stack, newest at the bottom; the same text is not
         repeated, it just stays longer."""
         until = time.monotonic() + seconds
@@ -570,7 +570,8 @@ class MainWindow(QMainWindow):
             if lab.property("plain") == text:
                 self.toasts[i] = (lab, until)
                 return
-        icon = TOAST_ICONS.get(color, "●")
+        color = color or theme.GOLD
+        icon = next((i for k, i in TOAST_ICONS.items() if getattr(theme, k) == color), "●")
         lab = QLabel(self.centralWidget())
         lab.setProperty("plain", text)
         lab.setTextFormat(Qt.TextFormat.RichText)

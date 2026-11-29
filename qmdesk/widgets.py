@@ -718,3 +718,40 @@ def fmt_size(size):
         if size < 1024 or unit == "GB":
             return ("%d %s" if unit == "B" else "%.1f %s") % (size, unit)
         size /= 1024.0
+
+
+class EmptyHint(QLabel):
+    """Says in the middle of an empty list or table what goes there and how to fill it, and steps aside as soon as
+    the first row arrives. `text` is a string, or a function that returns one (asked each time the list empties)."""
+
+    def __init__(self, view, text):
+        super().__init__(view.viewport())
+        self.view, self.source = view, text
+        self.setObjectName("muted")
+        self.setWordWrap(True)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setFont(theme.ui_font(9.5))
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        model = view.model()
+        for signal in (model.rowsInserted, model.rowsRemoved, model.modelReset, model.layoutChanged):
+            signal.connect(self.check)
+        view.viewport().installEventFilter(self)
+        self.check()
+
+    def eventFilter(self, watched, event):
+        if event.type() == event.Type.Resize:
+            self._place()
+        return False
+
+    def _place(self):
+        vp = self.view.viewport()
+        self.setGeometry(16, 8, max(40, vp.width() - 32), max(24, vp.height() - 16))
+
+    def check(self, *_args):
+        empty = self.view.model().rowCount() == 0
+        if empty:
+            text = self.source() if callable(self.source) else self.source
+            if text != self.text():
+                self.setText(text)
+            self._place()
+        self.setVisible(empty and bool(self.text()))

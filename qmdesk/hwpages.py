@@ -14,7 +14,7 @@ import os
 from .devices import (BOOT_HELP, CHIP_LABELS, FLASH_BOARDS, board_choices_for, board_name, bundled_firmware,
                       default_name, foreign, lights_of, node_state, old_firmware)
 from .pages import cell, fit_columns, table
-from .widgets import Page, Reflow, StatCard, button, card, label, stack
+from .widgets import EmptyHint, Page, Reflow, StatCard, button, card, label, stack
 
 TONE = {"ok": theme.GREEN, "warn": theme.AMBER, "bad": theme.RED, "": theme.MUTED}
 BAND_TEXT = {"2.4": "2.4", "5": "5", "6": "6"}
@@ -80,6 +80,7 @@ class HardwarePage(Page):
         wifi, wl = card()
         wl.addWidget(label("WI-FI ADAPTERS", "section", 9.5))
         self.wifi = table(("Adapter", "Interface", "Bands", "Chipset", "USB", "Deep scan", "State"))
+        self.wifi_hint = EmptyHint(self.wifi, "No Wi-Fi adapter yet. Plug one in: it is found within a few seconds and used at once.")
         self.wifi.setMinimumHeight(110)
         fit_columns(self.wifi, (0, 6, 2, 1, 5, 3, 4))
         wl.addWidget(self.wifi)
@@ -310,6 +311,7 @@ class NodesPage(Page):
         self.pair_words = label("", None, 10, wrap=True)
         pl.addWidget(self.pair_words)
         self.joins = table(("New wireless node", "Board", ""))
+        self.joins_hint = EmptyHint(self.joins, "Press Open pairing, then switch on the new node near the hub.")
         self.joins.setMaximumHeight(120)
         self.joins.cellDoubleClicked.connect(lambda row, _c: self._admit(row))
         pl.addWidget(self.joins)

@@ -178,3 +178,32 @@ def test_api_keys_live_in_settings(app, tmp_path):
     assert window.stack.currentWidget() is settings
     assert settings.keys.fields and settings.keys.visibleRegion().isEmpty() is False
     window.close()
+
+
+def test_empty_tables_say_what_to_do(app):
+    from PySide6.QtGui import QStandardItem, QStandardItemModel
+    from PySide6.QtWidgets import QTableView
+    from qmdesk.widgets import EmptyHint
+    model = QStandardItemModel(0, 2)
+    view = QTableView()
+    view.setModel(model)
+    view.resize(400, 200)
+    view.show()
+    hint = EmptyHint(view, "Nothing yet. Press Listen.")
+    app.processEvents()
+    assert hint.isVisible() and hint.text() == "Nothing yet. Press Listen."
+    model.appendRow([QStandardItem("a"), QStandardItem("b")])
+    app.processEvents()
+    assert not hint.isVisible()
+    model.removeRows(0, 1)
+    app.processEvents()
+    assert hint.isVisible()
+    view.close()
+
+
+def test_about_page_has_the_basics(app, tmp_path):
+    from qmdesk import __version__
+    from qmdesk.pages import system_text
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    text = system_text(ctl, plain=True)
+    assert __version__ in text and "Python" in text and "Qt" in text

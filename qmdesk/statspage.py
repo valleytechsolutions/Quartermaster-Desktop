@@ -859,7 +859,8 @@ class Profile(QFrame):
         lay.addWidget(self.picture)
         names = QVBoxLayout()
         names.setSpacing(0)
-        self.name = label("Your wardriving", None, 13, QFont.Weight.Bold)
+        self.name = ElideLabel("Your wardriving", shrink=2)     # a long user name gets a little smaller, then …
+        self.name.setFont(theme.ui_font(13, QFont.Weight.Bold))
         self.sub = ElideLabel("")       # ends in … on a narrow screen rather than pushing the numbers off
         self.sub.setObjectName("muted")
         self.sub.setFont(theme.ui_font(8.5))

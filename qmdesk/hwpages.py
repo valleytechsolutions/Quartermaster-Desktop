@@ -277,7 +277,7 @@ class NodesPage(Page):
         self.hub = QCheckBox("Hub for wireless nodes (it then does not scan)")
         self.hub.toggled.connect(self._hub)
         dl.addWidget(self.hub, 6, 0, 1, 3)
-        self.b_update = button("Update firmware", None, self._update)
+        self.b_update = button("Update", None, self._update)
         self.b_remove = button("Remove", "danger", self._remove)
         dl.addWidget(self.b_update, 7, 0, 1, 2)
         dl.addWidget(self.b_remove, 7, 2)
@@ -428,7 +428,8 @@ class NodesPage(Page):
         self.hub.setChecked(node["hub"])
         update = old_firmware(node) and not air and node["connected"]
         self.b_update.setVisible(update)
-        self.b_update.setText("Update firmware %s to %s" % (node["firmware"], bundled_firmware()))
+        self.b_update.setText("Update to %s" % bundled_firmware())
+        self.b_update.setToolTip("Update this node's firmware from %s to %s" % (node["firmware"], bundled_firmware()))
         self._loading = False
 
     def _fill(self):

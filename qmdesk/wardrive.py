@@ -471,6 +471,10 @@ class WardrivePage(Page):
         """Portrait: the filter gets its own line under the kind buttons."""
         super().set_shape(shape)
         narrow = shape == "narrow"
+        # Short words on a narrow screen, so the kind buttons never cut their own names.
+        self.filters["Wi-Fi + BLE"].setText("All" if narrow else "Wi-Fi + BLE")
+        self.filters["Wi-Fi + BLE"].setToolTip("Wi-Fi and Bluetooth" if narrow else "")
+        self.b_open.setText("Open" if narrow else "Open only")
         if narrow == (self.find_row.indexOf(self.search) >= 0):
             return
         for w in (self.count, self.search):

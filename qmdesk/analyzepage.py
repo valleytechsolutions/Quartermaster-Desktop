@@ -589,6 +589,7 @@ class AnalyzePage(Page):
         """Portrait: the map tab puts the map on top and what is picked under it."""
         super().set_shape(shape)
         narrow = shape == "narrow"
+        self.picker.setMinimumWidth(140 if narrow else 220)
         self.map_split.setOrientation(Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal)
         self.map_side.setMinimumWidth(0 if narrow else 236)
         self.map_side.setMaximumWidth(16777215 if narrow else 340)

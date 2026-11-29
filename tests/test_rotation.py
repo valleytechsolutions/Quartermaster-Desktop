@@ -4,7 +4,8 @@ import os
 import time
 
 import pytest
-from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QScrollArea, QWidget
+from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QPushButton, QScrollArea, QStyle,
+                               QStyleOptionButton, QWidget)
 
 from quartermaster import config
 
@@ -292,6 +293,13 @@ def overflow(page):
     for w in page.findChildren(QWidget):
         if not w.isVisibleTo(page) or w.width() <= 0 or w.height() <= 0:
             continue
+        if isinstance(w, QPushButton) and w.text():
+            # The room for the words inside the button's padding, as the style draws it.
+            opt = QStyleOptionButton()
+            w.initStyleOption(opt)
+            room = w.style().subElementRect(QStyle.SubElement.SE_PushButtonContents, opt, w).width()
+            if w.fontMetrics().horizontalAdvance(w.text()) > room + 1:
+                bad.append("button %r cut off: %d px for its words" % (w.text(), room))
         top_left = w.mapTo(page, w.rect().topLeft())
         right = top_left.x() + w.width()
         area = None
@@ -306,7 +314,11 @@ def overflow(page):
             if isinstance(area, QScrollArea) and area.widget() is not None and area.widget().isAncestorOf(w):
                 x = w.mapTo(area.viewport(), w.rect().topLeft()).x()
                 if x + w.width() > area.viewport().width() + 1:
-                    bad.append("%s %s past the side of its scroll area" % (type(w).__name__, w.objectName() or ""))
+                    bad.append("%s %s past the side of its scroll area by %d px, in %s" % (
+                        type(w).__name__, w.objectName() or "", x + w.width() - area.viewport().width(),
+                        " < ".join(type(q).__name__ + ("#" + q.objectName() if q.objectName() else "")
+                                   for q in (w.parentWidget(), w.parentWidget() and w.parentWidget().parentWidget())
+                                   if q is not None)))
             continue
         if right > page.width() + 1 or top_left.y() + w.height() > page.height() + 1:
             bad.append("%s %s at %d,%d %dx%d" % (type(w).__name__, w.objectName() or "", top_left.x(), top_left.y(),
@@ -315,7 +327,9 @@ def overflow(page):
 
 
 def test_every_page_fits_every_shape(app, tmp_path):
+    from qmdesk import theme
     from qmdesk.window import NAV
+    app.setStyleSheet(theme.STYLE)          # with the app's own padding and fonts, as people see it
     w = window_with(tmp_path, app)
     try:
         w.ctl.start_wardrive()
@@ -344,6 +358,7 @@ def test_every_page_fits_every_shape(app, tmp_path):
     finally:
         w.ctl.stop_wardrive()
         w.close()
+        app.setStyleSheet("")
 
 
 def test_portrait_stacks_side_by_side_parts(app, tmp_path):

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayo
 from quartermaster import accounts
 
 from . import __version__, theme
-from .widgets import Chip, Page, button, card, fmt_size, label
+from .widgets import Chip, FitLabel, Page, button, card, fmt_size, label
 
 
 def table(columns, stretch=0):
@@ -173,9 +173,9 @@ class ApiKeysCard(QFrame):
         kl.setColumnStretch(1, 1)
         head = QHBoxLayout()
         head.addWidget(label("API KEYS", "section", 9.5))
-        head.addStretch(1)
-        self.state = label("", "muted", 9)
-        head.addWidget(self.state)
+        self.state = label("", "muted", 9, wrap=True)      # wraps on a narrow screen rather than pushing it wide
+        self.state.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        head.addWidget(self.state, 1)
         self.b_upload = button("Upload now", "primary", self.upload)
         self.b_upload.setToolTip("Send every finished log to the sites with a key")
         head.addWidget(self.b_upload)
@@ -265,8 +265,8 @@ class AboutPage(Page):
         super().__init__(ctl, parent)
         lay = page_layout(self)
         c, cl = card()
-        cl.addWidget(label("Quartermaster Desktop", None, 20, QFont.Weight.Bold))
-        cl.addWidget(label("Version %s  ·  engine %s" % (__version__, engine_version()), "muted", 10))
+        cl.addWidget(FitLabel("Quartermaster Desktop", 20))      # shrinks on a narrow screen rather than being cut
+        cl.addWidget(label("Version %s  ·  engine %s" % (__version__, engine_version()), "muted", 10, wrap=True))
         cl.addWidget(label("Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles. It only "
                            "listens: it never sends anything to the networks and devices it hears.", None, 10.5,
                            wrap=True))

@@ -7,7 +7,8 @@ import html
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
-from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
+from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
+                               QMainWindow,
                                QGraphicsOpacityEffect, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpacerItem, QStackedWidget,
                                QVBoxLayout, QWidget)
 
@@ -374,6 +375,11 @@ class MainWindow(QMainWindow):
         self.shape = shape
         for page in self.pages.values():
             page.set_shape(shape)
+            # A hidden tab keeps the sizes of its old shape until it is next shown, and its stale minimum would
+            # hold the whole page wider than the screen: forget them all.
+            for layout in page.findChildren(QLayout):
+                layout.invalidate()
+            page.updateGeometry()
         self._fit_header()
         return shape
 

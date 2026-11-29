@@ -304,14 +304,26 @@ class SettingsPage(Page):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        # Name | help | control needs a wide page; anything under 860 pixels gets the stacked settings.
-        narrow = event.size().width() < 860
+        self._restack(event.size().width())
+
+    def _restack(self, width):
+        """Name | help | control needs a wide page: anything under 860 pixels, or narrower than the wide layout
+        turns out to need with this screen's fonts, gets the stacked settings."""
+        narrow = width < max(860, getattr(self, "_wide_need", 0))
         if narrow != getattr(self, "_stacked", None):
             self._stacked = narrow
             for grid in self.grids:
                 grid.set_narrow(narrow)
             ease(self.body, narrow)
             self.maps.fit(narrow)
+        if not narrow:
+            self.body.layout().activate()
+            # The scroll bar takes its width beside the settings.
+            need = self.body.minimumSizeHint().width() + self.scroll.verticalScrollBar().sizeHint().width() + \
+                2 * self.scroll.frameWidth()
+            if need > width:
+                self._wide_need = need
+                self._restack(width)
 
     # Display: turning the screen
     def _display_card(self):
@@ -540,5 +552,6 @@ class SettingsPage(Page):
     def shown(self):
         self._show_rotation()
         self.refresh()
+        self._restack(self.width())         # the fonts and padding are only known once the page has been shown
 
 

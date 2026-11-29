@@ -13,6 +13,7 @@ from quartermaster.tracker import BLE, BT, WIFI
 
 from . import theme
 from .core import distance_m
+from .navview import NavBanner
 from .tilemap import TileMap
 from .widgets import BandCard, Chip, Page, StatCard, button, fmt_time, label
 
@@ -155,9 +156,21 @@ class WardrivePage(Page):
         self.b_plan.setChecked(bool(ctl.prefs.get("show_plan")))
         self.b_plan.setToolTip("Show the planned drive chosen on the Plan a drive page")
         self._plan = (None, [])
+        self._big_before = False
+        self.b_guide = button("▶  Guide me", "primary", self._guide)
+        self.b_guide.setToolTip("Turn-by-turn directions along the plan")
+        self.b_guide.hide()
+        self.b_big = button("Big map", "filter", self._big_map, checkable=True)
+        self.b_big.setToolTip("Hide the live list to give the map the whole page (F9)")
         col = QVBoxLayout()
+        # Turn-by-turn, over the map while a plan is driven
+        self.nav = NavBanner()
+        self.nav.hide()
+        self.nav.ended.connect(self._end_guidance)
+        self.nav.voice_toggled.connect(lambda on: self.ctl.prefs.set("voice", bool(on)))
+        col.addWidget(self.nav)
         row = QHBoxLayout()
-        for b in (self.b_follow, self.b_heat, self.b_route, self.b_points, self.b_plan):
+        for b in (self.b_follow, self.b_heat, self.b_route, self.b_points, self.b_plan, self.b_guide, self.b_big):
             row.addWidget(b)
         row.addSpacing(10)
         for band in ("2.4", "5", "6"):
@@ -229,6 +242,7 @@ class WardrivePage(Page):
         self.table.clicked.connect(self._picked)
         llay.addWidget(self.table)
         split.addWidget(live)
+        self.live_box = live
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
 
@@ -256,6 +270,51 @@ class WardrivePage(Page):
     def _plan_toggle(self, on):
         self.ctl.prefs.set("show_plan", bool(on))
         self.refresh()
+
+    def _big_map(self, on):
+        self.live_box.setVisible(not on)
+
+    def _guide(self):
+        """Directions along the plan shown on the map."""
+        from .plans import load_plan_full, network
+        path = self.ctl.prefs.get("plan")
+        try:
+            full = load_plan_full(path)
+        except (OSError, ValueError, KeyError, TypeError):
+            return self.window().toast("That plan could not be read", theme.RED)
+        plan = full["plan"]
+        if len(plan.points) < 2:
+            return
+        self.ctl.start_guidance(plan, network() if any(plan.names) else None, path)
+        self.map.follow(True)
+        self.refresh()
+
+    def resume_guidance(self):
+        """Picks up the directions of a drive the app was closed in the middle of."""
+        path = self.ctl.prefs.get("guiding")
+        if not path or self.ctl.nav is not None or not Path(path).is_file():
+            return False
+        self.ctl.prefs.set("plan", path)
+        self.ctl.prefs.set("show_plan", True)
+        self._guide()
+        return self.ctl.nav is not None
+
+    def _end_guidance(self):
+        self.ctl.stop_guidance()
+        self.refresh()
+
+    def _nav_overlays(self, nav):
+        """The driven part of the plan dimmed, what is ahead bright, and a ring on the next turn."""
+        from .guidance import point_at
+        plan = nav.plan
+        cut = point_at(plan.points, plan.dist, nav.along)
+        done = plan.points[:nav.seg + 1] + [cut]
+        ahead = [cut] + plan.points[nav.seg + 1:]
+        stops = [plan.points[i] for i in plan.stops]
+        out = [(done, "#5b5470", False, []), (ahead, "#c38bff", False, stops)]
+        m = nav.next_turn()
+        self.map.set_markers([(m.lat, m.lon, theme.GOLD, m.instruction())] if m is not None else [])
+        return out
 
     def _plan_points(self):
         from .plans import load_plan
@@ -326,7 +385,27 @@ class WardrivePage(Page):
             self.b_plan.setChecked(shown)
             self.b_plan.blockSignals(False)
         plan = self._plan_points() if shown else []
-        self.map.overlays = [(plan, "#c38bff", True)] if plan else []
+        nav = ctl.nav
+        if nav is not None:
+            if not self.nav.isVisible():
+                # Like a phone: the map takes the page, and the car sits low with the road ahead in view.
+                self.nav.show()
+                self._big_before = self.b_big.isChecked()
+                if not self._big_before:
+                    self.b_big.click()
+            self.map.lead_px = int(self.map.height() * 0.22)
+            self.nav.set_voice(bool(ctl.prefs.get("voice")), ctl.voice is None or ctl.voice.available or ctl.demo)
+            self.nav.show_state(nav.state(), ctl.heading())
+            self.map.overlays = self._nav_overlays(nav)
+        else:
+            if self.nav.isVisible():
+                self.nav.hide()
+                self.map.set_markers([])
+                self.map.lead_px = 0
+                if self.b_big.isChecked() and not self._big_before:
+                    self.b_big.click()
+            self.map.overlays = [(plan, "#c38bff", True)] if plan else []
+        self.b_guide.setVisible(bool(plan) and nav is None)
         if plan and running:
             from .plans import covered
             now = time.monotonic()

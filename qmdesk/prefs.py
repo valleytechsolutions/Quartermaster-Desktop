@@ -5,7 +5,10 @@ import os
 from pathlib import Path
 
 PATH = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "quartermaster-desktop" / "desktop.json"
-DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto", "map_files": []}
+DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto", "map_files": [],
+            # Turn-by-turn: speak the directions, distances in "auto" (from the language settings), "imperial" or
+            # "metric", and the plan being driven, so guidance comes back after a restart.
+            "voice": True, "units": "auto", "guiding": ""}
 
 
 class Prefs(dict):

@@ -98,6 +98,7 @@ class TileMap(QWidget):
         self.circle = None        # (lat, lon, metres): how sure an estimate is
         self.overlays = []        # [(points [(lat, lon)], color, dashed)]: a planned drive, and the like
         self.position = None      # (lat, lon, heading or None)
+        self.lead_px = 0          # while following, the position sits this far below the middle (room ahead)
         self.show_heat = True
         self.show_route = True
         self._tiles = OrderedDict()
@@ -116,13 +117,20 @@ class TileMap(QWidget):
     def set_position(self, lat, lon, heading=None, center=True):
         self.position = (lat, lon, heading)
         if self.following and center:
-            self.center = (lat, lon)
+            self._center_on(lat, lon)
         self.update()
+
+    def _center_on(self, lat, lon):
+        if self.lead_px:
+            x, y = world_px(lat, lon, self.zoom)
+            self.center = latlon(x, y - self.lead_px, self.zoom)
+        else:
+            self.center = (lat, lon)
 
     def follow(self, on=True):
         self.following = on
         if on and self.position:
-            self.center = self.position[:2]
+            self._center_on(*self.position[:2])
         self.followChanged.emit(on)
         self.update()
 
@@ -395,7 +403,10 @@ class TileMap(QWidget):
         p.drawEllipse(pt, r, r)
 
     def _draw_overlays(self, p):
-        for points, color, dashed in self.overlays:
+        for overlay in self.overlays:
+            # (points, color, dashed) dots every point; a fourth item lists the only points to dot.
+            points, color, dashed = overlay[:3]
+            dots = overlay[3] if len(overlay) > 3 else points
             if len(points) < 2:
                 continue
             path = QPainterPath(self.to_screen(*points[0]))
@@ -410,7 +421,7 @@ class TileMap(QWidget):
             p.drawPath(path)
             p.setPen(QPen(QColor(0, 0, 0, 200), 2))
             p.setBrush(QColor(color))
-            for lat, lon in points:
+            for lat, lon in dots:
                 p.drawEllipse(self.to_screen(lat, lon), 5, 5)
 
     def _draw_markers(self, p):

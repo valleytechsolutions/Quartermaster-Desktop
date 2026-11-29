@@ -39,7 +39,7 @@ is uploaded. It is the quickest way to learn the pages.
 | Recon | Radar of what is around you, flagged devices and alerts. |
 | Foxhunt | Walk or drive to one device. |
 | Aircraft | Live plane map from an RTL-SDR stick. |
-| Plan | Draw a drive to cover. |
+| Plan | Plan a drive along the streets, then drive it turn by turn. |
 | Logs | Every log and where it has been uploaded. |
 | Uploads | Your keys for WiGLE, WDGWars and Wardrift, and Upload now. |
 | Hardware | Everything plugged in: Wi-Fi, Bluetooth, GPS, RTL-SDR and ESP32 boards, and the fix for any adapter that does not start. |
@@ -53,6 +53,7 @@ is uploaded. It is the quickest way to learn the pages.
 | --- | --- |
 | Alt+1 to Alt+9, Alt+0 | Open the first ten pages, in the order of the sidebar |
 | F11 | Full screen on and off |
+| F9 | Big map on the Wardrive page: hide the live list |
 | Ctrl+Q | Quit. A running wardrive is saved first. |
 | Mouse wheel, + and − buttons | Zoom a map |
 | Drag | Move a map. **Follow** brings it back to you. |

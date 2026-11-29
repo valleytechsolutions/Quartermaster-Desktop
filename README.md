@@ -51,7 +51,8 @@ of it sits a desktop app.
 - **[Foxhunt](docs/Recon-and-Foxhunt.md#foxhunt)**: walk or drive to one device, with a signal meter, warmer or
   colder, Geiger clicks and its likely place on the map.
 - **[Aircraft](docs/Aircraft.md)**: a live map of the planes an RTL-SDR stick hears, each pointing where it flies.
-- **[Plan a drive](docs/Plan-a-drive.md)**: draw the streets you mean to cover and see how much you have done.
+- **[Plan a drive](docs/Plan-a-drive.md)**: tap stops and the drive follows the streets, or plan every street of an
+  area in one tap, then drive it with spoken turn-by-turn directions that find the way back when you leave the plan.
 - **[Offline maps](docs/Offline-maps.md)**: download the streets of your area in Settings and the maps work with no
   connection.
 - **[Logs and uploads](docs/Logs-and-uploads.md)**: WigleWifi-1.6 CSV logs, uploaded to WiGLE, WDGWars and Wardrift
@@ -67,6 +68,7 @@ of it sits a desktop app.
 | ![Settings and offline maps](docs/screenshots/settings.png) Settings and offline maps | ![Uploads](docs/screenshots/uploads.png) Uploads |
 | ![Hardware](docs/screenshots/hardware.png) Hardware | ![Nodes](docs/screenshots/nodes.png) Nodes |
 | ![Logs](docs/screenshots/logs.png) Logs | ![Boot](docs/screenshots/boot.png) Start |
+| ![Turn-by-turn](docs/screenshots/guidance.png) Turn-by-turn directions | ![Cover an area](docs/screenshots/plan-area.png) Cover every street of an area |
 
 ## Runs on
 

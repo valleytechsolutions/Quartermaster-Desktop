@@ -3,7 +3,7 @@ a list beside it. It shares the wardrive's receiver when a wardrive is listening
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QHBoxLayout, QSplitter, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QSplitter, QVBoxLayout
 
 from . import theme
 from .pages import cell, fit_columns, table

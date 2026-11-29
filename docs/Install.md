@@ -5,49 +5,50 @@ and Armbian**, on x86-64 (Intel N100 and up) and 64-bit ARM (Raspberry Pi 4 and 
 
 ## The short way
 
-Open a terminal and paste:
+Open a terminal, paste this line and press Enter. In a Linux terminal, paste with **Ctrl+Shift+V**.
 
 ```sh
-sudo apt install -y git
+curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/install.sh | bash
+```
+
+It asks for your password once, then:
+
+1. Installs the system packages the engine uses: `iw`, NetworkManager, BlueZ, `alsa-utils` (alert tones and Foxhunt
+   clicks), `rtl-sdr` (aircraft), `gpsd-clients` and the Qt libraries. A package your system does not have is skipped
+   and named at the end; it never stops the install.
+2. Sets up Qt for Python (PySide6) from your system's packages, or from PyPI where there are none (Parrot 6 and other
+   Debian 12 based releases).
+3. Copies the app to `~/.local/share/quartermaster-desktop/app`, so nothing depends on the folder you downloaded.
+4. Checks that the app starts.
+5. Puts **Quartermaster Desktop** in your apps menu (Internet or Utilities) and on your desktop.
+6. Installs the **radio helper**: a small root-owned service with only the network capabilities, which Maximum
+   coverage, Deep scan and radio tuning use. The app reaches it through a socket only your user's group can open.
+7. Adds you to the `quartermaster-radio`, `dialout`, `netdev`, `plugdev` and `bluetooth` groups where they exist.
+
+When it finishes, **log out and back in once** if it says so. Then open the app from the menu or the desktop.
+
+Run it as your own user, not with `sudo`: it asks for your password when it needs it.
+
+### From a copy of the repository
+
+```sh
 git clone https://github.com/valleytechsolutions/Quartermaster-Desktop.git
 cd Quartermaster-Desktop
 ./install.sh
 ```
 
-When it finishes, **log out and back in once** if it says so (it adds you to the groups for radios, GPS and
-Bluetooth). Then start **Quartermaster Desktop** from your apps menu, or type:
-
-```sh
-quartermaster-desktop --demo
-```
-
-`--demo` plays a made-up drive so you can look around with no adapter, GPS or car. Leave it off to use your own
-radios.
-
-## What the installer does
-
-1. Installs the system packages the engine uses: `iw`, NetworkManager, BlueZ, `alsa-utils` (tones and Foxhunt
-   clicks), `rtl-sdr` (aircraft), `gpsd-clients` and the Qt libraries.
-2. Sets up Qt for Python (PySide6) from your system's packages, or from PyPI on systems that have none (such as
-   Parrot 6 and other Debian 12 based releases), in a `.venv` folder inside the app folder.
-3. Adds the app to your apps menu and puts `quartermaster-desktop` in `~/.local/bin`.
-4. Installs the **radio helper**: a small root-owned service with only the network capabilities, which Maximum
-   coverage scanning, Deep scan and radio tuning use. The app reaches it through a socket that only your user's group
-   can open. To skip it, run `QMDESK_NO_HELPER=1 ./install.sh`.
-5. Adds your user to the `quartermaster-radio`, `dialout`, `netdev`, `plugdev` and `bluetooth` groups where they
-   exist.
-
-Nothing runs at boot except the radio helper's socket, which starts the helper only when the app asks.
+Options: `QMDESK_NO_HELPER=1 ./install.sh` skips the radio helper, and `QMDESK_NO_DESKTOP_ICON=1 ./install.sh` skips
+the desktop icon.
 
 ## Update
 
-```sh
-cd Quartermaster-Desktop
-git pull
-./install.sh
-```
+Run the same line again. The new version replaces the old one in one step. Your logs, keys, settings, plans and maps
+are kept, because they live outside the app folder.
 
-Your logs, keys, settings, plans and maps are kept: they live outside the app folder.
+## Quit
+
+Press **Quit** at the bottom of the side bar, or **Ctrl+Q**. If a wardrive or Recon is running, it asks first and then
+saves the log. **Window** (or F11) switches between full screen and a window.
 
 ## Where your things are
 
@@ -63,13 +64,11 @@ Your logs, keys, settings, plans and maps are kept: they live outside the app fo
 ## Uninstall
 
 ```sh
-rm -f ~/.local/bin/quartermaster-desktop ~/.local/share/applications/quartermaster-desktop.desktop
-rm -f ~/.local/share/icons/hicolor/256x256/apps/quartermaster-desktop.png
-sudo systemctl disable --now quartermaster-radio.socket   # only if no other Quartermaster uses it
-rm -rf Quartermaster-Desktop
+~/.local/share/quartermaster-desktop/app/uninstall.sh
 ```
 
-Your logs in `~/quartermaster/logs` are left alone.
+It removes the app, its menu entry, desktop icon and the radio helper. Your logs in `~/quartermaster`, your settings
+and offline maps are kept. Add `--everything` to remove the desktop settings and offline maps too.
 
 ## If something goes wrong
 

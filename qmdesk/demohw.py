@@ -176,8 +176,11 @@ class DemoNodes:
 class DemoFlasher:
     """Pretends to write the firmware, at the pace of a real board."""
 
+    chip_key = "esp32c5"     # the chip every made-up board answers as
+
     def __init__(self, path, *args, **kwargs):
         self.path = path
+        self.chip = None
 
     def __enter__(self):
         return self
@@ -187,6 +190,7 @@ class DemoFlasher:
 
     def connect(self, native):
         time.sleep(0.3)
+        self.chip = type("Chip", (), {"key": self.chip_key, "name": "ESP32-C5"})()
 
     def install(self, manifest, mode, progress=None):
         total = 1_200_000

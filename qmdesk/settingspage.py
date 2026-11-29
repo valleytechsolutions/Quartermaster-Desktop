@@ -52,13 +52,26 @@ MAXIMUM = {"wifi_adapters": "all", "wifi_bands": "all", "wifi_pause": 0.0, "min_
            "log_hidden": True, "power_guard": True}
 DEFAULTS = {key: config.DEFAULTS[key] for key in MAXIMUM if key in config.DEFAULTS}
 # Every kind Recon knows, and every Drive Alert, each with its own tone.
+# Every detection, each with its sound: the desktop app's defaults, and what "Watch for everything" brings back.
 EVERYTHING = {"recon_categories": list(recon.CATEGORIES), "drive_alert_types": list(drive_watch.TYPES),
-              "drive_alerts": True}
+              "drive_alerts": True, "drive_alert_tones": True, "recon_sound": True}
+
+
+def everything(cfg):
+    """EVERYTHING, with a tone for every kind that was set to silent."""
+    sounds = dict(cfg.get("drive_alert_sounds") or {})
+    for kind, tone in drive_watch.DEFAULT_TONES.items():
+        if sounds.get(kind) in (None, "silent"):
+            sounds[kind] = tone if tone != "silent" else "blip"
+    return dict(EVERYTHING, drive_alert_sounds=sounds)
 
 
 def watching_everything(cfg):
+    sounds = cfg.get("drive_alert_sounds") or {}
     return set(cfg.get("recon_categories") or ()) >= set(recon.CATEGORIES) and \
-        set(cfg.get("drive_alert_types") or ()) >= set(drive_watch.TYPES) and cfg.get("drive_alerts") is True
+        set(cfg.get("drive_alert_types") or ()) >= set(drive_watch.TYPES) and cfg.get("drive_alerts") is True and \
+        cfg.get("drive_alert_tones") is True and cfg.get("recon_sound") is True and \
+        all(sounds.get(kind, "blip") != "silent" for kind in drive_watch.TYPES)
 
 
 class ListEditor(QDialog):
@@ -191,8 +204,16 @@ class SettingsPage(Page):
                            "twins when Deep scan listens.", "help", 9, wrap=True), 3, 1)
         self.b_all = button("Watch for everything", "primary", self._everything)
         pl.addWidget(self.b_all, 3, 2)
+        pl.addWidget(label("Keep the screen on", None, 10.5, QFont.Weight.DemiBold), 4, 0)
+        pl.addWidget(label("While Quartermaster Desktop is open, no screensaver, no blank screen and no sleep, so a "
+                           "drive is never cut short. Everything goes back to normal when you quit.", "help", 9,
+                           wrap=True), 4, 1)
+        self.awake_box = QCheckBox("On")
+        self.awake_box.setChecked(ctl.prefs.get("keep_awake", True))
+        self.awake_box.toggled.connect(self._keep_awake)
+        pl.addWidget(self.awake_box, 4, 2)
         self.helper = label("", "help", 9, wrap=True)
-        pl.addWidget(self.helper, 4, 0, 1, 3)
+        pl.addWidget(self.helper, 5, 0, 1, 3)
         lay.addWidget(prof)
         self.maps = MapsCard(ctl)
         lay.addWidget(self.maps)
@@ -243,12 +264,19 @@ class SettingsPage(Page):
         self.refresh()
         self.window().toast("Maximum coverage is on" if values is MAXIMUM else "Quartermaster defaults are back")
 
+    def _keep_awake(self, on):
+        self.ctl.prefs.set("keep_awake", bool(on))
+        ways = self.window().keep_awake(bool(on))
+        if on and not ways:
+            self.window().toast("This desktop did not answer. Turn off its screensaver in its own settings.",
+                                theme.AMBER, 6)
+
     def _everything(self):
-        for key, value in EVERYTHING.items():
+        for key, value in everything(self.ctl.cfg).items():
             self.ctl.change(key, value)
         self._helper_at = 0.0
         self.refresh()
-        self.window().toast("Recon and Drive Alerts now watch for every kind of device")
+        self.window().toast("Recon and Drive Alerts now watch for every kind of device, with sound")
 
     def _changed(self, key, combo):
         if self._loading:

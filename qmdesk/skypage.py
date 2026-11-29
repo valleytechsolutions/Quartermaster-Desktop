@@ -146,7 +146,7 @@ class AircraftPage(Page):
         if self.ctl.sky is None:
             self.ctl.sky_open()
         else:
-            self.ctl.sky_close()
+            self.ctl.sky_close(by_user=True)
             self.map.planes = []
             self.map.update()
         self.refresh()

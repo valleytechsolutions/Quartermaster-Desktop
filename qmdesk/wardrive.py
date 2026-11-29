@@ -16,9 +16,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QHe
 
 from quartermaster.tracker import BLE, BT, WIFI
 
-from . import theme, units
+from . import drivefeeds, theme, units
 from .core import distance_m
-from .tilemap import TileMap
+from .drivefeeds import MESH, SKY, FeedBar, FeedRow, WardriveMap
 from .widgets import BandCard, Chip, Page, Reflow, StatCard, button, fmt_time, label
 
 KINDS = {"Wi-Fi + BLE": None, "Wi-Fi": (WIFI,), "Bluetooth": (BLE, BT)}
@@ -267,6 +267,14 @@ def scan_fix(error):
     return error
 
 
+# The aircraft receiver's states, in the words of a laptop rather than a Cardputer.
+DRIVE_SKY_WORDS = {"busy": "The stick is in use by another program", "no_tools": "rtl-sdr is missing: reinstall",
+                   "failed": "The receiver stopped. Trying again soon", "denied":
+                   "No permission for the stick yet: unplug it and plug it in again", "driver":
+                   "The TV driver holds the stick: restart once", "starting": "Starting"}
+
+STALL_SECONDS = 25          # a Wi-Fi adapter with no sweep finished this long is said to be stuck
+SHORT_MAP = 330             # below this height the map hides its readout at the bottom
 FOLLOW_AGAIN = 15           # seconds after the map was last dragged or pinched before it follows you again
 FOLLOW_LEAD = 0.2           # while following, you sit this share of the map behind its middle: more road ahead
 MAP_SHARE = 0.6             # the map's part of the height under the counters, until the grip is dragged
@@ -425,8 +433,12 @@ class WardrivePage(Page):
         map_box = QWidget()
         mlay = QVBoxLayout(map_box)
         mlay.setContentsMargins(0, 0, 0, 0)
-        self.map = TileMap()
+        self.map = WardriveMap()
         self.map.setMinimumHeight(150)
+        self.map.show_planes = bool(ctl.prefs.get("drive_map_planes", True))
+        self.map.show_trails = bool(ctl.prefs.get("drive_map_trails", True))
+        self.map.show_mesh = bool(ctl.prefs.get("drive_map_mesh", True))
+        self.map.picked.connect(self._map_picked)
         # Made for driving: the arrow moves smoothly, more of the road ahead is shown, and a map dragged away
         # comes back to you by itself.
         self.map.glide = True
@@ -468,7 +480,30 @@ class WardrivePage(Page):
         self.radio_line = label("", None, 8.5, QFont.Weight.DemiBold)
         self.radio_line.setTextFormat(Qt.TextFormat.PlainText)
         self.radio_line.hide()
-        col.addWidget(self.radio_line, 0, Qt.AlignmentFlag.AlignLeft)
+        # Beside it, a bar for each other radio plugged in: the aircraft an RTL-SDR stick hears, the LoRa nodes a
+        # mesh radio hears. Each shows only while its radio is there. One line when they fit, more when they do not.
+        self.feeds = FeedRow()
+        self.feeds.add(self.radio_line)
+        self.sky_bar = FeedBar(SKY, "AIRCRAFT")
+        self.mesh_bar = FeedBar(MESH, "LORA")
+        self.sky_bar.clicked.connect(lambda: self._feed_menu(SKY))
+        self.mesh_bar.clicked.connect(lambda: self._feed_menu(MESH))
+        for bar in (self.sky_bar, self.mesh_bar):
+            bar.hide()
+            self.feeds.add(bar)
+        col.addWidget(self.feeds)
+        # The plane or node tapped on the map: who it is, in a few lines. Tap the map elsewhere to close it.
+        self.pick_note = label("", None, 8.5)
+        self.pick_note.setTextFormat(Qt.TextFormat.PlainText)
+        self.pick_note.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pick_note.setToolTip("Tap to close")
+        self.pick_note.mousePressEvent = lambda _event: self._map_picked(None, clear=True)
+        self.pick_note.hide()
+        col.addWidget(self.pick_note, 0, Qt.AlignmentFlag.AlignLeft)
+        self._sky_rows, self._mesh_rows = [], []
+        self._sky_clock = time.monotonic
+        self._emergencies = set()
+        self._sweeps = {}           # interface: (sweeps, when that count was first seen)
         col.addStretch(1)
         bottom = QHBoxLayout()
         bottom.setSpacing(5)
@@ -733,9 +768,11 @@ class WardrivePage(Page):
         Trouble: one line per adapter, with the fix."""
         if not running:
             self.radio_line.hide()
+            self._sweeps.clear()
             return
         known = {a["interface"]: a for a in self.ctl.hw.adapters}
         lines, trouble, scanning, sweeps = [], False, 0, []
+        now = time.monotonic()
         for radio in st.get("adapters") or ():
             if "interface" not in radio or "sweeps" not in radio:
                 continue
@@ -750,6 +787,13 @@ class WardrivePage(Page):
                 if seconds:
                     sweeps.append(seconds)
                 state = "scanning · sweep %d%s" % (radio["sweeps"], " · %.1f s each" % seconds if seconds else "")
+                # A sweep that never ends is a gap in what is heard: said, so it is never silent.
+                count, since = self._sweeps.get(name, (None, now))
+                if count != radio["sweeps"]:
+                    self._sweeps[name] = (radio["sweeps"], now)
+                elif now - since > max(STALL_SECONDS, 4 * (seconds or 0)):
+                    trouble = True
+                    state = "no sweep has finished for %d s: unplug it and plug it in again" % (now - since)
             else:
                 state = "starting"
             lines.append("%s  %s GHz  ·  %s" % (name, bands, state))
@@ -759,15 +803,31 @@ class WardrivePage(Page):
         if not lines:
             lines.append("No Wi-Fi adapter is scanning. Check the Hardware page.")
             trouble = True
+        # Bluetooth: every adapter discovering, or why one is not.
+        ble = getattr(self.ctl.drive, "ble", None)
+        adapters = ble.status() if hasattr(ble, "status") else []
+        bt_on = sum(1 for a in adapters if a.get("discovering"))
+        for a in adapters:
+            if not a.get("discovering"):
+                trouble = True
+                lines.append("%s  Bluetooth  ·  %s" % (a["name"], a.get("error") or "starting"))
+        if st.get("ble_error"):
+            trouble = True
+            lines.append("Bluetooth  ·  %s" % st["ble_error"])
+        elif bt_on:
+            lines.append("Bluetooth  ·  %s" % ", ".join("%s %s" % (a["name"], "LE + classic" if a.get("classic")
+                                                                     else "LE") for a in adapters))
         if st.get("waiting_for_fix") and st.get("skipped_no_fix"):
             lines.append("{:,} sightings heard; counting starts at the GPS fix".format(st["skipped_no_fix"]))
             trouble = True
         if trouble:
             text = "\n".join(lines)
         else:
-            text = "●  %d radio%s scanning" % (scanning, "" if scanning == 1 else "s")
+            text = "●  %d Wi-Fi radio%s" % (scanning, "" if scanning == 1 else "s")
             if sweeps:
                 text += "  ·  %.1f s sweeps" % (sum(sweeps) / len(sweeps))
+            if bt_on:
+                text += ("  ·  Bluetooth ×%d" % bt_on) if bt_on > 1 else "  ·  Bluetooth"
             if not scanning:
                 text = "●  Radios starting"
         self.radio_line.setText(text)
@@ -777,6 +837,149 @@ class WardrivePage(Page):
                                                                           else theme.GREEN))
         self.radio_line.adjustSize()
         self.radio_line.show()
+
+    # The other radios on the map
+    def _feed_menu(self, kind):
+        """What a bar's tap offers: whether its layer is drawn, and its own page."""
+        menu = QMenu(self)
+        if kind == SKY:
+            items = (("Show the aircraft on the map", "drive_map_planes", "show_planes"),
+                     ("Show where they flew", "drive_map_trails", "show_trails"))
+            page, words = "Aircraft", "Open the Aircraft page"
+        else:
+            items = (("Show the LoRa nodes on the map", "drive_map_mesh", "show_mesh"),)
+            page, words = "LoRa", "Open the LoRa page"
+        for text, key, attr in items:
+            act = QAction(text, menu)
+            act.setCheckable(True)
+            act.setChecked(getattr(self.map, attr))
+            act.toggled.connect(lambda on, k=key, a=attr: self._layer(k, a, on))
+            menu.addAction(act)
+        if kind == SKY and self._sky_rows:
+            menu.addAction("Fit the map to the planes", self._fit_planes)
+        menu.addSeparator()
+        win = self.window()
+        menu.addAction(words, lambda: win.open_page(page) if hasattr(win, "open_page") else None)
+        bar = self.sky_bar if kind == SKY else self.mesh_bar
+        menu.exec(bar.mapToGlobal(bar.rect().bottomLeft()))
+
+    def _layer(self, key, attr, on):
+        setattr(self.map, attr, bool(on))
+        self.ctl.prefs.set(key, bool(on))
+        self.sky_bar.set_dimmed(not self.map.show_planes)
+        self.mesh_bar.set_dimmed(not self.map.show_mesh)
+        if not on and self.map.selected and (self.map.selected[0] == "plane") == (attr != "show_mesh"):
+            self._map_picked(None, clear=True)
+        self.map.set_planes(self._sky_rows)
+        self.map.update()
+
+    def _fit_planes(self):
+        """A look at the sky around you: the map takes in every plane, and comes back to you by itself."""
+        spots = [(p["lat"], p["lon"]) for p in self._sky_rows if p["lat"] is not None]
+        if not spots:
+            return
+        if self.map.position is not None:
+            spots.append(self.map.position[:2])
+        self.map.follow(False)
+        self.map.hold()
+        self.map.fit(spots, margin=70, max_zoom=13)
+        self.map.update()
+
+    def _map_picked(self, found, clear=False):
+        if clear:
+            self.map.selected = None
+            self.map.update()
+        self._pick_note()
+
+    def _pick_note(self):
+        chosen = self.map.chosen()
+        if chosen is None:
+            self.pick_note.hide()
+            return
+        miles = units.imperial(self.ctl.cfg, self.ctl.prefs)
+        text = (drivefeeds.plane_detail(chosen, miles) if self.map.selected[0] == "plane" else
+                drivefeeds.node_detail(chosen, miles))
+        self.pick_note.setText(text)
+        glass(self.pick_note)
+        self.pick_note.adjustSize()
+        self.pick_note.show()
+
+    def _feeds(self, st, running, miles):
+        """The aircraft and LoRa bars, and what the map draws for them."""
+        ctl = self.ctl
+        self.map.miles = miles
+        fix = st.get("gps") or {}
+        here = (fix["latitude"], fix["longitude"]) if fix.get("valid") else None
+        sky, logged, why = ctl.drive_sky(st)
+        clock = getattr(sky, "mono", None)
+        self._sky_clock = clock if callable(clock) else time.monotonic
+        planes = drivefeeds.sky_planes(sky, here, self._sky_clock())
+        self._sky_rows = planes
+        self.map.set_planes(planes, self._sky_clock)
+        adsb_state = (st.get("adsb") or {}).get("state") if running else None
+        show_sky = (sky is not None or (running and st.get("adsb") is not None)) and \
+            not (adsb_state == "no_dongle" and not planes)
+        if show_sky:
+            values, detail, alarm = drivefeeds.sky_bar(planes, logged if running else None, DRIVE_SKY_WORDS.get(
+                adsb_state, why), miles)
+            chosen = self.map.chosen() if self.map.selected and self.map.selected[0] == "plane" else None
+            if chosen is not None and not alarm:
+                first, second = drivefeeds.plane_lines(chosen)
+                detail = first + ("  ·  " + second if second else "")
+            self.sky_bar.set(values, detail, theme.CYAN, alarm)
+        self.sky_bar.set_dimmed(not self.map.show_planes)
+        self.sky_bar.setVisible(show_sky)
+        self._toast_emergencies(planes)
+
+        hub = ctl.lora
+        status = {}
+        if hub is not None:
+            try:
+                status = hub.status()
+            except Exception:
+                status = {}
+        show_mesh = bool(status.get("enabled", True) and status.get("radios"))
+        nodes = drivefeeds.mesh_nodes(hub) if show_mesh else []
+        self._mesh_rows = nodes
+        self.map.set_nodes(nodes)
+        if show_mesh:
+            values, detail, alarm = drivefeeds.mesh_bar(nodes, status, status.get("lines") if running else
+                                                         status.get("packets"), miles)
+            if not running:
+                values[-1] = (values[-1][0], "heard")
+            self.mesh_bar.set(values, detail, theme.MESHTASTIC, alarm)
+        self.mesh_bar.set_dimmed(not self.map.show_mesh)
+        self.mesh_bar.setVisible(show_mesh)
+        # A short map (an 8" laptop) keeps its middle for the road: the band counts are on the cards above anyway.
+        self.hud.setVisible(self.full or self.map.height() >= SHORT_MAP)
+        self._pick_note()
+        self._safe_area()
+
+    def _toast_emergencies(self, planes):
+        """A plane squawking 7500, 7600 or 7700 is said once, over any page."""
+        for plane in planes:
+            if plane["info"]["emergency"] and plane["code"] not in self._emergencies:
+                self._emergencies.add(plane["code"])
+                win = self.window()
+                if hasattr(win, "toast"):
+                    win.toast("%s is squawking %s: %s" % (plane["info"]["name"], plane["squawk"],
+                                                          plane["info"]["emergency"].lower()), theme.RED, 8)
+
+    def _safe_area(self):
+        """The part of the map between the controls on top and the readout at the bottom, where planes beyond the
+        map are marked at its edge."""
+        top = 0
+        for w in (self.b_follow, self.b_focus, self.feeds, self.stats_box):
+            if w.isVisible() and w.parentWidget() is not None and self.map.isAncestorOf(w):
+                top = max(top, w.mapTo(self.map, w.rect().bottomLeft()).y())
+        bottom = self.map.height()
+        for w in (self.hud, self.b_center):
+            if w.isVisible():
+                bottom = min(bottom, w.mapTo(self.map, w.rect().topLeft()).y())
+        if bottom - top > 80:
+            self.map.safe = QRectF(0, top + 4, self.map.width(), bottom - top - 8)
+        else:
+            self.map.safe = None
 
     def _hud(self, st, fix, miles):
         bands = st.get("bands") or {}
@@ -1002,6 +1205,7 @@ class WardrivePage(Page):
             self.gps_chip.set("No GPS", "bad" if running else "")
             self.gps_chip.show()
         self._radio_line(st, running)
+        self._feeds(st, running, miles)
         self._follow_pill()
         self._hud(st, fix, miles)
         self.map.set_route(ctl.route_heat())

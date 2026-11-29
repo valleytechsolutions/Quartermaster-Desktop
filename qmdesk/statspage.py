@@ -616,9 +616,9 @@ class ServiceCard(QFrame):
         menu = QMenu(self.more)
         menu.setStyleSheet("QMenu { background: %s; border: 1px solid %s; padding: 4px; }"
                            "QMenu::item { padding: 6px 18px; border-radius: 6px; }"
-                           "QMenu::item:selected { background: #2a2208; color: %s; }"
+                           "QMenu::item:selected { background: %s; color: %s; }"
                            "QMenu::separator { height: 1px; background: %s; margin: 4px 6px; }"
-                           % (theme.RAISED, theme.LINE, theme.GOLD, theme.LINE))
+                           % (theme.RAISED, theme.LINE, theme.ACCENT_TINT, theme.GOLD, theme.LINE))
         self.a_copy = menu.addAction("Copy these numbers", self.copy)
         self.a_refresh = menu.addAction("Read %s again" % stats.NAMES[service],
                                         lambda: page.refresh_one(service))

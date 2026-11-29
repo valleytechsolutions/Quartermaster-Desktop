@@ -1,28 +1,194 @@
-"""Colours, fonts and the Qt style sheet of the desktop app: a dark console look with one gold accent."""
+"""Colours, fonts and the Qt style sheet of the desktop app, in seven themes.
 
-from PySide6.QtGui import QColor, QFont, QFontDatabase
+Every page reads its colours from this module (theme.BG, theme.GOLD and so on) when it draws, so a theme is a set of
+values for those names. GOLD is the accent of whichever theme is on: gold in Quartermaster, silver in Dark, and so on.
+The theme is chosen in Settings, kept in desktop.json as "theme", and applied at start, before any page is built.
+"""
 
-BG = "#0b0d12"          # window
-PANEL = "#12151c"       # cards and side bar
-RAISED = "#181c25"      # inputs, table header
-LINE = "#232836"
-TEXT = "#e6e8ee"
-MUTED = "#8a91a3"
-FAINT = "#555c6e"
-GOLD = "#f5b301"
-GOLD_DIM = "#8a6500"
-GREEN = "#2fd27a"
-AMBER = "#ffb020"
-RED = "#ff4d5e"
-BLUE = "#4da3ff"
-VIOLET = "#a77bff"
-CYAN = "#33d6e0"
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 
-WIFI_COLOR, BLE_COLOR, BT_COLOR = BLUE, VIOLET, CYAN
-TOTAL_COLOR = GOLD      # the Wi-Fi total: apart from the three band colours
-# Each Wi-Fi band in a colour of its own, everywhere: counters, the live list and the map.
-BAND_24, BAND_5, BAND_6 = "#2fd27a", "#4da3ff", "#ff5ad1"
-BAND_COLORS = {"2.4": BAND_24, "5": BAND_5, "6": BAND_6}
+# What each name is for. Every theme gives all of them; the ones after the blank line are worked out when left out.
+TOKENS = ("BG", "PANEL", "RAISED", "LINE", "TEXT", "MUTED", "FAINT", "GOLD", "GOLD_DIM", "ON_ACCENT",
+          "ACCENT_HOVER", "ACCENT_TINT", "ALT",
+          "GREEN", "AMBER", "RED", "BLUE", "VIOLET", "CYAN", "PINK", "ORANGE", "LIME", "YELLOW",
+
+          "OK_BG", "OK_LINE", "WARN_BG", "WARN_LINE", "BAD_BG", "BAD_LINE", "DANGER_BG", "DANGER_HOVER",
+          "TOTAL", "SIG_MID", "MARK_EDGE", "PLAN", "MAP_BG", "MAP_EMPTY", "MAP_GRID", "RADAR_IN", "RADAR_OUT")
+MAP_KEYS = ("land", "green", "water", "waterline", "building", "path", "minor", "major", "highway", "rail",
+            "boundary", "label", "place", "halo")
+
+THEMES = {
+    # The original look, unchanged: a dark console with one gold accent.
+    "default": {
+        "name": "Quartermaster", "dark": True, "about": "The original: deep blue-black with a gold accent.",
+        "BG": "#0b0d12", "PANEL": "#12151c", "RAISED": "#181c25", "LINE": "#232836", "TEXT": "#e6e8ee",
+        "MUTED": "#8a91a3", "FAINT": "#555c6e", "GOLD": "#f5b301", "GOLD_DIM": "#8a6500", "ON_ACCENT": "#1a1300",
+        "ACCENT_HOVER": "#ffc626", "ACCENT_TINT": "#2a2208", "ALT": "#141821",
+        "GREEN": "#2fd27a", "AMBER": "#ffb020", "RED": "#ff4d5e", "BLUE": "#4da3ff", "VIOLET": "#a77bff",
+        "CYAN": "#33d6e0", "PINK": "#ff5ad1", "ORANGE": "#ff7a45", "LIME": "#9bd35a", "YELLOW": "#f5b301",
+        "OK_BG": "#0f2a1c", "OK_LINE": "#1d5a38", "WARN_BG": "#2e2208", "WARN_LINE": "#6b4d07",
+        "BAD_BG": "#2e0d12", "BAD_LINE": "#6b1d27", "DANGER_BG": "#3a1016", "DANGER_HOVER": "#4a141c",
+        "SIG_MID": "#f5b301", "MARK_EDGE": "#1a1300", "PLAN": "#c38bff",
+        "ALTITUDE": ("#2fd27a", "#b7e34a", "#ffd400", "#ff9a1f", "#ff5ad1", "#a77bff"),
+        "MAP_BG": "#0e1118", "MAP_EMPTY": "#10141c", "MAP_GRID": "#1a1f2b", "RADAR_IN": "#141a12",
+        "RADAR_OUT": "#0b0d0b", "TILE_SHADE": 120,
+        "MAP": {"land": "#151a22", "green": "#17271e", "water": "#0f2a40", "waterline": "#1a4566",
+                "building": "#232a36", "path": "#2e3644", "minor": "#3a4354", "major": "#5a6475",
+                "highway": "#82692a", "rail": "#3c3f4c", "boundary": "#5c4c70", "label": "#9ea8b6",
+                "place": "#d8dee8", "halo": "#0f131a"},
+    },
+    # Daylight: white cards on soft grey, deep gold for the accent so it reads on white, darker signal colours.
+    "light": {
+        "name": "Light", "dark": False, "about": "Bright and clear for daylight, a dashboard in the sun.",
+        "BG": "#eef0f3", "PANEL": "#ffffff", "RAISED": "#f4f5f8", "LINE": "#d6dae1", "TEXT": "#161a22",
+        "MUTED": "#566071", "FAINT": "#8f98a7", "GOLD": "#9a6400", "GOLD_DIM": "#d3ae62", "ON_ACCENT": "#ffffff",
+        "ACCENT_HOVER": "#b37500", "ACCENT_TINT": "#f6ecd5", "ALT": "#f7f8fa",
+        "GREEN": "#12804a", "AMBER": "#b25e00", "RED": "#d0283c", "BLUE": "#1c63cf", "VIOLET": "#7244d2",
+        "CYAN": "#0a7d8a", "PINK": "#c0288b", "ORANGE": "#c24e1a", "LIME": "#5a8c18", "YELLOW": "#a07800",
+        "OK_BG": "#e2f3e9", "OK_LINE": "#a6d9bb", "WARN_BG": "#fcefdc", "WARN_LINE": "#edc78c",
+        "BAD_BG": "#fce5e8", "BAD_LINE": "#efa9b2", "DANGER_BG": "#fce5e8", "DANGER_HOVER": "#f8d2d8",
+        "SIG_MID": "#a07800", "MARK_EDGE": "#ffffff", "PLAN": "#7a3fd6",
+        "MAP_BG": "#e4e7eb", "MAP_EMPTY": "#e9ecf0", "MAP_GRID": "#d6dae0", "RADAR_IN": "#ffffff",
+        "RADAR_OUT": "#e9edf2", "TILE_SHADE": 0,
+        "MAP": {"land": "#eceee9", "green": "#d3e6cc", "water": "#b3cfe8", "waterline": "#8db3d8",
+                "building": "#dcd9d2", "path": "#cfccc4", "minor": "#c1c6cf", "major": "#a7afbb",
+                "highway": "#d9a548", "rail": "#b3aec0", "boundary": "#b394d0", "label": "#4b5361",
+                "place": "#1d2330", "halo": "#f7f8f6"},
+    },
+    # Night work: neutral graphite with a silver accent, nothing tinted.
+    "dark": {
+        "name": "Dark", "dark": True, "about": "Neutral graphite with a silver accent. Calm and plain.",
+        "BG": "#101113", "PANEL": "#17181b", "RAISED": "#1f2125", "LINE": "#2b2e34", "TEXT": "#ececee",
+        "MUTED": "#9b9fa8", "FAINT": "#60646d", "GOLD": "#e6e8ec", "GOLD_DIM": "#6b6f78", "ON_ACCENT": "#111214",
+        "ACCENT_HOVER": "#ffffff", "ACCENT_TINT": "#2a2c31", "ALT": "#1a1b1f",
+        "GREEN": "#2fd27a", "AMBER": "#ffb020", "RED": "#ff4d5e", "BLUE": "#4da3ff", "VIOLET": "#a77bff",
+        "CYAN": "#33d6e0", "PINK": "#ff5ad1", "ORANGE": "#ff7a45", "LIME": "#9bd35a", "YELLOW": "#f5c518",
+        "SIG_MID": "#f5c518", "MARK_EDGE": "#111214", "PLAN": "#c38bff", "RADAR_IN": "#1b1c1f",
+        "RADAR_OUT": "#0f1012", "TILE_SHADE": 130,
+        "MAP": {"land": "#18191c", "green": "#1a241d", "water": "#13222f", "waterline": "#21374c",
+                "building": "#25272c", "path": "#303238", "minor": "#3c3f46", "major": "#5b5f68",
+                "highway": "#7d6b3a", "rail": "#3d3e44", "boundary": "#5a5266", "label": "#a3a6ad",
+                "place": "#e2e3e6", "halo": "#111214"},
+    },
+    # The territory game: near black with a green cast and a bright lime accent, like a live battle map.
+    "wdgwars": {
+        "name": "WDGWars", "dark": True, "about": "Battle-map black with a lime accent, for territory runs.",
+        "BG": "#090b09", "PANEL": "#101410", "RAISED": "#171c17", "LINE": "#233023", "TEXT": "#e3eee1",
+        "MUTED": "#8d9e8b", "FAINT": "#566453", "GOLD": "#b4f22c", "GOLD_DIM": "#5b7c14", "ON_ACCENT": "#0d1400",
+        "ACCENT_HOVER": "#c9ff52", "ACCENT_TINT": "#1d290b", "ALT": "#121812",
+        "GREEN": "#2fd27a", "AMBER": "#ffb020", "RED": "#ff4d5e", "BLUE": "#4da3ff", "VIOLET": "#a77bff",
+        "CYAN": "#33d6e0", "PINK": "#ff5ad1", "ORANGE": "#ff7a45", "LIME": "#d4e85a", "YELLOW": "#f5c518",
+        "SIG_MID": "#f5c518", "MARK_EDGE": "#0d1400", "PLAN": "#c38bff", "RADAR_IN": "#121a0e",
+        "RADAR_OUT": "#090b09", "TILE_SHADE": 135,
+        "MAP": {"land": "#0f130f", "green": "#132315", "water": "#0b1e25", "waterline": "#15363f",
+                "building": "#1b221b", "path": "#263026", "minor": "#314031", "major": "#4d5f4b",
+                "highway": "#6b7d26", "rail": "#2e352e", "boundary": "#4b5d2a", "label": "#98a896",
+                "place": "#dfe9dc", "halo": "#090b09"},
+    },
+    # Field kit: olive drab and sand, the colours of a recon case.
+    "tactical": {
+        "name": "Tactical", "dark": True, "about": "Olive drab and sand, like a field kit. Easy on the eyes.",
+        "BG": "#101109", "PANEL": "#171912", "RAISED": "#1f2219", "LINE": "#2f3326", "TEXT": "#ebe7d8",
+        "MUTED": "#a39f89", "FAINT": "#656350", "GOLD": "#dcc58b", "GOLD_DIM": "#7d6f45", "ON_ACCENT": "#1a1608",
+        "ACCENT_HOVER": "#ead59f", "ACCENT_TINT": "#2c2a1b", "ALT": "#1a1c14",
+        "GREEN": "#5fcc6e", "AMBER": "#f0a23a", "RED": "#ef5a4c", "BLUE": "#5aa2e6", "VIOLET": "#a88be0",
+        "CYAN": "#4cc7c2", "PINK": "#e26bb8", "ORANGE": "#e2733a", "LIME": "#a9c94a", "YELLOW": "#e3c04a",
+        "SIG_MID": "#e3c04a", "MARK_EDGE": "#1a1608", "PLAN": "#b89be6", "RADAR_IN": "#1a1d12",
+        "RADAR_OUT": "#0e0f0a", "TILE_SHADE": 135,
+        "MAP": {"land": "#171912", "green": "#1d2617", "water": "#142229", "waterline": "#223a44",
+                "building": "#24271c", "path": "#31352a", "minor": "#3f4435", "major": "#5e6450",
+                "highway": "#8a7a45", "rail": "#3a3c31", "boundary": "#66604a", "label": "#a8a48e",
+                "place": "#e6e2cf", "halo": "#101109"},
+    },
+    # Cold and crisp: blue slate with an ice accent. The Wi-Fi total is white, apart from the 5 GHz blue.
+    "arctic": {
+        "name": "Arctic", "dark": True, "about": "Blue slate with an ice accent. Crisp and cool.",
+        "BG": "#0c1219", "PANEL": "#121a23", "RAISED": "#19232e", "LINE": "#253241", "TEXT": "#e6eef6",
+        "MUTED": "#91a3b7", "FAINT": "#56677a", "GOLD": "#a9d8ff", "GOLD_DIM": "#3f6584", "ON_ACCENT": "#08131d",
+        "ACCENT_HOVER": "#c6e6ff", "ACCENT_TINT": "#1a2d3e", "ALT": "#151e28",
+        "GREEN": "#34d399", "AMBER": "#fbb43c", "RED": "#ff5c6c", "BLUE": "#3f86ff", "VIOLET": "#a78bfa",
+        "CYAN": "#38d9e6", "PINK": "#f472c6", "ORANGE": "#ff8a5b", "LIME": "#a3d977", "YELLOW": "#f5cf4a",
+        "TOTAL": "#e6eef6", "SIG_MID": "#f5cf4a", "MARK_EDGE": "#08131d", "PLAN": "#c4a7ff",
+        "RADAR_IN": "#122030", "RADAR_OUT": "#0b1118", "TILE_SHADE": 130,
+        "MAP": {"land": "#111a23", "green": "#13241f", "water": "#0b2136", "waterline": "#17395a",
+                "building": "#1c2835", "path": "#263445", "minor": "#314255", "major": "#4d6178",
+                "highway": "#6f8fb0", "rail": "#2c3846", "boundary": "#4d5f7a", "label": "#9fb2c6",
+                "place": "#e3ecf5", "halo": "#0c1219"},
+    },
+    # Driving at night: dim, and red where it can be, so the screen keeps your night vision and lights the car
+    # less. Band and alert colours are dimmed but kept, so they still mean the same.
+    "night": {
+        "name": "Night Drive", "dark": True, "about": "Dim and red to keep your night vision on a night drive.",
+        "BG": "#070404", "PANEL": "#0e0807", "RAISED": "#160c0b", "LINE": "#2a1715", "TEXT": "#e3a69c",
+        "MUTED": "#b5736a", "FAINT": "#6e3d37", "GOLD": "#e0502f", "GOLD_DIM": "#7a2a1a", "ON_ACCENT": "#140303",
+        "ACCENT_HOVER": "#ee6646", "ACCENT_TINT": "#2c0f0a", "ALT": "#110a09",
+        "GREEN": "#45a565", "AMBER": "#cf8f32", "RED": "#ff4040", "BLUE": "#4d82c6", "VIOLET": "#8b68c4",
+        "CYAN": "#36a3a6", "PINK": "#c24f97", "ORANGE": "#d16a2f", "LIME": "#8aa63a", "YELLOW": "#cfa63a",
+        "SIG_MID": "#cfa63a", "MARK_EDGE": "#140303", "PLAN": "#9a77cc", "RADAR_IN": "#170807",
+        "RADAR_OUT": "#070404", "TILE_SHADE": 175,
+        "MAP": {"land": "#0d0807", "green": "#10120a", "water": "#0a0d14", "waterline": "#161c2b",
+                "building": "#170e0d", "path": "#231413", "minor": "#2f1b19", "major": "#4b2925",
+                "highway": "#6b3a1f", "rail": "#271715", "boundary": "#3d2226", "label": "#9a6058",
+                "place": "#d9978c", "halo": "#070404"},
+    },
+}
+ORDER = ("default", "light", "dark", "wdgwars", "tactical", "arctic", "night")
+DEFAULT = "default"
+
+
+def mix(a, b, t):
+    """The colour t of the way from b to a (t=1 is a)."""
+    ca, cb = QColor(a), QColor(b)
+    return "#%02x%02x%02x" % tuple(round(x * t + y * (1 - t)) for x, y in
+                                   ((ca.red(), cb.red()), (ca.green(), cb.green()), (ca.blue(), cb.blue())))
+
+
+def rgb(hex_color):
+    c = QColor(hex_color)
+    return "%d,%d,%d" % (c.red(), c.green(), c.blue())
+
+
+def palette(key):
+    """Every value of a theme, the left-out ones worked out from the rest. Unknown names give the default."""
+    t = dict(THEMES.get(key) or THEMES[DEFAULT])
+    t["MAP"] = dict(t["MAP"])
+    panel = t["PANEL"]
+    for name, colour in (("OK", "GREEN"), ("WARN", "AMBER"), ("BAD", "RED")):
+        t.setdefault(name + "_BG", mix(t[colour], panel, 0.13))
+        t.setdefault(name + "_LINE", mix(t[colour], panel, 0.36))
+    t.setdefault("DANGER_BG", mix(t["RED"], panel, 0.17))
+    t.setdefault("DANGER_HOVER", mix(t["RED"], panel, 0.25))
+    t.setdefault("TOTAL", t["GOLD"])
+    # Aircraft by height, low to high: green, lime, yellow, orange, pink, violet.
+    t.setdefault("ALTITUDE", tuple(t[k] for k in ("GREEN", "LIME", "YELLOW", "ORANGE", "PINK", "VIOLET")))
+    t.setdefault("MAP_BG", mix(t["MAP"]["land"], t["BG"], 0.45))
+    t.setdefault("MAP_EMPTY", mix(t["MAP"]["land"], t["BG"], 0.7))
+    t.setdefault("MAP_GRID", mix(t["LINE"], t["MAP_EMPTY"], 0.55))
+    t["BAND_24"], t["BAND_5"], t["BAND_6"] = t["GREEN"], t["BLUE"], t["PINK"]
+    t["WIFI_COLOR"], t["BLE_COLOR"], t["BT_COLOR"] = t["BLUE"], t["VIOLET"], t["CYAN"]
+    t["TOTAL_COLOR"] = t["TOTAL"]
+    t["BG_RGB"], t["PANEL_RGB"], t["ACCENT_TINT_RGB"] = rgb(t["BG"]), rgb(t["PANEL"]), rgb(t["ACCENT_TINT"])
+    return t
+
+
+def names():
+    """(key, shown name, one line about it) of every theme, in the order Settings shows them."""
+    return [(k, THEMES[k]["name"], THEMES[k]["about"]) for k in ORDER]
+
+
+# The colours themselves, set by apply() below from the theme that is on.
+BG = PANEL = RAISED = LINE = TEXT = MUTED = FAINT = GOLD = GOLD_DIM = ON_ACCENT = ACCENT_HOVER = \
+    ACCENT_TINT = ALT = GREEN = AMBER = RED = BLUE = VIOLET = CYAN = PINK = ORANGE = LIME = YELLOW = OK_BG = \
+    OK_LINE = WARN_BG = WARN_LINE = BAD_BG = BAD_LINE = DANGER_BG = DANGER_HOVER = TOTAL = SIG_MID = MARK_EDGE = \
+    PLAN = MAP_BG = MAP_EMPTY = MAP_GRID = RADAR_IN = RADAR_OUT = BAND_24 = BAND_5 = BAND_6 = WIFI_COLOR = \
+    BLE_COLOR = BT_COLOR = TOTAL_COLOR = BG_RGB = PANEL_RGB = ACCENT_TINT_RGB = ""
+# Filled by apply() too; these dictionaries keep their identity, so a module holding one sees the new values.
+BAND_COLORS = {}
+MAP = {}
+NAME = DEFAULT
+DARK = True
+TILE_SHADE = 120
+ALTITUDE = ()
 
 
 def device_color(kind, band=""):
@@ -54,21 +220,21 @@ def ui_font(size=10, weight=QFont.Weight.Normal):
 
 
 def rssi_color(rssi):
-    """Green for a strong signal through gold and amber to red for a weak one."""
+    """Green for a strong signal through yellow and amber to red for a weak one."""
     if rssi is None:
         return FAINT
     if rssi >= -55:
         return GREEN
     if rssi >= -67:
-        return GOLD
+        return SIG_MID
     if rssi >= -78:
         return AMBER
     return RED
 
 
-STYLE = """
+STYLE_TEMPLATE = """
 * { color: %(TEXT)s; }
-QMainWindow, QWidget#root { background: %(BG)s; }
+QMainWindow, QWidget#root, QDialog, QMessageBox { background: %(BG)s; }
 QWidget { background: transparent; }
 QToolTip { background: %(RAISED)s; color: %(TEXT)s; border: 1px solid %(LINE)s; padding: 4px 6px; }
 
@@ -80,24 +246,24 @@ QPushButton#nav {
     font-weight: 600;
 }
 QPushButton#nav:hover { background: %(RAISED)s; color: %(TEXT)s; }
-QPushButton#nav:checked { background: #2a2208; color: %(GOLD)s; }
+QPushButton#nav:checked { background: %(ACCENT_TINT)s; color: %(GOLD)s; }
 QPushButton#nav[rail="true"] { text-align: center; padding: 4px 0; font-size: 12pt; }
 QPushButton#logo { background: transparent; border: none; padding: 0; border-radius: 8px; }
 QPushButton#logo:hover { background: %(RAISED)s; }
 QPushButton#quit { color: %(RED)s; }
-QPushButton#quit:hover { background: #3a1016; color: %(RED)s; }
-QPushButton#update[available="true"] { color: %(BG)s; background: %(GOLD)s; border-color: %(GOLD)s; }
-QPushButton#update[available="true"]:hover { background: #ffc933; }
+QPushButton#quit:hover { background: %(DANGER_BG)s; color: %(RED)s; }
+QPushButton#update[available="true"] { color: %(ON_ACCENT)s; background: %(GOLD)s; border-color: %(GOLD)s; }
+QPushButton#update[available="true"]:hover { background: %(ACCENT_HOVER)s; }
 
 #topbar { background: %(PANEL)s; border-bottom: 1px solid %(LINE)s; }
 #pageTitle { font-weight: 700; }
 #chip { background: %(RAISED)s; border: 1px solid %(LINE)s; border-radius: 11px; padding: 3px 10px;
         color: %(MUTED)s; }
-#chipOk { background: #0f2a1c; border: 1px solid #1d5a38; border-radius: 11px; padding: 3px 10px;
+#chipOk { background: %(OK_BG)s; border: 1px solid %(OK_LINE)s; border-radius: 11px; padding: 3px 10px;
           color: %(GREEN)s; }
-#chipWarn { background: #2e2208; border: 1px solid #6b4d07; border-radius: 11px; padding: 3px 10px;
+#chipWarn { background: %(WARN_BG)s; border: 1px solid %(WARN_LINE)s; border-radius: 11px; padding: 3px 10px;
             color: %(AMBER)s; }
-#chipBad { background: #2e0d12; border: 1px solid #6b1d27; border-radius: 11px; padding: 3px 10px;
+#chipBad { background: %(BAD_BG)s; border: 1px solid %(BAD_LINE)s; border-radius: 11px; padding: 3px 10px;
            color: %(RED)s; }
 
 #card { background: %(PANEL)s; border: 1px solid %(LINE)s; border-radius: 12px; }
@@ -105,7 +271,7 @@ QPushButton#update[available="true"]:hover { background: #ffc933; }
 #statLabel { color: %(MUTED)s; font-weight: 600; letter-spacing: 1px; }
 #statSub { color: %(FAINT)s; }
 #section { color: %(GOLD)s; font-weight: 700; letter-spacing: 1px; }
-#stepNumber { color: #1a1300; background: %(GOLD)s; border-radius: 11px; min-width: 22px; max-width: 22px; min-height: 22px; max-height: 22px; qproperty-alignment: AlignCenter; }
+#stepNumber { color: %(ON_ACCENT)s; background: %(GOLD)s; border-radius: 11px; min-width: 22px; max-width: 22px; min-height: 22px; max-height: 22px; qproperty-alignment: AlignCenter; }
 #muted { color: %(MUTED)s; }
 #help { color: %(MUTED)s; }
 
@@ -115,16 +281,16 @@ QPushButton {
 QPushButton:hover { border-color: %(FAINT)s; }
 QPushButton:pressed { background: %(LINE)s; }
 QPushButton:disabled { color: %(FAINT)s; }
-QPushButton#primary { background: %(GOLD)s; color: #1a1300; border: 1px solid %(GOLD)s; }
-QPushButton#primary:hover { background: #ffc626; }
-QPushButton#danger { background: #3a1016; color: %(RED)s; border: 1px solid #6b1d27; }
-QPushButton#danger:hover { background: #4a141c; }
+QPushButton#primary { background: %(GOLD)s; color: %(ON_ACCENT)s; border: 1px solid %(GOLD)s; }
+QPushButton#primary:hover { background: %(ACCENT_HOVER)s; }
+QPushButton#danger { background: %(DANGER_BG)s; color: %(RED)s; border: 1px solid %(BAD_LINE)s; }
+QPushButton#danger:hover { background: %(DANGER_HOVER)s; }
 QPushButton#filter { border-radius: 14px; padding: 4px 12px; color: %(MUTED)s; }
-QPushButton#filter:checked { background: #2a2208; color: %(GOLD)s; border-color: %(GOLD_DIM)s; }
-QPushButton#mapTool { background: rgba(11,13,18,205); border: 1px solid %(LINE)s; border-radius: 13px;
+QPushButton#filter:checked { background: %(ACCENT_TINT)s; color: %(GOLD)s; border-color: %(GOLD_DIM)s; }
+QPushButton#mapTool { background: rgba(%(BG_RGB)s,205); border: 1px solid %(LINE)s; border-radius: 13px;
                       padding: 3px 10px; color: %(MUTED)s; font-size: 9pt; }
 QPushButton#mapTool:hover { color: %(TEXT)s; border-color: %(FAINT)s; }
-QPushButton#mapTool:checked { background: rgba(42,34,8,225); color: %(GOLD)s; border-color: %(GOLD_DIM)s; }
+QPushButton#mapTool:checked { background: rgba(%(ACCENT_TINT_RGB)s,225); color: %(GOLD)s; border-color: %(GOLD_DIM)s; }
 #keyCap { background: %(RAISED)s; border: 1px solid %(LINE)s; border-bottom: 2px solid %(FAINT)s;
           border-radius: 5px; padding: 2px 8px; color: %(GOLD)s; }
 
@@ -135,11 +301,11 @@ QLineEdit, QComboBox, QSpinBox {
 QLineEdit:focus, QComboBox:focus { border-color: %(GOLD_DIM)s; }
 QComboBox::drop-down { border: none; width: 22px; }
 QComboBox QAbstractItemView { background: %(RAISED)s; border: 1px solid %(LINE)s;
-                              selection-background-color: #2a2208; selection-color: %(GOLD)s; }
+                              selection-background-color: %(ACCENT_TINT)s; selection-color: %(GOLD)s; }
 
 QTableView {
-    background: %(PANEL)s; alternate-background-color: #141821; border: none; gridline-color: transparent;
-    selection-background-color: #2a2208; selection-color: %(GOLD)s;
+    background: %(PANEL)s; alternate-background-color: %(ALT)s; border: none; gridline-color: transparent;
+    selection-background-color: %(ACCENT_TINT)s; selection-color: %(GOLD)s;
 }
 QHeaderView::section {
     background: %(RAISED)s; color: %(MUTED)s; border: none; border-bottom: 1px solid %(LINE)s;
@@ -161,7 +327,7 @@ QScrollArea { border: none; }
 #navArea, #navList { background: transparent; }
 QListWidget { background: %(PANEL)s; border: 1px solid %(LINE)s; border-radius: 10px; padding: 4px; }
 QListWidget::item { padding: 8px; border-radius: 6px; }
-QListWidget::item:selected { background: #2a2208; color: %(GOLD)s; }
+QListWidget::item:selected { background: %(ACCENT_TINT)s; color: %(GOLD)s; }
 QCheckBox::indicator { width: 16px; height: 16px; }
 
 QTabWidget::pane { border: none; }
@@ -172,4 +338,67 @@ QTabBar::tab:selected { color: %(GOLD)s; border-bottom: 2px solid %(GOLD)s; }
 
 #banner { border-radius: 10px; padding: 0; }
 #bannerTitle { font-weight: 700; }
-""" % {k: v for k, v in globals().items() if k.isupper() and isinstance(v, str)}
+QMenu { background: %(RAISED)s; border: 1px solid %(LINE)s; padding: 4px; }
+QMenu::item { padding: 5px 18px 5px 12px; border-radius: 5px; }
+QMenu::item:selected { background: %(ACCENT_TINT)s; color: %(GOLD)s; }
+QMenu::item:disabled { color: %(FAINT)s; }
+QMenu::separator { height: 1px; background: %(LINE)s; margin: 4px 6px; }
+
+#themeCard { background: %(PANEL)s; border: 1px solid %(LINE)s; border-radius: 12px; }
+#themeCard:hover { border-color: %(FAINT)s; }
+#themeCard[chosen="true"] { border: 2px solid %(GOLD)s; }
+"""
+
+
+def style(t):
+    """The Qt style sheet for a theme's values."""
+    return STYLE_TEMPLATE % {k: v for k, v in t.items() if isinstance(v, str)}
+
+
+def qt_palette(t=None):
+    """The same colours for what the style sheet does not reach: dialogs, menus and the system's own widgets."""
+    t = t or palette(NAME)
+    pal = QPalette()
+    R = QPalette.ColorRole
+    for role, key in ((R.Window, "BG"), (R.WindowText, "TEXT"), (R.Base, "RAISED"), (R.AlternateBase, "ALT"),
+                      (R.Text, "TEXT"), (R.Button, "RAISED"), (R.ButtonText, "TEXT"), (R.BrightText, "TEXT"),
+                      (R.ToolTipBase, "RAISED"), (R.ToolTipText, "TEXT"), (R.Highlight, "ACCENT_TINT"),
+                      (R.HighlightedText, "GOLD"), (R.Link, "GOLD"), (R.PlaceholderText, "FAINT"),
+                      (R.Light, "LINE"), (R.Midlight, "LINE"), (R.Mid, "FAINT"), (R.Dark, "PANEL"),
+                      (R.Shadow, "BG")):
+        pal.setColor(role, QColor(t[key]))
+    for role in (R.WindowText, R.Text, R.ButtonText):
+        pal.setColor(QPalette.ColorGroup.Disabled, role, QColor(t["FAINT"]))
+    return pal
+
+
+def apply(key):
+    """Makes a theme the one every page draws with. Unknown names give the default. Returns the key used."""
+    global STYLE, NAME, DARK, TILE_SHADE, ALTITUDE
+    key = key if key in THEMES else DEFAULT
+    t = palette(key)
+    for k, v in t.items():
+        if k.isupper() and isinstance(v, str):
+            globals()[k] = v
+    BAND_COLORS.clear()
+    BAND_COLORS.update({"2.4": t["BAND_24"], "5": t["BAND_5"], "6": t["BAND_6"]})
+    MAP.clear()
+    MAP.update(t["MAP"])
+    NAME, DARK, TILE_SHADE, ALTITUDE = key, t["dark"], t["TILE_SHADE"], t["ALTITUDE"]
+    STYLE = style(t)
+    return key
+
+
+def apply_saved(prefs=None):
+    """The theme kept in desktop.json, or the one named by QMDESK_THEME (for screenshots and tests)."""
+    import os
+    key = os.environ.get("QMDESK_THEME", "")
+    if not key:
+        if prefs is None:
+            from .prefs import Prefs
+            prefs = Prefs()
+        key = prefs.get("theme", DEFAULT)
+    return apply(key)
+
+
+apply(DEFAULT)

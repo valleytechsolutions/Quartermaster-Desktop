@@ -185,8 +185,8 @@ class Radar(QWidget):
         r = min(w, h) / 2 - 22
         c = QPointF(w / 2, h / 2)
         back = QRadialGradient(c, r)
-        back.setColorAt(0, QColor("#141a12"))
-        back.setColorAt(1, QColor("#0b0d0b"))
+        back.setColorAt(0, QColor(theme.RADAR_IN))
+        back.setColorAt(1, QColor(theme.RADAR_OUT))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(back)
         p.drawEllipse(c, r, r)
@@ -289,7 +289,7 @@ class Radar(QWidget):
                 where = {"fixed": "%d m", "sides": "%d m, this side or the other",
                          "ring": "about %d m"}[kind] % round(item["distance"])
                 p.drawText(QPointF(pt.x() + 11, pt.y() + 4), "%s · %s" % (item["label"], where))
-        p.setPen(QPen(QColor("#1a1300"), 2))
+        p.setPen(QPen(QColor(theme.MARK_EDGE), 2))
         p.setBrush(QColor(theme.GOLD))
         me = QPainterPath(QPointF(c.x(), c.y() - 9))
         me.lineTo(c.x() + 6, c.y() + 6)

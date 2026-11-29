@@ -1,4 +1,4 @@
-"""Draws offline map tiles: Mapbox Vector Tiles from a region file in a dark style that suits the app, or raster
+"""Draws offline map tiles: Mapbox Vector Tiles from a region file in the colours of the app's theme, or raster
 tiles as they are. Tiles are drawn in a background thread and kept in memory, so panning stays smooth on small CPUs.
 
 Both common vector schemas are understood: Protomaps (what the region download makes) and OpenMapTiles.
@@ -12,16 +12,14 @@ import threading
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 
+from . import theme
+
 TILE = 256
 CACHE_TILES = 240
 GREEN = {"park", "forest", "wood", "nature_reserve", "grass", "grassland", "meadow", "garden", "golf_course",
          "cemetery", "playground", "recreation_ground", "pitch", "scrub", "village_green", "national_park",
          "protected_area", "farmland", "allotments", "orchard", "vineyard", "wetland"}
-STYLE = {
-    "land": "#151a22", "green": "#17271e", "water": "#0f2a40", "waterline": "#1a4566", "building": "#232a36",
-    "path": "#2e3644", "minor": "#3a4354", "major": "#5a6475", "highway": "#82692a", "rail": "#3c3f4c",
-    "boundary": "#5c4c70", "label": "#9ea8b6", "place": "#d8dee8", "halo": "#0f131a",
-}
+STYLE = theme.MAP   # the map colours of the theme that is on (the same dictionary, kept up to date)
 ROAD_BASE = {"highway": 3.2, "major": 2.4, "minor": 1.4, "path": 0.8, "rail": 1.0}
 ROAD_FROM = {"highway": 5, "major": 8, "minor": 12, "path": 14, "rail": 11}
 OMT_ROADS = {"motorway": "highway", "trunk": "highway", "primary": "major", "secondary": "major",

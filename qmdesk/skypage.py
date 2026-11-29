@@ -10,8 +10,7 @@ from .pages import cell, table
 from .tilemap import TileMap
 from .widgets import Chip, Page, button, card, label
 
-FEET_COLORS = ((2000, "#2fd27a"), (10000, "#b7e34a"), (20000, "#ffd400"), (30000, "#ff9a1f"), (40000, "#ff5ad1"),
-               (99999, "#a77bff"))
+FEET_COLORS = tuple(zip((2000, 10000, 20000, 30000, 40000, 99999), theme.ALTITUDE))
 
 
 def altitude_color(feet):
@@ -70,7 +69,7 @@ class SkyMap(TileMap):
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawEllipse(pt, 20, 20)
             p.setFont(theme.ui_font(8.5, QFont.Weight.Bold))
-            p.setPen(QColor(0, 0, 0, 200))
+            p.setPen(theme.qcolor(theme.MAP["halo"], 220))
             p.drawText(QPointF(pt.x() + 15, pt.y() - 7), name)
             p.setPen(QColor(theme.TEXT))
             p.drawText(QPointF(pt.x() + 14, pt.y() - 8), name)

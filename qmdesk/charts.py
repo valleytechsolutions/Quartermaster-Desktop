@@ -325,13 +325,13 @@ class Timeline(QWidget):
             self.picked.emit(float(self.bins[i][0]))
 
 
-SECURITY_COLORS = {"Open": theme.RED, "WEP": "#ff7a45", "WPA": theme.AMBER, "WPA2": theme.GOLD,
-                   "WPA2/WPA3": "#9bd35a", "WPA3": theme.GREEN, "OWE": theme.CYAN, "Enterprise": theme.BLUE}
+SECURITY_COLORS = {"Open": theme.RED, "WEP": theme.ORANGE, "WPA": theme.AMBER, "WPA2": theme.YELLOW,
+                   "WPA2/WPA3": theme.LIME, "WPA3": theme.GREEN, "OWE": theme.CYAN, "Enterprise": theme.BLUE}
 CATEGORY_COLORS = {"flock": theme.RED, "axon": theme.RED, "alpr": theme.RED, "mine": theme.GOLD,
-                   "glasses": "#ff5ad1", "skimmer": "#ff7a45", "raven": theme.AMBER, "airtag": theme.VIOLET,
+                   "glasses": theme.PINK, "skimmer": theme.ORANGE, "raven": theme.AMBER, "airtag": theme.VIOLET,
                    "samsung_tag": theme.VIOLET, "google_tag": theme.VIOLET, "tile": theme.VIOLET, "drone": theme.CYAN,
                    "camera": theme.AMBER, "ring": theme.AMBER, "deauth": theme.RED, "eviltwin": theme.RED,
-                   "hacker": "#ff5ad1", "lorawan": theme.BLUE, "ibeacon": theme.BLUE, "listener": theme.CYAN}
+                   "hacker": theme.PINK, "lorawan": theme.BLUE, "ibeacon": theme.BLUE, "listener": theme.CYAN}
 
 
 def category_color(category):

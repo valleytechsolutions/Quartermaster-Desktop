@@ -24,6 +24,7 @@ Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles, 
 | [Logs and uploads](Logs-and-uploads.md) | WiGLE CSV logs, and uploads to WiGLE, WDGWars and Wardrift. |
 | [Stats](Stats.md) | Your own numbers, ranks and growth on WiGLE, WDGWars and Wardrift. |
 | [Settings](Settings.md) | Every Quartermaster setting, the Maximum coverage profile and the map source. |
+| [Themes](Themes.md) | Seven looks for the app, from daylight Light to the red Night Drive. |
 
 ## Help
 

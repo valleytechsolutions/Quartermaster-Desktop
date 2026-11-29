@@ -147,6 +147,7 @@ class MainWindow(QMainWindow):
         if not getattr(ctl, "demo", False):
             self.updates.start()
         self._closing_for_update = False
+        self.reopen_args = None       # set when the app closes to open again, in a new theme
         self.b_quit = QWidgetButton("✕   Quit")
         self._side_labels[self.b_quit] = ("✕", "Quit")
         self.b_quit.setCheckable(False)
@@ -553,6 +554,20 @@ class MainWindow(QMainWindow):
             return
         self._closing_for_update = True
         self.close()
+
+    def reopen(self):
+        """Close properly (a running scan stops and saves its log) and open again on this page at this size: how a
+        new theme comes on, since every page is built in the theme's colours."""
+        name = next((n for n, page in self.pages.items() if page is self.stack.currentWidget()), "Settings")
+        args = ["--no-splash", "--page", name]
+        if not self.isFullScreen():
+            g = self.geometry()
+            args += ["--windowed", "--geometry", "%d,%d,%d,%d" % (g.x(), g.y(), g.width(), g.height())]
+        self.reopen_args = args
+        self._closing_for_update = True
+        if not self.close():
+            self.reopen_args = None
+            self._closing_for_update = False
 
     def closeEvent(self, event):
         if (self.ctl.wardriving or self.ctl.recon_running) and not self._closing_for_update:

@@ -11,6 +11,7 @@ from quartermaster import config, drive_watch, hardware, radio_helper, recon, to
 
 from . import __version__, theme
 from .mapsettings import MapsCard
+from .themepicker import AppearanceCard
 from .widgets import Page, button, card, label
 
 UNITS = (("auto", "Automatic"), ("metric", "Kilometres"), ("imperial", "Miles"))
@@ -247,6 +248,8 @@ class SettingsPage(Page):
         self.helper = label("", "help", 9, wrap=True)
         pl.addWidget(self.helper, 8, 0, 1, 3)
         lay.addWidget(prof)
+        self.appearance = AppearanceCard(ctl)
+        lay.addWidget(self.appearance)
         self.maps = MapsCard(ctl)
         lay.addWidget(self.maps)
         self._helper_at = 0.0
@@ -357,6 +360,7 @@ class SettingsPage(Page):
     def refresh(self):
         cfg = self.ctl.cfg
         self.maps.refresh()
+        self.appearance.refresh()
         now = time.monotonic()
         if now - self._helper_at > 5:
             self._helper_at = now

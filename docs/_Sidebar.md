@@ -14,5 +14,6 @@
 - [Stats](Stats.md)
 - [Hardware and nodes](Hardware-and-nodes.md)
 - [Settings](Settings.md)
+- [Themes](Themes.md)
 - [Troubleshooting](Troubleshooting.md)
 - [Development](Development.md)

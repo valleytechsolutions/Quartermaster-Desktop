@@ -64,6 +64,8 @@ of it sits a desktop app.
   with Quartermaster's own uploader.
 - **[Stats](docs/Stats.md)**: your own numbers, ranks and a month of growth on WiGLE, WDGWars and Wardrift, side by
   side.
+- **[Themes](docs/Themes.md)**: the original Quartermaster look, Light, Dark, WDGWars, Tactical, Arctic and
+  Night Drive, chosen in Settings. Maps, radar and charts follow the theme.
 - It only listens. It never connects to or sends anything to the networks and devices it hears.
 
 ## Screenshots

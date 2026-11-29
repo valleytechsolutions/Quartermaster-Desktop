@@ -41,13 +41,13 @@ THEMES = {
     "light": {
         "name": "Light", "dark": False, "about": "Bright and clear for daylight, a dashboard in the sun.",
         "BG": "#eef0f3", "PANEL": "#ffffff", "RAISED": "#f4f5f8", "LINE": "#d6dae1", "TEXT": "#161a22",
-        "MUTED": "#566071", "FAINT": "#8f98a7", "GOLD": "#9a6400", "GOLD_DIM": "#d3ae62", "ON_ACCENT": "#ffffff",
-        "ACCENT_HOVER": "#b37500", "ACCENT_TINT": "#f6ecd5", "ALT": "#f7f8fa",
+        "MUTED": "#566071", "FAINT": "#8f98a7", "GOLD": "#8c5a00", "GOLD_DIM": "#d3ae62", "ON_ACCENT": "#ffffff",
+        "ACCENT_HOVER": "#a36a00", "ACCENT_TINT": "#f6ecd5", "ALT": "#f7f8fa",
         "GREEN": "#12804a", "AMBER": "#b25e00", "RED": "#d0283c", "BLUE": "#1c63cf", "VIOLET": "#7244d2",
-        "CYAN": "#0a7d8a", "PINK": "#c0288b", "ORANGE": "#c24e1a", "LIME": "#5a8c18", "YELLOW": "#a07800",
+        "CYAN": "#0a7d8a", "PINK": "#c0288b", "ORANGE": "#c24e1a", "LIME": "#4f7d12", "YELLOW": "#9a7300",
         "OK_BG": "#e2f3e9", "OK_LINE": "#a6d9bb", "WARN_BG": "#fcefdc", "WARN_LINE": "#edc78c",
         "BAD_BG": "#fce5e8", "BAD_LINE": "#efa9b2", "DANGER_BG": "#fce5e8", "DANGER_HOVER": "#f8d2d8",
-        "SIG_MID": "#a07800", "MARK_EDGE": "#ffffff", "PLAN": "#7a3fd6",
+        "SIG_MID": "#9a7300", "MARK_EDGE": "#ffffff", "PLAN": "#7a3fd6",
         "MAP_BG": "#e4e7eb", "MAP_EMPTY": "#e9ecf0", "MAP_GRID": "#d6dae0", "RADAR_IN": "#ffffff",
         "RADAR_OUT": "#e9edf2", "TILE_SHADE": 0,
         "MAP": {"land": "#eceee9", "green": "#d3e6cc", "water": "#b3cfe8", "waterline": "#8db3d8",
@@ -128,7 +128,7 @@ THEMES = {
         "RADAR_OUT": "#070404", "TILE_SHADE": 175,
         "MAP": {"land": "#0d0807", "green": "#10120a", "water": "#0a0d14", "waterline": "#161c2b",
                 "building": "#170e0d", "path": "#231413", "minor": "#2f1b19", "major": "#4b2925",
-                "highway": "#6b3a1f", "rail": "#271715", "boundary": "#3d2226", "label": "#9a6058",
+                "highway": "#6b3a1f", "rail": "#271715", "boundary": "#3d2226", "label": "#ad6a60",
                 "place": "#d9978c", "halo": "#070404"},
     },
 }
@@ -387,6 +387,47 @@ def apply(key):
     NAME, DARK, TILE_SHADE, ALTITUDE = key, t["dark"], t["TILE_SHADE"], t["ALTITUDE"]
     STYLE = style(t)
     return key
+
+
+class Tokens(dict):
+    """A table of colours by theme name, such as {"bad": "RED"}, that answers with the colour of the theme that is
+    on whenever it is read, so a table made when a module loads never goes stale."""
+
+    def __getitem__(self, key):
+        return globals()[dict.__getitem__(self, key)]
+
+    def get(self, key, default=None):
+        return self[key] if key in self else default
+
+    def values(self):
+        return [self[k] for k in self]
+
+    def items(self):
+        return [(k, self[k]) for k in self]
+
+
+class using:
+    """`with theme.using("default"):` draws with another theme for a moment, then puts the one that was on back.
+    The exported report uses it, so it looks the same whichever theme the app wears. The map colours (MAP) are left
+    alone, because the map draws its tiles in a thread of its own."""
+
+    def __init__(self, key):
+        self.key = key
+
+    def __enter__(self):
+        self.saved = {k: v for k, v in globals().items() if k.isupper() and isinstance(v, (str, int, tuple, bool))
+                      and k != "MAP"}
+        self.bands, self.map = dict(BAND_COLORS), dict(MAP)
+        apply(self.key)
+        MAP.clear()
+        MAP.update(self.map)
+        return self
+
+    def __exit__(self, *exc):
+        globals().update(self.saved)
+        BAND_COLORS.clear()
+        BAND_COLORS.update(self.bands)
+        return False
 
 
 def apply_saved(prefs=None):

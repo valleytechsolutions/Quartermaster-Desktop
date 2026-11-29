@@ -26,7 +26,7 @@ from .widgets import Page, button, card, fmt_time, label
 
 LATEST, EVERY = "latest", "every"
 COLOR_MODES = ("Band", "Security", "Signal")
-FINDING_COLORS = {"bad": theme.RED, "warn": theme.AMBER, "ok": theme.GREEN, "info": theme.BLUE}
+FINDING_COLORS = theme.Tokens({"bad": "RED", "warn": "AMBER", "ok": "GREEN", "info": "BLUE"})
 FINDING_MARKS = {"bad": "▲", "warn": "●", "ok": "✓", "info": "•"}
 
 
@@ -415,7 +415,6 @@ class Flow(QWidget):
         super().resizeEvent(event)
 
 
-FINDING_TINTS = {"bad": "#2a1217", "warn": "#2a210c", "ok": "#0f2419", "info": "#111a28"}
 FINDING_NAMES = {"bad": "HIGH", "warn": "MEDIUM", "ok": "GOOD", "info": "INFO"}
 
 
@@ -433,7 +432,7 @@ class Finding(QFrame):
         self.setStyleSheet(
             "QFrame#finding { background: %s; border: 1px solid %s; border-left: 3px solid %s; border-radius: 7px; }"
             "QFrame#finding:hover { border-color: %s; border-left: 3px solid %s; }"
-            % (FINDING_TINTS[level], theme.LINE, color, theme.FAINT, color))
+            % (theme.mix(color, theme.PANEL, 0.1), theme.LINE, color, theme.FAINT, color))
         lay = QHBoxLayout(self)
         lay.setContentsMargins(8, 5, 8, 5)
         lay.setSpacing(8)

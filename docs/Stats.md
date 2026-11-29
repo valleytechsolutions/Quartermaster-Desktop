@@ -11,6 +11,28 @@ grown over the last month.
 | WDGWars | Everything you found | Wi-Fi, Bluetooth, aircraft, mesh nodes, badges, your gang, and how many new access points today counts against the daily limit |
 | Wardrift | Networks you found | Your character, level, class and faction, routes, threats, streak, coin and what the next level needs |
 
+## What is on it
+
+- **Profile strip**: your name and picture, new finds this week across all sites, your best rank, how many sites are
+  connected, and your Wardrift streak.
+- **One card per site**: the site's own logo (read from the site and kept in `~/.cache/quartermaster-desktop/art`),
+  who you are there, the big number with its gain this week, rank pills with arrows when your rank moves, one
+  progress bar, six more numbers, and a growth chart for 7 days, 30 days or everything. Hover over the chart for
+  each day's number.
+- **Your Wardrift character**: click the small picture next to your name on the Wardrift card, or choose **Show my
+  character** in its ⋯ menu. It shows the character's picture when Wardrift sends one (its initials otherwise), name,
+  level, class, faction, the experience bar and every other number the character carries.
+- **Share**, at the top, saves the page as a picture in `~/quartermaster/reports` and copies it to the clipboard.
+- **⋯** on each card: copy its numbers as text, read that site again, open the site, sign out of Wardrift, or copy
+  the layout of the site's answer (field names only, no numbers) to send with a bug report.
+
+## Logos
+
+Each site's logo comes from the site itself: the largest icon its web manifest or home page names, or its favicon.
+Nothing branded ships with the app. To use a different picture, put it in `~/.config/quartermaster-desktop/logos`
+named after the site, for example `wigle.png`, `wdgwars.svg` or `wardrift.png` (PNG, SVG, JPG, WebP, ICO or GIF). It
+replaces the fetched one straight away.
+
 ## Setting it up
 
 - **WiGLE and WDGWars** use the keys you already saved in Settings > [API Keys](Logs-and-uploads.md#uploads). Nothing

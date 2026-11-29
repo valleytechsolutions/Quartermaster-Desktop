@@ -3,6 +3,7 @@
 import subprocess
 import time
 
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QTableWidget,
                                QTableWidgetItem, QVBoxLayout)
@@ -25,6 +26,63 @@ def table(columns, stretch=0):
     t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
     t.horizontalHeader().setSectionResizeMode(stretch, QHeaderView.ResizeMode.Stretch)
     return t
+
+
+class ColumnFitter(QObject):
+    """Keeps a table from scrolling sideways: when its columns do not fit, the least useful ones step aside, and
+    come back when there is room. `order` lists the columns from most to least useful; columns not in it stay."""
+
+    def __init__(self, table, order, widths=None):
+        super().__init__(table)
+        self.table, self.order, self.widths = table, list(order), dict(widths or {})
+        self.user_hidden = set()
+        table.viewport().installEventFilter(self)
+        model = table.model()
+        for signal in (model.rowsInserted, model.modelReset, model.layoutChanged):
+            signal.connect(self._soon)
+        self._pending = False
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Resize:
+            self._soon()
+        return False
+
+    def _soon(self, *_):
+        if not self._pending:
+            self._pending = True
+            QTimer.singleShot(0, self.fit)
+
+    def fit(self):
+        self._pending = False
+        t = self.table
+        room = t.viewport().width()
+        if room <= 0:
+            return
+        header = t.horizontalHeader()
+        need = {}
+        for c in range(header.count()):
+            need[c] = self.widths.get(c) or max(t.sizeHintForColumn(c), header.sectionSizeHint(c))
+        count = header.count()
+        keep = [c for c in range(count) if c not in self.order]
+        used = sum(need[c] for c in keep)
+        shown = set(keep)
+        for c in self.order:
+            if c in self.user_hidden:
+                continue
+            if used + need[c] <= room or c == self.order[0]:
+                shown.add(c)
+                used += need[c]
+        for c in range(count):
+            hide = c not in shown
+            if t.isColumnHidden(c) != hide:
+                t.setColumnHidden(c, hide)
+
+
+def fit_columns(table, order, widths=None):
+    """See ColumnFitter."""
+    table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    table._fitter = ColumnFitter(table, order, widths)
+    return table._fitter
 
 
 def cell(text, color=None, mono=False):
@@ -52,6 +110,7 @@ class LogsPage(Page):
         lay.addWidget(label("WigleWifi-1.6 CSV logs, ready for WiGLE, WDGWars and Wardrift. Aircraft and mesh logs go "
                             "to WDGWars and Wardrift only.", "help", 9.5, wrap=True))
         self.table = table(("Log", "Kind", "Size", "Saved", "WiGLE", "WDGWars", "Wardrift"))
+        fit_columns(self.table, (0, 4, 5, 6, 3, 1, 2))
         self.table.cellDoubleClicked.connect(lambda row, col: self.analyze())
         lay.addWidget(self.table, 1)
         lay.addWidget(label("Double-click a Wi-Fi log to analyze it.", "muted", 8.5))
@@ -155,7 +214,7 @@ class ApiKeysCard(QFrame):
         bottom = QHBoxLayout()
         bottom.setSpacing(12)
         bottom.addWidget(button("Save keys", "primary", self.save_keys))
-        bottom.addWidget(label("Kept on this computer only, readable by your user alone.", "help", 9), 1)
+        bottom.addWidget(label("Kept on this computer only, readable by your user alone.", "help", 9, wrap=True), 1)
         kl.addLayout(bottom, row, 0, 1, 3)
 
     def upload(self):

@@ -3,18 +3,21 @@ of the release the engine comes from."""
 
 import time
 
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLineEdit,
-                               QListWidget, QScrollArea, QVBoxLayout, QWidget)
+                               QListWidget, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from quartermaster import config, drive_watch, hardware, radio_helper, recon, tones
 
-from . import __version__, theme
+from . import __version__, display, theme
 from .mapsettings import MapsCard
-from .widgets import Page, button, card, label
+from .widgets import Page, Reflow, Regrid, button, card, ease, label
 
 UNITS = (("auto", "Automatic"), ("metric", "Kilometres"), ("imperial", "Miles"))
 SIDEBAR = (("auto", "Automatic"), ("wide", "Names"), ("narrow", "Icons only"))
+ROTATION = (("system", "Leave it to the system"), ("auto", "Automatic (sensor)")) + tuple(
+    (str(a), "%s  %d°" % (display.NAMES[a], a)) for a in display.ANGLES)
 
 # CardputerZero only: the Cap LoRa-1262 and the power of the Cap and Grove port.
 DEVICE_ONLY = {"lora", "gps_power"}
@@ -173,6 +176,8 @@ class SettingsPage(Page):
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll = scroll
         outer.addWidget(scroll)
         body = QWidget()
         scroll.setWidget(body)
@@ -253,6 +258,7 @@ class SettingsPage(Page):
         self.helper = label("", "help", 9, wrap=True)
         pl.addWidget(self.helper, 8, 0, 1, 3)
         lay.addWidget(prof)
+        lay.addWidget(self._display_card())
         self.maps = MapsCard(ctl)
         lay.addWidget(self.maps)
         self._helper_at = 0.0
@@ -291,6 +297,123 @@ class SettingsPage(Page):
             lay.addWidget(box)
         lay.addStretch(1)
         self._loading = False
+        # On a narrow screen each setting's help goes under its name and control instead of between them.
+        self.grids = [Regrid(c.layout()) for c in body.findChildren(QWidget)
+                      if c.objectName() == "card" and isinstance(c.layout(), QGridLayout)]
+        self.body = body
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Name | help | control needs a wide page; anything under 860 pixels gets the stacked settings.
+        narrow = event.size().width() < 860
+        if narrow != getattr(self, "_stacked", None):
+            self._stacked = narrow
+            for grid in self.grids:
+                grid.set_narrow(narrow)
+            ease(self.body, narrow)
+            self.maps.fit(narrow)
+
+    # Display: turning the screen
+    def _display_card(self):
+        box, g = card(QGridLayout, spacing=10)
+        g.setColumnStretch(1, 1)
+        g.addWidget(label("DISPLAY", "section", 9.5), 0, 0, 1, 3)
+        g.addWidget(label("Screen rotation", None, 10.5, QFont.Weight.DemiBold), 1, 0)
+        g.addWidget(label("Turn the whole screen for a convertible, a tablet, or a screen mounted on its side. "
+                          "Automatic follows the device's own tilt sensor. Every page fits itself to the new "
+                          "shape, and Ctrl+Shift+R turns the screen a quarter at any time.", "help", 9, wrap=True),
+                    1, 1)
+        self.rot_box = QComboBox()
+        for key, text in ROTATION:
+            self.rot_box.addItem(text, key)
+        self.rot_box.activated.connect(lambda _i: self._rotate(self.rot_box.currentData()))
+        g.addWidget(self.rot_box, 1, 2)
+        # One press for each way up, each drawn as the screen will stand.
+        tiles = Reflow(min_width=96)
+        self.rot_tiles = {}
+        for angle in display.ANGLES:
+            b = QToolButton()
+            b.setObjectName("rotTile")
+            b.setCheckable(True)
+            b.setText(display.NAMES[angle])
+            b.setToolTip("%s: %s (%d°)" % (display.NAMES[angle], display.HINTS[angle].lower(), angle))
+            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            b.setIconSize(QSize(40, 40))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            b.clicked.connect(lambda _=False, a=angle: self._rotate(str(a)))
+            self.rot_tiles[angle] = b
+            tiles.add(b)
+        g.addWidget(tiles, 2, 1, 1, 2)
+        state = QHBoxLayout()
+        self.rot_state = label("", "muted", 9.5, wrap=True)
+        state.addWidget(self.rot_state, 1)
+        self.b_display = button("Open display settings", None, self._display_settings)
+        state.addWidget(self.b_display, 0, Qt.AlignmentFlag.AlignTop)
+        holder = QWidget()
+        holder.setLayout(state)
+        g.addWidget(holder, 3, 1, 1, 2)
+        self._rot_hooked = False
+        return box
+
+    def _rotation(self):
+        rotation = getattr(self.window(), "rotation", None)
+        if rotation is not None and not self._rot_hooked:
+            self._rot_hooked = True
+            rotation.changed.connect(self._show_rotation)
+        return rotation
+
+    def _rotate(self, choice):
+        rotation = self._rotation()
+        if rotation is None:
+            return
+        if choice == "auto" and not rotation.has_sensor:
+            self.window().toast("No tilt sensor was found on this computer, so Automatic cannot follow it.",
+                                theme.AMBER, 6)
+            self._show_rotation()
+            return
+        if choice not in ("system", "auto") and not rotation.display.can_rotate:
+            self.window().toast(rotation.display.why_not(), theme.AMBER, 7)
+            self._show_rotation()
+            return
+        rotation.choose(choice)
+        self._show_rotation()
+
+    def _display_settings(self):
+        rotation = self._rotation()
+        if rotation is None or not rotation.display.open_settings():
+            self.window().toast("No display settings app was found on this desktop.", theme.AMBER)
+
+    def _show_rotation(self):
+        rotation = self._rotation()
+        if rotation is None:
+            return
+        from .rotation import screen_icon
+        choice = rotation.choice
+        self.rot_box.setCurrentIndex(max(0, self.rot_box.findData(choice)))
+        now = rotation.angle
+        for angle, b in self.rot_tiles.items():
+            on = now == angle if now is not None else choice == str(angle)
+            b.setChecked(on)
+            b.setIcon(screen_icon(angle, 40, lit=on))
+            b.setEnabled(rotation.display.can_rotate)
+        d = rotation.display
+        if not d.can_rotate:
+            words = d.why_not()
+            self.rot_state.setStyleSheet("color: %s;" % theme.AMBER)
+        else:
+            tool = d.tool.name
+            words = ("Now %s, turned with %s." % (display.describe(now), tool) if now is not None
+                     else "Turned with %s." % tool)
+            if choice == "auto":
+                words += (" Following the tilt sensor." if rotation.sensor is not None or rotation.accel is not None
+                          else " No tilt sensor found, so it stays as it is.")
+            elif choice == "system":
+                words += " The app leaves the screen as the desktop has it."
+            if rotation.message:
+                words += "  Last try: " + rotation.message
+            self.rot_state.setStyleSheet("")
+        self.rot_state.setText(words)
 
     def _profile(self, values):
         if self.ctl.wardriving:
@@ -415,6 +538,7 @@ class SettingsPage(Page):
             value.setText(text)
 
     def shown(self):
+        self._show_rotation()
         self.refresh()
 
 

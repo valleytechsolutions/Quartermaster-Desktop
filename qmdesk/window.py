@@ -44,9 +44,9 @@ KEYS = (("Anywhere", (("F5", "Start or stop the wardrive"), ("Alt+1 … Alt+0", 
                       ("Ctrl+B", "Narrow or wide side bar"), ("F11", "Full screen or window"),
                       ("Ctrl+Shift+R", "Turn the screen a quarter, clockwise"),
                       ("F1", "These shortcuts"), ("Ctrl+Q", "Quit"))),
-        ("Wardrive page", (("M", "Map over the whole page, and back"), ("F", "Follow your position"),
+        ("Wardrive page", (("M", "Full-screen map with the counters on top, and back"), ("F", "Follow your position"),
                            ("+  /  −", "Zoom the map"), ("Ctrl+F", "Filter the live list"),
-                           ("Esc", "Leave the big map, or clear the filter"),
+                           ("Esc", "Leave the full-screen map, or clear the filter"),
                            ("Right-click", "A row: show on map, foxhunt, copy. The header: choose columns"))))
 
 
@@ -60,6 +60,8 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(480, 480)
         self.shape = None
         self._calls = deque()
+        self._map_full = False      # the Wardrive map over the whole screen
+        self._map_was = Qt.WindowState.WindowNoState
 
         root = QWidget()
         root.setObjectName("root")
@@ -223,6 +225,7 @@ class MainWindow(QMainWindow):
         self.alert.quiet.connect(self._quiet_alerts)
         alert_box = QHBoxLayout()
         alert_box.setContentsMargins(16, 10, 16, 0)
+        self.alert_box = alert_box
         alert_box.addWidget(self.alert)
         main.addLayout(alert_box)
         main.addWidget(self.stack, 1)
@@ -502,7 +505,28 @@ class MainWindow(QMainWindow):
         self.summary.show()
         self.summary.raise_()
 
+    def map_full_screen(self, on):
+        """For the Wardrive page's full-screen map: the side bar and the header step aside and the window fills
+        the screen. Leaving puts the window back as it was: a window, maximised, or already full screen."""
+        if on == self._map_full:
+            return
+        self._map_full = on
+        self.side.setVisible(not on)
+        self.topbar.setVisible(not on)
+        self.alert_box.setContentsMargins(*((0, 0, 0, 0) if on else (16, 10, 16, 0)))
+        if on:
+            self._map_was = self.windowState()
+            if not self.isFullScreen():
+                self.showFullScreen()
+        elif self.isFullScreen() and not self._map_was & Qt.WindowState.WindowFullScreen:
+            self.setWindowState(self._map_was)
+            if not self._map_was & Qt.WindowState.WindowMaximized and self.width() < 400:
+                self.resize(1280, 800)
+
     def toggle_full_screen(self):
+        if self._map_full:
+            self.pages["Wardrive"].full_screen(False)
+            return
         if self.isFullScreen():
             self.showNormal()
             if self.width() < 400:
@@ -512,6 +536,9 @@ class MainWindow(QMainWindow):
 
     def changeEvent(self, event):
         super().changeEvent(event)
+        if (getattr(self, "_map_full", False) and event.type() == event.Type.WindowStateChange and
+                event.oldState() & Qt.WindowState.WindowFullScreen and not self.isFullScreen()):
+            self.pages["Wardrive"].full_screen(False)   # the desktop took full screen away: so is the map
         if hasattr(self, "b_window"):
             self._side_text(self.b_window, name="Window" if self.isFullScreen() else "Full screen")
 

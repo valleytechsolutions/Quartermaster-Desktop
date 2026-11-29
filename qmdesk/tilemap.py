@@ -9,11 +9,14 @@ from collections import OrderedDict
 import math
 import os
 from pathlib import Path
+import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QUrl, Signal
-from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
+from PySide6.QtGui import (QBrush, QColor, QEventPoint, QImage, QInputDevice, QPainter, QPainterPath, QPen,
+                           QRadialGradient)
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxyFactory, QNetworkReply, QNetworkRequest
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QAbstractSpinBox, QApplication, QComboBox,
+                               QLineEdit, QWidget)
 
 from . import theme
 
@@ -43,6 +46,8 @@ def renderer():
 def set_source(mode):
     SOURCE["mode"] = mode if mode in ("auto", "offline", "online") else "auto"
 HEAT_CELL = 22          # pixels per heat map cell
+TAP_SLOP = 12           # a finger may wander this far (pixels) and still be a tap, not a drag
+SNAP_MS = 170           # after a pinch, the glide to the nearest whole zoom level, where tiles are sharp
 # Cold to hot, for the heat line and the heat map.
 RAMP = [(0.0, (40, 110, 255)), (0.35, (40, 220, 200)), (0.6, (120, 230, 60)), (0.8, (255, 200, 0)),
         (1.0, (255, 60, 60))]
@@ -75,7 +80,11 @@ def latlon(x, y, zoom):
 
 
 class TileMap(QWidget):
-    """Pan with the mouse, zoom with the wheel. Follows the GPS until the map is dragged; follow() turns it back on."""
+    """Pan with the mouse or a finger, zoom with the wheel, a touchpad pinch or two fingers on a touch screen.
+    Follows the GPS until the map is dragged; follow() turns it back on.
+
+    zoom is a whole number at rest. While fingers pinch it is fractional, so the map grows smoothly under them,
+    and when they lift it glides to the nearest whole level, where the tiles are sharp."""
 
     followChanged = Signal(bool)
     clicked = Signal(float, float)
@@ -104,7 +113,23 @@ class TileMap(QWidget):
         self._pending = set()
         self._failed = set()
         self._drag = None
+        self._wheel = 0             # wheel turn not yet worth a zoom step (touchpads send it in small pieces)
+        self._touch = None          # the fingers on a touch screen, while any are down
+        self._last_tap = None       # (time, place), for a double tap
         self._vector_shown = False
+        self.setAttribute(Qt.WidgetAttribute.WA_AcceptTouchEvents)
+        self._snap = QVariantAnimation(self)
+        self._snap.setDuration(SNAP_MS)
+        self._snap.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._snap_to = (16, None)  # (zoom, the screen point that stays put)
+        self._snap.valueChanged.connect(lambda z: self.set_zoom(float(z), self._snap_to[1]))
+        self._snap.finished.connect(lambda: self.set_zoom(*self._snap_to))
+        # A touchpad pinch (Wayland, macOS) settles once its fingers lift, or after a moment without news.
+        self._gesture_at = None
+        self._gesture_end = QTimer(self)
+        self._gesture_end.setSingleShot(True)
+        self._gesture_end.setInterval(250)
+        self._gesture_end.timeout.connect(lambda: self.settle(self._gesture_at))
         renderer().ready.connect(self.update)
         # Use the proxy the system or the environment sets, as browsers on the same computer do.
         QNetworkProxyFactory.setUseSystemConfiguration(True)
@@ -143,24 +168,48 @@ class TileMap(QWidget):
         self.update()
 
     def zoom_by(self, step, anchor=None):
-        new = max(MIN_ZOOM, min(MAX_ZOOM, self.zoom + step))
+        self._stop_snap()
+        new = max(MIN_ZOOM, min(MAX_ZOOM, round(self.zoom) + step))
         if new == self.zoom:
             return
+        self.set_zoom(new, anchor)
+
+    def set_zoom(self, zoom, anchor=None):
+        """Zoom to a level, whole or not. The place under anchor (a point on the map) stays where it is, unless
+        the map follows the GPS: then it zooms about you."""
+        zoom = max(MIN_ZOOM, min(MAX_ZOOM, zoom))
         if anchor is not None and not self.following:
-            # Keep the place under the mouse where it is.
             lat, lon = self.to_latlon(anchor)
-            self.zoom = new
-            px, py = world_px(lat, lon, self.zoom)
-            self.center = latlon(px - (anchor.x() - self.width() / 2), py - (anchor.y() - self.height() / 2),
-                                 self.zoom)
+            self.zoom = zoom
+            px, py = world_px(lat, lon, zoom)
+            self.center = latlon(px - (anchor.x() - self.width() / 2), py - (anchor.y() - self.height() / 2), zoom)
         else:
-            self.zoom = new
+            self.zoom = zoom
         self.update()
+
+    def settle(self, anchor=None):
+        """After a pinch: glide to the nearest whole zoom level."""
+        target = int(max(MIN_ZOOM, min(MAX_ZOOM, round(self.zoom))))
+        self._snap.stop()
+        self._snap_to = (target, anchor)
+        if abs(self.zoom - target) < 0.01 or not self.isVisible():
+            self.set_zoom(target, anchor)
+            return
+        self._snap.setStartValue(float(self.zoom))
+        self._snap.setEndValue(float(target))
+        self._snap.start()
+
+    def _stop_snap(self):
+        """A new zoom or drag while the map still glides: finish the glide at once."""
+        if self._snap.state() == QVariantAnimation.State.Running:
+            self._snap.stop()
+            self.set_zoom(*self._snap_to)
 
     def fit(self, points, margin=60, max_zoom=18):
         """Centre and zoom so that every (lat, lon) is in view. Leaves following as it is."""
         if not points:
             return
+        self._stop_snap()
         lats, lons = [p[0] for p in points], [p[1] for p in points]
         self.center = ((min(lats) + max(lats)) / 2, (min(lons) + max(lons)) / 2)
         for zoom in range(max_zoom, MIN_ZOOM - 1, -1):
@@ -265,21 +314,31 @@ class TileMap(QWidget):
         p.end()
 
     def _draw_tiles(self, p):
+        # Tiles of the nearest whole level, drawn a little bigger or smaller while a pinch is between levels.
+        z = int(max(0, min(MAX_ZOOM, round(self.zoom))))
+        k = 2 ** (self.zoom - z)
+        size = TILE * k
         cx, cy = world_px(*self.center, self.zoom)
         left, top = cx - self.width() / 2, cy - self.height() / 2
-        n = 2 ** self.zoom
-        x0, y0 = int(left // TILE), int(top // TILE)
-        x1, y1 = int((left + self.width()) // TILE), int((top + self.height()) // TILE)
+        n = 2 ** z
+        x0, y0 = math.floor(left / size), math.floor(top / size)
+        x1, y1 = math.floor((left + self.width()) / size), math.floor((top + self.height()) / size)
+        whole = abs(k - 1.0) < 1e-9
         for ty in range(y0, y1 + 1):
             if ty < 0 or ty >= n:
                 continue
             for tx in range(x0, x1 + 1):
-                image = self._tile(self.zoom, tx % n, ty)
-                target = QRectF(tx * TILE - left, ty * TILE - top, TILE, TILE)
+                image = self._tile(z, tx % n, ty)
+                if whole:
+                    target = QRectF(tx * TILE - left, ty * TILE - top, TILE, TILE)
+                else:
+                    # Edges on whole pixels, so no hairline shows between scaled tiles.
+                    ax, ay = round(tx * size - left), round(ty * size - top)
+                    target = QRectF(ax, ay, round((tx + 1) * size - left) - ax, round((ty + 1) * size - top) - ay)
                 if image is not None:
                     self._put(p, target, image)
                 else:
-                    self._draw_parent(p, tx % n, ty, target)
+                    self._draw_parent(p, z, tx % n, ty, target)
 
     def _put(self, p, target, image, source=None):
         if source is None:
@@ -295,10 +354,10 @@ class TileMap(QWidget):
             if theme.TILE_SHADE:
                 p.fillRect(target, theme.qcolor(theme.MAP_BG, theme.TILE_SHADE))
 
-    def _draw_parent(self, p, x, y, target):
+    def _draw_parent(self, p, zoom, x, y, target):
         """While a tile loads, a stretched piece of a coarser one it is part of; else a plain grid."""
         for up in range(1, 5):
-            z = self.zoom - up
+            z = zoom - up
             if z < 0:
                 break
             key = (z, x >> up, y >> up)
@@ -465,6 +524,7 @@ class TileMap(QWidget):
     # Mouse
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            self._stop_snap()
             self._drag = (event.position(), self.center, False)
 
     def mouseMoveEvent(self, event):
@@ -490,6 +550,133 @@ class TileMap(QWidget):
         self.zoom_by(1, event.position())
 
     def wheelEvent(self, event):
-        steps = event.angleDelta().y() / 120
-        if steps:
-            self.zoom_by(1 if steps > 0 else -1, event.position())
+        # A mouse wheel sends 120 a notch; a touchpad sends many small pieces, which add up to a step.
+        turn = event.angleDelta().y()
+        if not turn:
+            return
+        if (turn > 0) != (self._wheel > 0):
+            self._wheel = 0
+        self._wheel += turn
+        while abs(self._wheel) >= 120:
+            step = 1 if self._wheel > 0 else -1
+            self._wheel -= 120 * step
+            self.zoom_by(step, event.position())
+        event.accept()
+
+    # Touch: one finger drags and taps, two pinch
+    def event(self, event):
+        kind = event.type()
+        if kind in (QEvent.Type.TouchBegin, QEvent.Type.TouchUpdate, QEvent.Type.TouchEnd, QEvent.Type.TouchCancel):
+            return self._touch_event(event)
+        if kind == QEvent.Type.NativeGesture and self._native_gesture(event):
+            return True
+        return super().event(event)
+
+    def _touch_event(self, event):
+        device = event.device()
+        if device is not None and device.type() != QInputDevice.DeviceType.TouchScreen:
+            event.ignore()          # a touchpad moves the pointer: the mouse code has it
+            return False
+        kind = event.type()
+        if kind == QEvent.Type.TouchBegin and event.points() and self._on_control(event.points()[0].position()):
+            event.ignore()          # a button on the map: Qt turns the touch into a click for it
+            return False
+        if kind == QEvent.Type.TouchCancel:
+            self.touch({}, cancel=True)
+        else:
+            self.touch({pt.id(): QPointF(pt.position()) for pt in event.points()
+                        if pt.state() != QEventPoint.State.Released})
+        event.accept()
+        return True
+
+    def _on_control(self, point):
+        widget = self.childAt(point.toPoint())
+        while widget is not None and widget is not self:
+            if isinstance(widget, (QAbstractButton, QAbstractSlider, QAbstractSpinBox, QComboBox, QLineEdit)):
+                return True
+            widget = widget.parentWidget()
+        return False
+
+    def touch(self, points, cancel=False):
+        """The fingers on the map now: {id: QPointF} of those still down, empty once the last one lifts.
+
+        One finger drags the map (and stops it following you); a short touch is a click, two quick ones zoom in.
+        Two fingers pinch: the place between them stays between them as they spread, close and move, so a pinch
+        zooms and drags at once. While the map follows you it zooms about you instead. A finger that comes or
+        goes mid-way carries on from where the map is, without a jump."""
+        t = self._touch
+        if cancel or not points:
+            self._touch = None
+            if t is not None:
+                if t["pinched"]:
+                    self.settle(t["at"])
+                elif not cancel and not t["moved"]:
+                    self._tap(t["start"])
+            return
+        ids = sorted(points)[:2]
+        if t is None:
+            self._stop_snap()
+            first = points[ids[0]]
+            t = self._touch = {"ids": None, "moved": False, "pinched": False, "start": first, "at": first}
+        if ids != t["ids"]:
+            t["ids"] = ids
+            if len(ids) > 1:
+                a, b = points[ids[0]], points[ids[1]]
+                mid = (a + b) / 2
+                t.update(moved=True, pinched=True, zoom=self.zoom, gap=max(8.0, math.hypot(*(b - a).toTuple())),
+                         anchor=self.to_latlon(mid), at=mid)
+            else:
+                t.update(origin=points[ids[0]], center=self.center, at=points[ids[0]])
+            return
+        if len(ids) > 1:
+            a, b = points[ids[0]], points[ids[1]]
+            mid = (a + b) / 2
+            t["at"] = mid
+            zoom = max(MIN_ZOOM, min(MAX_ZOOM, t["zoom"] + math.log2(max(8.0, math.hypot(*(b - a).toTuple())) /
+                                                                     t["gap"])))
+            if self.following:
+                self.set_zoom(zoom)
+                return
+            ax, ay = world_px(*t["anchor"], zoom)
+            self.zoom = zoom
+            self.center = latlon(ax - (mid.x() - self.width() / 2), ay - (mid.y() - self.height() / 2), zoom)
+            self.update()
+            return
+        here = points[ids[0]]
+        t["at"] = here
+        delta = here - t["origin"]
+        if not t["moved"] and abs(delta.x()) + abs(delta.y()) < TAP_SLOP:
+            return
+        t["moved"] = True
+        if self.following:
+            self.follow(False)
+        cx, cy = world_px(*t["center"], self.zoom)
+        self.center = latlon(cx - delta.x(), cy - delta.y(), self.zoom)
+        self.update()
+
+    def _tap(self, point):
+        now = time.monotonic()
+        last = self._last_tap
+        self._last_tap = (now, point)
+        if last is not None and now - last[0] < QApplication.doubleClickInterval() / 1000.0 and \
+                abs(point.x() - last[1].x()) + abs(point.y() - last[1].y()) < 40:
+            self._last_tap = None
+            self.zoom_by(1, point)
+            return
+        self.clicked.emit(*self.to_latlon(point))
+
+    def _native_gesture(self, event):
+        """A touchpad pinch, where the system reports it (Wayland, macOS)."""
+        kind = event.gestureType()
+        if kind == Qt.NativeGestureType.ZoomNativeGesture:
+            if self._snap.state() == QVariantAnimation.State.Running:
+                self._snap.stop()
+            self._gesture_at = event.position()
+            self.set_zoom(self.zoom + math.log2(max(0.25, 1.0 + event.value())), self._gesture_at)
+            self._gesture_end.start()
+            return True
+        if kind == Qt.NativeGestureType.EndNativeGesture and self._gesture_end.isActive():
+            self._gesture_end.stop()
+            self.settle(self._gesture_at)
+            return True
+        return False

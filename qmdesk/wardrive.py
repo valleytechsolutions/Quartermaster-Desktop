@@ -8,10 +8,11 @@ from collections import deque
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QRectF, QSortFilterProxyModel, Qt
+from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QRectF, QSortFilterProxyModel, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
-                               QSplitter, QStyle, QStyledItemDelegate, QTableView, QVBoxLayout, QWidget)
+                               QSplitter, QSplitterHandle, QStyle, QStyledItemDelegate, QTableView, QVBoxLayout,
+                               QWidget)
 
 from quartermaster.tracker import BLE, BT, WIFI
 
@@ -266,6 +267,112 @@ def scan_fix(error):
     return error
 
 
+MAP_SHARE = 0.6             # the map's part of the height under the counters, until the grip is dragged
+GRIP = 16                   # the height of the grip between the map and the list: room for a finger
+
+
+class Grip(QSplitterHandle):
+    """The bar between the map and the live list: a line with a handle in the middle, gold while it is held."""
+
+    def __init__(self, orientation, parent):
+        super().__init__(orientation, parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setToolTip("Drag to make the map bigger or smaller. Double-click: back to the usual size")
+        self._held = False
+
+    def mousePressEvent(self, event):
+        self._held = True
+        self.update()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._held = False
+        self.update()
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        self.splitter().reset()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        hot = self._held or self.underMouse()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(theme.GOLD_DIM if hot else theme.LINE))
+        p.drawRect(QRectF(0, h / 2 - 0.5, w, 1))
+        pill = QRectF(w / 2 - 24, h / 2 - 3, 48, 6)
+        p.setBrush(QColor(theme.BG))
+        p.drawRoundedRect(pill.adjusted(-4, -2, 4, 2), 5, 5)
+        p.setBrush(QColor(theme.GOLD if hot else theme.FAINT))
+        p.drawRoundedRect(pill, 3, 3)
+        p.end()
+
+
+class MapSplit(QSplitter):
+    """The map over the live list, with a grip between them: drag it down for more map, up for more list.
+
+    Keeps the map's share of the height rather than pixels, so the split looks the same after the window or the
+    screen turns, and on the next start. share_changed fires once the drag stops, to be remembered."""
+
+    share_changed = Signal(float)
+
+    def __init__(self, share=MAP_SHARE, parent=None):
+        super().__init__(Qt.Orientation.Vertical, parent)
+        self.setObjectName("mapSplit")
+        self.setChildrenCollapsible(False)
+        self.setHandleWidth(GRIP)
+        self.share = share
+        self._settled = QTimer(self)
+        self._settled.setSingleShot(True)
+        self._settled.setInterval(400)
+        self._settled.timeout.connect(lambda: self.share_changed.emit(self.share))
+        self.splitterMoved.connect(self._moved)
+
+    def createHandle(self):
+        return Grip(self.orientation(), self)
+
+    def reset(self):
+        self.share = MAP_SHARE
+        self.apply()
+        self._settled.start()
+
+    def apply(self):
+        """Give the map its share of what there is now. Nothing while the list is hidden (the full-screen map)."""
+        if self.count() < 2 or self.widget(1).isHidden():
+            return
+        total = sum(self.sizes())
+        if total <= 0:
+            return
+        top = round(total * self.share)
+        self.setSizes([top, total - top])
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.apply()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.apply()
+
+    def _moved(self, *_):
+        sizes = self.sizes()
+        if len(sizes) == 2 and sum(sizes) > 0:
+            self.share = sizes[0] / sum(sizes)
+            self._settled.start()
+
+
+def map_share(prefs):
+    """The map's part of the split as last left: a share, or the pixel sizes older versions kept."""
+    share = prefs.get("wardrive_map_share")
+    if isinstance(share, (int, float)) and 0.05 < share < 0.95:
+        return float(share)
+    sizes = prefs.get("wardrive_split") or []
+    if len(sizes) == 2 and all(isinstance(v, int) and v > 80 for v in sizes):
+        return sizes[0] / sum(sizes)
+    return MAP_SHARE
+
+
 def glass(widget, radius=8):
     widget.setStyleSheet("background: rgba(%s,210); border: 1px solid %s; border-radius: %dpx; "
                          "padding: 4px 9px;" % (theme.BG_RGB, theme.LINE, radius))
@@ -283,9 +390,11 @@ class WardrivePage(Page):
         self._last_wifi = 0
         self.rate = Rate()
         self.filter = SCREEN_KINDS.get(ctl.cfg.get("live_list", "all"), "Wi-Fi + BLE")
+        self.full = False           # the map over the whole screen, with the counters on top of it
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 12, 14, 12)
         root.setSpacing(10)
+        self.root = root
 
         # Counters: one row on a laptop, two rows of three on a portrait screen.
         self.stats_box = self.counters = Reflow(min_width=112)
@@ -306,8 +415,8 @@ class WardrivePage(Page):
             self.stats_box.add(s)
         root.addWidget(self.stats_box)
 
-        self.split = QSplitter(Qt.Orientation.Vertical)
-        self.split.setChildrenCollapsible(False)
+        self.split = MapSplit(map_share(ctl.prefs))
+        self.split.share_changed.connect(lambda share: self.ctl.prefs.set("wardrive_map_share", round(share, 4)))
         root.addWidget(self.split, 1)
 
         # Map with its own controls on top
@@ -342,10 +451,11 @@ class WardrivePage(Page):
         self.gps_chip = Chip("", "warn")
         self.gps_chip.hide()
         row.addWidget(self.gps_chip, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.b_focus = button("⤢", "filter", self._focus_toggle, checkable=True)
-        self.b_focus.setToolTip("Map over the whole page (M)")
+        self.b_focus = button("⤢", "filter", self.full_screen, checkable=True)
+        self.b_focus.setToolTip("Full-screen map, with the counters on top (M)")
         row.addWidget(self.b_focus)
         col.addLayout(row)
+        self.map_tools = col        # the counters join the top of this while the map is full screen
         # What each radio is doing, and why one is not. One short line while all is well, every adapter when not.
         self.radio_line = label("", None, 8.5, QFont.Weight.DemiBold)
         self.radio_line.setTextFormat(Qt.TextFormat.PlainText)
@@ -375,7 +485,7 @@ class WardrivePage(Page):
         # Live list
         self.live_box = QWidget()
         llay = QVBoxLayout(self.live_box)
-        llay.setContentsMargins(0, 8, 0, 0)
+        llay.setContentsMargins(0, 2, 0, 0)
         llay.setSpacing(6)
         bar = QHBoxLayout()
         bar.setSpacing(6)
@@ -450,22 +560,15 @@ class WardrivePage(Page):
         self.split.addWidget(self.live_box)
         self.split.setStretchFactor(0, 3)
         self.split.setStretchFactor(1, 2)
-        sizes = ctl.prefs.get("wardrive_split") or []
-        if len(sizes) == 2 and all(isinstance(v, int) and v > 80 for v in sizes):
-            self.split.setSizes(sizes)
-        self.split.splitterMoved.connect(lambda *_: self.ctl.prefs.set("wardrive_split", self.split.sizes()))
         self._fit_columns()
 
         # Keys, while this page is in view
-        for keys, call in (("Ctrl+F", self._find), ("M", lambda: self.b_focus.click()),
+        for keys, call in (("Ctrl+F", self._find), ("M", lambda: self.full_screen(not self.full)),
                            ("F", lambda: self.b_follow.click()), ("+", lambda: self.map.zoom_by(1)),
                            ("=", lambda: self.map.zoom_by(1)), ("-", lambda: self.map.zoom_by(-1)),
                            ("Escape", self._escape)):
             QShortcut(QKeySequence(keys), self, activated=call,
                       context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        if ctl.prefs.get("map_focus"):
-            self.b_focus.setChecked(True)
-            self._focus_toggle(True)
 
     def set_shape(self, shape):
         """Portrait: the filter gets its own line under the kind buttons."""
@@ -552,22 +655,53 @@ class WardrivePage(Page):
         if fix.get("valid"):
             self.map.set_position(fix["latitude"], fix["longitude"], self.ctl.heading())
 
-    def _focus_toggle(self, on):
-        self.stats_box.setVisible(not on)
+    def full_screen(self, on=True):
+        """The map over the whole screen: no side bar, header or live list, and the counters (Wi-Fi by band,
+        Bluetooth, the last minute, open Wi-Fi, alerts, the drive) on top of the map. M, Esc or ⤡ come back."""
+        on = bool(on)
+        self.b_focus.setChecked(on)
+        if on == self.full:
+            return
+        self.full = on
+        win = self.window()
+        if hasattr(win, "map_full_screen"):
+            win.map_full_screen(on)
         self.live_box.setVisible(not on)
-        self.b_focus.setText("⤡" if on else "⤢")
-        self.b_focus.setToolTip(("Back to the counters and the list" if on else "Map over the whole page") + " (M)")
-        self.ctl.prefs.set("map_focus", bool(on))
+        self.root.setContentsMargins(*((0, 0, 0, 0) if on else (14, 12, 14, 12)))
+        if on:
+            self.root.removeWidget(self.stats_box)
+            self.map_tools.insertWidget(0, self.stats_box)
+        else:
+            self.map_tools.removeWidget(self.stats_box)
+            self.root.insertWidget(0, self.stats_box)
+        self.stats_box.show()           # a widget that moves to a new parent is hidden until shown again
+        for card in self.stats_box.widgets():
+            card.setProperty("overlay", on)
+            card.style().unpolish(card)
+            card.style().polish(card)
+        self.b_focus.setText("⤡  Exit" if on else "⤢")
+        self.b_focus.setToolTip("Leave the full-screen map (Esc)" if on else
+                                "Full-screen map, with the counters on top (M)")
+        if on:
+            self.b_focus.setFocus()     # so Esc and the page's keys reach this page
+            if hasattr(win, "toast"):
+                win.toast("Full-screen map. Esc or Exit to come back", theme.GOLD, 2.5)
+        self.split.apply()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if self.full and not event.spontaneous() and self.window().isVisible():
+            self.full_screen(False)     # another page opened: the window gets its side bar back
 
     def _escape(self):
-        if self.b_focus.isChecked():
-            self.b_focus.click()
+        if self.full:
+            self.full_screen(False)
         elif self.search.text():
             self.search.clear()
 
     def _find(self):
-        if self.b_focus.isChecked():
-            self.b_focus.click()
+        if self.full:
+            self.full_screen(False)
         self.search.setFocus()
         self.search.selectAll()
 

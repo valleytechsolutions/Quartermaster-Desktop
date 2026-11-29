@@ -274,6 +274,7 @@ QPushButton#update[available="true"]:hover { background: %(ACCENT_HOVER)s; }
            color: %(RED)s; }
 
 #card { background: %(PANEL)s; border: 1px solid %(LINE)s; border-radius: 12px; }
+#card[overlay="true"] { background: rgba(%(PANEL_RGB)s,228); }
 #statValue { font-weight: 700; }
 #statLabel { color: %(MUTED)s; font-weight: 600; letter-spacing: 1px; }
 #statSub { color: %(FAINT)s; }
@@ -338,6 +339,7 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
 QSplitter::handle { background: %(LINE)s; }
 QSplitter::handle:vertical { height: 1px; }
+QSplitter#mapSplit::handle:vertical { height: 16px; background: transparent; }
 QScrollArea { border: none; }
 #navArea, #navList { background: transparent; }
 QListWidget { background: %(PANEL)s; border: 1px solid %(LINE)s; border-radius: 10px; padding: 4px; }

@@ -33,7 +33,17 @@ On a small screen the names end in … and the numbers shrink a little rather th
 | Line | The route you drove, coloured from blue (little found) to red (a lot). |
 | Dots | A dot for every network and device, in its band colour. Wi-Fi dots are larger. Where a network was heard from several places, its dot is put where it most likely is. |
 | Plan | The drive you planned on the [Plan](Plan-a-drive.md) page, with how much of it you have covered. |
-| ⤢ | The map over the whole page (**M**). **M** or **Esc** brings the numbers and the list back. |
+| ⤢ | Full-screen map (**M**): the map fills the screen and the numbers (Wi-Fi by band, Bluetooth, the last minute, open Wi-Fi, alerts, the drive) stay on top of it. **Exit**, **M** or **Esc** brings the side bar, the header and the list back. |
+
+Drag to move the map, and zoom with the wheel, **+** and **−**, a double-click or a double tap. On a touch screen,
+pinch with two fingers: the place between them stays between them, so one pinch zooms and moves the map at once.
+When the fingers lift, the map settles on the nearest zoom level, where it is sharpest. A touchpad pinch works too
+where the desktop passes it on (Wayland). While **Follow** is on, a pinch zooms about you and keeps following.
+
+The bar with the small handle between the map and the live list is a grip: drag it down for a bigger map and a
+shorter list, or up for the opposite. It works with a finger too. The split is kept as a share of the height, so it
+looks the same after the screen turns and the next time the app opens. Double-click the grip to go back to the usual
+split.
 
 Bottom left, the map shows how many networks each band has, Bluetooth, and your speed, heading and position. Top left,
 a green line says how many radios are scanning; if one cannot, it turns amber and names each adapter with the fix.

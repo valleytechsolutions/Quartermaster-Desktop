@@ -365,7 +365,7 @@ class LoraPage(Page):
     def actions(self):
         self.b_listen = button("Listening", "primary", self.toggle)
         self.b_listen.setToolTip("Turn LoRa listening off to let go of the radio (for the Meshtastic app, say)")
-        self.b_fit = button("Fit map", None, self.fit)
+        self.b_fit = button("Fit map", None, self.fit_map)
         return [self.b_fit, self.b_listen]
 
     def toggle(self):
@@ -377,7 +377,7 @@ class LoraPage(Page):
         self.ctl.prefs.set("lora", on)
         self.refresh()
 
-    def fit(self):
+    def fit_map(self):
         spots = [place_of(r) for r in self.map.rows]
         spots = [(s[0], s[1]) for s in spots if s is not None]
         if self.map.position is not None:
@@ -455,7 +455,7 @@ class LoraPage(Page):
         self.map.update()
         if not self._fitted and self.map.rows and self.map.isVisible() and self.map.width() > 200:
             self._fitted = True
-            self.fit()
+            self.fit_map()
         unit = units_for(ctl)
         now = time.time()
         if self.tabs.currentIndex() == 0 or force:

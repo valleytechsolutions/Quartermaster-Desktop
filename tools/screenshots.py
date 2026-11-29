@@ -106,7 +106,7 @@ def main():
     w.open_page("LoRa")
     run(1.0)
     w.pages["LoRa"]._picked(1, 0)
-    w.pages["LoRa"].fit()
+    w.pages["LoRa"].fit_map()
     shot("LoRa")
 
     route = [(lat, lon), (lat, lon + 0.006), (lat + 0.004, lon + 0.006), (lat + 0.004, lon - 0.004),

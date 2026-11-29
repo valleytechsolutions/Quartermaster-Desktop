@@ -314,3 +314,36 @@ def test_site_logo_from_manifest_or_your_own_file(tmp_path):
     mine = tmp_path / "logos" / "wdgwars.svg"
     mine.write_text("<svg/>")
     assert art.logo("wdgwars") == mine
+
+
+def test_wardrift_logo_comes_from_the_app_not_a_stock_favicon(tmp_path):
+    from qmdesk import siteart
+    shell = '<html><head><link rel="icon" href="/vite.svg"><script type="module" src="/assets/index-Q1.js"></script>'
+    script = 'a="/assets/logo-9fA2.svg";b="/assets/meshtastic-logo.png";c=`/assets/bg.png`'
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>'
+    stock = b'<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>'
+
+    def fetch(url):
+        return {"https://wardrift.net/": shell.encode(), "https://wardrift.net/assets/index-Q1.js": script.encode(),
+                "https://wardrift.net/assets/logo-9fA2.svg": svg, "https://wardrift.net/vite.svg": stock,
+                }.get(url, shell.encode())          # a web app answers its own page for any path
+    art = siteart.Art(tmp_path / "cache", fetch=fetch, own=False)
+    done = threading.Event()
+    art.on_change = done.set
+    assert art.logo("wardrift") is None and done.wait(5)
+    assert art.logo("wardrift").read_bytes() == svg
+
+
+def test_a_logo_you_choose_is_kept_and_can_be_undone(tmp_path):
+    from qmdesk import siteart
+    pic = tmp_path / "mine.png"
+    pic.write_bytes(b"\x89PNG\r\n\x1a\n" + b"2" * 64)
+    folder = tmp_path / "logos"
+    saved = siteart.set_own_logo("wardrift", pic, folder)
+    assert saved == folder / "wardrift.png" and siteart.own_logo("wardrift", folder) == saved
+    (tmp_path / "notes.txt").write_text("hello")
+    with pytest.raises(ValueError):
+        siteart.set_own_logo("wardrift", tmp_path / "notes.txt", folder)
+    assert siteart.own_logo("wardrift", folder) == saved          # a bad pick keeps the one you had
+    siteart.set_own_logo("wardrift", None, folder)
+    assert siteart.own_logo("wardrift", folder) is None

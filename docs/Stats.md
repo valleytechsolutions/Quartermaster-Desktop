@@ -29,9 +29,12 @@ grown over the last month.
 ## Logos
 
 Each site's logo comes from the site itself: the largest icon its web manifest or home page names, or its favicon.
-Nothing branded ships with the app. To use a different picture, put it in `~/.config/quartermaster-desktop/logos`
-named after the site, for example `wigle.png`, `wdgwars.svg` or `wardrift.png` (PNG, SVG, JPG, WebP, ICO or GIF). It
-replaces the fetched one straight away.
+Wardrift's site is a web app whose favicon is not its logo, so for Wardrift the app first looks for the logo picture
+that Wardrift's own app draws. Nothing branded ships with the app.
+
+To use a different picture, choose **⋯ → Choose a picture for this logo…** on the card, and **Use … own logo again**
+to go back. The picture is kept in `~/.config/quartermaster-desktop/logos` under the site's name (for example
+`wardrift.png`), and you can also put one there yourself (PNG, SVG, JPG, WebP, ICO or GIF).
 
 ## Setting it up
 

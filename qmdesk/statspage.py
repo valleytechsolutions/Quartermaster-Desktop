@@ -7,13 +7,15 @@ menu copies its numbers as text; Share saves the whole page as a picture to post
 """
 
 import json
+from pathlib import Path
 import subprocess
 import time
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, QSize, Qt, QVariantAnimation
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap)
-from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QScrollArea, QSizePolicy,
+from PySide6.QtWidgets import (QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QScrollArea,
+                               QSizePolicy,
                                QStackedWidget, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from . import siteart, stats, theme
@@ -170,8 +172,11 @@ def rounded(pixmap, size, radius):
     path = QPainterPath()
     path.addRoundedRect(QRectF(0, 0, size, size), radius, radius)
     p.setClipPath(path)
-    scaled = pixmap.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                           Qt.TransformationMode.SmoothTransformation)
+    wide = max(pixmap.width(), 1) / max(pixmap.height(), 1)
+    # A square-ish picture fills the badge; a wordmark is fitted inside it whole, never cut off.
+    mode = (Qt.AspectRatioMode.KeepAspectRatioByExpanding if 0.8 <= wide <= 1.25
+            else Qt.AspectRatioMode.KeepAspectRatio)
+    scaled = pixmap.scaled(size, size, mode, Qt.TransformationMode.SmoothTransformation)
     p.drawPixmap((size - scaled.width()) // 2, (size - scaled.height()) // 2, scaled)
     p.end()
     return out
@@ -626,6 +631,9 @@ class ServiceCard(QFrame):
                        lambda: page.open_site(service))
         menu.addSeparator()
         self.a_layout = menu.addAction("Copy the answer's layout (for a bug report)", self.copy_layout)
+        menu.addAction("Choose a picture for this logo…", self.choose_logo)
+        self.a_logo_back = menu.addAction("Use %s's own logo again" % stats.NAMES[service], self.reset_logo)
+        menu.aboutToShow.connect(lambda: self.a_logo_back.setVisible(siteart.own_logo(service) is not None))
         if service == "wardrift":
             self.a_hero = menu.addAction("Show my character", self.show_character)
             self.a_out = menu.addAction("Sign out of Wardrift", page.sign_out)
@@ -678,6 +686,26 @@ class ServiceCard(QFrame):
         if hero:
             self.avatar.set_letters(initials(n["hero"]))
         self.avatar.setVisible(path is not None or hero)
+
+    def choose_logo(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a picture for the %s logo" % stats.NAMES[self.service],
+                                              str(Path.home()), "Pictures (*.png *.svg *.jpg *.jpeg *.webp *.ico *.gif)")
+        if not path:
+            return
+        try:
+            siteart.set_own_logo(self.service, path)
+        except (OSError, ValueError):
+            self.page.toast("That file isn't a picture the app can use", theme.RED)
+            return
+        self.logo._source = None
+        self.show_art(self.page.art)
+        self.page.toast("%s logo set" % stats.NAMES[self.service], theme.GREEN)
+
+    def reset_logo(self):
+        siteart.set_own_logo(self.service, None)
+        self.logo._source = None
+        self.show_art(self.page.art)
+        self.page.toast("Using %s's own logo" % stats.NAMES[self.service], theme.GREEN)
 
     def show_character(self):
         n = (self.view or {}).get("numbers") or {}

@@ -23,11 +23,19 @@ from . import stats
 
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "quartermaster-desktop" / "art"
 MAX_BYTES = 2 * 1024 * 1024
+MAX_PAGE = 8 * 1024 * 1024       # a web app's script, read to find the logo it draws
+# Sites whose page is a web app: the logo people know is drawn by the app's own script, and the favicon may be a
+# stock one. For these the logo the script names comes first.
+APP_LOGO = {"wardrift"}
+SCRIPT_TAG = re.compile(r"<script\b[^>]*\bsrc\s*=\s*[\"']([^\"']+)[\"']", re.I)
+LOGO_PATH = re.compile(r"[\"'`(]([^\"'`()\s<>]{0,200}?logo[^\"'`()\s<>/]{0,80}?\.(?:svg|png|webp|jpe?g))[\"'`)?#]",
+                       re.I)
 KEEP = 14 * 86400                # a picture is fetched again after two weeks
 RETRY = 3600                     # a failed fetch waits an hour
 MAGIC = (b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"RIFF", b"\x00\x00\x01\x00", b"<svg", b"<?xml")
 ICON_LINK = re.compile(r"<link\b[^>]*>", re.I)
 OWN = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "quartermaster-desktop" / "logos"
+LOGO_VERSION = "#2"              # bumped when the way logos are found changes, so a stale one is fetched again
 OWN_KINDS = (".png", ".svg", ".jpg", ".jpeg", ".webp", ".ico", ".gif")
 
 
@@ -57,6 +65,29 @@ def icon_links(html, base):
 
 def _safe(links):
     return [u for u in dict.fromkeys(links) if u.startswith(("https://", "http://127.", "http://localhost"))]
+
+
+def script_links(html, base):
+    """The scripts a page loads from its own site, first ones first."""
+    home = urllib.parse.urlsplit(base).netloc
+    out = []
+    for src in SCRIPT_TAG.findall(html[:200000]):
+        url = urllib.parse.urljoin(base, src)
+        if urllib.parse.urlsplit(url).netloc == home:
+            out.append(url)
+    return _safe(out)[:4]
+
+
+def app_logos(script, base):
+    """Logo pictures a web app's script names, the plainest names first ("logo.svg" before "logo-dark-small.png")."""
+    found = []
+    for path in LOGO_PATH.findall(script[:MAX_PAGE]):
+        name = path.rsplit("/", 1)[-1].lower()
+        if any(w in name for w in ("partner", "sponsor", "meshtastic", "wigle", "wdg", "github", "discord")):
+            continue
+        score = (name.startswith("logo"), name.endswith(".svg"), -len(name))
+        found.append((score, urllib.parse.urljoin(base, path)))
+    return _safe([url for _, url in sorted(found, key=lambda f: f[0], reverse=True)])[:6]
 
 
 def manifest_link(html, base):
@@ -98,6 +129,29 @@ def looks_like_picture(data):
     return bool(data) and any(head.startswith(m) for m in MAGIC)
 
 
+def set_own_logo(service, picture, folder=None):
+    """Use a picture you chose as a site's logo: it is copied into the logos folder. None goes back to the site's."""
+    folder = Path(folder) if folder else OWN
+    data = kind = None
+    if picture is not None:
+        picture = Path(picture)
+        kind = picture.suffix.lower() if picture.suffix.lower() in OWN_KINDS else ".png"
+        data = picture.read_bytes()
+        if not looks_like_picture(data) or len(data) > MAX_BYTES:
+            raise ValueError("not a picture")
+    for old in OWN_KINDS:
+        try:
+            (folder / (service + old)).unlink()
+        except OSError:
+            pass
+    if picture is None:
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / (service + kind)
+    target.write_bytes(data)
+    return target
+
+
 class Art:
     """Files on disk for each site's icon and each profile picture. path() answers at once; fetching runs in the
     background and on_change is called when a new picture is ready."""
@@ -123,7 +177,7 @@ class Art:
         with urllib.request.urlopen(ask, timeout=20) as answer:
             if answer.status != 200 or not answer.geturl().startswith(("https://", "http://127.", "http://localhost")):
                 return b""
-            return answer.read(MAX_BYTES + 1)
+            return answer.read(MAX_PAGE)
 
     def _file(self, key):
         return self.folder / (hashlib.sha1(key.encode()).hexdigest()[:16] + ".img") if self.folder else None
@@ -141,7 +195,7 @@ class Art:
             mine = own_logo(service, self.own)
             if mine is not None:
                 return mine
-        return self.path("logo:" + service)
+        return self.path("logo:" + service + LOGO_VERSION)
 
     def avatar(self, url):
         return self.path(url) if url else None
@@ -159,7 +213,8 @@ class Art:
         data = b""
         try:
             if key.startswith("logo:"):
-                home = self.homes[key[5:]]
+                service = key[5:].split("#", 1)[0]
+                home = self.homes[service]
                 root = "%s://%s/" % urllib.parse.urlsplit(home)[:2]
                 try:
                     page = self.fetch(root).decode("utf-8", "replace")
@@ -173,6 +228,14 @@ class Art:
                     except Exception:
                         listed = []
                     links = _safe(listed[:1] + links + listed[1:])
+                if service in APP_LOGO:
+                    drawn = []
+                    for url in script_links(page, root):
+                        try:
+                            drawn += app_logos(self.fetch(url).decode("utf-8", "replace"), root)
+                        except Exception:
+                            pass
+                    links = _safe(drawn + links)
                 for url in links:
                     try:
                         data = self.fetch(url)

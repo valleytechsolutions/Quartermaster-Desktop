@@ -22,7 +22,7 @@ from .reconpage import ReconPage
 from .settingspage import SettingsPage
 from .statspage import StatsPage
 from .wardrive import WardrivePage
-from .widgets import Banner, Chip, label
+from .widgets import Banner, BatteryChip, Chip, label
 
 NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "✛", FoxhuntPage),
        ("Aircraft", "✈", AircraftPage), ("Plan", "⤳", PlanPage),
@@ -144,7 +144,12 @@ class MainWindow(QMainWindow):
         self.chip_scan = Chip("Idle")
         self.chip_up = Chip("Uploads")
         self.chip_clock = Chip("")
-        for chip in (self.chip_gps, self.chip_scan, self.chip_up, self.chip_clock):
+        # The battery: hidden on a cyberdeck or a Pi with none, read every few seconds on a laptop.
+        self.chip_battery = BatteryChip()
+        self.chip_battery.hide()
+        self._battery_read = 0.0
+        self._battery_percent = None
+        for chip in (self.chip_gps, self.chip_scan, self.chip_up, self.chip_battery, self.chip_clock):
             self.top.addWidget(chip, 0, Qt.AlignmentFlag.AlignVCenter)
         self.action_box = QHBoxLayout()
         self.action_box.setAlignment(Qt.AlignmentFlag.AlignVCenter)
@@ -351,11 +356,34 @@ class MainWindow(QMainWindow):
         except Exception:
             self.chip_up.set("Uploads")
         self.chip_clock.set(time.strftime("%H:%M"))
+        self.refresh_battery()
         page = self.stack.currentWidget()
         page.refresh()
         self.show_alerts()
         if page is not self.pages["Wardrive"] and ctl.wardriving:
             self.pages["Wardrive"].ctl.tick()
+
+    # Battery
+    battery_root = None      # tests point this at a pretend power supply folder
+
+    def refresh_battery(self, force=False):
+        now = time.monotonic()
+        if not force and now - self._battery_read < 5:
+            return
+        self._battery_read = now
+        from . import battery
+        state = battery.read(self.battery_root or battery.ROOT)
+        if state is None:
+            self.chip_battery.hide()
+            self._battery_percent = None
+            return
+        text, color, tip = battery.describe(state)
+        self.chip_battery.show_battery(state["percent"], text, color, tip)
+        self.chip_battery.show()
+        warn = battery.warning(self._battery_percent, state)
+        if warn:
+            self.toast(warn, theme.RED if state["percent"] <= 10 else theme.AMBER, 8)
+        self._battery_percent = state["percent"]
 
     # Updates
     def _update_found(self, version):

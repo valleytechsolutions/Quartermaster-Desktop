@@ -1,7 +1,7 @@
 """Small building blocks shared by the pages."""
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from . import theme
@@ -120,6 +120,43 @@ class Chip(QLabel):
             self.setObjectName(name)
             self.style().unpolish(self)
             self.style().polish(self)
+
+
+class BatteryChip(Chip):
+    """A chip with a small battery drawn before the text, filled to the charge."""
+
+    COLORS = {"ok": "GREEN", "warn": "AMBER", "bad": "RED", "": "MUTED"}
+
+    def __init__(self):
+        self.percent = 0
+        self.state = ""
+        super().__init__("")
+        self.setContentsMargins(17, 0, 0, 0)
+
+    def show_battery(self, percent, text, state, tip):
+        self.percent = percent
+        self.state = state
+        self.set(text, state)
+        self.setToolTip(tip)
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor(getattr(theme, self.COLORS.get(self.state, "MUTED")))
+        h = 9
+        x, y = 11, (self.height() - h) / 2
+        p.setPen(QPen(color, 1.2))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(x, y, 15, h, 2, 2)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        p.drawRect(x + 15.5, y + 2.5, 1.8, h - 5)
+        fill = 12 * max(0, min(100, self.percent)) / 100
+        if fill > 0:
+            p.drawRect(x + 1.6, y + 1.6, max(1.0, fill), h - 3.2)
+        p.end()
 
 
 class Banner(QFrame):

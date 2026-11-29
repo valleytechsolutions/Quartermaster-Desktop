@@ -18,6 +18,8 @@
 2. Wait for the green **GPS** chip at the top. The [Hardware](#the-pages) page shows what was found.
 3. Optional: in [Settings](Settings.md) press **Use Maximum coverage** for the most thorough scanning, and download
    the maps of your area under **Offline maps**.
+   On a laptop the battery chip beside the clock shows the charge (hover it for the time left). It turns amber at
+   20% and red at 10%, with a warning as it passes 20%, 10% and 5%. Machines without a battery don't show it.
 4. On the **Wardrive** page press **Start wardrive**. The numbers count up, the map follows you, and the list fills.
 5. Press **Stop wardrive** when you are home. The log is closed and, with keys saved and Automatic uploads on, sent to
    WiGLE, WDGWars and Wardrift.

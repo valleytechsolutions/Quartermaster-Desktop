@@ -8,6 +8,7 @@
 - [What it detects](Detections.md)
 - [Aircraft](Aircraft.md)
 - [LoRa](LoRa.md)
+- [Sensors](Sensors.md)
 - [Plan a drive](Plan-a-drive.md)
 - [Analyze](Analyze.md)
 - [Sightings](Sightings.md)

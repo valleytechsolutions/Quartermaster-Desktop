@@ -63,7 +63,7 @@ say "Installing the system packages (radios, Bluetooth, GPS, sound, Qt)"
 sudo apt-get update -q || warn "Some package lists could not be refreshed. Carrying on with the ones there are."
 sudo apt-get install -y -q python3 python3-venv python3-pip || fail "could not install Python 3 (python3, python3-venv)."
 wanted="python3-serial python3-cryptography python3-dbus python3-numpy python3-pil iw iproute2 network-manager bluez
-alsa-utils rtl-sdr gpsd-clients usb-modeswitch ca-certificates libxcb-cursor0 libegl1 libgl1 libxkbcommon-x11-0 libfontconfig1
+alsa-utils rtl-sdr rtl-433 gpsd-clients usb-modeswitch ca-certificates libxcb-cursor0 libegl1 libgl1 libxkbcommon-x11-0 libfontconfig1
 libdbus-1-3 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0
 libxcb-image0 libnss3 fonts-inter fonts-dejavu-core"
 missing=""

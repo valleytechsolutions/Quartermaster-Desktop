@@ -43,6 +43,15 @@ About the hacker hardware:
 | Burst of fake adverts | Floods of made-up Bluetooth adverts, as Flipper and similar tools send | Bluetooth |
 | LoRaWAN network | Smart meters and other LoRaWAN networks, one alert per operator | A LoRa radio |
 | My alert | Any address or name you add yourself | Any |
+| Security dropped | An access point that was protected (WPA2, WPA3 or Enterprise) now offers the same network open, with WEP or with old WPA. Heard both ways by turns, it is likely a copy of the access point | Any Wi-Fi adapter |
+| Spoofed network | One of [your own networks](Settings.md#network-watch-and-sensors) by name, from an address that is not one of your access points | Any Wi-Fi adapter |
+| Karma AP | One access point answering to four or more network names within 10 minutes, as Karma and MANA rogue access points do to catch phones | Any Wi-Fi adapter. Deep scan catches more |
+| Malformed network name | A network name with control characters, format strings (`%n`, or several such as `%s%x`) or script, made to break or take over whatever shows it | Any Wi-Fi adapter |
+| Car following you? | A car's tyre sensors heard in four places over 2 km apart for at least 10 minutes. See [Sensors](Sensors.md) | An RTL-SDR stick and rtl_433 |
+
+The last five are the desktop app's own wireless checks, in the spirit of the alerts of the Kismet wireless IDS. Each
+one is raised once, then stays quiet for at least half an hour. They are on from the start, and an update turns them
+on without changing the kinds you chose.
 
 The [Hardware](Hardware-and-nodes.md) page shows which adapter can listen. [Settings](Settings.md#scan-profile) turns
 Deep scan on, and **Maximum coverage** uses every spare adapter for it.

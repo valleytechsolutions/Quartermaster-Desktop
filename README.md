@@ -49,7 +49,9 @@ of it sits a desktop app.
   how far, with alerts and tones for cameras, trackers and devices following you, and a signal bar on each flagged
   device that climbs as you get closer.
 - **[What it detects](docs/Detections.md)**: Flock and other plate cameras, Axon body cameras, trackers, drones,
-  skimmers, Wi-Fi Pineapples, Flipper Zeros, Biscuits, Pwnagotchis, deauth floods and evil twins. All on from the start.
+  skimmers, Wi-Fi Pineapples, Flipper Zeros, Biscuits, Pwnagotchis, deauth floods and evil twins, plus wireless IDS
+  checks: networks that drop their security, spoofed copies of your own networks, Karma access points and malformed
+  network names. All on from the start.
 - **[Hardware and nodes](docs/Hardware-and-nodes.md)**: plug in any Wi-Fi adapter, Bluetooth dongle, GPS, RTL-SDR,
   LoRa radio or ESP32 board and it is used straight away. Add, pair and flash Quartermaster Nodes from the app.
 - **[Foxhunt](docs/Recon-and-Foxhunt.md#foxhunt)**: walk or drive to one device, with a signal meter, warmer or
@@ -57,6 +59,8 @@ of it sits a desktop app.
 - **[Aircraft](docs/Aircraft.md)**: a live map of the planes an RTL-SDR stick hears, each pointing where it flies.
 - **[LoRa](docs/LoRa.md)**: plug in a Meshtastic or MeshCore radio and every node it hears is mapped, listed and
   logged packet by packet, ready for WDGWars and Wardrift.
+- **[Sensors](docs/Sensors.md)**: tyre pressure sensors, weather stations, meters and remotes heard through rtl_433,
+  and a **Car following you?** alert when a car's tyre sensors keep turning up along your route.
 - **[Plan a drive](docs/Plan-a-drive.md)**: draw the streets you mean to cover and see how much you have done.
 - **[Analyze](docs/Analyze.md)**: after a drive, the route, security, most seen networks, vendors (OUI) and every
   alert on the map, from your logs or any WiGLE CSV, and a report to share.
@@ -65,7 +69,7 @@ of it sits a desktop app.
 - **[Offline maps](docs/Offline-maps.md)**: download the streets of your area in Settings and the maps work with no
   connection.
 - **[Logs and uploads](docs/Logs-and-uploads.md)**: WigleWifi-1.6 CSV logs, uploaded to WiGLE, WDGWars and Wardrift
-  with Quartermaster's own uploader.
+  with Quartermaster's own uploader, and exports to KML (Google Earth), GPX and GeoJSON.
 - **[Stats](docs/Stats.md)**: your own numbers, ranks and a month of growth on WiGLE, WDGWars and Wardrift, side by
   side.
 - **[Themes](docs/Themes.md)**: the original Quartermaster look, Light, Dark, WDGWars, Tactical, Arctic and
@@ -83,7 +87,8 @@ of it sits a desktop app.
 | ![Settings and offline maps](docs/screenshots/settings.png) Settings and offline maps | ![Drive summary](docs/screenshots/drive-summary.png) Drive summary |
 | ![Hardware](docs/screenshots/hardware.png) Hardware | ![Nodes](docs/screenshots/nodes.png) Nodes |
 | ![Stats](docs/screenshots/stats.png) Stats | ![Logs](docs/screenshots/logs.png) Logs |
-| ![LoRa](docs/screenshots/lora.png) LoRa | ![Boot](docs/screenshots/boot.png) Start |
+| ![LoRa](docs/screenshots/lora.png) LoRa | ![Sensors](docs/screenshots/sensors.png) Sensors |
+| ![Boot](docs/screenshots/boot.png) Start | |
 
 ## Runs on
 
@@ -114,6 +119,8 @@ Everything else is in the [wiki](docs/Home.md): [getting started](docs/Getting-s
 Quartermaster Desktop is made by Valleytech Solutions. The engine is Quartermaster's, and so are its credits: Recon
 and Drive Alerts build on SquachWatch-CYD (GPL-3.0), Dragon Detector (MIT), flock-you (MIT) and the other work listed
 in [Quartermaster's credits](https://github.com/valleytechsolutions/Quartermaster#credits).
+The wireless checks, the Sensors page and the exports take their ideas from the Kismet wireless IDS; none of its code
+is used. Sensors are decoded by [rtl_433](https://github.com/merbanan/rtl_433) (GPL-2.0), run as its own program.
 
 Maps © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. Offline map regions are cut from the
 [Protomaps](https://protomaps.com) OpenStreetMap builds. If you use online maps a lot, point the app at your own tile

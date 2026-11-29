@@ -24,6 +24,7 @@ from .analyzepage import AnalyzePage
 from .foxhunt import FoxhuntPage
 from .plans import PlanPage
 from .reconpage import ReconPage
+from .sensorspage import SensorsPage
 from .settingspage import SettingsPage
 from .sightingspage import SightingsPage
 from .statspage import StatsPage
@@ -31,7 +32,7 @@ from .wardrive import WardrivePage
 from .widgets import Banner, BatteryChip, Chip, ElideLabel, fmt_time, label, shape_of
 
 NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "✛", FoxhuntPage),
-       ("Aircraft", "✈", AircraftPage), ("LoRa", "⌇", LoraPage), ("Plan", "⤳", PlanPage),
+       ("Aircraft", "✈", AircraftPage), ("LoRa", "⌇", LoraPage), ("Sensors", "≋", SensorsPage), ("Plan", "⤳", PlanPage),
        ("Analyze", "▦", AnalyzePage), ("Sightings", "⌖", SightingsPage), ("Logs", "≡", LogsPage),
        ("Stats", "▲", StatsPage),
        ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),

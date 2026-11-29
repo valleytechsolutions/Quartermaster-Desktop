@@ -124,6 +124,7 @@ def main():
     w.open_page("Wardrive")
     run(75)
     shot("Wardrive")
+    shot("Sensors")
     # The same page on an 8" laptop: the side bar folds to icons and nothing is cut off.
     w.resize(960, 600)
     run(1.5)

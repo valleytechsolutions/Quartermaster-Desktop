@@ -59,6 +59,24 @@ aside, so nothing ever scrolls sideways. **Esc** or **‹ All logs** goes back t
 With a LoRa radio plugged in, each stretch of listening also writes a mesh log (nodes, uploaded to WDGWars and
 Wardrift) and a `.lora.jsonl` packet log. See [LoRa](LoRa.md#logs).
 
+## Export
+
+**Export** saves the selected Wi-Fi logs, as one drive, for other mapping tools:
+
+| Format | For | What is in it |
+| --- | --- | --- |
+| KML | Google Earth, Google My Maps, most GIS tools | The route, every Wi-Fi network in folders by security (open and WEP in red), Bluetooth devices, and every alert, each with its details |
+| GPX | GPS tools and route planners | The route as a track with times, and the alerts as waypoints |
+| GeoJSON | Web maps, QGIS, scripts | The route, every device and every alert as features with their details |
+
+Devices are placed where [Analyze](Analyze.md) places them. The same works from a terminal, with no window:
+
+```sh
+quartermaster-desktop --export ~/quartermaster/logs/WigleWifi_*.csv --format kml --out drive.kml
+```
+
+`--format` is `kml`, `gpx` or `geojson`. Without `--out`, the file goes next to the first log.
+
 ## Uploads
 
 ![API Keys at the top of Settings](screenshots/settings.png)

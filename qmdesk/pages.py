@@ -1,6 +1,7 @@
 """Logs, the API keys card of Settings, and About. Shared table helpers."""
 
 import subprocess
+import threading
 import time
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
@@ -38,6 +39,7 @@ class ColumnFitter(QObject):
         super().__init__(table)
         self.table, self.order, self.widths = table, list(order), dict(widths or {})
         self.user_hidden = set()
+        self.heads = {}         # each header's width, from when it was shown: Qt gives 0 for a hidden one
         table.viewport().installEventFilter(self)
         model = table.model()
         for signal in (model.rowsInserted, model.modelReset, model.layoutChanged):
@@ -63,7 +65,9 @@ class ColumnFitter(QObject):
         header = t.horizontalHeader()
         need = {}
         for c in range(header.count()):
-            need[c] = self.widths.get(c) or max(t.sizeHintForColumn(c), header.sectionSizeHint(c))
+            if not t.isColumnHidden(c):
+                self.heads[c] = header.sectionSizeHint(c)
+            need[c] = self.widths.get(c) or max(t.sizeHintForColumn(c), self.heads.get(c, 0))
         count = header.count()
         keep = [c for c in range(count) if c not in self.order]
         used = sum(need[c] for c in keep)
@@ -133,21 +137,25 @@ class LogsPage(Page):
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._menu)
-        tools = QHBoxLayout()
+        tools = self.tools = QHBoxLayout()
         tools.setSpacing(8)
         self.b_open = button("Open", "primary", lambda: self.open_logs())
         self.b_report = button("Drive report", None, self.analyze)
         self.b_report.setToolTip("The Analyze page's full report of the picked Wi-Fi logs")
         self.b_delete = button("Delete…", "danger", lambda: self.delete())
+        self.b_export = button("Export", None, self.export)
+        self.b_export.setToolTip("Save the picked Wi-Fi logs for Google Earth (KML), GPS tools (GPX) or web maps "
+                                 "(GeoJSON)")
         self.b_folder = button("Open folder", None, self.open_folder)
-        for b in (self.b_open, self.b_report, self.b_delete):
+        for b in (self.b_open, self.b_report, self.b_export, self.b_delete):
             tools.addWidget(b)
         tools.addStretch(1)
         tools.addWidget(self.b_folder)
         lay.addLayout(tools)
         lay.addWidget(self.table, 1)
         self.hint = label("Double-click a log to open it. Ctrl or Shift + click picks several. Delete removes the "
-                          "picked logs.", "muted", 8.5, wrap=True)
+                          "picked logs. Export saves Wi-Fi logs for Google Earth (KML), GPS tools (GPX) or web maps "
+                          "(GeoJSON).", "muted", 8.5, wrap=True)
         lay.addWidget(self.hint)
         self.stack.addWidget(lst)
 
@@ -179,6 +187,7 @@ class LogsPage(Page):
         self.b_open.setText("Open %d merged" % len(picked) if len(picked) > 1 else "Open")
         self.b_delete.setEnabled(bool(picked) and not all(f["active"] for f in picked))
         self.b_report.setEnabled(any(f["kind"] == "Wi-Fi + BT" for f in (picked or self._paths)))
+        self.b_export.setEnabled(any(f["kind"] == "Wi-Fi + BT" for f in (picked or self._paths)))
 
     # Opening
     def open_logs(self, files=None):
@@ -198,12 +207,46 @@ class LogsPage(Page):
         self.b_report.setText("Report" if narrow else "Drive report")
         self.b_folder.setText("Folder" if narrow else "Open folder")
         self.b_folder.setToolTip("Open the logs folder" if narrow else "")
+        self.tools.setSpacing(4 if narrow else 8)
+        self.b_delete.setText("Delete" if narrow else "Delete…")
         self.analyzer.set_narrow(narrow)
 
     def show_list(self):
         if self.stack.currentIndex() != 0:
             self.stack.setCurrentIndex(0)
             self.table.setFocus()
+
+    def export(self):
+        """The selected Wi-Fi logs, as one drive, to KML, GPX or GeoJSON for other mapping tools."""
+        from PySide6.QtWidgets import QFileDialog
+
+        from . import exports
+        picked = [f for f in self._selected() if f["kind"] == "Wi-Fi + BT"]
+        paths = [f["path"] for f in picked] or [f["path"] for f in self._paths if f["kind"] == "Wi-Fi + BT"][:1]
+        if not paths:
+            self.window().toast("There is no Wi-Fi log to export yet", theme.AMBER)
+            return
+        filters = {"KML for Google Earth (*.kml)": "kml", "GPX track (*.gpx)": "gpx",
+                   "GeoJSON for web maps and QGIS (*.geojson)": "geojson"}
+        start = str(self.ctl.root / "exports" / exports.default_name(paths, "kml"))
+        target, chosen = QFileDialog.getSaveFileName(self, "Export the drive", start, ";;".join(filters))
+        if not target:
+            return
+        fmt = filters.get(chosen, "kml")
+        target = exports.with_suffix(target, fmt)
+        window = self.window()
+        window.toast("Exporting %d log%s..." % (len(paths), "" if len(paths) == 1 else "s"))
+
+        def work():
+            try:
+                done = self.ctl.export(paths, fmt, target)
+                words = "Saved %s: %d networks, %d Bluetooth, %d alerts" % (done["path"].name, done["wifi"],
+                                                                            done["bluetooth"], done["alerts"])
+                window.later(lambda: window.toast(words, theme.GREEN, 5))
+            except Exception as exc:
+                failed = "Export failed: %s" % exc
+                window.later(lambda: window.toast(failed, theme.RED, 6))
+        threading.Thread(target=work, daemon=True, name="export").start()
 
     def analyze(self):
         files = [f for f in self._selected() if f["kind"] == "Wi-Fi + BT"]
@@ -264,6 +307,7 @@ class LogsPage(Page):
         m.addAction("Open merged" if len(picked) > 1 else "Open", self.open_logs)
         if any(f["kind"] == "Wi-Fi + BT" for f in picked):
             m.addAction("Drive report", self.analyze)
+            m.addAction("Export…", self.export)
         m.addAction("Copy file path", lambda: QGuiApplication.clipboard().setText(
             "\n".join(str(f["path"]) for f in picked)))
         m.addSeparator()

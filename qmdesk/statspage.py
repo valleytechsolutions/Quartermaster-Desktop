@@ -13,7 +13,7 @@ import time
 from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, QSize, Qt, QVariantAnimation
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap)
-from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QScrollArea, QSizePolicy,
+from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QScrollArea, QSizePolicy,
                                QStackedWidget, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from . import siteart, stats, theme
@@ -185,7 +185,20 @@ class Badge(QWidget):
         self.size_, self.color, self.letters, self.round = size, color, letters, round_
         self.pixmap = None
         self._source = None
+        self.on_click = None
         self.setFixedSize(size, size)
+
+    def set_click(self, call, tip=""):
+        self.on_click = call
+        self.setCursor(Qt.CursorShape.PointingHandCursor if call else Qt.CursorShape.ArrowCursor)
+        if tip:
+            self.setToolTip(tip)
+
+    def mousePressEvent(self, event):
+        if self.on_click and event.button() == Qt.MouseButton.LeftButton:
+            self.on_click()
+            return
+        super().mousePressEvent(event)
 
     def set_letters(self, letters):
         if letters != self.letters:
@@ -614,7 +627,9 @@ class ServiceCard(QFrame):
         menu.addSeparator()
         self.a_layout = menu.addAction("Copy the answer's layout (for a bug report)", self.copy_layout)
         if service == "wardrift":
+            self.a_hero = menu.addAction("Show my character", self.show_character)
             self.a_out = menu.addAction("Sign out of Wardrift", page.sign_out)
+            self.avatar.set_click(self.show_character, "Show your character")
         self.more.setMenu(menu)
         foot.addWidget(self.more)
         lay.addLayout(foot)
@@ -655,10 +670,22 @@ class ServiceCard(QFrame):
 
     def show_art(self, art):
         self.logo.set_file(art.logo(self.service))
-        url = (self.view or {}).get("numbers", {}).get("avatar") if self.view else ""
+        n = (self.view or {}).get("numbers") or {}
+        url = n.get("hero_art") or n.get("avatar") if self.service == "wardrift" else n.get("avatar")
         path = art.avatar(url) if url else None
         self.avatar.set_file(path)
-        self.avatar.setVisible(path is not None)
+        hero = self.service == "wardrift" and bool(n.get("hero"))
+        if hero:
+            self.avatar.set_letters(initials(n["hero"]))
+        self.avatar.setVisible(path is not None or hero)
+
+    def show_character(self):
+        n = (self.view or {}).get("numbers") or {}
+        if not n.get("hero"):
+            self.page.toast("Wardrift hasn't named a character for you yet", theme.MUTED)
+            return
+        url = n.get("hero_art") or ""
+        CharacterCard(n, self.page.art.avatar(url) if url else None, self.window()).exec()
 
     def show_view(self, v, now):
         self.view = v
@@ -684,6 +711,7 @@ class ServiceCard(QFrame):
         self.a_refresh.setEnabled(v["ready"] and not v["busy"])
         if self.service == "wardrift":
             self.a_out.setVisible(v["ready"])
+            self.a_hero.setEnabled(bool(n.get("hero")))
 
         if n:
             self.body.setCurrentIndex(0)
@@ -736,6 +764,86 @@ class ServiceCard(QFrame):
         if wardrift:
             for w in (self.username, self.password, self.b_sign):
                 w.setVisible(not v["ready"])
+
+
+def initials(name):
+    words = [w for w in str(name).replace("_", " ").split() if w]
+    return ("".join(w[0] for w in words[:2]) if len(words) > 1 else str(name)[:2]) or "?"
+
+
+def hero_lines(n):
+    """What the character card lists: (name, value) pairs, the main ones first."""
+    out = []
+    for name, key in (("Level", "level"), ("Class", "class"), ("Faction", "faction"), ("Coin", "coin"),
+                      ("Exp", "exp"), ("To next level", "to_next")):
+        value = n.get(key)
+        if value not in (None, ""):
+            out.append((name, fmt(value) if isinstance(value, int) else str(value)))
+    if (n.get("heroes") or 0) > 1:
+        out.append(("Characters", fmt(n["heroes"])))
+    seen = {name for name, _ in out}
+    for pair in n.get("character") or []:
+        if isinstance(pair, (list, tuple)) and len(pair) == 2 and pair[0] not in seen:
+            out.append((str(pair[0]), str(pair[1])))
+            seen.add(pair[0])
+    return out
+
+
+class CharacterCard(QDialog):
+    """Your Wardrift character: its picture when Wardrift has one, its name, level, class and faction, the exp bar
+    and every other number the character carries."""
+
+    def __init__(self, n, picture=None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Your Wardrift character")
+        self.setObjectName("heroCard")
+        self.setStyleSheet("#heroCard { background: %s; }" % theme.BG)
+        self.setMinimumWidth(440)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 14)
+        lay.setSpacing(10)
+        head = QHBoxLayout()
+        head.setSpacing(14)
+        self.picture = Badge(96, theme.VIOLET, initials(n.get("hero", "")))
+        self.picture.set_file(picture)
+        head.addWidget(self.picture, 0, Qt.AlignmentFlag.AlignTop)
+        words = QVBoxLayout()
+        words.setSpacing(2)
+        words.addWidget(label(n.get("hero", ""), None, 17, QFont.Weight.Bold))
+        what = " ".join(str(x) for x in ("Level %s" % n["level"] if n.get("level") is not None else "",
+                                          n.get("class") or "") if x)
+        if what:
+            words.addWidget(label(what, None, 10.5, QFont.Weight.DemiBold))
+        if n.get("faction"):
+            words.addWidget(label(n["faction"], "muted", 9.5))
+        who = n.get("user")
+        if who:
+            words.addWidget(label("Played by %s" % who, "muted", 8.5))
+        words.addStretch(1)
+        self.meter = Meter()
+        bar = meter("wardrift", n)
+        self.meter.set(bar)
+        self.meter.setVisible(bar is not None)
+        words.addWidget(self.meter)
+        head.addLayout(words, 1)
+        lay.addLayout(head)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(8)
+        self.lines = hero_lines(n)
+        for i, (name, value) in enumerate(self.lines[:18]):
+            tile = Tile()
+            tile.set(name, value)
+            grid.addWidget(tile, i // 3, i % 3)
+        lay.addLayout(grid)
+        if picture is None:
+            lay.addWidget(label("Wardrift didn't send a picture of this character, so its initials stand in.",
+                                "muted", 8, wrap=True))
+        close = button("Close", "primary", self.accept)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(close)
+        lay.addLayout(row)
 
 
 class Profile(QFrame):

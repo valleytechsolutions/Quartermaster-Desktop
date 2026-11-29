@@ -111,10 +111,29 @@ def main():
 
     ctl.start_wardrive()
     w.open_page("Wardrive")
-    run(28)
+    run(75)
     shot("Wardrive")
+    # The same page on an 8" laptop: the side bar folds to icons and nothing is cut off.
+    w.resize(960, 600)
+    run(1.5)
+    shot("Wardrive", "wardrive-small")
+    w.resize(*SIZE)
+    run(1.0)
     ctl.stop_wardrive()
     run(2)
+    if w.summary is not None:
+        w.summary.adjustSize()
+        app.processEvents()
+        w.summary.grab().save(str(out / "drive-summary.png"))
+        print("saved drive-summary")
+        w.summary.close()
+    w.show_keys()
+    app.processEvents()
+    w._keys.adjustSize()
+    app.processEvents()
+    w._keys.grab().save(str(out / "keys.png"))
+    w._keys.close()
+    print("saved keys")
     page = w.pages["Analyze"]
     w.open_page("Analyze")
     run(2)
@@ -143,7 +162,7 @@ def main():
         page.open_spot(max(flock, key=lambda s: s.drives))
         shot("Sightings", "sightings-detail")
     page.back()
-    for name in ("Logs", "Uploads", "Hardware", "Nodes", "Settings", "About"):
+    for name in ("Logs", "Hardware", "Nodes", "Settings", "About"):
         shot(name)
     ctl.stats = demo_stats(work)
     ctl.stats.refresh(wait=True)

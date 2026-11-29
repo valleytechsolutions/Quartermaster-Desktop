@@ -81,6 +81,9 @@ QPushButton#nav {
 }
 QPushButton#nav:hover { background: %(RAISED)s; color: %(TEXT)s; }
 QPushButton#nav:checked { background: #2a2208; color: %(GOLD)s; }
+QPushButton#nav[rail="true"] { text-align: center; padding: 4px 0; font-size: 12pt; }
+QPushButton#logo { background: transparent; border: none; padding: 0; border-radius: 8px; }
+QPushButton#logo:hover { background: %(RAISED)s; }
 QPushButton#quit { color: %(RED)s; }
 QPushButton#quit:hover { background: #3a1016; color: %(RED)s; }
 QPushButton#update[available="true"] { color: %(BG)s; background: %(GOLD)s; border-color: %(GOLD)s; }
@@ -114,10 +117,19 @@ QPushButton:pressed { background: %(LINE)s; }
 QPushButton:disabled { color: %(FAINT)s; }
 QPushButton#primary { background: %(GOLD)s; color: #1a1300; border: 1px solid %(GOLD)s; }
 QPushButton#primary:hover { background: #ffc626; }
+QPushButton#primary:disabled { background: %(RAISED)s; color: %(FAINT)s; border-color: %(LINE)s; }
 QPushButton#danger { background: #3a1016; color: %(RED)s; border: 1px solid #6b1d27; }
 QPushButton#danger:hover { background: #4a141c; }
+QPushButton#ghostDanger { background: transparent; color: %(MUTED)s; border: 1px solid %(LINE)s; }
+QPushButton#ghostDanger:hover { color: %(RED)s; border-color: #6b1d27; }
 QPushButton#filter { border-radius: 14px; padding: 4px 12px; color: %(MUTED)s; }
 QPushButton#filter:checked { background: #2a2208; color: %(GOLD)s; border-color: %(GOLD_DIM)s; }
+QPushButton#mapTool { background: rgba(11,13,18,205); border: 1px solid %(LINE)s; border-radius: 13px;
+                      padding: 3px 10px; color: %(MUTED)s; font-size: 9pt; }
+QPushButton#mapTool:hover { color: %(TEXT)s; border-color: %(FAINT)s; }
+QPushButton#mapTool:checked { background: rgba(42,34,8,225); color: %(GOLD)s; border-color: %(GOLD_DIM)s; }
+#keyCap { background: %(RAISED)s; border: 1px solid %(LINE)s; border-bottom: 2px solid %(FAINT)s;
+          border-radius: 5px; padding: 2px 8px; color: %(GOLD)s; }
 
 QLineEdit, QComboBox, QSpinBox {
     background: %(RAISED)s; border: 1px solid %(LINE)s; border-radius: 8px; padding: 6px 9px;

@@ -151,6 +151,36 @@ def test_a_drive_becomes_a_report(tmp_path):
     assert sum(b[1] + b[2] for b in r.timeline) == len(r.devices)
 
 
+def test_grade_curve_and_summary(tmp_path):
+    report = analyze([write_log(tmp_path / "a.wigle.csv")], classify=False)
+    g = report.grade()
+    assert g["letter"] in "ABCDF" and 0 <= g["score"] <= 100 and g["networks"] == len(report.wifi)
+    # All open is an F, all WPA3 an A.
+    rows = ["00:11:22:00:00:%02x,Open%d,[ESS],%s,6,2437,-60,%.7f,%.7f,200,5,,,WIFI" % (i, i, stamp(START + i), LAT,
+                                                                                    LON + i * STEP)
+            for i in range(10)]
+    assert analyze([write_log(tmp_path / "open.csv", rows)], classify=False).grade()["letter"] == "F"
+    rows = [r.replace("[ESS]", "[RSN-SAE-CCMP][ESS]") for r in rows]
+    assert analyze([write_log(tmp_path / "wpa3.csv", rows)], classify=False).grade()["letter"] == "A"
+    curve = report.discovery()
+    assert curve[-1][1] == len(report.wifi) and curve[-1][2] == len(report.bluetooth)
+    assert all(a[1] <= b[1] and a[2] <= b[2] for a, b in zip(curve, curve[1:]))     # only ever goes up
+    spread = report.signal_spread()
+    assert sum(n for _, n, _ in spread) == len(report.wifi)
+    sm = report.summary()
+    assert sm["wifi"] == len(report.wifi) and sm["at_risk"] == sm["open"] + sm["weak"]
+    assert sm["per_km"] and sm["avg_kmh"] > 0
+    assert analysis.clock(40) == "40 s" and analysis.clock(3900) == "1 h 05 min"
+
+
+def test_report_without_a_picture_draws_the_route(app, tmp_path):
+    from qmdesk import report as rep
+    report = analyze([write_log(tmp_path / "a.wigle.csv")], classify=False)
+    html = rep.build(report)
+    assert "<svg class=\"map\"" in html and "Grade" in html
+    assert rep.build(analysis.Report())                 # an empty report still builds
+
+
 def test_alert_logs_are_matched_by_time(tmp_path):
     log = write_log(tmp_path / "quartermaster_20261128-000000.wigle.csv")
     here = {"latitude": LAT, "longitude": LON + 40 * STEP}
@@ -229,6 +259,19 @@ def test_the_analyze_page_shows_and_exports_a_drive(app, tmp_path):
     html = page.last_export.read_text()
     assert "Wardrive report" in html and "CoffeeChain" in html and "Flock" in html and "WEP" in html
     assert "data:image/png;base64," in html
+    # The report reads like a survey: a grade, every section, the inventory with its search, and the method.
+    for part in ('id="summary"', 'id="security"', 'id="spectrum"', 'id="inventory"', 'id="method"',
+                 "Security grade", 'id="q"', "qmFilter", "@media print"):
+        assert part in html
+    assert html.count('data-k="wifi"') == len(page.report.wifi)
+    assert "Whole drive" not in html                # the map picture has no buttons on it
+    # On a short screen the counters stay on the Overview only, to give the map its room.
+    window.resize(960, 600)
+    page.tabs.setCurrentIndex(1)
+    assert page.stats_row.isHidden()
+    page.tabs.setCurrentIndex(0)
+    assert not page.stats_row.isHidden()
+    assert page.ov_grade.grade is not None and len(page.ov_curve.points) > 1
     # The Logs page opens a log straight into Analyze.
     logs = window.pages["Logs"]
     logs.refresh()

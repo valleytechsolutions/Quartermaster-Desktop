@@ -76,7 +76,7 @@ of it sits a desktop app.
 | ![Sightings](docs/screenshots/sightings.png) Sightings | ![A device on Sightings](docs/screenshots/sightings-detail.png) A device on Sightings |
 | ![Recon](docs/screenshots/recon.png) Recon | ![Foxhunt](docs/screenshots/foxhunt.png) Foxhunt |
 | ![Aircraft](docs/screenshots/aircraft.png) Aircraft | ![Plan a drive](docs/screenshots/plan.png) Plan a drive |
-| ![Settings and offline maps](docs/screenshots/settings.png) Settings and offline maps | ![Uploads](docs/screenshots/uploads.png) Uploads |
+| ![Settings and offline maps](docs/screenshots/settings.png) Settings and offline maps | ![Drive summary](docs/screenshots/drive-summary.png) Drive summary |
 | ![Hardware](docs/screenshots/hardware.png) Hardware | ![Nodes](docs/screenshots/nodes.png) Nodes |
 | ![Stats](docs/screenshots/stats.png) Stats | ![Logs](docs/screenshots/logs.png) Logs |
 | ![Boot](docs/screenshots/boot.png) Start | |

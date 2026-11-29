@@ -1,16 +1,16 @@
-"""Logs, Uploads and keys, and About. Shared table helpers."""
+"""Logs, the API keys card of Settings, and About. Shared table helpers."""
 
 import subprocess
 import time
 
 from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import (QAbstractItemView, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QTableWidget,
+from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QTableWidget,
                                QTableWidgetItem, QVBoxLayout)
 
 from quartermaster import accounts
 
 from . import __version__, theme
-from .widgets import Chip, Page, StatCard, button, card, fmt_size, label
+from .widgets import Chip, Page, button, card, fmt_size, label
 
 
 def table(columns, stretch=0):
@@ -99,53 +99,64 @@ class LogsPage(Page):
                 self.table.setItem(i, col, cell(state or ("—" if f["active"] else "waiting"), color))
 
 
-class UploadsPage(Page):
-    title = "Uploads"
+class ApiKeysCard(QFrame):
+    """Settings > API Keys: the WiGLE, WDGWars and Wardrift keys that send logs and read your Stats, what each site
+    has been sent, and Upload now."""
 
     def __init__(self, ctl, parent=None):
-        super().__init__(ctl, parent)
-        lay = page_layout(self)
-        stats = QHBoxLayout()
-        self.cards = {}
-        for service, name in accounts.SERVICE_NAMES.items():
-            c = StatCard(name, theme.GOLD)
-            self.cards[service] = c
-            stats.addWidget(c, 1)
-        lay.addLayout(stats)
-        self.state = label("", "muted", 9.5)
-        lay.addWidget(self.state)
-
-        keys_card, kl = card(QGridLayout, spacing=10)
-        kl.addWidget(label("KEYS", "section", 9.5), 0, 0, 1, 4)
+        super().__init__(parent)
+        self.ctl = ctl
+        self.setObjectName("card")
+        kl = QGridLayout(self)
+        kl.setContentsMargins(14, 12, 14, 12)
+        kl.setHorizontalSpacing(10)
+        kl.setVerticalSpacing(8)
         kl.setColumnStretch(1, 1)
-        self.fields, self.tests = {}, {}
+        head = QHBoxLayout()
+        head.addWidget(label("API KEYS", "section", 9.5))
+        head.addStretch(1)
+        self.state = label("", "muted", 9)
+        head.addWidget(self.state)
+        self.b_upload = button("Upload now", "primary", self.upload)
+        self.b_upload.setToolTip("Send every finished log to the sites with a key")
+        head.addWidget(self.b_upload)
+        kl.addLayout(head, 0, 0, 1, 3)
+        kl.addWidget(label("One key per site sends your finished logs there and reads your numbers on the Stats "
+                           "page.", "help", 9, wrap=True), 1, 0, 1, 3)
+        self.fields, self.tests, self.sent = {}, {}, {}
         saved = ctl.accounts()
-        for row, (field, name, where) in enumerate(accounts.FIELDS, start=1):
+        row = 2
+        for field, name, where in accounts.FIELDS:
             kl.addWidget(label(name, None, 10.5, QFont.Weight.DemiBold), row, 0)
             edit = QLineEdit()
             edit.setEchoMode(QLineEdit.EchoMode.Password)
             edit.setPlaceholderText("From %s" % where)
             if saved.get(field):
                 edit.setPlaceholderText("Saved. Type to replace it.")
+            edit.returnPressed.connect(self.save_keys)
             self.fields[field] = edit
-            kl.addWidget(edit, row, 1)
-        row = len(accounts.FIELDS) + 1
-        buttons = QHBoxLayout()
-        buttons.addWidget(button("Save keys", "primary", self.save_keys))
+            kl.addWidget(edit, row, 1, 1, 2)
+            row += 1
+        # Each site: what it has been sent, and a test of its key.
         for service, name in accounts.SERVICE_NAMES.items():
-            buttons.addWidget(button("Test %s" % name, None, lambda _=False, s=service: self.test(s)))
+            line = QHBoxLayout()
+            line.setSpacing(8)
+            line.addWidget(label(name, None, 10, QFont.Weight.DemiBold))
+            sent = label("", "muted", 9)
+            self.sent[service] = sent
+            line.addWidget(sent, 1)
             chip = Chip("")
+            chip.hide()
             self.tests[service] = chip
-            buttons.addWidget(chip)
-        buttons.addStretch(1)
-        kl.addLayout(buttons, row, 0, 1, 2)
-        kl.addWidget(label("Keys are kept on this computer only, readable by your user alone.", "help", 9), row + 1,
-                     0, 1, 2)
-        lay.addWidget(keys_card)
-        lay.addStretch(1)
-
-    def actions(self):
-        return [button("Upload now", "primary", self.upload)]
+            line.addWidget(chip)
+            line.addWidget(button("Test", None, lambda _=False, s=service: self.test(s)))
+            kl.addLayout(line, row, 0, 1, 3)
+            row += 1
+        bottom = QHBoxLayout()
+        bottom.setSpacing(12)
+        bottom.addWidget(button("Save keys", "primary", self.save_keys))
+        bottom.addWidget(label("Kept on this computer only, readable by your user alone.", "help", 9), 1)
+        kl.addLayout(bottom, row, 0, 1, 3)
 
     def upload(self):
         self.ctl.upload_now()
@@ -159,10 +170,11 @@ class UploadsPage(Page):
         for e in self.fields.values():
             e.clear()
             e.setPlaceholderText("Saved. Type to replace it.")
-        self.window().toast("Keys saved")
+        self.window().toast("Keys saved", theme.GREEN)
 
     def test(self, service):
         self.tests[service].set("Testing…")
+        self.tests[service].show()
         self.ctl.test_key(service, self._tested)
 
     def _tested(self, service, outcome):
@@ -172,18 +184,19 @@ class UploadsPage(Page):
 
     def refresh(self):
         st = self.ctl.upload_status()
-        for service, c in self.cards.items():
+        for service, line in self.sent.items():
             s = st["services"][service]
-            c.set(s["sent"], ("%d waiting · %d refused" % (s["waiting"], s["refused"])) if s["configured"]
-                  else "No key yet")
+            line.setText(("{:,} sent  ·  {:,} waiting  ·  {:,} refused".format(s["sent"], s["waiting"], s["refused"]))
+                         if s["configured"] else "No key yet")
         if st["uploading"]:
             text = "Uploading %s" % st["current"]
         elif st["waiting"]:
             text = "%d upload%s waiting%s" % (st["waiting"], "" if st["waiting"] == 1 else "s",
-                                              "" if st["auto"] else ". Send logs is set to Only when asked.")
+                                              "" if st["auto"] else " (Send logs: Only when asked)")
         else:
-            text = "Everything is sent." if st["keys"] else "Add a key below to start sending logs."
+            text = "Everything is sent." if st["keys"] else "Add a key to start sending logs."
         self.state.setText(text)
+        self.b_upload.setEnabled(bool(st["keys"]))
 
 
 class AboutPage(Page):

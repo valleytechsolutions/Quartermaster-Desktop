@@ -1,31 +1,59 @@
 """The Wardrive page: live counters on top, the map of where you have been with its heat in the middle, and what is
-being found right now underneath."""
+being found right now underneath.
 
+Made for a small screen first (960x600 on an 8" laptop): the counters shrink instead of being cut off, the map tools
+are short, and the live list drops its least useful columns when it is narrow."""
+
+from collections import deque
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
-from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLineEdit, QSplitter, QTableView,
-                               QVBoxLayout, QWidget)
+from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QRectF, QSortFilterProxyModel, Qt
+from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QPainter, QShortcut
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
+                               QSplitter, QStyle, QStyledItemDelegate, QTableView, QVBoxLayout, QWidget)
 
 from quartermaster.tracker import BLE, BT, WIFI
 
-from . import theme
+from . import theme, units
 from .core import distance_m
 from .tilemap import TileMap
 from .widgets import BandCard, Chip, Page, StatCard, button, fmt_time, label
 
 KINDS = {"Wi-Fi + BLE": None, "Wi-Fi": (WIFI,), "Bluetooth": (BLE, BT)}
 SCREEN_KINDS = {"all": "Wi-Fi + BLE", "wifi": "Wi-Fi", "ble": "Bluetooth"}
+NEW_FOR = 20                 # seconds a device stays marked new in the live list
+RATE_BUCKET = 30             # seconds per step of the finds-per-minute line
+RATE_STEPS = 20              # steps shown: ten minutes
+MILESTONES = (100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000)
+
+# Live list columns: (name, width, priority). The lowest priorities go first when the list is narrow.
+COLUMNS = (("Type", 62, 8), ("Name", 150, 10), ("Address", 140, 6), ("Vendor", 130, 1), ("Ch", 38, 3),
+           ("Band", 66, 7), ("Security", 76, 5), ("Signal", 100, 9), ("Best", 46, 0), ("Seen", 50, 2),
+           ("Last", 58, 4))
+COL = {name: i for i, (name, _w, _p) in enumerate(COLUMNS)}
+
+
+def vendor(mac):
+    """The maker of a device from its address, quietly empty when no list is installed."""
+    from . import oui
+    try:
+        name = oui.VENDORS.name(mac)
+    except Exception:
+        return ""
+    if name == oui.UNKNOWN:
+        return ""
+    return "Private address" if name == oui.RANDOM else name
 
 
 class LiveModel(QAbstractTableModel):
-    COLUMNS = ("Type", "Name", "Address", "Ch", "Band", "Security", "Signal", "Best", "Seen", "Last")
+    COLUMNS = tuple(name for name, _w, _p in COLUMNS)
 
     def __init__(self):
         super().__init__()
         self.rows = []
+        self.mark_new = False        # off for the first half minute of a drive, when everything is new
+        self._vendors = {}
 
     def set_rows(self, rows):
         self.beginResetModel()
@@ -43,64 +71,185 @@ class LiveModel(QAbstractTableModel):
             return self.COLUMNS[section]
         return None
 
+    def vendor(self, mac):
+        found = self._vendors.get(mac)
+        if found is None:
+            found = self._vendors[mac] = vendor(mac)
+        return found
+
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         row = self.rows[index.row()]
         col = index.column()
+        fresh = self.mark_new and row.get("since", 99) < NEW_FOR
         if role == Qt.ItemDataRole.DisplayRole:
             return self._text(row, col)
         if role == Qt.ItemDataRole.UserRole:  # sorting
-            return [row["type"], row["name"].lower(), row["mac"], row["channel"] or 0, row["band"], row["security"],
+            return [row["type"], row["name"].lower(), row["mac"], self.vendor(row["mac"]).lower(),
+                    row["channel"] or 0, row["band"], row["security"],
                     row["rssi"] if row["rssi"] is not None else -999,
                     row["best"] if row["best"] is not None else -999, row["sightings"], -row["age"]][col]
+        if role == Qt.ItemDataRole.UserRole + 1:  # the signal bars
+            return row["rssi"]
+        if role == Qt.ItemDataRole.BackgroundRole and fresh:
+            return theme.qcolor(theme.GOLD, 26)
+        if role == Qt.ItemDataRole.ToolTipRole:
+            since = row.get("since", 0)
+            found = "found %ds ago" % since if since < 120 else "found %dm ago" % (since // 60)
+            maker = self.vendor(row["mac"])
+            return "%s  ·  %s%s" % (row["name"] or row["mac"], found, ("  ·  " + maker) if maker else "")
         if role == Qt.ItemDataRole.ForegroundRole:
-            if col == 0:
+            if col == COL["Type"]:
                 return QColor(theme.device_color(row["kind"], row["band"]))
-            if col in (6, 7):
-                return QColor(theme.rssi_color(row["rssi"] if col == 6 else row["best"]))
-            if col == 4 and row["band"]:
+            if col == COL["Name"] and fresh:
+                return QColor(theme.GOLD)
+            if col == COL["Best"]:
+                return QColor(theme.rssi_color(row["best"]))
+            if col == COL["Band"] and row["band"]:
                 return QColor(theme.BAND_COLORS.get(row["band"], theme.TEXT))
-            if col == 5 and row["security"] == "OPEN":
+            if col == COL["Security"] and row["security"] in ("OPEN", "WEP"):
                 return QColor(theme.AMBER)
             if row["ignored"] or row["age"] > 30:
                 return QColor(theme.FAINT)
-        if role == Qt.ItemDataRole.FontRole and col in (2, 6, 7):
-            return theme.mono_font(9.5, col == 6)
-        if role == Qt.ItemDataRole.FontRole and col == 4 and row["band"]:
-            return theme.ui_font(10, QFont.Weight.Bold)
-        if role == Qt.ItemDataRole.TextAlignmentRole and col in (3, 6, 7, 8, 9):
+            if col in (COL["Vendor"], COL["Seen"], COL["Last"], COL["Ch"]):
+                return QColor(theme.MUTED)
+        if role == Qt.ItemDataRole.FontRole:
+            if col in (COL["Address"], COL["Best"]):
+                return theme.mono_font(9.5)
+            if col == COL["Name"] and fresh:
+                return theme.ui_font(10, QFont.Weight.Bold)
+            if col == COL["Band"] and row["band"]:
+                return theme.ui_font(10, QFont.Weight.Bold)
+        if role == Qt.ItemDataRole.TextAlignmentRole and col in (COL["Ch"], COL["Best"], COL["Seen"], COL["Last"]):
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         return None
 
-    @staticmethod
-    def _text(row, col):
-        if col == 0:
+    def _text(self, row, col):
+        name = self.COLUMNS[col]
+        if name == "Type":
             return row["type"]
-        if col == 1:
+        if name == "Name":
             return row["name"] or ("(hidden)" if row["kind"] == WIFI else "—")
-        if col == 2:
+        if name == "Address":
             return row["mac"]
-        if col == 3:
+        if name == "Vendor":
+            return self.vendor(row["mac"])
+        if name == "Ch":
             return str(row["channel"]) if row["channel"] else ""
-        if col == 4:
+        if name == "Band":
             return ("%s GHz" % row["band"]) if row["band"] else ""
-        if col == 5:
+        if name == "Security":
             return row["security"]
-        if col == 6:
+        if name == "Signal":
             return "%d dBm" % row["rssi"] if row["rssi"] is not None else ""
-        if col == 7:
+        if name == "Best":
             return "%d" % row["best"] if row["best"] is not None else ""
-        if col == 8:
+        if name == "Seen":
             return "%d×" % row["sightings"]
-        if col == 9:
+        if name == "Last":
             age = row["age"]
             return "now" if age < 3 else ("%ds" % age if age < 60 else "%dm" % (age // 60))
         return ""
 
 
+class SignalDelegate(QStyledItemDelegate):
+    """Four bars and the signal in dBm, both in the colour of its strength."""
+
+    def paint(self, painter, option, index):
+        style = option.widget.style() if option.widget else QApplication.style()
+        opt = option.__class__(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, option.widget)
+        rssi = index.data(Qt.ItemDataRole.UserRole + 1)
+        if rssi is None:
+            return
+        color = QColor(theme.rssi_color(rssi))
+        lit = 4 if rssi >= -55 else 3 if rssi >= -67 else 2 if rssi >= -78 else 1
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = option.rect
+        x, base = r.left() + 8, r.center().y() + 6
+        painter.setPen(Qt.PenStyle.NoPen)
+        for i in range(4):
+            h = 4 + i * 3
+            painter.setBrush(color if i < lit else QColor(theme.LINE))
+            painter.drawRoundedRect(QRectF(x + i * 5, base - h, 3.2, h), 1, 1)
+        painter.setPen(color)
+        painter.setFont(theme.mono_font(9.5, True))
+        painter.drawText(QRectF(x + 24, r.top(), r.width() - 32, r.height()),
+                         int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), "%d" % rssi)
+        painter.restore()
+
+
 class SortProxy(QSortFilterProxyModel):
+    """Sorts by the real values, and can keep only open networks."""
+
+    open_only = False
+
     def lessThan(self, left, right):
         return (self.sourceModel().data(left, Qt.ItemDataRole.UserRole) <
                 self.sourceModel().data(right, Qt.ItemDataRole.UserRole))
+
+    def filterAcceptsRow(self, source_row, source_parent):
+        if self.open_only:
+            row = self.sourceModel().rows[source_row]
+            if row["kind"] != WIFI or row["security"] not in ("OPEN", "WEP"):
+                return False
+        return super().filterAcceptsRow(source_row, source_parent)
+
+
+class Rate:
+    """New devices per minute: right now, at its best, and over the last ten minutes."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.samples = deque()      # (time, total), one a second at most
+        self.peak = 0
+
+    def reset(self):
+        self.samples.clear()
+        self.peak = 0
+
+    def add(self, total):
+        now = self.clock()
+        if self.samples and now - self.samples[-1][0] < 0.9:
+            return
+        self.samples.append((now, total))
+        while self.samples and now - self.samples[0][0] > RATE_BUCKET * (RATE_STEPS + 1):
+            self.samples.popleft()
+        self.per_minute()
+
+    def _at(self, when):
+        """The total at a moment: the last sample taken by then (the first one, before the samples start)."""
+        last = None
+        for t, total in self.samples:
+            if t > when:
+                break
+            last = total
+        return self.samples[0][1] if last is None else last
+
+    def per_minute(self):
+        """Devices first heard in the last minute: counted, never guessed from a few seconds."""
+        if len(self.samples) < 2:
+            return 0
+        now, total = self.samples[-1]
+        found = max(0, total - self._at(now - 60.0))
+        if now - self.samples[0][0] >= 60.0:
+            self.peak = max(self.peak, found)      # the best full minute
+        return found
+
+    def history(self):
+        if len(self.samples) < 2:
+            return []
+        now = self.samples[-1][0]
+        first = self.samples[0][0]
+        steps = []
+        for i in range(RATE_STEPS, 0, -1):
+            start, end = now - i * RATE_BUCKET, now - (i - 1) * RATE_BUCKET
+            if end < first:
+                continue
+            steps.append(max(0, self._at(end) - self._at(max(start, first))))
+        return steps
 
 
 def scan_fix(error):
@@ -117,6 +266,11 @@ def scan_fix(error):
     return error
 
 
+def glass(widget, radius=8):
+    widget.setStyleSheet("background: rgba(11,13,18,210); border: 1px solid %s; border-radius: %dpx; "
+                         "padding: 4px 9px;" % (theme.LINE, radius))
+
+
 class WardrivePage(Page):
     title = "Wardrive"
 
@@ -124,105 +278,131 @@ class WardrivePage(Page):
         super().__init__(ctl, parent)
         self._points_from = None
         self._covered_at, self._covered = 0.0, 0.0
+        self._was_running = False
+        self._milestone = 0
+        self._last_wifi = 0
+        self.rate = Rate()
         self.filter = SCREEN_KINDS.get(ctl.cfg.get("live_list", "all"), "Wi-Fi + BLE")
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 14, 16, 14)
+        root.setContentsMargins(14, 12, 14, 12)
         root.setSpacing(10)
 
         # Counters
-        stats = QHBoxLayout()
-        stats.setSpacing(10)
+        self.stats_box = QWidget()
+        stats = QHBoxLayout(self.stats_box)
+        stats.setContentsMargins(0, 0, 0, 0)
+        stats.setSpacing(8)
         self.s_wifi = BandCard()
         self.s_ble = StatCard("Bluetooth", theme.BLE_COLOR)
-        self.s_total = StatCard("Unique devices", theme.TEXT)
-        self.s_rows = StatCard("Rows logged", theme.GOLD)
+        self.s_rate = StatCard("Last minute", theme.GREEN, spark=True)
+        self.s_open = StatCard("Open Wi-Fi", theme.AMBER)
         self.s_alerts = StatCard("Alerts", theme.AMBER)
-        self.s_time = StatCard("Drive time", theme.TEXT)
-        stats.addWidget(self.s_wifi, 2)
-        for s in (self.s_ble, self.s_total, self.s_rows, self.s_alerts, self.s_time):
-            stats.addWidget(s, 1)
-        root.addLayout(stats)
+        self.s_time = StatCard("Drive", theme.TEXT)
+        self.s_wifi.setToolTip("Wi-Fi networks found on this drive, each counted once, by band")
+        self.s_ble.setToolTip("Bluetooth devices found on this drive: Low Energy and classic")
+        self.s_rate.setToolTip("New networks and devices found in the last minute. The line shows each half minute of the last ten.")
+        self.s_open.setToolTip("Open and WEP networks: no password, or one that is easily broken")
+        self.s_alerts.setToolTip("Drive Alerts: surveillance cameras, trackers and other hardware worth knowing about")
+        self.s_time.setToolTip("Time on this drive, distance driven and your speed now")
+        stats.addWidget(self.s_wifi, 4)
+        for s in (self.s_ble, self.s_rate, self.s_open, self.s_alerts, self.s_time):
+            stats.addWidget(s, 2)
+        root.addWidget(self.stats_box)
 
-
-        split = QSplitter(Qt.Orientation.Vertical)
-        split.setChildrenCollapsible(False)
-        root.addWidget(split, 1)
+        self.split = QSplitter(Qt.Orientation.Vertical)
+        self.split.setChildrenCollapsible(False)
+        root.addWidget(self.split, 1)
 
         # Map with its own controls on top
         map_box = QWidget()
         mlay = QVBoxLayout(map_box)
         mlay.setContentsMargins(0, 0, 0, 0)
         self.map = TileMap()
+        self.map.setMinimumHeight(150)
         mlay.addWidget(self.map)
         tools = QHBoxLayout(self.map)
-        tools.setContentsMargins(10, 10, 10, 10)
-        self.b_follow = button("Follow", "filter", lambda on: self.map.follow(on), checkable=True)
+        tools.setContentsMargins(8, 8, 8, 8)
+        self.b_follow = self._map_button("Follow", "Keep the map on you (F)", lambda on: self.map.follow(on))
         self.b_follow.setChecked(True)
         self.map.followChanged.connect(self.b_follow.setChecked)
-        self.b_heat = button("Heat map", "filter", self._layers, checkable=True)
-        self.b_heat.setChecked(True)
-        self.b_route = button("Heat line", "filter", self._layers, checkable=True)
-        self.b_route.setChecked(True)
-        self.b_points = button("Networks", "filter", self._layers, checkable=True)
-        self.b_points.setChecked(True)
-        self.b_plan = button("Plan", "filter", self._plan_toggle, checkable=True)
+        self.b_heat = self._map_button("Heat", "Heat map: where the most was found", self._layers)
+        self.b_route = self._map_button("Line", "Heat line: your route, coloured by how much was found on it",
+                                        self._layers)
+        self.b_points = self._map_button("Dots", "A dot for each network and device where it was heard best",
+                                         self._layers)
+        for b in (self.b_heat, self.b_route, self.b_points):
+            b.setChecked(True)
+        self.b_plan = self._map_button("Plan", "Show the planned drive chosen on the Plan page", self._plan_toggle)
         self.b_plan.setChecked(bool(ctl.prefs.get("show_plan")))
-        self.b_plan.setToolTip("Show the planned drive chosen on the Plan a drive page")
         self._plan = (None, [])
         col = QVBoxLayout()
+        col.setSpacing(6)
         row = QHBoxLayout()
+        row.setSpacing(5)
         for b in (self.b_follow, self.b_heat, self.b_route, self.b_points, self.b_plan):
             row.addWidget(b)
-        row.addSpacing(10)
-        for band in ("2.4", "5", "6"):
-            key = label("●  %s GHz" % band, None, 9, QFont.Weight.Bold)
-            key.setStyleSheet("color: %s; background: rgba(0,0,0,150); border-radius: 8px; padding: 3px 7px;"
-                              % theme.BAND_COLORS[band])
-            row.addWidget(key)
-        ble_key = label("●  Bluetooth", None, 9, QFont.Weight.Bold)
-        ble_key.setStyleSheet("color: %s; background: rgba(0,0,0,150); border-radius: 8px; padding: 3px 7px;"
-                              % theme.BLE_COLOR)
-        row.addWidget(ble_key)
         row.addStretch(1)
-        self.gps_chip = Chip("GPS: searching", "warn")
+        self.gps_chip = Chip("", "warn")
+        self.gps_chip.hide()
         row.addWidget(self.gps_chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.b_focus = button("⤢", "filter", self._focus_toggle, checkable=True)
+        self.b_focus.setToolTip("Map over the whole page (M)")
+        row.addWidget(self.b_focus)
         col.addLayout(row)
-        # What each radio is doing, and why one is not: shown on the map while a wardrive runs.
-        # One line per adapter, never wrapped, so the box always fits its text.
-        self.radio_line = label("", None, 9, QFont.Weight.DemiBold)
+        # What each radio is doing, and why one is not. One short line while all is well, every adapter when not.
+        self.radio_line = label("", None, 8.5, QFont.Weight.DemiBold)
         self.radio_line.setTextFormat(Qt.TextFormat.PlainText)
         self.radio_line.hide()
         col.addWidget(self.radio_line, 0, Qt.AlignmentFlag.AlignLeft)
         col.addStretch(1)
-        zoom = QHBoxLayout()
-        zoom.addStretch(1)
-        zoom.addWidget(button("−", None, lambda: self.map.zoom_by(-1)))
-        zoom.addWidget(button("+", None, lambda: self.map.zoom_by(1)))
-        col.addLayout(zoom)
-        col.addSpacing(16)
+        bottom = QHBoxLayout()
+        bottom.setSpacing(5)
+        self.hud = QLabel()
+        self.hud.setTextFormat(Qt.TextFormat.RichText)
+        self.hud.setFont(theme.ui_font(8.5, QFont.Weight.DemiBold))
+        glass(self.hud)
+        bottom.addWidget(self.hud, 0, Qt.AlignmentFlag.AlignBottom)
+        bottom.addStretch(1)
+        self.b_center = button("◎", None, self._recenter)
+        self.b_center.setToolTip("Back to where you are")
+        for b in (self.b_center, button("−", None, lambda: self.map.zoom_by(-1)),
+                  button("+", None, lambda: self.map.zoom_by(1))):
+            b.setFixedSize(34, 30)
+            b.setStyleSheet("padding: 0;")
+            bottom.addWidget(b, 0, Qt.AlignmentFlag.AlignBottom)
+        col.addLayout(bottom)
+        col.addSpacing(18)      # room for the map credit
         tools.addLayout(col)
-        split.addWidget(map_box)
+        self.split.addWidget(map_box)
 
         # Live list
-        live = QWidget()
-        llay = QVBoxLayout(live)
+        self.live_box = QWidget()
+        llay = QVBoxLayout(self.live_box)
         llay.setContentsMargins(0, 8, 0, 0)
-        llay.setSpacing(8)
+        llay.setSpacing(6)
         bar = QHBoxLayout()
-        bar.addWidget(label("LIVE", "section", 9))
+        bar.setSpacing(6)
+        live = label("LIVE", "section", 9)
+        bar.addWidget(live)
         self.filters = {}
         for name in KINDS:
             b = button(name, "filter", lambda _=False, n=name: self._set_filter(n), checkable=True)
             b.setChecked(name == self.filter)
             self.filters[name] = b
             bar.addWidget(b)
+        self.b_open = button("Open only", "filter", self._open_only, checkable=True)
+        self.b_open.setToolTip("Only open and WEP networks")
+        bar.addWidget(self.b_open)
         bar.addStretch(1)
+        self.count = label("", "muted", 8.5)
+        bar.addWidget(self.count)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Filter by name or address")
+        self.search.setPlaceholderText("Filter (Ctrl+F)")
         self.search.setClearButtonEnabled(True)
-        self.search.setMaximumWidth(280)
+        self.search.setMinimumWidth(110)
+        self.search.setMaximumWidth(240)
         self.search.textChanged.connect(self._search)
-        bar.addWidget(self.search)
+        bar.addWidget(self.search, 1)
         llay.addLayout(bar)
         self.model = LiveModel()
         self.proxy = SortProxy()
@@ -233,29 +413,94 @@ class WardrivePage(Page):
         self.table.setModel(self.proxy)
         self.table.setAlternatingRowColors(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.table.setWordWrap(False)
         self.table.verticalHeader().hide()
-        self.table.verticalHeader().setDefaultSectionSize(26)
+        self.table.verticalHeader().setDefaultSectionSize(25)
         self.table.setShowGrid(False)
         self.table.setSortingEnabled(True)
-        self.table.sortByColumn(9, Qt.SortOrder.DescendingOrder)
+        self.table.sortByColumn(COL["Last"], Qt.SortOrder.DescendingOrder)
+        self.table.setItemDelegateForColumn(COL["Signal"], SignalDelegate(self.table))
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(False)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        for i, width in enumerate((80, 200, 150, 44, 74, 80, 82, 52, 60, 56)):
-            if i != 1:
+        header.setSectionResizeMode(COL["Name"], QHeaderView.ResizeMode.Stretch)
+        header.setHighlightSections(False)
+        header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        header.customContextMenuRequested.connect(self._column_menu)
+        header.setToolTip("Right-click to choose the columns")
+        for i, (_name, width, _p) in enumerate(COLUMNS):
+            if i != COL["Name"]:
                 header.resizeSection(i, width)
+        self.user_hidden = {n for n in ctl.prefs.get("live_hidden", []) if n in COL}
         self.table.clicked.connect(self._picked)
+        self.table.doubleClicked.connect(self._picked)
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._row_menu)
         llay.addWidget(self.table)
-        split.addWidget(live)
-        split.setStretchFactor(0, 3)
-        split.setStretchFactor(1, 2)
+        self.table.viewport().installEventFilter(self)
+        # Said in the middle of the empty list: what to do next.
+        self.empty = label("", "muted", 10, wrap=True)
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setParent(self.table.viewport())
+        self.split.addWidget(self.live_box)
+        self.split.setStretchFactor(0, 3)
+        self.split.setStretchFactor(1, 2)
+        sizes = ctl.prefs.get("wardrive_split") or []
+        if len(sizes) == 2 and all(isinstance(v, int) and v > 80 for v in sizes):
+            self.split.setSizes(sizes)
+        self.split.splitterMoved.connect(lambda *_: self.ctl.prefs.set("wardrive_split", self.split.sizes()))
+        self._fit_columns()
+
+        # Keys, while this page is in view
+        for keys, call in (("Ctrl+F", self._find), ("M", lambda: self.b_focus.click()),
+                           ("F", lambda: self.b_follow.click()), ("+", lambda: self.map.zoom_by(1)),
+                           ("=", lambda: self.map.zoom_by(1)), ("-", lambda: self.map.zoom_by(-1)),
+                           ("Escape", self._escape)):
+            QShortcut(QKeySequence(keys), self, activated=call,
+                      context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        if ctl.prefs.get("map_focus"):
+            self.b_focus.setChecked(True)
+            self._focus_toggle(True)
+
+    def _map_button(self, text, tip, call):
+        b = button(text, "mapTool", call, checkable=True)
+        b.setToolTip(tip)
+        return b
 
     # Page header buttons, shown by the main window
     def actions(self):
+        self.b_discard = button("Discard", "ghostDanger", self.discard)
+        self.b_discard.setToolTip("Stop without saving: this drive's log is deleted and nothing is uploaded")
+        self.b_discard.hide()
         self.b_start = button("Start wardrive", "primary", self.toggle)
-        return [self.b_start]
+        self.b_start.setToolTip("Start or stop the wardrive (F5)")
+        return [self.b_discard, self.b_start]
+
+    def discard(self, ask=True):
+        """Stop the wardrive and delete everything it wrote, after asking."""
+        if not self.ctl.wardriving:
+            return
+        if ask:
+            from PySide6.QtWidgets import QMessageBox
+            st = self.ctl.status()
+            box = QMessageBox(QMessageBox.Icon.Warning, "Stop without saving?",
+                              "This drive's log ({:,} Wi-Fi, {:,} Bluetooth, {} long) is deleted, with its aircraft, "
+                              "mesh and alert files. Nothing is uploaded. Logs of earlier drives are not touched."
+                              .format(st.get("wifi", 0), st.get("ble", 0), fmt_time(st.get("elapsed", 0))),
+                              QMessageBox.StandardButton.Cancel, self.window())
+            delete = box.addButton("Stop and delete", QMessageBox.ButtonRole.DestructiveRole)
+            box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+            box.exec()
+            if box.clickedButton() is not delete:
+                return
+        self.ctl.stop_wardrive(save=False)
+        win = self.window()
+        if hasattr(win, "toast"):
+            win.toast("Drive stopped. Nothing was saved.", theme.AMBER)
+        self.refresh()
 
     def toggle(self):
         if self.ctl.wardriving:
@@ -267,6 +512,7 @@ class WardrivePage(Page):
                 self.window().toast(str(exc), theme.RED)
         self.refresh()
 
+    # Map
     def _layers(self):
         self.map.show_heat = self.b_heat.isChecked()
         self.map.show_route = self.b_route.isChecked()
@@ -277,13 +523,39 @@ class WardrivePage(Page):
         self.ctl.prefs.set("show_plan", bool(on))
         self.refresh()
 
+    def _recenter(self):
+        self.map.follow(True)
+        fix = self.ctl.gps_fix()
+        if fix.get("valid"):
+            self.map.set_position(fix["latitude"], fix["longitude"], self.ctl.heading())
+
+    def _focus_toggle(self, on):
+        self.stats_box.setVisible(not on)
+        self.live_box.setVisible(not on)
+        self.b_focus.setText("⤡" if on else "⤢")
+        self.b_focus.setToolTip(("Back to the counters and the list" if on else "Map over the whole page") + " (M)")
+        self.ctl.prefs.set("map_focus", bool(on))
+
+    def _escape(self):
+        if self.b_focus.isChecked():
+            self.b_focus.click()
+        elif self.search.text():
+            self.search.clear()
+
+    def _find(self):
+        if self.b_focus.isChecked():
+            self.b_focus.click()
+        self.search.setFocus()
+        self.search.selectAll()
+
     def _radio_line(self, st, running):
-        """Each Wi-Fi adapter's state in a few words, one line each, with the fix when one cannot scan."""
+        """Each Wi-Fi adapter's state in a few words. All well: one short line, every adapter in its tool tip.
+        Trouble: one line per adapter, with the fix."""
         if not running:
             self.radio_line.hide()
             return
         known = {a["interface"]: a for a in self.ctl.hw.adapters}
-        lines, trouble = [], False
+        lines, trouble, scanning, sweeps = [], False, 0, []
         for radio in st.get("adapters") or ():
             if "interface" not in radio or "sweeps" not in radio:
                 continue
@@ -293,7 +565,10 @@ class WardrivePage(Page):
                 trouble = True
                 state = scan_fix(radio["error"])
             elif radio["sweeps"]:
+                scanning += 1
                 seconds = radio.get("sweep_seconds")
+                if seconds:
+                    sweeps.append(seconds)
                 state = "scanning · sweep %d%s" % (radio["sweeps"], " · %.1f s each" % seconds if seconds else "")
             else:
                 state = "starting"
@@ -306,12 +581,38 @@ class WardrivePage(Page):
             trouble = True
         if st.get("waiting_for_fix") and st.get("skipped_no_fix"):
             lines.append("{:,} sightings heard; counting starts at the GPS fix".format(st["skipped_no_fix"]))
-        self.radio_line.setText("\n".join(lines))
+            trouble = True
+        if trouble:
+            text = "\n".join(lines)
+        else:
+            text = "●  %d radio%s scanning" % (scanning, "" if scanning == 1 else "s")
+            if sweeps:
+                text += "  ·  %.1f s sweeps" % (sum(sweeps) / len(sweeps))
+            if not scanning:
+                text = "●  Radios starting"
+        self.radio_line.setText(text)
+        self.radio_line.setToolTip("\n".join(lines))
         self.radio_line.setStyleSheet("background: rgba(11,13,18,215); border: 1px solid %s; border-radius: 8px; "
-                                      "padding: 6px 10px; color: %s;" % (theme.LINE, theme.AMBER if trouble
-                                                                          else theme.TEXT))
+                                      "padding: 4px 9px; color: %s;" % (theme.LINE, theme.AMBER if trouble
+                                                                          else theme.GREEN))
         self.radio_line.adjustSize()
         self.radio_line.show()
+
+    def _hud(self, st, fix, miles):
+        bands = st.get("bands") or {}
+        parts = []
+        for band in ("2.4", "5", "6"):
+            parts.append("<span style='color:%s'>●</span> %s <b>%s</b>" % (theme.BAND_COLORS[band], band,
+                                                                          "{:,}".format(bands.get(band, 0))))
+        parts.append("<span style='color:%s'>●</span> BT <b>%s</b>" % (theme.BLE_COLOR, "{:,}".format(st.get("ble", 0))))
+        line = "&nbsp;&nbsp;".join(parts)
+        if fix.get("valid"):
+            heading = self.ctl.heading()
+            where = "%s%s  ·  %.5f, %.5f" % (units.speed(fix.get("speed"), miles),
+                                            ("  " + units.compass(heading)) if heading is not None else "",
+                                            fix["latitude"], fix["longitude"])
+            line += "<br><span style='color:%s'>%s</span>" % (theme.MUTED, where)
+        self.hud.setText(line)
 
     def _plan_points(self):
         from .plans import load_plan
@@ -330,52 +631,197 @@ class WardrivePage(Page):
             self._covered_at = 0.0
         return self._plan[1]
 
+    # Live list
     def _set_filter(self, name):
         self.filter = name
         for n, b in self.filters.items():
             b.setChecked(n == name)
         self.refresh()
 
+    def _open_only(self, on):
+        self.proxy.open_only = bool(on)
+        self.proxy.invalidateFilter()
+        self._show_count()
+
     def _search(self, text):
         self.proxy.setFilterFixedString(text)
+        self._show_count()
+
+    def _row(self, index):
+        if not index.isValid():
+            return None
+        source = self.proxy.mapToSource(index).row()
+        return self.model.rows[source] if 0 <= source < len(self.model.rows) else None
 
     def _picked(self, index):
-        row = self.model.rows[self.proxy.mapToSource(index).row()]
-        if row["lat"] is not None:
+        row = self._row(index)
+        if row is not None and row["lat"] is not None:
             self.map.follow(False)
             self.map.center = (row["lat"], row["lon"])
             self.map.set_markers([(row["lat"], row["lon"], theme.GOLD, row["name"])])
+
+    def _row_menu(self, point):
+        row = self._row(self.table.indexAt(point))
+        if row is None:
+            return
+        menu = QMenu(self)
+        where = menu.addAction("Show on the map", lambda: self._picked(self.table.indexAt(point)))
+        where.setEnabled(row["lat"] is not None)
+        menu.addAction("Foxhunt this device", lambda: self._hunt(row))
+        menu.addSeparator()
+        clip = QApplication.clipboard()
+        menu.addAction("Copy address", lambda: clip.setText(row["mac"]))
+        if row["name"]:
+            menu.addAction("Copy name", lambda: clip.setText(row["name"]))
+        menu.addAction("Copy row", lambda: clip.setText("\t".join(
+            self.model._text(row, c) for c in range(len(COLUMNS)))))
+        menu.exec(self.table.viewport().mapToGlobal(point))
+
+    def _hunt(self, row):
+        win = self.window()
+        if hasattr(win, "pages") and "Foxhunt" in win.pages:
+            win.pages["Foxhunt"].hunt((row["kind"], row["mac"]), row["name"] or row["mac"])
+            win.open_page("Foxhunt")
+
+    def _column_menu(self, point):
+        menu = QMenu(self)
+        for name, _w, _p in COLUMNS:
+            if name in ("Name", "Signal"):
+                continue
+            act = QAction(name, menu)
+            act.setCheckable(True)
+            act.setChecked(name not in self.user_hidden)
+            act.toggled.connect(lambda on, n=name: self._column_shown(n, on))
+            menu.addAction(act)
+        menu.exec(self.table.horizontalHeader().mapToGlobal(point))
+
+    def _column_shown(self, name, on):
+        if on:
+            self.user_hidden.discard(name)
+        else:
+            self.user_hidden.add(name)
+        self.ctl.prefs.set("live_hidden", sorted(self.user_hidden))
+        self._fit_columns()
+
+    def _fit_columns(self):
+        """Show as many columns as fit, the most useful first; the user's choice of columns always wins."""
+        room = self.table.viewport().width() or self.table.width()
+        wanted = sorted((c for c in COLUMNS if c[0] not in self.user_hidden), key=lambda c: -c[2])
+        shown, used = set(), 0
+        for name, width, _p in wanted:
+            need = 160 if name == "Name" else width
+            if used + need <= room or name in ("Name", "Signal"):
+                shown.add(name)
+                used += need
+        for name, _w, _p in COLUMNS:
+            self.table.setColumnHidden(COL[name], name not in shown)
+
+    def eventFilter(self, watched, event):
+        if watched is self.table.viewport() and event.type() == QEvent.Type.Resize:
+            self._fit_columns()
+            self._place_empty()
+        return super().eventFilter(watched, event)
+
+    def _place_empty(self):
+        vp = self.table.viewport()
+        self.empty.setGeometry(24, 8, max(50, vp.width() - 48), max(30, vp.height() - 16))
+
+    def _show_count(self):
+        shown, total = self.proxy.rowCount(), self.model.rowCount()
+        self.count.setText(("%s shown" % "{:,}".format(shown)) if shown == total else
+                           "%s of %s" % ("{:,}".format(shown), "{:,}".format(total)))
+        if shown:
+            self.empty.hide()
+            return
+        if total:
+            text = "Nothing here matches the filter."
+        elif not self.ctl.wardriving:
+            text = "Press Start wardrive (F5) to begin.\nNetworks and devices appear here as they are heard."
+        elif self.ctl.drive is not None and self.ctl.drive.waiting:
+            text = "Waiting for a GPS fix.\nNothing is counted or logged until your position is known."
+        else:
+            text = "Listening…"
+        self.empty.setText(text)
+        self._place_empty()
+        self.empty.show()
+
+    # Once a second
+    def _milestones(self, wifi):
+        """A short cheer when the drive passes 100, 250, 500, 1,000… Wi-Fi networks."""
+        if wifi < self._last_wifi:
+            self._milestone = 0
+        self._last_wifi = wifi
+        passed = [m for m in MILESTONES if m <= wifi]
+        if passed and passed[-1] > self._milestone:
+            self._milestone = passed[-1]
+            win = self.window()
+            if hasattr(win, "toast"):
+                win.toast("{:,} Wi-Fi networks on this drive".format(passed[-1]), theme.GREEN, 4)
+
+    def sample(self, st=None):
+        """Count finds for the per-minute line. Runs every second while driving, on any page."""
+        running = self.ctl.wardriving
+        if running and not self._was_running:
+            self.rate.reset()
+            self._milestone, self._last_wifi = 0, 0
+        self._was_running = running
+        if running:
+            st = st if st is not None else self.ctl.status()
+            self.rate.add(st.get("total", 0))
+            self._milestones(st.get("wifi", 0))
+
+    def distance(self):
+        """Metres driven on this drive."""
+        route = self.ctl.route
+        return sum(distance_m(a[:2], b[:2]) for a, b in zip(route, route[1:]))
 
     def refresh(self):
         ctl = self.ctl
         ctl.tick()
         st = ctl.status()
         running = ctl.wardriving
+        self.sample(st)
         if hasattr(self, "b_start"):
+            self.b_discard.setVisible(running and self.window() is not None and
+                                      getattr(self.window(), "stack", None) is not None and
+                                      self.window().stack.currentWidget() is self)
             self.b_start.setText("Stop wardrive" if running else "Start wardrive")
             self.b_start.setObjectName("danger" if running else "primary")
             self.b_start.style().unpolish(self.b_start)
             self.b_start.style().polish(self.b_start)
+        miles = units.imperial(ctl.cfg, ctl.prefs)
         bands = st.get("bands") or {}
-        self.s_wifi.set(st.get("wifi", 0), bands)
-        self.s_ble.set(st.get("ble", 0), "LE and classic")
-        self.s_total.set(st.get("total", 0), "{:,} sightings".format(st.get("sightings", 0)))
-        self.s_rows.set(st.get("rows", 0), "%d file%s" % (st.get("files", 0), "" if st.get("files") == 1 else "s"))
+        total = st.get("total", 0)
+        self.s_wifi.set(st.get("wifi", 0), bands, "{:,} rows".format(st.get("rows", 0)))
+        self.s_ble.set(st.get("ble", 0), "{:,} sightings".format(st.get("sightings", 0)))
+        per_min = self.rate.per_minute() if running else 0
+        self.s_rate.set(per_min, ("best %d" % self.rate.peak) if self.rate.peak else "{:,} found".format(total))
+        self.s_rate.spark.set_values(self.rate.history())
+        security = st.get("security") or {}
+        open_count = security.get("OPEN", 0) + security.get("WEP", 0)
+        wifi = st.get("wifi", 0)
+        self.s_open.set(open_count, ("%d%% of Wi-Fi" % round(100.0 * open_count / wifi)) if wifi else "No password")
         watch = st.get("watch") or {}
-        self.s_alerts.set(watch.get("alerts", 0), "Drive Alerts on" if ctl.cfg.get("drive_alerts", True) else "Off")
-        km = sum(distance_m(a[:2], b[:2]) for a, b in zip(ctl.route, ctl.route[1:])) / 1000.0
-        self.s_time.set(fmt_time(st.get("elapsed", 0)), "%.1f km driven" % km)
-
+        alerts = watch.get("alerts", 0)
+        self.s_alerts.set(alerts, "Drive Alerts on" if ctl.cfg.get("drive_alerts", True) else "Drive Alerts off")
+        self.s_alerts.set_color(theme.RED if alerts else theme.MUTED)
         fix = st.get("gps") or {}
+        dist = units.distance(self.distance(), miles)
+        speed = units.speed(fix.get("speed"), miles) if fix.get("valid") and running else None
+        self.s_time.set(fmt_time(st.get("elapsed", 0)), dist + ("  ·  " + speed if speed else ""))
+
         if fix.get("valid"):
-            sats = fix.get("satellites")
-            self.gps_chip.set("GPS fix · %s sats" % sats if sats else "GPS fix", "ok")
+            self.gps_chip.hide()
             self.map.set_position(fix["latitude"], fix["longitude"], ctl.heading())
         elif running and st.get("waiting_for_fix"):
-            self.gps_chip.set("Waiting for GPS fix: nothing is counted or logged yet", "warn")
+            self.gps_chip.set("Waiting for GPS fix", "warn")
+            self.gps_chip.setToolTip("Nothing is counted or logged until your position is known")
+            self.gps_chip.show()
         else:
             self.gps_chip.set("No GPS", "bad" if running else "")
+            self.gps_chip.show()
         self._radio_line(st, running)
+        self._hud(st, fix, miles)
         self.map.set_route(ctl.route_heat())
         shown = bool(ctl.prefs.get("show_plan"))
         if self.b_plan.isChecked() != shown:
@@ -398,4 +844,18 @@ class WardrivePage(Page):
             self.map.set_points([(lat, lon, QColor(theme.device_color(kind, band)), 6.0 if kind == WIFI else 3.5)
                                  for lat, lon, kind, band in sorted(ctl.points, key=lambda p: p[2] == WIFI)])
 
+        samples = self.rate.samples
+        self.model.mark_new = running and len(samples) > 1 and samples[-1][0] - samples[0][0] > 30
+        # Keep the chosen row chosen while the list refreshes underneath it.
+        picked = self._row(self.table.currentIndex())
         self.model.set_rows(ctl.live(KINDS[self.filter]))
+        if picked is not None:
+            for i, row in enumerate(self.model.rows):
+                if row["mac"] == picked["mac"] and row["kind"] == picked["kind"]:
+                    index = self.proxy.mapFromSource(self.model.index(i, COL["Name"]))
+                    if index.isValid():
+                        self.table.selectionModel().setCurrentIndex(
+                            index, self.table.selectionModel().SelectionFlag.ClearAndSelect |
+                            self.table.selectionModel().SelectionFlag.Rows)
+                    break
+        self._show_count()

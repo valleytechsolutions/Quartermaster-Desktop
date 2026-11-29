@@ -60,7 +60,10 @@ class Site(BaseHTTPRequestHandler):
             return self._send(200, WDGWARS) if self.headers.get("X-API-Key") == "k" * 64 else self._send(401, {})
         if self.path == "/v1/dashboard":
             good = self.headers.get("Authorization") == "Bearer " + Site.token
-            return self._send(200, DASHBOARD) if good else self._send(401, {"error": "unauthorized"})
+            # A real dashboard is long: routes, items and history run far past 64 KiB.
+            big = dict(DASHBOARD, recent_routes=[{"id": i, "name": "route %d" % i, "points": [[1.0, 2.0]] * 20}
+                                                 for i in range(400)])
+            return self._send(200, big) if good else self._send(401, {"error": "unauthorized"})
         self._send(404, {})
 
     def do_POST(self):

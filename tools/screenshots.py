@@ -129,6 +129,20 @@ def main():
     page.tabs.setCurrentIndex(2)
     shot("Analyze", "analyze-security")
     page.tabs.setCurrentIndex(0)
+    # Sightings: a few past drives round the same blocks, with the same cameras on most of them.
+    from sightfixture import town
+    town(ctl.root, lat=lat, lon=lon)
+    page = w.pages["Sightings"]
+    w.open_page("Sightings")
+    page.load_now()
+    run(1)
+    page.fit()
+    shot("Sightings")
+    flock = [s for s in page.view if s.category == "flock"]
+    if flock:
+        page.open_spot(max(flock, key=lambda s: s.drives))
+        shot("Sightings", "sightings-detail")
+    page.back()
     for name in ("Logs", "Uploads", "Hardware", "Nodes", "Settings", "About"):
         shot(name)
     ctl.stats = demo_stats(work)

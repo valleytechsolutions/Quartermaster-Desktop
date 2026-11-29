@@ -56,6 +56,9 @@ In each section:
 On a narrow or portrait screen the list goes above the map and the details, and the least important columns step
 aside, so nothing ever scrolls sideways. **Esc** or **‹ All logs** goes back to the list.
 
+With a LoRa radio plugged in, each stretch of listening also writes a mesh log (nodes, uploaded to WDGWars and
+Wardrift) and a `.lora.jsonl` packet log. See [LoRa](LoRa.md#logs).
+
 ## Uploads
 
 ![API Keys at the top of Settings](screenshots/settings.png)

@@ -60,7 +60,7 @@ class HardwarePage(Page):
         lay = scroll_body(self)
         lay.addWidget(label("Everything you plug in is found by itself within a few seconds and used at once, also "
                             "in the middle of a wardrive: every Wi-Fi adapter Linux has a driver for, Bluetooth, USB "
-                            "GPS receivers, RTL-SDR sticks and ESP32 nodes.", "help", 9.5, wrap=True))
+                            "GPS receivers, RTL-SDR sticks, LoRa radios and ESP32 nodes.", "help", 9.5, wrap=True))
         stats = self.counters = Reflow(min_width=112)
         self.s_wifi = StatCard("Wi-Fi adapters", theme.GOLD)
         self.s_bt = StatCard("Bluetooth", theme.BLUE)
@@ -98,11 +98,13 @@ class HardwarePage(Page):
         gl.addStretch(1)
         row.addWidget(gps, 1)
         radios, rl = card()
-        rl.addWidget(label("BLUETOOTH AND AIRCRAFT RADIO", "section", 9.5))
+        rl.addWidget(label("BLUETOOTH, AIRCRAFT AND LORA RADIOS", "section", 9.5))
         self.bt = label("", None, 10, wrap=True)
         self.sdr = label("", None, 10, wrap=True)
         rl.addWidget(self.bt)
         rl.addWidget(self.sdr)
+        self.lora = label("", None, 10, wrap=True)
+        rl.addWidget(self.lora)
         rl.addStretch(1)
         row.addWidget(radios, 1)
         lay.addLayout(row)
@@ -209,6 +211,19 @@ class HardwarePage(Page):
         else:
             words = "No RTL-SDR stick. Plug one in for the Aircraft page."
         self.sdr.setText("Aircraft radio: " + words)
+        hub = getattr(ctl, "lora", None)
+        st = hub.status() if hub is not None else None
+        if st is None:
+            words = "not available."
+        elif not st["enabled"]:
+            words = "off. Press Listen on the LoRa page to use one."
+        elif st["radios"]:
+            words = "; ".join("%s (%s) on %s%s" % (r["label"], r["network"], r["port"],
+                                                  ", " + r["settings"] if r["settings"] else "") for r in st["radios"])
+            words += ". %d node%s heard, shown on LoRa." % (st["live"], "" if st["live"] == 1 else "s")
+        else:
+            words = "none. Plug in a Meshtastic or MeshCore radio for the LoRa page."
+        self.lora.setText("LoRa: " + words)
 
         nodes = ctl.nodes
         known = nodes.known() if nodes is not None else []

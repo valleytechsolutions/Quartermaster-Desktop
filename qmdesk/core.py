@@ -117,6 +117,18 @@ class Controller:
             self.flasher_class = flasher.Flasher
             self.hw = HardwareWatch()
         self.uploader = uploads.Uploader(self.root, self.cfg, active=self.active_log)
+        self.lora = None
+        self.demo_lora = None
+        try:
+            from . import lora
+            self.lora = lora.Hub(self.logs_dir, gps=self.gps_fix, active_log=self.active_log,
+                                 on_change=self.hw.add_change, gps_source=lambda: self.cfg.get("gps_source", "auto"),
+                                 enabled=bool(self.prefs.get("lora", True)), max_hdop=self.cfg.get("gps_max_hdop") or None)
+            if demo:
+                self.lora.scanning = False
+                self.demo_lora = lora.DemoLora(self.lora, self.gps)
+        except Exception:
+            self.lora = None
         from .stats import PATH as STATS_PATH, Stats
         self.stats = Stats(None if demo else STATS_PATH)
         self.drive = None
@@ -142,6 +154,10 @@ class Controller:
             self.nodes.start()
         if not self.demo:
             self.uploader.start()
+        if self.lora is not None:
+            self.lora.start()
+        if self.demo_lora is not None:
+            self.demo_lora.start()
 
     def _set_wifi_country(self):
         from . import country
@@ -162,6 +178,10 @@ class Controller:
             self.sky = None
         self.stop_wardrive(upload=False)
         self.stop_recon()
+        if self.demo_lora is not None:
+            self.demo_lora.stop()
+        if self.lora is not None:
+            self.lora.stop()
         self.uploader.stop()
         self.hw.stop()
         if self.nodes is not None:

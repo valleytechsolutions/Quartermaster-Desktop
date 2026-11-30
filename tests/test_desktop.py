@@ -167,7 +167,8 @@ def test_aircraft_page_maps_planes(app, tmp_path):
     window.show()
     window.open_page("Aircraft")
     page = window.pages["Aircraft"]
-    page.toggle()
+    run(app, 0.2)
+    assert ctl.sky is not None          # an RTL-SDR stick is plugged in (the demo has two): it listens by itself
     run(app, 2)
     window.refresh()
     assert len(page.map.planes) == 6 and page.table.rowCount() == 6

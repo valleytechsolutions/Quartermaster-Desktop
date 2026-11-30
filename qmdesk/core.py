@@ -15,11 +15,12 @@ import time
 
 from quartermaster import accounts, adsb, config, flasher, mesh, tones, uploads, wigle
 from quartermaster.engine import DEFAULT_ROOT, Wardrive
-from quartermaster.recon_engine import AlertSound, Recon
+from quartermaster.recon_engine import Recon
 from quartermaster.tracker import BLE, BT, WIFI
 
 from . import enginefit, sensors
-from .deskwatch import factory as alerts_factory
+from .bluetooth import AllBle
+from .deskwatch import ReconSound, factory as alerts_factory, tone_folder
 from .devices import FlashJob, HardwareWatch, flash_targets
 from .locate import Locator, bearing_distance
 from .logbook import LORA_GLOB
@@ -72,7 +73,7 @@ class Controller:
         self.config_path = config_path
         self.cfg = cfg if cfg is not None else config.load(config_path or config.PATH)
         self.prefs = Prefs(None if demo else PREFS_PATH)
-        self.player = tones.Player()
+        self.player = tones.Player(directory=None if demo else tone_folder())
         self.nodes = None
         self.cap = None
         self._calls = deque()
@@ -88,7 +89,7 @@ class Controller:
                                              deep=None, guard=None, display_profile="desktop",
                                              alerts=alerts_factory(self.my_networks))
             self.recon = Recon(self.cfg, self.gps, root=self.root, adapters=DEMO_ADAPTERS, ble=DemoBle(self.world),
-                               fleet=self.world.fleet, sound=AlertSound(self.player), deep=None)
+                               fleet=self.world.fleet, sound=ReconSound(self.player, lambda: self.recon), deep=None)
         else:
             from quartermaster.nodes import NodeManager
             if not self.cfg.get("country_set"):
@@ -107,10 +108,12 @@ class Controller:
                 self.nodes.on_key = lambda key: self.later(lambda: self.change("cluster_key", key))
             except Exception:
                 self.nodes = None
+            # Bluetooth on every adapter plugged in, kept discovering (bluetooth.py), for drives and Recon alike.
             self._factory = lambda: Wardrive(self.cfg, self.gps, root=self.root, nodes=self.nodes, cap=self.cap,
-                                             player=self.player, display_profile="desktop",
+                                             player=self.player, display_profile="desktop", ble=AllBle(),
                                              alerts=alerts_factory(self.my_networks))
-            self.recon = Recon(self.cfg, self.gps, root=self.root, nodes=self.nodes, sound=AlertSound(self.player))
+            self.recon = Recon(self.cfg, self.gps, root=self.root, nodes=self.nodes, ble=AllBle(),
+                               sound=ReconSound(self.player, lambda: self.recon))
         if demo:
             from .demohw import DemoFlasher, DemoNodes, demo_hardware
             self.nodes = DemoNodes()
@@ -138,6 +141,8 @@ class Controller:
         self.stats = Stats(None if demo else STATS_PATH)
         self.drive = None
         self.sky = None
+        self.sky_by_drive = None   # the wardrive the aircraft viewer was opened for, to show planes on its map
+        self._sky_declined = None  # the wardrive whose planes were turned off on the Aircraft page
         self.last_summary = None
         self.route = []           # [(lat, lon, found_here)]
         self.heat = []            # [(lat, lon, weight)]
@@ -159,6 +164,8 @@ class Controller:
     def start(self):
         if not self.demo:
             threading.Thread(target=self._set_wifi_country, daemon=True, name="wifi-country").start()
+            from .acdb import AIRCRAFT
+            threading.Thread(target=AIRCRAFT.prepare, daemon=True, name="aircraft-types").start()
         self.hw.start()
         if self.nodes is not None:
             self.nodes.start()
@@ -289,6 +296,8 @@ class Controller:
         drive = self.drive
         if drive is None or drive.state != "running":
             return None
+        if self.sky_by_drive is not None:
+            self.sky_close()        # before the receiver it reads from goes
         drive.stop(save=save)
         if self.sensor_by_drive:
             self.stop_sensors()
@@ -334,6 +343,7 @@ class Controller:
         if now - self._ticked < 0.8:
             return
         self._ticked = now
+        self._follow_drive_sky()
         fix = self.gps_fix()
         if not fix.get("valid"):
             return
@@ -430,21 +440,58 @@ class Controller:
         return recent[len(recent) // 2]
 
     # Aircraft: the engine's viewer, which shares the wardrive's receiver or runs rtl_adsb itself
-    def sky_open(self):
+    def sky_open(self, for_drive=None):
+        """Open the aircraft viewer. for_drive: opened by the wardrive so its map shows the planes; it rides on that
+        wardrive's receiver only, and closes with it. Opened from the Aircraft page, it stays open after the drive."""
         if self.sky is None:
             if self.demo:
                 self.sky = DemoSky(self.gps)
             else:
                 from quartermaster import skyview
-                self.sky = skyview.Viewer(self.root, self.gps, drive=lambda: self.drive if self.wardriving else None,
-                                          diy=True)
+                if for_drive is not None:
+                    # Never its own rtl_adsb: the stick stays with the wardrive's receiver, which logs the planes.
+                    reads = lambda: for_drive
+                else:
+                    reads = lambda: self.drive if self.wardriving else None
+                self.sky = skyview.Viewer(self.root, self.gps, drive=reads, diy=True)
             self.sky.start()
+            self.sky_by_drive = for_drive
+        elif for_drive is None:
+            self.sky_by_drive = None    # asked for on the Aircraft page: it stays after the drive
         return self.sky
 
-    def sky_close(self):
+    def sky_close(self, by_user=False):
         sky, self.sky = self.sky, None
+        if by_user and self.wardriving:
+            self._sky_declined = self.drive     # not opened again for this drive's map
+        self.sky_by_drive = None
         if sky is not None:
             threading.Thread(target=sky.stop, daemon=True, name="sky-stop").start()
+
+    def _follow_drive_sky(self):
+        """While a wardrive listens for aircraft, the viewer taps its receiver, so the planes fly across the Wardrive
+        map with who they are. One stick does both, and the wardrive still logs every aircraft itself."""
+        drive = self.drive if self.wardriving else None
+        # The demo has a made-up sky of its own, to show what a stick brings.
+        listening = drive is not None and (getattr(drive, "aircraft", None) is not None or self.demo)
+        if listening and self.sky is None and self._sky_declined is not drive and \
+                self.prefs.get("drive_aircraft", True):
+            self.sky_open(for_drive=drive)
+        elif self.sky_by_drive is not None and self.sky_by_drive is not drive:
+            self.sky_close()
+
+    def drive_sky(self, st):
+        """(viewer or None, aircraft this drive logged or None, why not listening or ""): for the Wardrive map, from
+        the wardrive's status."""
+        st = st if self.wardriving else {}
+        logged = st.get("aircraft")
+        if self.demo and self.wardriving and self.sky is not None:
+            logged = len(self.sky.seen)
+        adsb_state = st.get("adsb") or {}
+        why = ""
+        if adsb_state and adsb_state.get("state") not in ("running", "system"):
+            why = adsb_state.get("detail") or adsb_state.get("state", "")
+        return self.sky, logged, why
 
     # Foxhunt
     def hunt_candidates(self, limit=600):
@@ -785,6 +832,7 @@ class DemoPlane:
         self.lat, self.lon, self.track, self.alt_baro, self.gs = lat, lon, heading, altitude, speed
         self.baro_rate, self.points, self.pos_time = 0, [], time.monotonic()
         self.category, self.rssi = "A3", -20.0
+        self.last = self.pos_time
 
     name = property(lambda self: self.flight)
     altitude = property(lambda self: self.alt_baro)
@@ -823,7 +871,7 @@ class DemoSky:
             plane.track = (plane.track + dt * (1.5 if plane.alt_baro < 5000 else 0.2)) % 360
             plane.points.append((now, plane.lat, plane.lon, plane.alt_baro))
             del plane.points[:-120]
-            plane.pos_time = now
+            plane.pos_time = plane.last = now
 
     def status(self):
         return {"state": "running", "detail": "Demo sky", "aircraft": len(self.seen), "frames": 0,

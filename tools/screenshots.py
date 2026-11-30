@@ -91,8 +91,7 @@ def main():
     if ctl.recon_running:
         w.pages["Recon"].toggle()
 
-    w.open_page("Aircraft")
-    w.pages["Aircraft"].toggle()
+    w.open_page("Aircraft")         # listens by itself: the demo has a stick plugged in
     run(6)
     w.pages["Aircraft"]._picked(1, 0)
     shot("Aircraft")

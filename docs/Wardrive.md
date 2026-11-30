@@ -28,15 +28,57 @@ On a small screen the names end in … and the numbers shrink a little rather th
 
 | Button | |
 | --- | --- |
-| Follow | Keep the map on you (**F**). Dragging the map turns it off; **◎** brings you back. |
+| Follow | Keep the map on you (**F**), on by default. The arrow glides smoothly from fix to fix and the map moves with it, with you a little behind the middle so more of the road ahead is in view. Dragging the map turns Follow off for a look around: a gold **◎ Follow me** button shows how long until the map comes back to you by itself (15 seconds after your last touch), or tap it to come back now. Turning Follow off with its button keeps it off. |
 | Heat | Where you found the most, as a glow. |
 | Line | The route you drove, coloured from blue (little found) to red (a lot). |
 | Dots | A dot for every network and device, in its band colour. Wi-Fi dots are larger. Where a network was heard from several places, its dot is put where it most likely is. |
 | Plan | The drive you planned on the [Plan](Plan-a-drive.md) page, with how much of it you have covered. |
-| ⤢ | The map over the whole page (**M**). **M** or **Esc** brings the numbers and the list back. |
+| ⤢ | Full-screen map (**M**): the map fills the screen and the numbers (Wi-Fi by band, Bluetooth, the last minute, open Wi-Fi, alerts, the drive) stay on top of it. **Exit**, **M** or **Esc** brings the side bar, the header and the list back. |
 
-Bottom left, the map shows how many networks each band has, Bluetooth, and your speed, heading and position. Top left,
-a green line says how many radios are scanning; if one cannot, it turns amber and names each adapter with the fix.
+Drag to move the map, and zoom with the wheel, **+** and **−**, a double-click or a double tap. On a touch screen,
+pinch with two fingers: the place between them stays between them, so one pinch zooms and moves the map at once.
+When the fingers lift, the map settles on the nearest zoom level, where it is sharpest. A touchpad pinch works too
+where the desktop passes it on (Wayland). While **Follow** is on, a pinch zooms about you and keeps following.
+
+The bar with the small handle between the map and the live list is a grip: drag it down for a bigger map and a
+shorter list, or up for the opposite. It works with a finger too. The split is kept as a share of the height, so it
+looks the same after the screen turns and the next time the app opens. Double-click the grip to go back to the usual
+split.
+
+Bottom left, the map shows how many networks each band has, Bluetooth, and your speed, heading and position (on a short
+map, such as an 8" laptop's, this readout steps aside so the road stays clear: the same numbers are on the cards
+above). Top left, a green line says how many Wi-Fi radios are scanning, how long each sweep takes, and that Bluetooth
+is on. If a radio cannot scan, it turns amber and names each adapter with the fix. A Wi-Fi adapter whose sweep has not
+finished for 25 seconds, or a Bluetooth adapter that stopped discovering, is said there too, so a gap never goes
+unnoticed.
+
+## Everything else you plug in
+
+Plug in more radios and they join the drive, each with a bar on the map beside the radio line. A bar shows only
+while its radio is plugged in.
+
+**Aircraft.** With an RTL-SDR stick, every plane it hears flies across the map, pointing where it is going, in the
+colour of its altitude, with a trail of where it flew. Each one is labelled with who it is: its callsign and
+airline (UAL1234 United), how it flies (altitude, speed) and what it is (airliner, heavy jet, light aircraft,
+helicopter, drone and the like, from what the plane itself sends). A plane beyond the edge of the map is marked at
+the edge, pointing its way, with its name and distance, the nearest few first. The **AIRCRAFT** bar says how many are
+around now (heard in the last minute) and how many this drive has logged, and names the nearest. The planes move
+smoothly between positions. A plane squawking 7500, 7600 or 7700 turns the bar red, is circled in red and is
+announced once.
+
+Tap a plane for everything about it: callsign, airline, kind, its US registration (worked out from its address, with
+no internet), the country it is registered in, altitude, speed, heading, climb, how far, its address and squawk.
+Tap the map elsewhere, or the note, to close it.
+
+The same stick does both: the wardrive logs every aircraft for WDGWars and Wardrift as before, and the map reads what
+that receiver hears, so nothing extra runs.
+
+**LoRa.** With a Meshtastic or MeshCore radio, every node it hears is drawn where it says it is (or, dashed, where it
+was heard best), with a ring each time a packet comes in. The **LORA** bar says how many nodes were heard in the last
+ten minutes, how many in all, how many packets this drive has logged, and the last one heard with its signal.
+
+Tap a bar to choose what the map shows (the planes, their trails, the LoRa nodes), to fit the map to the planes for
+a look around (it comes back to you by itself), or to open the Aircraft or LoRa page. Your choice is remembered.
 
 The map uses OpenStreetMap. With [offline maps](Offline-maps.md) it works with no connection.
 
@@ -65,3 +107,17 @@ speed, the best minute and the rows logged. From there, **Analyze this drive**, 
 
 Drive Alerts work as on Quartermaster: devices on your watch list, cameras and trackers, with the same tones. An
 alert shows as a banner across the top of every page, with **Hide** and **Quiet 10 min**.
+
+An Axon body camera always sounds a siren, two slow wails and a quick yelp like a patrol car, from the first second
+of the drive and every time one is alerted (at most once every 20 seconds, so a patrol car going by is one siren).
+Recon plays the same siren for an Axon. Choose another sound, or Silent, in Settings if you want it quieter.
+
+## Scanning without a pause
+
+Every Wi-Fi adapter starts its next sweep the moment the last one ends, on every band, and Bluetooth discovery runs
+on every Bluetooth adapter at once without stopping: a long-range USB dongle as well as the laptop's own, including
+one plugged in during the drive. If discovery stops (the adapter was switched off and on, the laptop woke from sleep,
+the Bluetooth service restarted) it is started again within five seconds. The first Bluetooth adapter listens for Low
+Energy without a break; with two or more, the others also listen for classic Bluetooth. A device heard by two adapters
+is counted once, at its strongest. Updating to this version puts these scan settings back to the maximum once, in
+case they were changed.

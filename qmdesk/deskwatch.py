@@ -6,7 +6,13 @@ subclass that feeds each sweep to the network checks as well. Every new kind is 
 logged, shown and sounded exactly like the engine's evil twin and deauth flood alerts.
 """
 
-from quartermaster import drive_watch
+from collections import deque
+import hashlib
+import os
+from pathlib import Path
+import tempfile
+
+from quartermaster import drive_watch, tones
 
 from .wids import NetworkChecks
 
@@ -22,6 +28,14 @@ KINDS = {
 NEW_TYPES = tuple(KINDS)
 HEARD_BY_SENSOR = "Sub-GHz sensor"
 
+# An Axon body camera is a police officer nearby: it always gets the siren, loud enough to hear over the road.
+AXON = "axon"
+AXON_GAP = 20.0             # seconds between two sirens: a patrol car going by is one siren, not a minute of them
+_UP, _DOWN = (620, 1500, 650, "tri", 1.0, "exp"), (1500, 620, 650, "tri", 1.0, "exp")
+_YELP = [(700, 1700, 160, "tri", 1.0, "lin"), (1700, 700, 160, "tri", 1.0, "lin")]
+# Two slow wails and a quick yelp, like a patrol car: about three and a half seconds.
+SIREN = ("Siren", [_UP, _DOWN, _UP, _DOWN] + _YELP * 3)
+
 
 def register():
     """Add the new kinds to the engine's tables. Safe to call more than once."""
@@ -35,6 +49,8 @@ def register():
         drive_watch.INCIDENTS.setdefault(kind, kind)
         drive_watch.DEFAULT_TONES.setdefault(kind, tone)
     drive_watch.HEARD_BY.setdefault("sensor", HEARD_BY_SENSOR)
+    drive_watch.DEFAULT_TONES[AXON] = "siren"
+    tones.TONES["siren"] = SIREN
     missing = tuple(kind for kind in NEW_TYPES if kind not in drive_watch.TYPES)
     if missing:
         drive_watch.TYPES = tuple(drive_watch.TYPES) + missing
@@ -78,6 +94,57 @@ class DeskWatch(drive_watch.DriveWatch):
                 self._incident(found.kind, found.tag, found.evidence, found.name, found.rssi, "wifi",
                                address=found.address)
         return super()._process(item)
+
+
+    def _sound(self, category, now):
+        """Axon body cameras: the siren every time one is alerted, from the very start of the drive, with only a
+        short gap between two. Everything else sounds as the engine decides."""
+        if category != AXON:
+            return super()._sound(category, now)
+        s = self.settings
+        tone = s["sounds"].get(AXON) or "siren"
+        if not s["tones"] or AXON in s["mute"] or tone == "silent" or tone not in tones.TONES:
+            return False
+        if now - self._tone_at.get(AXON, -1e9) < AXON_GAP:
+            return False
+        if not self.player.play(tone, s["volume"], kind=AXON, priority=drive_watch.TONE_PRIORITY.get(AXON, 99)):
+            self.no_speaker = self.no_speaker or not self.player.available()
+            return False
+        self._tone_at[AXON] = now
+        self._tones.append((now, False))
+        self._kind_tones.setdefault(AXON, deque()).append(now)
+        return True
+
+
+class ReconSound:
+    """Recon's alert sound: the siren for an Axon body camera, the usual beep for everything else."""
+
+    def __init__(self, player, recon=lambda: None, clock=None):
+        import time
+        self.player = player
+        self.recon = recon
+        self.clock = clock or time.monotonic
+        self._siren_at = -1e9
+
+    def play(self, volume="medium"):
+        recon = self.recon()
+        alerts = getattr(recon, "alerts", None)
+        latest = alerts[0] if alerts else None
+        if latest is not None and latest.get("category") == AXON:
+            now = self.clock()
+            if now - self._siren_at >= AXON_GAP:
+                self._siren_at = now
+                return self.player.play("siren", volume, kind=AXON, priority=drive_watch.TONE_PRIORITY.get(AXON, 99))
+            return False
+        return self.player.play("beep", volume, kind="recon")
+
+
+def tone_folder():
+    """Where the tones are rendered: named after how they sound, so a changed tone is never played from an old
+    copy of it."""
+    shape = hashlib.sha1(repr(sorted(tones.TONES.items())).encode()).hexdigest()[:10]
+    base = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
+    return base / ("quartermaster-desktop-tones-%d-%s" % (os.getuid(), shape))
 
 
 def factory(my_networks):

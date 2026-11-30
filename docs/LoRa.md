@@ -4,7 +4,8 @@
 
 Plug a LoRa radio into a USB port and the **LoRa** page fills itself: every Meshtastic and MeshCore node it hears,
 on the map and in a list, with every packet logged. Message over the mesh from the **Messages** tab, and pick your
-radio's preset (LongFast, LongTurbo and the rest) on the **Radio** tab.
+radio's preset (LongFast, LongTurbo and the rest) on the **Radio** tab. While you wardrive, the nodes are drawn on
+the Wardrive map too, with a LoRa bar of what is heard (see [Wardrive](Wardrive.md#everything-else-you-plug-in)).
 
 ## Radios that work
 

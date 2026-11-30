@@ -8,16 +8,17 @@ from collections import deque
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QRectF, QSortFilterProxyModel, Qt
+from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QRectF, QSortFilterProxyModel, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
-                               QSplitter, QStyle, QStyledItemDelegate, QTableView, QVBoxLayout, QWidget)
+                               QSplitter, QSplitterHandle, QStyle, QStyledItemDelegate, QTableView, QVBoxLayout,
+                               QWidget)
 
 from quartermaster.tracker import BLE, BT, WIFI
 
-from . import theme, units
+from . import drivefeeds, theme, units
 from .core import distance_m
-from .tilemap import TileMap
+from .drivefeeds import MESH, SKY, FeedBar, FeedRow, WardriveMap
 from .widgets import BandCard, Chip, Page, Reflow, StatCard, button, fmt_time, label
 
 KINDS = {"Wi-Fi + BLE": None, "Wi-Fi": (WIFI,), "Bluetooth": (BLE, BT)}
@@ -266,6 +267,122 @@ def scan_fix(error):
     return error
 
 
+# The aircraft receiver's states, in the words of a laptop rather than a Cardputer.
+DRIVE_SKY_WORDS = {"busy": "The stick is in use by another program", "no_tools": "rtl-sdr is missing: reinstall",
+                   "failed": "The receiver stopped. Trying again soon", "denied":
+                   "No permission for the stick yet: unplug it and plug it in again", "driver":
+                   "The TV driver holds the stick: restart once", "starting": "Starting"}
+
+STALL_SECONDS = 25          # a Wi-Fi adapter with no sweep finished this long is said to be stuck
+SHORT_MAP = 330             # below this height the map hides its readout at the bottom
+FOLLOW_AGAIN = 15           # seconds after the map was last dragged or pinched before it follows you again
+FOLLOW_LEAD = 0.2           # while following, you sit this share of the map behind its middle: more road ahead
+MAP_SHARE = 0.6             # the map's part of the height under the counters, until the grip is dragged
+GRIP = 16                   # the height of the grip between the map and the list: room for a finger
+
+
+class Grip(QSplitterHandle):
+    """The bar between the map and the live list: a line with a handle in the middle, gold while it is held."""
+
+    def __init__(self, orientation, parent):
+        super().__init__(orientation, parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setToolTip("Drag to make the map bigger or smaller. Double-click: back to the usual size")
+        self._held = False
+
+    def mousePressEvent(self, event):
+        self._held = True
+        self.update()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._held = False
+        self.update()
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        self.splitter().reset()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        hot = self._held or self.underMouse()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(theme.GOLD_DIM if hot else theme.LINE))
+        p.drawRect(QRectF(0, h / 2 - 0.5, w, 1))
+        pill = QRectF(w / 2 - 24, h / 2 - 3, 48, 6)
+        p.setBrush(QColor(theme.BG))
+        p.drawRoundedRect(pill.adjusted(-4, -2, 4, 2), 5, 5)
+        p.setBrush(QColor(theme.GOLD if hot else theme.FAINT))
+        p.drawRoundedRect(pill, 3, 3)
+        p.end()
+
+
+class MapSplit(QSplitter):
+    """The map over the live list, with a grip between them: drag it down for more map, up for more list.
+
+    Keeps the map's share of the height rather than pixels, so the split looks the same after the window or the
+    screen turns, and on the next start. share_changed fires once the drag stops, to be remembered."""
+
+    share_changed = Signal(float)
+
+    def __init__(self, share=MAP_SHARE, parent=None):
+        super().__init__(Qt.Orientation.Vertical, parent)
+        self.setObjectName("mapSplit")
+        self.setChildrenCollapsible(False)
+        self.setHandleWidth(GRIP)
+        self.share = share
+        self._settled = QTimer(self)
+        self._settled.setSingleShot(True)
+        self._settled.setInterval(400)
+        self._settled.timeout.connect(lambda: self.share_changed.emit(self.share))
+        self.splitterMoved.connect(self._moved)
+
+    def createHandle(self):
+        return Grip(self.orientation(), self)
+
+    def reset(self):
+        self.share = MAP_SHARE
+        self.apply()
+        self._settled.start()
+
+    def apply(self):
+        """Give the map its share of what there is now. Nothing while the list is hidden (the full-screen map)."""
+        if self.count() < 2 or self.widget(1).isHidden():
+            return
+        total = sum(self.sizes())
+        if total <= 0:
+            return
+        top = round(total * self.share)
+        self.setSizes([top, total - top])
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.apply()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.apply()
+
+    def _moved(self, *_):
+        sizes = self.sizes()
+        if len(sizes) == 2 and sum(sizes) > 0:
+            self.share = sizes[0] / sum(sizes)
+            self._settled.start()
+
+
+def map_share(prefs):
+    """The map's part of the split as last left: a share, or the pixel sizes older versions kept."""
+    share = prefs.get("wardrive_map_share")
+    if isinstance(share, (int, float)) and 0.05 < share < 0.95:
+        return float(share)
+    sizes = prefs.get("wardrive_split") or []
+    if len(sizes) == 2 and all(isinstance(v, int) and v > 80 for v in sizes):
+        return sizes[0] / sum(sizes)
+    return MAP_SHARE
+
+
 def glass(widget, radius=8):
     widget.setStyleSheet("background: rgba(%s,210); border: 1px solid %s; border-radius: %dpx; "
                          "padding: 4px 9px;" % (theme.BG_RGB, theme.LINE, radius))
@@ -283,9 +400,11 @@ class WardrivePage(Page):
         self._last_wifi = 0
         self.rate = Rate()
         self.filter = SCREEN_KINDS.get(ctl.cfg.get("live_list", "all"), "Wi-Fi + BLE")
+        self.full = False           # the map over the whole screen, with the counters on top of it
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 12, 14, 12)
         root.setSpacing(10)
+        self.root = root
 
         # Counters: one row on a laptop, two rows of three on a portrait screen.
         self.stats_box = self.counters = Reflow(min_width=112)
@@ -306,22 +425,32 @@ class WardrivePage(Page):
             self.stats_box.add(s)
         root.addWidget(self.stats_box)
 
-        self.split = QSplitter(Qt.Orientation.Vertical)
-        self.split.setChildrenCollapsible(False)
+        self.split = MapSplit(map_share(ctl.prefs))
+        self.split.share_changed.connect(lambda share: self.ctl.prefs.set("wardrive_map_share", round(share, 4)))
         root.addWidget(self.split, 1)
 
         # Map with its own controls on top
         map_box = QWidget()
         mlay = QVBoxLayout(map_box)
         mlay.setContentsMargins(0, 0, 0, 0)
-        self.map = TileMap()
+        self.map = WardriveMap()
         self.map.setMinimumHeight(150)
+        self.map.show_planes = bool(ctl.prefs.get("drive_map_planes", True))
+        self.map.show_trails = bool(ctl.prefs.get("drive_map_trails", True))
+        self.map.show_mesh = bool(ctl.prefs.get("drive_map_mesh", True))
+        self.map.picked.connect(self._map_picked)
+        # Made for driving: the arrow moves smoothly, more of the road ahead is shown, and a map dragged away
+        # comes back to you by itself.
+        self.map.glide = True
+        self.map.lead = FOLLOW_LEAD
+        self.map.resume_after = FOLLOW_AGAIN
         mlay.addWidget(self.map)
         tools = QHBoxLayout(self.map)
         tools.setContentsMargins(8, 8, 8, 8)
         self.b_follow = self._map_button("Follow", "Keep the map on you (F)", lambda on: self.map.follow(on))
         self.b_follow.setChecked(True)
         self.map.followChanged.connect(self.b_follow.setChecked)
+        self.map.followChanged.connect(lambda _on: self._follow_pill())
         self.b_heat = self._map_button("Heat", "Heat map: where the most was found", self._layers)
         self.b_route = self._map_button("Line", "Heat line: your route, coloured by how much was found on it",
                                         self._layers)
@@ -342,15 +471,39 @@ class WardrivePage(Page):
         self.gps_chip = Chip("", "warn")
         self.gps_chip.hide()
         row.addWidget(self.gps_chip, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.b_focus = button("⤢", "filter", self._focus_toggle, checkable=True)
-        self.b_focus.setToolTip("Map over the whole page (M)")
+        self.b_focus = button("⤢", "filter", self.full_screen, checkable=True)
+        self.b_focus.setToolTip("Full-screen map, with the counters on top (M)")
         row.addWidget(self.b_focus)
         col.addLayout(row)
+        self.map_tools = col        # the counters join the top of this while the map is full screen
         # What each radio is doing, and why one is not. One short line while all is well, every adapter when not.
         self.radio_line = label("", None, 8.5, QFont.Weight.DemiBold)
         self.radio_line.setTextFormat(Qt.TextFormat.PlainText)
         self.radio_line.hide()
-        col.addWidget(self.radio_line, 0, Qt.AlignmentFlag.AlignLeft)
+        # Beside it, a bar for each other radio plugged in: the aircraft an RTL-SDR stick hears, the LoRa nodes a
+        # mesh radio hears. Each shows only while its radio is there. One line when they fit, more when they do not.
+        self.feeds = FeedRow()
+        self.feeds.add(self.radio_line)
+        self.sky_bar = FeedBar(SKY, "AIRCRAFT")
+        self.mesh_bar = FeedBar(MESH, "LORA")
+        self.sky_bar.clicked.connect(lambda: self._feed_menu(SKY))
+        self.mesh_bar.clicked.connect(lambda: self._feed_menu(MESH))
+        for bar in (self.sky_bar, self.mesh_bar):
+            bar.hide()
+            self.feeds.add(bar)
+        col.addWidget(self.feeds)
+        # The plane or node tapped on the map: who it is, in a few lines. Tap the map elsewhere to close it.
+        self.pick_note = label("", None, 8.5)
+        self.pick_note.setTextFormat(Qt.TextFormat.PlainText)
+        self.pick_note.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pick_note.setToolTip("Tap to close")
+        self.pick_note.mousePressEvent = lambda _event: self._map_picked(None, clear=True)
+        self.pick_note.hide()
+        col.addWidget(self.pick_note, 0, Qt.AlignmentFlag.AlignLeft)
+        self._sky_rows, self._mesh_rows = [], []
+        self._sky_clock = time.monotonic
+        self._emergencies = set()
+        self._sweeps = {}           # interface: (sweeps, when that count was first seen)
         col.addStretch(1)
         bottom = QHBoxLayout()
         bottom.setSpacing(5)
@@ -359,6 +512,13 @@ class WardrivePage(Page):
         self.hud.setFont(theme.ui_font(8.5, QFont.Weight.DemiBold))
         glass(self.hud)
         bottom.addWidget(self.hud, 0, Qt.AlignmentFlag.AlignBottom)
+        bottom.addStretch(1)
+        # Shown while the map is not on you: one tap and it follows again (it also does by itself, soon).
+        self.b_back = button("◎  Follow me", "primary", self._recenter)
+        self.b_back.setToolTip("Put the map back on you and keep it there (F)")
+        self.b_back.setStyleSheet("padding: 5px 14px; border-radius: 15px;")
+        self.b_back.hide()
+        bottom.addWidget(self.b_back, 0, Qt.AlignmentFlag.AlignBottom)
         bottom.addStretch(1)
         self.b_center = button("◎", None, self._recenter)
         self.b_center.setToolTip("Back to where you are")
@@ -375,7 +535,7 @@ class WardrivePage(Page):
         # Live list
         self.live_box = QWidget()
         llay = QVBoxLayout(self.live_box)
-        llay.setContentsMargins(0, 8, 0, 0)
+        llay.setContentsMargins(0, 2, 0, 0)
         llay.setSpacing(6)
         bar = QHBoxLayout()
         bar.setSpacing(6)
@@ -450,22 +610,15 @@ class WardrivePage(Page):
         self.split.addWidget(self.live_box)
         self.split.setStretchFactor(0, 3)
         self.split.setStretchFactor(1, 2)
-        sizes = ctl.prefs.get("wardrive_split") or []
-        if len(sizes) == 2 and all(isinstance(v, int) and v > 80 for v in sizes):
-            self.split.setSizes(sizes)
-        self.split.splitterMoved.connect(lambda *_: self.ctl.prefs.set("wardrive_split", self.split.sizes()))
         self._fit_columns()
 
         # Keys, while this page is in view
-        for keys, call in (("Ctrl+F", self._find), ("M", lambda: self.b_focus.click()),
+        for keys, call in (("Ctrl+F", self._find), ("M", lambda: self.full_screen(not self.full)),
                            ("F", lambda: self.b_follow.click()), ("+", lambda: self.map.zoom_by(1)),
                            ("=", lambda: self.map.zoom_by(1)), ("-", lambda: self.map.zoom_by(-1)),
                            ("Escape", self._escape)):
             QShortcut(QKeySequence(keys), self, activated=call,
                       context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        if ctl.prefs.get("map_focus"):
-            self.b_focus.setChecked(True)
-            self._focus_toggle(True)
 
     def set_shape(self, shape):
         """Portrait: the filter gets its own line under the kind buttons."""
@@ -546,28 +699,67 @@ class WardrivePage(Page):
         self.ctl.prefs.set("show_plan", bool(on))
         self.refresh()
 
+    def _follow_pill(self):
+        """The Follow me button, with how long until the map comes back by itself."""
+        off = not self.map.following and self.map.position is not None
+        if off:
+            wait = self.map.resume_in()
+            self.b_back.setText("◎  Follow me" + ("  ·  %d s" % wait if wait else ""))
+        self.b_back.setVisible(off)
+
     def _recenter(self):
         self.map.follow(True)
         fix = self.ctl.gps_fix()
         if fix.get("valid"):
             self.map.set_position(fix["latitude"], fix["longitude"], self.ctl.heading())
 
-    def _focus_toggle(self, on):
-        self.stats_box.setVisible(not on)
+    def full_screen(self, on=True):
+        """The map over the whole screen: no side bar, header or live list, and the counters (Wi-Fi by band,
+        Bluetooth, the last minute, open Wi-Fi, alerts, the drive) on top of the map. M, Esc or ⤡ come back."""
+        on = bool(on)
+        self.b_focus.setChecked(on)
+        if on == self.full:
+            return
+        self.full = on
+        win = self.window()
+        if hasattr(win, "map_full_screen"):
+            win.map_full_screen(on)
         self.live_box.setVisible(not on)
-        self.b_focus.setText("⤡" if on else "⤢")
-        self.b_focus.setToolTip(("Back to the counters and the list" if on else "Map over the whole page") + " (M)")
-        self.ctl.prefs.set("map_focus", bool(on))
+        self.root.setContentsMargins(*((0, 0, 0, 0) if on else (14, 12, 14, 12)))
+        if on:
+            self.root.removeWidget(self.stats_box)
+            self.map_tools.insertWidget(0, self.stats_box)
+        else:
+            self.map_tools.removeWidget(self.stats_box)
+            self.root.insertWidget(0, self.stats_box)
+        self.stats_box.show()           # a widget that moves to a new parent is hidden until shown again
+        for card in self.stats_box.widgets():
+            card.setProperty("overlay", on)
+            card.style().unpolish(card)
+            card.style().polish(card)
+        self.b_focus.setText("⤡  Exit" if on else "⤢")
+        self.b_focus.setToolTip("Leave the full-screen map (Esc)" if on else
+                                "Full-screen map, with the counters on top (M)")
+        if on:
+            self.b_focus.setFocus()     # so Esc and the page's keys reach this page
+            if hasattr(win, "toast"):
+                win.toast("Full-screen map. Esc or Exit to come back", theme.GOLD, 2.5)
+        self.split.apply()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if self.full and not event.spontaneous() and self.window().isVisible():
+            self.full_screen(False)     # another page opened: the window gets its side bar back
 
     def _escape(self):
-        if self.b_focus.isChecked():
-            self.b_focus.click()
+        if self.full:
+            self.full_screen(False)
         elif self.search.text():
             self.search.clear()
 
     def _find(self):
-        if self.b_focus.isChecked():
-            self.b_focus.click()
+        if self.full:
+            self.full_screen(False)
         self.search.setFocus()
         self.search.selectAll()
 
@@ -576,9 +768,11 @@ class WardrivePage(Page):
         Trouble: one line per adapter, with the fix."""
         if not running:
             self.radio_line.hide()
+            self._sweeps.clear()
             return
         known = {a["interface"]: a for a in self.ctl.hw.adapters}
         lines, trouble, scanning, sweeps = [], False, 0, []
+        now = time.monotonic()
         for radio in st.get("adapters") or ():
             if "interface" not in radio or "sweeps" not in radio:
                 continue
@@ -593,6 +787,13 @@ class WardrivePage(Page):
                 if seconds:
                     sweeps.append(seconds)
                 state = "scanning · sweep %d%s" % (radio["sweeps"], " · %.1f s each" % seconds if seconds else "")
+                # A sweep that never ends is a gap in what is heard: said, so it is never silent.
+                count, since = self._sweeps.get(name, (None, now))
+                if count != radio["sweeps"]:
+                    self._sweeps[name] = (radio["sweeps"], now)
+                elif now - since > max(STALL_SECONDS, 4 * (seconds or 0)):
+                    trouble = True
+                    state = "no sweep has finished for %d s: unplug it and plug it in again" % (now - since)
             else:
                 state = "starting"
             lines.append("%s  %s GHz  ·  %s" % (name, bands, state))
@@ -602,15 +803,31 @@ class WardrivePage(Page):
         if not lines:
             lines.append("No Wi-Fi adapter is scanning. Check the Hardware page.")
             trouble = True
+        # Bluetooth: every adapter discovering, or why one is not.
+        ble = getattr(self.ctl.drive, "ble", None)
+        adapters = ble.status() if hasattr(ble, "status") else []
+        bt_on = sum(1 for a in adapters if a.get("discovering"))
+        for a in adapters:
+            if not a.get("discovering"):
+                trouble = True
+                lines.append("%s  Bluetooth  ·  %s" % (a["name"], a.get("error") or "starting"))
+        if st.get("ble_error"):
+            trouble = True
+            lines.append("Bluetooth  ·  %s" % st["ble_error"])
+        elif bt_on:
+            lines.append("Bluetooth  ·  %s" % ", ".join("%s %s" % (a["name"], "LE + classic" if a.get("classic")
+                                                                     else "LE") for a in adapters))
         if st.get("waiting_for_fix") and st.get("skipped_no_fix"):
             lines.append("{:,} sightings heard; counting starts at the GPS fix".format(st["skipped_no_fix"]))
             trouble = True
         if trouble:
             text = "\n".join(lines)
         else:
-            text = "●  %d radio%s scanning" % (scanning, "" if scanning == 1 else "s")
+            text = "●  %d Wi-Fi radio%s" % (scanning, "" if scanning == 1 else "s")
             if sweeps:
                 text += "  ·  %.1f s sweeps" % (sum(sweeps) / len(sweeps))
+            if bt_on:
+                text += ("  ·  Bluetooth ×%d" % bt_on) if bt_on > 1 else "  ·  Bluetooth"
             if not scanning:
                 text = "●  Radios starting"
         self.radio_line.setText(text)
@@ -620,6 +837,149 @@ class WardrivePage(Page):
                                                                           else theme.GREEN))
         self.radio_line.adjustSize()
         self.radio_line.show()
+
+    # The other radios on the map
+    def _feed_menu(self, kind):
+        """What a bar's tap offers: whether its layer is drawn, and its own page."""
+        menu = QMenu(self)
+        if kind == SKY:
+            items = (("Show the aircraft on the map", "drive_map_planes", "show_planes"),
+                     ("Show where they flew", "drive_map_trails", "show_trails"))
+            page, words = "Aircraft", "Open the Aircraft page"
+        else:
+            items = (("Show the LoRa nodes on the map", "drive_map_mesh", "show_mesh"),)
+            page, words = "LoRa", "Open the LoRa page"
+        for text, key, attr in items:
+            act = QAction(text, menu)
+            act.setCheckable(True)
+            act.setChecked(getattr(self.map, attr))
+            act.toggled.connect(lambda on, k=key, a=attr: self._layer(k, a, on))
+            menu.addAction(act)
+        if kind == SKY and self._sky_rows:
+            menu.addAction("Fit the map to the planes", self._fit_planes)
+        menu.addSeparator()
+        win = self.window()
+        menu.addAction(words, lambda: win.open_page(page) if hasattr(win, "open_page") else None)
+        bar = self.sky_bar if kind == SKY else self.mesh_bar
+        menu.exec(bar.mapToGlobal(bar.rect().bottomLeft()))
+
+    def _layer(self, key, attr, on):
+        setattr(self.map, attr, bool(on))
+        self.ctl.prefs.set(key, bool(on))
+        self.sky_bar.set_dimmed(not self.map.show_planes)
+        self.mesh_bar.set_dimmed(not self.map.show_mesh)
+        if not on and self.map.selected and (self.map.selected[0] == "plane") == (attr != "show_mesh"):
+            self._map_picked(None, clear=True)
+        self.map.set_planes(self._sky_rows)
+        self.map.update()
+
+    def _fit_planes(self):
+        """A look at the sky around you: the map takes in every plane, and comes back to you by itself."""
+        spots = [(p["lat"], p["lon"]) for p in self._sky_rows if p["lat"] is not None]
+        if not spots:
+            return
+        if self.map.position is not None:
+            spots.append(self.map.position[:2])
+        self.map.follow(False)
+        self.map.hold()
+        self.map.fit(spots, margin=70, max_zoom=13)
+        self.map.update()
+
+    def _map_picked(self, found, clear=False):
+        if clear:
+            self.map.selected = None
+            self.map.update()
+        self._pick_note()
+
+    def _pick_note(self):
+        chosen = self.map.chosen()
+        if chosen is None:
+            self.pick_note.hide()
+            return
+        miles = units.imperial(self.ctl.cfg, self.ctl.prefs)
+        text = (drivefeeds.plane_detail(chosen, miles) if self.map.selected[0] == "plane" else
+                drivefeeds.node_detail(chosen, miles))
+        self.pick_note.setText(text)
+        glass(self.pick_note)
+        self.pick_note.adjustSize()
+        self.pick_note.show()
+
+    def _feeds(self, st, running, miles):
+        """The aircraft and LoRa bars, and what the map draws for them."""
+        ctl = self.ctl
+        self.map.miles = miles
+        fix = st.get("gps") or {}
+        here = (fix["latitude"], fix["longitude"]) if fix.get("valid") else None
+        sky, logged, why = ctl.drive_sky(st)
+        clock = getattr(sky, "mono", None)
+        self._sky_clock = clock if callable(clock) else time.monotonic
+        planes = drivefeeds.sky_planes(sky, here, self._sky_clock())
+        self._sky_rows = planes
+        self.map.set_planes(planes, self._sky_clock)
+        adsb_state = (st.get("adsb") or {}).get("state") if running else None
+        show_sky = (sky is not None or (running and st.get("adsb") is not None)) and \
+            not (adsb_state == "no_dongle" and not planes)
+        if show_sky:
+            values, detail, alarm = drivefeeds.sky_bar(planes, logged if running else None, DRIVE_SKY_WORDS.get(
+                adsb_state, why), miles)
+            chosen = self.map.chosen() if self.map.selected and self.map.selected[0] == "plane" else None
+            if chosen is not None and not alarm:
+                first, second = drivefeeds.plane_lines(chosen)
+                detail = first + ("  ·  " + second if second else "")
+            self.sky_bar.set(values, detail, theme.CYAN, alarm)
+        self.sky_bar.set_dimmed(not self.map.show_planes)
+        self.sky_bar.setVisible(show_sky)
+        self._toast_emergencies(planes)
+
+        hub = ctl.lora
+        status = {}
+        if hub is not None:
+            try:
+                status = hub.status()
+            except Exception:
+                status = {}
+        show_mesh = bool(status.get("enabled", True) and status.get("radios"))
+        nodes = drivefeeds.mesh_nodes(hub) if show_mesh else []
+        self._mesh_rows = nodes
+        self.map.set_nodes(nodes)
+        if show_mesh:
+            values, detail, alarm = drivefeeds.mesh_bar(nodes, status, status.get("lines") if running else
+                                                         status.get("packets"), miles)
+            if not running:
+                values[-1] = (values[-1][0], "heard")
+            self.mesh_bar.set(values, detail, theme.MESHTASTIC, alarm)
+        self.mesh_bar.set_dimmed(not self.map.show_mesh)
+        self.mesh_bar.setVisible(show_mesh)
+        # A short map (an 8" laptop) keeps its middle for the road: the band counts are on the cards above anyway.
+        self.hud.setVisible(self.full or self.map.height() >= SHORT_MAP)
+        self._pick_note()
+        self._safe_area()
+
+    def _toast_emergencies(self, planes):
+        """A plane squawking 7500, 7600 or 7700 is said once, over any page."""
+        for plane in planes:
+            if plane["info"]["emergency"] and plane["code"] not in self._emergencies:
+                self._emergencies.add(plane["code"])
+                win = self.window()
+                if hasattr(win, "toast"):
+                    win.toast("%s is squawking %s: %s" % (plane["info"]["name"], plane["squawk"],
+                                                          plane["info"]["emergency"].lower()), theme.RED, 8)
+
+    def _safe_area(self):
+        """The part of the map between the controls on top and the readout at the bottom, where planes beyond the
+        map are marked at its edge."""
+        top = 0
+        for w in (self.b_follow, self.b_focus, self.feeds, self.stats_box):
+            if w.isVisible() and w.parentWidget() is not None and self.map.isAncestorOf(w):
+                top = max(top, w.mapTo(self.map, w.rect().bottomLeft()).y())
+        bottom = self.map.height()
+        for w in (self.hud, self.b_center):
+            if w.isVisible():
+                bottom = min(bottom, w.mapTo(self.map, w.rect().topLeft()).y())
+        if bottom - top > 80:
+            self.map.safe = QRectF(0, top + 4, self.map.width(), bottom - top - 8)
+        else:
+            self.map.safe = None
 
     def _hud(self, st, fix, miles):
         bands = st.get("bands") or {}
@@ -680,6 +1040,7 @@ class WardrivePage(Page):
         row = self._row(index)
         if row is not None and row["lat"] is not None:
             self.map.follow(False)
+            self.map.hold()
             self.map.center = (row["lat"], row["lon"])
             self.map.set_markers([(row["lat"], row["lon"], theme.GOLD, row["name"])])
 
@@ -844,6 +1205,8 @@ class WardrivePage(Page):
             self.gps_chip.set("No GPS", "bad" if running else "")
             self.gps_chip.show()
         self._radio_line(st, running)
+        self._feeds(st, running, miles)
+        self._follow_pill()
         self._hud(st, fix, miles)
         self.map.set_route(ctl.route_heat())
         shown = bool(ctl.prefs.get("show_plan"))

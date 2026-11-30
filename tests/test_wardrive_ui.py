@@ -536,3 +536,61 @@ def test_follow_me_button_on_the_wardrive_map(app, tmp_path):
     finally:
         page.toggle()
         window.close()
+
+
+def test_every_map_in_the_app_pinches(app, tmp_path):
+    """Touch screen and touchpad pinch on every map of every page, as the base map does it."""
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QNativeGestureEvent
+    from PySide6.QtTest import QTest
+    from qmdesk.tilemap import TileMap
+    from qmdesk.window import MainWindow
+
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    window = MainWindow(ctl, splash=False)
+    window.resize(960, 600)
+    window.show()
+    run(app, 0.3, window)
+    seen = []
+    for name, page in window.pages.items():
+        maps = page.findChildren(TileMap)
+        if not maps:
+            continue
+        window.open_page(name)
+        app.processEvents()
+        for m in maps:
+            seen.append(type(m).__name__)
+            m.follow(False)
+            m.zoom = 12
+            w, h = max(m.width(), 200), max(m.height(), 160)
+            mid = QPointF(w / 2, h / 2)
+            # Two fingers spread to twice as far apart: one level in, then it settles on it.
+            m.touch({1: mid - QPointF(30, 0), 2: mid + QPointF(30, 0)})
+            m.touch({1: mid - QPointF(60, 0), 2: mid + QPointF(60, 0)})
+            assert abs(m.zoom - 13) < 1e-6, (name, type(m).__name__, m.zoom)
+            m.touch({})
+            QTest.qWait(250)
+            assert m.zoom == 13, (name, type(m).__name__)
+            # A touchpad pinch out, as Wayland and X11 (XInput 2.4) report it.
+            for _ in range(6):
+                event = QNativeGestureEvent(Qt.NativeGestureType.ZoomNativeGesture, QTest.createTouchDevice(),
+                                            2, mid, mid, mid, 0.12, QPointF(0, 0))
+                assert m.event(event), (name, type(m).__name__)
+            assert m.zoom > 13.9
+            m.event(QNativeGestureEvent(Qt.NativeGestureType.EndNativeGesture, QTest.createTouchDevice(),
+                                        2, mid, mid, mid, 0.0, QPointF(0, 0)))
+            QTest.qWait(250)
+            assert m.zoom == 14, (name, type(m).__name__, m.zoom)
+    assert {"WardriveMap", "MeshMap", "SightingsMap", "SkyMap", "AnalyzeMap", "LogMap", "TileMap"} <= set(seen), seen
+    window.close()
+
+
+def test_a_log_map_keeps_a_pinched_view(app):
+    from PySide6.QtCore import QPointF
+    from qmdesk.logview import LogMap
+    m = LogMap()
+    m._fit_wanted = True
+    m.touch({1: QPointF(80, 80), 2: QPointF(120, 80)})
+    m.touch({1: QPointF(60, 80), 2: QPointF(140, 80)})
+    m.touch({})
+    assert not m._fit_wanted

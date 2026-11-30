@@ -386,13 +386,8 @@ class LogMap(TileMap):
         if getattr(self, "_fit_wanted", False):
             self._fit_now()
 
-    def mousePressEvent(self, event):
-        self._fit_wanted = False
-        super().mousePressEvent(event)
-
-    def wheelEvent(self, event):
-        self._fit_wanted = False
-        super().wheelEvent(event)
+    def user_moved(self):
+        self._fit_wanted = False        # dragged, zoomed or pinched: leave the view where the person put it
 
     def _pick(self, lat, lon):
         here = self.to_screen(lat, lon)

@@ -198,6 +198,10 @@ class TileMap(QWidget):
         self.followChanged.emit(on)
         self.update()
 
+    def user_moved(self):
+        """Called whenever the person drags or zooms the map, by mouse, wheel, finger or touchpad. A map that
+        keeps fitting itself to what it shows stops doing so here."""
+
     def hold(self):
         """You are looking around the map: follow again only after resume_after seconds without a touch."""
         if self.resume_after and not self.following:
@@ -655,6 +659,7 @@ class TileMap(QWidget):
         if self.following:
             self.follow(False)
         self.hold()
+        self.user_moved()
         cx, cy = world_px(*center, self.zoom)
         self.center = latlon(cx - delta.x(), cy - delta.y(), self.zoom)
         self._drag = (start, center, True)
@@ -666,6 +671,7 @@ class TileMap(QWidget):
         self._drag = None
 
     def mouseDoubleClickEvent(self, event):
+        self.user_moved()
         self.zoom_by(1, event.position())
 
     def wheelEvent(self, event):
@@ -679,6 +685,7 @@ class TileMap(QWidget):
         while abs(self._wheel) >= 120:
             step = 1 if self._wheel > 0 else -1
             self._wheel -= 120 * step
+            self.user_moved()
             self.zoom_by(step, event.position())
         event.accept()
 
@@ -751,6 +758,7 @@ class TileMap(QWidget):
             a, b = points[ids[0]], points[ids[1]]
             mid = (a + b) / 2
             t["at"] = mid
+            self.user_moved()
             zoom = max(MIN_ZOOM, min(MAX_ZOOM, t["zoom"] + math.log2(max(8.0, math.hypot(*(b - a).toTuple())) /
                                                                      t["gap"])))
             if self.following:
@@ -771,6 +779,7 @@ class TileMap(QWidget):
         if self.following:
             self.follow(False)
         self.hold()
+        self.user_moved()
         cx, cy = world_px(*t["center"], self.zoom)
         self.center = latlon(cx - delta.x(), cy - delta.y(), self.zoom)
         self.update()
@@ -782,6 +791,7 @@ class TileMap(QWidget):
         if last is not None and now - last[0] < QApplication.doubleClickInterval() / 1000.0 and \
                 abs(point.x() - last[1].x()) + abs(point.y() - last[1].y()) < 40:
             self._last_tap = None
+            self.user_moved()
             self.zoom_by(1, point)
             return
         self.clicked.emit(*self.to_latlon(point))
@@ -793,6 +803,7 @@ class TileMap(QWidget):
             if self._snap.state() == QVariantAnimation.State.Running:
                 self._snap.stop()
             self._gesture_at = event.position()
+            self.user_moved()
             self.set_zoom(self.zoom + math.log2(max(0.25, 1.0 + event.value())), self._gesture_at)
             self._gesture_end.start()
             return True

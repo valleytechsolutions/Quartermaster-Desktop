@@ -7,6 +7,7 @@
 #
 # Run it as your own user, not with sudo: it asks for your password when it needs it.
 # QMDESK_NO_HELPER=1 skips the radio helper. QMDESK_NO_DESKTOP_ICON=1 skips the desktop icon.
+# QMDESK_NO_MESHTASTICD=1 skips setting up meshtasticd for a USB LoRa stick that is plugged in.
 
 if [ -z "${BASH_VERSION:-}" ]; then
     # Started with sh: run again with bash, which this installer is written for.
@@ -176,6 +177,30 @@ if [ "${QMDESK_NO_HELPER:-0}" != "1" ]; then
     fi
     sudo systemctl enable --now quartermaster-radio.socket >/dev/null 2>&1 \
         || warn "The radio helper did not start. Normal scanning still works; Deep scan may not."
+fi
+
+# 6b. A USB LoRa stick that is a USB-to-SPI bridge (Elecrow MeshStick, MeshToad, Glytch Mesh Mod) needs meshtasticd,
+# Meshtastic's Linux service. When one is plugged in and meshtasticd is not there yet, set it up now.
+if [ "${QMDESK_NO_MESHTASTICD:-0}" != "1" ] && ! command -v meshtasticd >/dev/null 2>&1; then
+    stick=""
+    for dev in /sys/bus/usb/devices/*; do
+        [ "$(cat "$dev/idVendor" 2>/dev/null):$(cat "$dev/idProduct" 2>/dev/null)" = "1a86:5512" ] || continue
+        stick="$(cat "$dev/product" 2>/dev/null || true)"
+        [ -n "$stick" ] || stick="USB LoRa stick"
+        break
+    done
+    if [ -n "$stick" ]; then
+        case "$(printf '%s' "$stick" | tr '[:lower:]' '[:upper:]' | tr -d ' ')" in
+            *MESHSTICK*) yaml="lora-usb-meshstick-1262.yaml" ;;
+            *RAK19714*) yaml="lora-usb-rak19714.yaml" ;;
+            *FRAMETASTIC*) yaml="lora-usb-frametastic-1262.yaml" ;;
+            *PIGGY*) yaml="lora-piggystick-lr1121.yaml" ;;
+            *) yaml="lora-usb-meshtoad-e22.yaml" ;;
+        esac
+        say "Setting up meshtasticd for the LoRa stick ($stick)"
+        sudo bash "$APP/qmdesk/assets/meshtasticd-setup.sh" "$yaml" \
+            || warn "meshtasticd was not set up. The LoRa page's Radio tab can try again."
+    fi
 fi
 
 # 7. Permission for radios, GPS and Bluetooth.

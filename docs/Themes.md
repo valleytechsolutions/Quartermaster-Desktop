@@ -13,7 +13,7 @@ always looks the same.
 | **Quartermaster** | The original look and the default: deep blue-black with a gold accent. |
 | **Light** | Daylight. White cards on soft grey, a deep gold accent and darker signal colours so everything reads in the sun. Online map tiles are shown as they are, not darkened. |
 | **Dark** | Neutral graphite with a silver accent. Nothing tinted, calm and plain. |
-| **WDGWars** | For territory runs: battle-map black with a lime accent. |
+| **WDGWars** | The WDGWars colours: blue-black with a teal accent, magenta and purple, and neon green for good news. |
 | **Tactical** | Olive drab and sand, the colours of a field kit. Soft on the eyes over a long session. |
 | **Arctic** | Blue slate with an ice accent. The Wi-Fi total is white there, so it never looks like the 5 GHz blue. |
 | **Night Drive** | For driving after dark: dim, and red wherever it can be, so the screen keeps your night vision and lights the car as little as possible. Band and alert colours are dimmed but kept, so they still mean the same. |

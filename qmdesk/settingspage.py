@@ -271,12 +271,6 @@ class SettingsPage(Page):
         self.lock_note.setStyleSheet("color: %s;" % theme.AMBER)
         lay.addWidget(self.lock_note)
 
-        # API keys: what used to be the Uploads page.
-        from .pages import ApiKeysCard
-        self.scroll = scroll
-        self.keys = ApiKeysCard(ctl)
-        lay.addWidget(self.keys)
-
         # Scan profiles: one click to the most thorough scanning the hardware can do.
         prof, pl = card(QGridLayout, spacing=10)
         pl.setColumnStretch(1, 1)
@@ -382,6 +376,10 @@ class SettingsPage(Page):
                 self.rows[key] = row
                 row += 1
             lay.addWidget(box)
+        # API keys, last: what used to be the Uploads page. Saved keys are locked behind Test, Change and Remove.
+        from .pages import ApiKeysCard
+        self.keys = ApiKeysCard(ctl)
+        lay.addWidget(self.keys)
         lay.addStretch(1)
         self._loading = False
         # On a narrow screen each setting's help goes under its name and control instead of between them.
@@ -627,12 +625,11 @@ class SettingsPage(Page):
         self.refresh()
 
     def show_keys(self):
-        """Scroll to API Keys and put the cursor in the first key."""
+        """Scroll to API Keys, at the bottom, and put the cursor in the first key still to add (else on Test)."""
+        self.body.layout().activate()
         self.scroll.ensureWidgetVisible(self.keys, 0, 0)
         self.scroll.verticalScrollBar().setValue(self.keys.y() - 8)
-        first = next(iter(self.keys.fields.values()), None)
-        if first is not None:
-            first.setFocus()
+        self.keys.first_focus().setFocus()
 
     def refresh(self):
         cfg = self.ctl.cfg

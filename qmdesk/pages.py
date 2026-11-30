@@ -14,7 +14,7 @@ from quartermaster import accounts
 
 from . import __version__, logbook, theme
 from .logview import LogAnalyzer
-from .widgets import Chip, EmptyHint, FitLabel, Page, button, card, fmt_size, label
+from .widgets import Chip, ElideLabel, EmptyHint, FitLabel, Page, button, card, fmt_size, label
 
 
 def table(columns, stretch=0):
@@ -358,19 +358,219 @@ class LogsPage(Page):
         self._selection_changed()
 
 
+# Each site's keys: (site, [(field, what it is, where to find it)]), from the engine's list.
+SITE_FIELDS = [(service, [f for f in accounts.FIELDS if f[0] in accounts.SERVICES[service]])
+               for service in accounts.SERVICE_NAMES]
+CONFIRM_SECONDS = 4
+
+
+class SiteKeys(QFrame):
+    """One site on the API Keys card. With no key it shows boxes to paste one into. Once a key is saved the boxes
+    go away: the key shows only as its last four characters beside Test, and it can be replaced only with Change
+    or taken off with Remove (pressed twice), so it is never typed over by accident."""
+
+    def __init__(self, card, service, fields, parent=None):
+        super().__init__(parent)
+        self.card, self.ctl, self.service, self.field_list = card, card.ctl, service, fields
+        self.name = accounts.SERVICE_NAMES[service]
+        self.setObjectName("siteKeys")
+        self.saved = False
+        self.changing = False
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+
+        # The saved key: name, last four, test result; then what was sent, and Test, Change, Remove.
+        self.locked = QWidget()
+        ll = QVBoxLayout(self.locked)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setSpacing(6)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(label(self.name, None, 10.5, QFont.Weight.DemiBold))
+        self.mask = Chip("", "ok")
+        top.addWidget(self.mask)
+        top.addStretch(1)
+        self.result = Chip("")
+        self.result.hide()
+        top.addWidget(self.result)
+        ll.addLayout(top)
+        low = QHBoxLayout()
+        low.setSpacing(8)
+        self.sent = ElideLabel("")
+        self.sent.setObjectName("muted")
+        self.sent.setFont(theme.ui_font(9))
+        low.addWidget(self.sent, 1)
+        self.b_test = button("Test key", "primary", self.test)
+        self.b_test.setToolTip("Ask %s whether this key works. Nothing is uploaded." % self.name)
+        low.addWidget(self.b_test)
+        self.b_change = button("Change", None, self.change)
+        self.b_change.setToolTip("Paste a new %s key in place of this one" % self.name)
+        low.addWidget(self.b_change)
+        self.b_remove = button("Remove", None, self.remove)
+        self.b_remove.setToolTip("Take the %s key off this computer" % self.name)
+        low.addWidget(self.b_remove)
+        ll.addLayout(low)
+        lay.addWidget(self.locked)
+        self._confirm = QTimer(self)
+        self._confirm.setSingleShot(True)
+        self._confirm.timeout.connect(self._unarm)
+
+        # No key yet, or Change pressed: a box for each part of the key, then Save (and Cancel when changing).
+        self.editor = QWidget()
+        el = QGridLayout(self.editor)
+        el.setContentsMargins(0, 0, 0, 0)
+        el.setHorizontalSpacing(8)
+        el.setVerticalSpacing(6)
+        el.setColumnStretch(0, 1)
+        self.title = label(self.name, None, 10.5, QFont.Weight.DemiBold)
+        el.addWidget(self.title, 0, 0, 1, 3)
+        self.edits = {}
+        row = 1
+        for field, what, where in fields:
+            edit = QLineEdit()
+            edit.setEchoMode(QLineEdit.EchoMode.Password)
+            edit.setPlaceholderText("%s, from %s" % (what, where))
+            if field == "wigle_name":
+                edit.setToolTip("Or paste WiGLE's \"Encoded for use\" text here: it fills in both")
+            edit.setClearButtonEnabled(True)
+            edit.returnPressed.connect(self.save)
+            edit.textChanged.connect(self._typed)
+            self.edits[field] = edit
+            el.addWidget(edit, row, 0)
+            row += 1
+        self.b_save = button("Save", "primary", self.save)
+        self.b_save.setEnabled(False)
+        self.b_cancel = button("Cancel", None, self.cancel)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        buttons.addWidget(self.b_save)
+        buttons.addWidget(self.b_cancel)
+        el.addLayout(buttons, row - 1, 1, 1, 2, Qt.AlignmentFlag.AlignBottom)
+        lay.addWidget(self.editor)
+        self.show_state(card.saved)
+
+    # What shows
+
+    def show_state(self, saved_keys):
+        self.saved = accounts.configured(saved_keys, self.service)
+        if self.saved:
+            last = saved_keys[self.field_list[-1][0]]
+            self.mask.set("Key saved  %s" % accounts.masked(last), "ok")
+            self.mask.setToolTip("Only the last four characters are shown")
+        editing = self.changing or not self.saved
+        self.locked.setVisible(not editing)
+        self.editor.setVisible(editing)
+        self.b_cancel.setVisible(self.changing and self.saved)
+        self.title.setText(("New %s key" if self.changing and self.saved else "%s") % self.name)
+        if not editing:
+            for edit in self.edits.values():
+                edit.clear()
+
+    def _typed(self, _text=""):
+        # Save lights up once every part is filled in. WiGLE's "Encoded for use" text in the first box is enough.
+        texts = [e.text().strip() for e in self.edits.values()]
+        whole = all(texts) or (self.service == "wigle" and texts and accounts.split_encoded(texts[0]) is not None)
+        self.b_save.setEnabled(bool(whole))
+
+    def first_edit(self):
+        return next(iter(self.edits.values())) if self.editor.isVisible() else None
+
+    # What the buttons do
+
+    def save(self):
+        if not self.b_save.isEnabled():
+            return
+        changes = {f: e.text().strip() for f, e in self.edits.items() if e.text().strip()}
+        if self.service == "wigle" and "wigle_token" not in changes:
+            pair = accounts.split_encoded(changes.pop("wigle_name", ""))
+            if not pair:
+                return
+            changes = {"wigle_name": pair[0], "wigle_token": pair[1]}
+        self.ctl.save_keys(changes)
+        self.changing = False
+        self.card.reload()
+        win = self.window()
+        if self.saved:
+            if hasattr(win, "toast"):
+                win.toast("%s key saved. Testing it now." % self.name, theme.GREEN)
+            self.test()
+        elif hasattr(win, "toast"):
+            win.toast("That did not look like a %s key" % self.name, theme.AMBER)
+
+    def change(self):
+        self._unarm()
+        self.changing = True
+        self.result.hide()
+        self.show_state(self.card.saved)
+        edit = self.first_edit()
+        if edit is not None:
+            edit.setFocus()
+
+    def cancel(self):
+        self.changing = False
+        self.show_state(self.card.saved)
+
+    def remove(self):
+        if not self._confirm.isActive():
+            # Pressed once: ask again on the button itself, which needs no pop-up and works with a finger.
+            self.b_remove.setText("Press again to remove")
+            self.b_remove.setObjectName("danger")
+            self.b_remove.style().unpolish(self.b_remove)
+            self.b_remove.style().polish(self.b_remove)
+            self._confirm.start(CONFIRM_SECONDS * 1000)
+            return
+        self._unarm()
+        self.ctl.save_keys({field: "" for field, _w, _h in self.field_list})
+        self.result.hide()
+        self.card.reload()
+        win = self.window()
+        if hasattr(win, "toast"):
+            win.toast("%s key removed from this computer" % self.name)
+
+    def _unarm(self):
+        self._confirm.stop()
+        if self.b_remove.objectName() == "danger":
+            self.b_remove.setText("Remove")
+            self.b_remove.setObjectName("")
+            self.b_remove.style().unpolish(self.b_remove)
+            self.b_remove.style().polish(self.b_remove)
+
+    def test(self):
+        self.result.set("Testing…")
+        self.result.show()
+        self.b_test.setEnabled(False)
+        self.ctl.test_key(self.service, self._tested)
+
+    def _tested(self, service, outcome):
+        good = getattr(outcome, "state", "") == "done"
+        text = "Works" if good else (getattr(outcome, "detail", "") or "Failed")
+
+        def show():
+            self.result.set(text, "ok" if good else "bad")
+            self.result.show()
+            self.b_test.setEnabled(True)
+        win = self.window()
+        if hasattr(win, "later"):
+            win.later(show)
+        else:
+            QTimer.singleShot(0, self, show)
+
+    def set_sent(self, text):
+        self.sent.setText(text)
+
+
 class ApiKeysCard(QFrame):
     """Settings > API Keys: the WiGLE, WDGWars and Wardrift keys that send logs and read your Stats, what each site
-    has been sent, and Upload now."""
+    has been sent, and Upload now. A saved key is locked behind Test, Change and Remove."""
 
     def __init__(self, ctl, parent=None):
         super().__init__(parent)
         self.ctl = ctl
         self.setObjectName("card")
-        kl = QGridLayout(self)
+        kl = QVBoxLayout(self)          # not a grid, so Settings' narrow-screen restacking leaves it be
         kl.setContentsMargins(14, 12, 14, 12)
-        kl.setHorizontalSpacing(10)
-        kl.setVerticalSpacing(8)
-        kl.setColumnStretch(1, 1)
+        kl.setSpacing(10)
         head = QHBoxLayout()
         head.addWidget(label("API KEYS", "section", 9.5))
         self.state = label("", "muted", 9, wrap=True)      # wraps on a narrow screen rather than pushing it wide
@@ -379,74 +579,58 @@ class ApiKeysCard(QFrame):
         self.b_upload = button("Upload now", "primary", self.upload)
         self.b_upload.setToolTip("Send every finished log to the sites with a key")
         head.addWidget(self.b_upload)
-        kl.addLayout(head, 0, 0, 1, 3)
+        kl.addLayout(head)
         kl.addWidget(label("One key per site sends your finished logs there and reads your numbers on the Stats "
-                           "page.", "help", 9, wrap=True), 1, 0, 1, 3)
-        self.fields, self.tests, self.sent = {}, {}, {}
-        saved = ctl.accounts()
-        row = 2
-        for field, name, where in accounts.FIELDS:
-            kl.addWidget(label(name, None, 10.5, QFont.Weight.DemiBold), row, 0)
-            edit = QLineEdit()
-            edit.setEchoMode(QLineEdit.EchoMode.Password)
-            edit.setPlaceholderText("From %s" % where)
-            if saved.get(field):
-                edit.setPlaceholderText("Saved. Type to replace it.")
-            edit.returnPressed.connect(self.save_keys)
-            self.fields[field] = edit
-            kl.addWidget(edit, row, 1, 1, 2)
-            row += 1
-        # Each site: what it has been sent, and a test of its key.
-        for service, name in accounts.SERVICE_NAMES.items():
-            line = QHBoxLayout()
-            line.setSpacing(8)
-            line.addWidget(label(name, None, 10, QFont.Weight.DemiBold))
-            sent = label("", "muted", 9)
-            self.sent[service] = sent
-            line.addWidget(sent, 1)
-            chip = Chip("")
-            chip.hide()
-            self.tests[service] = chip
-            line.addWidget(chip)
-            line.addWidget(button("Test", None, lambda _=False, s=service: self.test(s)))
-            kl.addLayout(line, row, 0, 1, 3)
-            row += 1
-        bottom = QHBoxLayout()
-        bottom.setSpacing(12)
-        bottom.addWidget(button("Save keys", "primary", self.save_keys))
-        bottom.addWidget(label("Kept on this computer only, readable by your user alone.", "help", 9, wrap=True), 1)
-        kl.addLayout(bottom, row, 0, 1, 3)
+                           "page. Once saved, a key is locked: test it, or press Change to paste a new one.", "help",
+                           9, wrap=True))
+        self.saved = ctl.accounts()
+        self.sites = {}
+        self.fields = {}            # every key box, by field
+        for i, (service, fields) in enumerate(SITE_FIELDS):
+            if i:
+                rule = QFrame()
+                rule.setObjectName("rule")
+                rule.setFixedHeight(1)
+                rule.setStyleSheet("background: %s;" % theme.LINE)
+                kl.addWidget(rule)
+            site = SiteKeys(self, service, fields)
+            self.sites[service] = site
+            self.fields.update(site.edits)
+            kl.addWidget(site)
+        kl.addWidget(label("Kept on this computer only, readable by your user alone.", "help", 9, wrap=True))
+
+    @property
+    def tests(self):
+        return {service: site.result for service, site in self.sites.items()}
+
+    def reload(self):
+        """Read the saved keys again and show each site locked or open to match."""
+        self.saved = self.ctl.accounts()
+        for site in self.sites.values():
+            site.show_state(self.saved)
+        self.refresh()
+
+    def first_focus(self):
+        """Where the cursor goes when the card is opened: the first site still without a key, else Test."""
+        for site in self.sites.values():
+            edit = site.first_edit()
+            if edit is not None:
+                return edit
+        return next(iter(self.sites.values())).b_test
 
     def upload(self):
         self.ctl.upload_now()
         self.window().toast("Uploading every finished log")
 
-    def save_keys(self):
-        changes = {f: e.text().strip() for f, e in self.fields.items() if e.text().strip()}
-        if not changes:
-            return
-        self.ctl.save_keys(changes)
-        for e in self.fields.values():
-            e.clear()
-            e.setPlaceholderText("Saved. Type to replace it.")
-        self.window().toast("Keys saved", theme.GREEN)
-
     def test(self, service):
-        self.tests[service].set("Testing…")
-        self.tests[service].show()
-        self.ctl.test_key(service, self._tested)
-
-    def _tested(self, service, outcome):
-        good = getattr(outcome, "state", "") == "done"
-        text = "Works" if good else (getattr(outcome, "detail", "") or "Failed")[:40]
-        self.window().later(lambda: self.tests[service].set(text, "ok" if good else "bad"))
+        self.sites[service].test()
 
     def refresh(self):
         st = self.ctl.upload_status()
-        for service, line in self.sent.items():
+        for service, site in self.sites.items():
             s = st["services"][service]
-            line.setText(("{:,} sent  ·  {:,} waiting  ·  {:,} refused".format(s["sent"], s["waiting"], s["refused"]))
-                         if s["configured"] else "No key yet")
+            site.set_sent(("{:,} sent  ·  {:,} waiting  ·  {:,} refused".format(s["sent"], s["waiting"], s["refused"]))
+                          if s["configured"] else "No key yet")
         if st["uploading"]:
             text = "Uploading %s" % st["current"]
         elif st["waiting"]:

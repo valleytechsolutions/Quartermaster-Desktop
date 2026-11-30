@@ -88,6 +88,32 @@ def with_new_kinds(cfg):
     return {"drive_alert_types": [k for k in drive_watch.TYPES if k in chosen], "drive_alert_sounds": sounds}
 
 
+# Scanning that never stops: what DEFAULTS_VERSION 4 puts back on an install that had changed it.
+CONTINUOUS = ("wifi_adapters", "wifi_bands", "wifi_pause", "min_rssi", "ble", "ble_random", "ble_interval")
+
+
+def upgrade(cfg, applied):
+    """The desktop defaults an install has not had yet, as the settings to change. applied: the defaults version
+    it last took (0 for a new install)."""
+    if applied < 2:
+        changes = dict(MAXIMUM)
+        changes.update(everything(dict(cfg, **changes)))
+        return changes
+    changes = {}
+    if applied < 3:
+        # Version 3 brought new Drive Alert kinds: they are added, and the kinds you chose stay as they are.
+        changes.update(with_new_kinds(cfg))
+    if applied < 4:
+        # Version 4: Wi-Fi and Bluetooth scan without a pause on every adapter, and an Axon body camera always
+        # gets the siren (unless its sound was turned off on purpose).
+        changes.update({key: MAXIMUM[key] for key in CONTINUOUS})
+        sounds = dict(changes.get("drive_alert_sounds") or cfg.get("drive_alert_sounds") or {})
+        if sounds.get("axon") != "silent":
+            sounds["axon"] = "siren"
+        changes["drive_alert_sounds"] = sounds
+    return changes
+
+
 def watching_everything(cfg):
     sounds = cfg.get("drive_alert_sounds") or {}
     return set(cfg.get("recon_categories") or ()) >= set(recon.CATEGORIES) and \

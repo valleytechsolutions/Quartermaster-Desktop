@@ -3,7 +3,9 @@
 ![LoRa](screenshots/lora.png)
 
 Plug a LoRa radio into a USB port and the **LoRa** page fills itself: every Meshtastic and MeshCore node it hears,
-on the map and in a list, with every packet logged. There is nothing to set up and no button to press.
+on the map and in a list, with every packet logged. There is nothing to set up and no button to press. While you
+wardrive, the nodes are drawn on the Wardrive map too, with a LoRa bar of what is heard (see
+[Wardrive](Wardrive.md#everything-else-you-plug-in)).
 
 ## Radios that work
 

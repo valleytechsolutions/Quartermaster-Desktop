@@ -8,7 +8,7 @@ import sys
 import threading
 
 
-DEFAULTS_VERSION = 3   # raised when the desktop defaults change, so an existing install takes the new ones once
+DEFAULTS_VERSION = 4   # raised when the desktop defaults change, so an existing install takes the new ones once
 
 
 def main(argv=None):
@@ -74,13 +74,8 @@ def main(argv=None):
     except (OSError, ValueError, IndexError):
         applied = 0
     if applied < DEFAULTS_VERSION:
-        from .settingspage import MAXIMUM, everything, with_new_kinds
-        if applied < 2:
-            cfg.update(MAXIMUM)
-            cfg.update(everything(cfg))
-        else:
-            # Version 3 brought new Drive Alert kinds: they are added, and the kinds you chose stay as they are.
-            cfg.update(with_new_kinds(cfg))
+        from .settingspage import upgrade
+        cfg.update(upgrade(cfg, applied))
         config.save(cfg)
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text("%d %s\n" % (DEFAULTS_VERSION, __version__))

@@ -1,0 +1,375 @@
+"""Everything plugged in, while wardriving: aircraft and LoRa on the Wardrive map with their bars, who each plane is,
+Bluetooth on every adapter without a gap, and the siren for an Axon body camera."""
+
+import os
+import time
+
+import pytest
+from PySide6.QtCore import QRect
+from PySide6.QtWidgets import QApplication
+
+from quartermaster import config, drive_watch, tones
+
+from qmdesk import drivefeeds, enginefit, planeid
+from qmdesk.bluetooth import AllBle
+from qmdesk.core import Controller
+from qmdesk.deskwatch import AXON_GAP, SIREN, DeskWatch, ReconSound
+from qmdesk.settingspage import CONTINUOUS, MAXIMUM, upgrade
+
+enginefit.apply()
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+def run(app, seconds, window):
+    end = time.time() + seconds
+    while time.time() < end:
+        t = time.time()
+        while time.time() - t < 0.3:
+            app.processEvents()
+            time.sleep(0.02)
+        window.ctl.tick()
+        window.refresh()
+
+
+# Who a plane is
+
+def test_n_numbers_follow_the_faa_mapping():
+    assert planeid.n_number("a00001") == "N1"
+    assert planeid.n_number("A00002") == "N1A"
+    assert planeid.n_number("a061d9") == "N12345"
+    assert planeid.n_number("adf7c7") == "N99999"
+    assert planeid.n_number("adf7c8") == ""             # past the last N-number: state aircraft
+    assert planeid.n_number("400abc") == "" and planeid.n_number("zz") == ""
+
+
+def test_describe_names_the_airline_kind_country_and_emergency():
+    ual = planeid.describe("a061d9", "UAL1234 ", "A3", "7700")
+    assert ual["name"] == "UAL1234" and ual["operator"] == "United" and ual["kind"] == "Airliner"
+    assert ual["registration"] == "N12345" and ual["country"] == "United States"
+    assert ual["emergency"] == "Emergency" and ual["line"].startswith("EMERGENCY")
+    reach = planeid.describe("ae1234", "RCH123", "A5")
+    assert reach["military"] == "US Air Force (Reach)" and reach["operator"] == ""
+    assert planeid.describe("ae1234")["military"] == "US military or government"
+    baw = planeid.describe("400abc", "BAW12", "A5")
+    assert baw["country"] == "United Kingdom" and baw["kind"] == "Heavy jet"
+    ga = planeid.describe("3c1234", "DEABC", "A1")
+    assert ga["operator"] == "" and ga["country"] == "Germany" and ga["name"] == "DEABC"
+    heli = planeid.describe("c01234", "", "A7")
+    assert heli["name"] == "C01234" and heli["kind"] == "Helicopter" and heli["country"] == "Canada"
+    assert planeid.airline("N123AB") == "" and planeid.airline("UAL") == ""
+
+
+def test_planes_are_carried_along_their_heading_between_positions():
+    plane = {"lat": 40.0, "lon": -83.0, "at": 100.0, "gs": 400.0, "heading": 90.0}
+    lat, lon = drivefeeds.ahead(plane, 110.0)
+    assert lat == pytest.approx(40.0, abs=1e-6) and lon > -83.0
+    far = drivefeeds.ahead(plane, 1000.0)                # never further than a few seconds
+    assert far[1] == pytest.approx(drivefeeds.ahead(plane, 100.0 + drivefeeds.PREDICT_SECONDS)[1])
+
+
+def test_the_bar_says_an_emergency_first():
+    info = planeid.describe("a061d9", "UAL1234", "A3", "7700")
+    planes = [{"code": "a061d9", "km": 12.0, "feet": 9000, "squawk": "7700", "info": info, "gs": 250,
+               "heading": 0, "rate": 0}]
+    values, detail, alarm = drivefeeds.sky_bar(planes, 40, "", False)
+    assert alarm and "7700" in detail and values == [("1", "now"), ("40", "logged")]
+    planes[0]["squawk"], planes[0]["info"] = "1200", planeid.describe("a061d9", "UAL1234", "A3", "1200")
+    values, detail, alarm = drivefeeds.sky_bar(planes, 40, "", False)
+    assert not alarm and detail.startswith("Nearest UAL1234 United") and "12.0 km" in detail
+
+
+# The Wardrive map
+
+def test_wardrive_map_shows_planes_and_lora_with_their_bars(app, tmp_path):
+    from qmdesk.window import MainWindow
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    window = MainWindow(ctl, splash=False)
+    window.resize(960, 600)
+    window.show()
+    start = ctl.gps.t0
+    for i in range(120):                     # the demo mesh, heard along the streets
+        ctl.gps.t0 = start - i * 4
+        ctl.demo_lora.step()
+    ctl.gps.t0 = start
+    page = window.pages["Wardrive"]
+    run(app, 0.6, window)
+    assert not page.sky_bar.isVisible()      # nothing listens for aircraft before the drive
+    page.toggle()
+    try:
+        run(app, 3, window)
+        assert ctl.sky is not None and ctl.sky_by_drive is ctl.drive
+        assert page.sky_bar.isVisible() and page.mesh_bar.isVisible()
+        assert len(page.map.planes) == 6 and page.map.nodes
+        assert page.sky_bar.values[0] == ("6", "now") and page.sky_bar.values[1][1] == "logged"
+        assert page.mesh_bar.values[1][1] == "nodes" and int(page.mesh_bar.values[1][0]) == len(page.map.nodes)
+        for size in ((960, 600), (600, 960), (1280, 800)):
+            window.resize(*size)
+            run(app, 0.8, window)
+            area = page.map.rect()
+            bars = [page.radio_line, page.sky_bar, page.mesh_bar]
+            rects = [QRect(b.mapTo(page.map, b.rect().topLeft()), b.size()) for b in bars if b.isVisible()]
+            for rect in rects:
+                assert area.contains(rect), (size, rect, area)
+                assert rect.width() >= 120
+            for i, a in enumerate(rects):
+                for b in rects[i + 1:]:
+                    assert not a.intersects(b), (size, a, b)
+        window.resize(960, 600)
+        run(app, 0.6, window)
+        # At 960x600 the radio line and both bars share one line, clear of the middle of the map.
+        assert page.feeds.height() <= drivefeeds.FeedBar.HEIGHT + 2
+        # Tapping a plane says who it is; tapping again elsewhere closes it.
+        plane = next(p for p in page.map.planes if p["lat"] is not None)
+        page.map.set_zoom(10)
+        page.map.follow(False)
+        page.map.center = page.map.plane_spot(plane)
+        page.map._clicked(*page.map.plane_spot(plane))
+        run(app, 0.4, window)
+        assert page.pick_note.isVisible() and plane["info"]["name"] in page.pick_note.text()
+        page._map_picked(None, clear=True)
+        assert not page.pick_note.isVisible()
+        # Turned off for the map, kept off.
+        page._layer("drive_map_planes", "show_planes", False)
+        assert ctl.prefs["drive_map_planes"] is False and page.sky_bar.dimmed
+        page._layer("drive_map_planes", "show_planes", True)
+        # Full screen keeps the bars on the map with the counters.
+        page.full_screen(True)
+        run(app, 0.6, window)
+        assert page.sky_bar.isVisible() and page.map.isAncestorOf(page.sky_bar)
+        page.full_screen(False)
+        # Stopped on the Aircraft page: not opened again for this drive.
+        window.pages["Aircraft"].toggle()
+        run(app, 1.2, window)
+        assert ctl.sky is None
+    finally:
+        page.toggle()
+    run(app, 1.0, window)
+    assert ctl.sky is None and ctl.sky_by_drive is None
+    page.toggle()                             # a new drive: the planes come back
+    run(app, 1.5, window)
+    assert ctl.sky is not None
+    page.toggle()
+    run(app, 0.5, window)
+    assert ctl.sky is None
+    window.close()
+
+
+# Bluetooth
+
+class DBusException(Exception):
+    def __init__(self, name=""):
+        super().__init__(name)
+        self.name = name
+
+    def get_dbus_name(self):
+        return self.name
+
+
+class FakeBlueZ:
+    """Enough of python3-dbus and BlueZ for AllBle."""
+
+    class exceptions:
+        pass
+
+    def __init__(self):
+        self.exceptions.DBusException = DBusException
+        self.objects = {}
+        self.calls = []
+
+    def adapter(self, name, discovering=False, powered=True):
+        self.objects["/org/bluez/" + name] = {"org.bluez.Adapter1": {"Discovering": discovering,
+                                                                     "Powered": powered}}
+
+    def device(self, adapter, mac, rssi):
+        path = "/org/bluez/%s/dev_%s" % (adapter, mac.replace(":", "_"))
+        self.objects[path] = {"org.bluez.Device1": {"Address": mac, "RSSI": rssi, "AddressType": "random"}}
+
+    # dbus
+    def SystemBus(self):
+        return self
+
+    def get_object(self, service, path):
+        return path
+
+    def Boolean(self, v):
+        return bool(v)
+
+    def String(self, v):
+        return str(v)
+
+    def Interface(self, path, name):
+        bluez = self
+
+        class Proxy:
+            def GetManagedObjects(self):
+                return bluez.objects
+
+            def SetDiscoveryFilter(self, f):
+                bluez.calls.append(("filter", path, f["Transport"]))
+
+            def StartDiscovery(self):
+                bluez.calls.append(("start", path))
+                bluez.objects[path]["org.bluez.Adapter1"]["Discovering"] = True
+
+            def StopDiscovery(self):
+                bluez.calls.append(("stop", path))
+
+            def Set(self, iface, prop, value):
+                bluez.calls.append(("set", path, prop, value))
+                bluez.objects[path]["org.bluez.Adapter1"][prop] = value
+        return Proxy()
+
+
+def test_bluetooth_scans_every_adapter_and_restarts_a_stopped_one():
+    bluez = FakeBlueZ()
+    bluez.adapter("hci0")
+    bluez.adapter("hci1", powered=False)
+    bluez.device("hci0", "AA:BB:CC:00:00:01", -80)
+    bluez.device("hci1", "AA:BB:CC:00:00:01", -60)     # the same device, louder on the long-range dongle
+    bluez.device("hci1", "AA:BB:CC:00:00:02", -70)
+    now = [0.0]
+    scanner = AllBle(dbus_module=bluez, clock=lambda: now[0])
+    seen = {d["address"]: d["rssi"] for d in scanner.scan()}
+    assert seen == {"AA:BB:CC:00:00:01": -60, "AA:BB:CC:00:00:02": -70}
+    assert ("filter", "/org/bluez/hci0", "le") in bluez.calls        # the first never leaves Low Energy
+    assert ("filter", "/org/bluez/hci1", "auto") in bluez.calls      # the second also hears classic
+    assert ("set", "/org/bluez/hci1", "Powered", True) in bluez.calls
+    assert [a["discovering"] for a in scanner.status()] == [True, True]
+    # Discovery stopped (a suspend, the adapter switched off and on): started again within a few seconds.
+    bluez.objects["/org/bluez/hci0"]["org.bluez.Adapter1"]["Discovering"] = False
+    bluez.calls.clear()
+    now[0] += 6
+    scanner.scan()
+    assert ("start", "/org/bluez/hci0") in bluez.calls
+    assert scanner.adapters["/org/bluez/hci0"]["restarts"] == 1
+    # The dongle unplugged: the laptop's own keeps going.
+    for path in [p for p in bluez.objects if p.startswith("/org/bluez/hci1")]:
+        del bluez.objects[path]
+    now[0] += 6
+    assert [d["address"] for d in scanner.scan()] == ["AA:BB:CC:00:00:01"]
+    assert [a["name"] for a in scanner.status()] == ["hci0"]
+    scanner.close()
+    assert ("stop", "/org/bluez/hci0") in bluez.calls
+
+
+def test_bluetooth_with_no_adapter_says_so():
+    from quartermaster.wifi import ScanUnavailable
+    scanner = AllBle(dbus_module=FakeBlueZ())
+    with pytest.raises(ScanUnavailable):
+        scanner.scan()
+
+
+# The siren
+
+class Player:
+    failed = False
+
+    def __init__(self):
+        self.played = []
+
+    def play(self, tone, volume="high", kind=None, priority=50, preview=False):
+        self.played.append((tone, kind, priority))
+        return True
+
+    def available(self):
+        return True
+
+
+class Fix:
+    def snapshot(self):
+        return {"valid": True, "latitude": 40.0, "longitude": -83.0}
+
+
+def test_axon_gets_the_siren_from_the_first_second(tmp_path):
+    assert tones.TONES["siren"] == SIREN and drive_watch.DEFAULT_TONES["axon"] == "siren"
+    now = [1000.0]
+    player = Player()
+    cfg = config.load(os.devnull)
+    watch = DeskWatch(cfg, Fix(), tmp_path, player=player, threads=False, monotonic=lambda: now[0])
+    watch.start(time.time())
+    assert watch._sound("axon", now[0])                  # no quiet minute at the start for a body camera
+    assert player.played[-1][:2] == ("siren", "axon")
+    now[0] += AXON_GAP / 2
+    assert not watch._sound("axon", now[0])              # one siren for one patrol car going by
+    for _ in range(12):                                  # and never an hourly limit
+        now[0] += AXON_GAP + 1
+        assert watch._sound("axon", now[0])
+    cfg["drive_alert_sounds"] = dict(cfg.get("drive_alert_sounds") or {}, axon="silent")
+    watch.configure(cfg)
+    now[0] += AXON_GAP + 1
+    assert not watch._sound("axon", now[0])              # turned off on purpose stays off
+
+
+def test_recon_plays_the_siren_for_an_axon_and_the_beep_otherwise():
+    player, now = Player(), [0.0]
+
+    class Recon:
+        alerts = [{"category": "axon"}]
+    sound = ReconSound(player, lambda: Recon, clock=lambda: now[0])
+    assert sound.play("high") and player.played[-1][:2] == ("siren", "axon")
+    Recon.alerts = [{"category": "flock"}]
+    sound.play()
+    assert player.played[-1][0] == "beep"
+
+
+def test_upgrade_puts_back_continuous_scanning_and_the_axon_siren():
+    cfg = config.load(os.devnull)
+    cfg.update(wifi_pause=5.0, ble=False, ble_interval=4.0, drive_alert_sounds={"axon": "blip", "flock": "ping"})
+    changes = upgrade(cfg, 3)
+    assert all(changes[key] == MAXIMUM[key] for key in CONTINUOUS)
+    assert changes["wifi_pause"] == 0.0 and changes["ble"] is True
+    assert changes["drive_alert_sounds"]["axon"] == "siren" and changes["drive_alert_sounds"]["flock"] == "ping"
+    cfg["drive_alert_sounds"] = {"axon": "silent"}
+    assert upgrade(cfg, 3)["drive_alert_sounds"]["axon"] == "silent"
+    assert upgrade(cfg, 4) == {}
+    fresh = upgrade(config.load(os.devnull), 0)
+    assert fresh["wifi_pause"] == 0.0 and fresh["drive_alert_sounds"].get("axon", "siren") == "siren"
+
+
+# The aircraft list: exact types
+
+def test_aircraft_list_in_either_format_gives_the_exact_type(tmp_path):
+    import gzip
+    from qmdesk import acdb
+    lines = ["a061d9;N12345;B738;00;BOEING 737-800;2015;United Airlines"]
+    lines += ["ae%04x;;C130;10;LOCKHEED C-130 Hercules;;USAF" % i for i in range(150)]
+    source = tmp_path / "aircraft.csv.gz"
+    with gzip.open(source, "wt") as out:
+        out.write("\n".join(lines) + "\nnot a row\n")
+    db = acdb.Aircraft(db=tmp_path / "aircraft.sqlite", sources=(source,))
+    assert not db.available() and db.find("a061d9") == {}
+    assert db.prepare() and db.available() and db.count == 151
+    assert db.find("A061D9") == {"reg": "N12345", "type": "B738", "desc": "BOEING 737-800", "military": 0,
+                                 "year": "2015", "owner": "United Airlines"}
+    assert db.find("ae0001")["military"] == 1 and db.find("ffffff") == {}
+    info = planeid.describe("a061d9", "UAL1234", "A3", "", db.find("a061d9"))
+    assert info["model"] == "Boeing 737-800" and info["type_code"] == "B738" and info["what"] == "Boeing 737-800"
+    assert "Boeing 737-800" in info["line"]
+    assert planeid.describe("ae0001", "", "", "", db.find("ae0001"))["military"]
+    # The OpenSky database, with its own columns.
+    sky = tmp_path / "opensky.csv"
+    rows = ['"icao24","registration","manufacturername","model","typecode","operator","owner","built"']
+    rows += ['"%06x","G-%04d","Airbus","A320-214","A320","British Airways","","2010-05-01"' % (0x400000 + i, i)
+             for i in range(120)]
+    sky.write_text("\n".join(rows) + "\n")
+    db2 = acdb.Aircraft(db=tmp_path / "sky.sqlite", sources=(sky,))
+    assert db2.prepare()
+    assert db2.find("400001") == {"reg": "G-0001", "type": "A320", "desc": "Airbus A320-214", "military": 0,
+                                  "year": "2010", "owner": "British Airways"}
+
+
+def test_plane_detail_says_everything():
+    info = planeid.describe("a061d9", "UAL1234", "A3", "1200",
+                            {"reg": "N12345", "type": "B738", "desc": "BOEING 737-800", "year": "2015",
+                             "owner": "United Airlines"})
+    plane = {"code": "a061d9", "km": 12.0, "feet": 34000, "gs": 450, "heading": 270, "rate": -800,
+             "squawk": "1200", "info": info, "rssi": -12.5, "messages": 1234, "placed": True}
+    text = drivefeeds.plane_detail(plane, False)
+    for words in ("UAL1234", "United", "Boeing 737-800", "B738", "Airliner", "built 2015", "reg N12345",
+                  "hex A061D9", "United States", "34,000 ft", "450 kt", "270°", "descending 800 ft/min",
+                  "12.0 km away", "squawk 1200", "1,234 messages"):
+        assert words in text, words

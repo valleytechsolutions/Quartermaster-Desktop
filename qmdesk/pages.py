@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayo
 
 from quartermaster import accounts
 
-from . import __version__, logbook, theme
+from . import __version__, logbook, sightings, theme
 from .logview import LogAnalyzer
 from .widgets import Chip, EmptyHint, FitLabel, Page, button, card, fmt_size, label
 
@@ -275,7 +275,7 @@ class LogsPage(Page):
             pending = [f["name"] for f in files if f["kind"] != "LoRa packets" and
                        any(self.ctl.uploader.ledger.state(f["name"], s) not in ("done", "duplicate")
                            for s in ("wigle", "wdgwars", "wardrift"))]
-            more = "This can't be undone."
+            more = "This can't be undone. Alerts found in them stay on the Sightings map."
             if pending:
                 more = ("%d of them %s not uploaded everywhere yet. " % (len(pending), "is" if len(pending) == 1
                                                                           else "are")) + more
@@ -288,6 +288,12 @@ class LogsPage(Page):
             box.exec()
             if box.clickedButton() is not yes:
                 return []
+        try:
+            # Their alerts stay on the Sightings map: what each log gave goes into the history first.
+            active = self.ctl.active_log()
+            sightings.keep(self.ctl.root, [f["path"] for f in files if not active or str(f["path"]) != str(active)])
+        except Exception:
+            pass
         deleted, failed = logbook.delete_logs([f["path"] for f in files], active=self.ctl.active_log())
         self._sig = None
         self.refresh()

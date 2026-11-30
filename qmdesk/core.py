@@ -296,7 +296,15 @@ class Controller:
             return None
         if self.sky_by_drive is not None:
             self.sky_close()        # before the receiver it reads from goes
+        made = [] if save else self._drive_files(drive)
         drive.stop(save=save)
+        if made:
+            # Thrown away: its alerts must not stay on the Sightings map either.
+            try:
+                from . import sightings
+                sightings.forget(self.root, made)
+            except Exception:
+                pass
         if self.sensor_by_drive:
             self.stop_sensors()
         if not save:
@@ -307,6 +315,15 @@ class Controller:
         if upload and self.cfg.get("auto_upload", True) and not self.demo:
             self.uploader.kick()
         return self.last_summary
+
+    @staticmethod
+    def _drive_files(drive):
+        """The logs a wardrive wrote: its WiGLE logs and its Drive Alerts log."""
+        out = [Path(p) for p in (getattr(drive, "_made", None) or getattr(drive, "log_paths", None) or ())]
+        for watch in getattr(drive, "_watches", ()) or ():
+            if getattr(watch, "log_path", None) is not None:
+                out.append(Path(watch.log_path))
+        return out
 
     # Recon
     def start_recon(self):

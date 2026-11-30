@@ -109,7 +109,9 @@ def test_the_cache_reads_only_what_changed(tmp_path):
     assert c.read == 1 and len(c.spots) == len(a.spots) + 1
     paths[0].unlink()
     d = build(tmp_path)
-    assert d.read == 0 and len(d.sessions) == 3
+    # A deleted log is not read again, but its drive stays: what it gave lives on in the history.
+    assert d.read == 0 and len(d.sessions) == 4 and d.archived == 1
+    assert sum(s.archived for s in d.sessions) == 1 and len(d.spots) == len(c.spots)
     # A cache from an older version, or a broken one, is read again.
     sightings.cache_path(tmp_path).write_text("{not json")
     assert build(tmp_path).read == 3
@@ -298,3 +300,189 @@ def test_a_drive_opens_in_analyze(app, tmp_path):
     go[0].click()
     assert window.stack.currentWidget() is window.pages["Analyze"]
     ctl.close()
+
+
+# Past alerts stay
+def test_deleted_logs_keep_their_alerts(tmp_path):
+    paths = town(tmp_path)
+    a = build(tmp_path)
+    before = {s.key: s.drives for s in a.spots}
+    # Gone from disk after the page read it: its finds come back from the history.
+    paths[0].unlink()
+    b = build(tmp_path)
+    assert {s.key: s.drives for s in b.spots} == before and b.archived == 1
+    assert sightings.history_path(tmp_path).exists()
+    # Still there after the cache is lost: the history is its own file.
+    sightings.cache_path(tmp_path).unlink()
+    c = build(tmp_path)
+    assert {s.key: s.drives for s in c.spots} == before and c.read == 3
+
+
+def test_logs_deleted_before_they_were_ever_read_are_kept(tmp_path):
+    paths = town(tmp_path)
+    # The Logs page keeps them first, without the Sightings page ever having been opened.
+    assert sightings.keep(tmp_path, paths[:2]) == 2
+    for p in paths[:2]:
+        p.unlink()
+    a = build(tmp_path)
+    assert by_address(a, "B4:1E:52:00:10:01").drives == 4 and a.archived == 2
+    # A log kept but never really deleted counts once, not twice.
+    sightings.keep(tmp_path, paths[2:3])
+    b = build(tmp_path)
+    assert by_address(b, "B4:1E:52:00:10:01").drives == 4 and b.archived == 2
+
+
+def test_a_discarded_drive_is_forgotten(tmp_path):
+    paths = town(tmp_path)
+    build(tmp_path)
+    tags = {s.address for s in build(tmp_path).spots if s.category == "airtag"}
+    paths[-1].unlink()
+    sightings.forget(tmp_path, [paths[-1], paths[0]])      # paths[0] is still there: it is read as it is
+    a = build(tmp_path)
+    assert a.archived == 0 and len(a.sessions) == 3
+    assert by_address(a, "B4:1E:52:00:10:01").drives == 3
+    assert {s.address for s in a.spots if s.category == "airtag"} == tags - {"D2:00:00:00:03:99"}
+
+
+def test_discard_forgets_the_drive_files(tmp_path, monkeypatch):
+    from qmdesk.core import Controller
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    try:
+        ctl.start_wardrive()
+        made = ctl._drive_files(ctl.drive)
+        seen = []
+        monkeypatch.setattr(sightings, "forget", lambda root, paths: seen.append((root, list(paths))))
+        ctl.stop_wardrive(save=False)
+        assert seen and seen[0][0] == ctl.root and seen[0][1] == made
+    finally:
+        ctl.close()
+
+
+def test_hidden_and_new(tmp_path):
+    town(tmp_path)
+    a = build(tmp_path)
+    # The newest drive's own tag is the only thing first heard on it.
+    assert {s.address for s in a.spots if s.new} == {"D2:00:00:00:03:99"}
+    assert [s.address for s in a.filter(new=True)] == ["D2:00:00:00:03:99"]
+    ring = by_address(a, "34:3E:A4:10:00:01")
+    sightings.set_hidden(tmp_path, [ring.key])
+    b = build(tmp_path)
+    assert by_address(b, ring.address).hidden
+    assert all(s.address != ring.address for s in b.filter())
+    assert [s.address for s in b.filter(hidden=True)] == [ring.address]
+    assert b.categories()["ring"] == a.categories()["ring"] - 1
+    sightings.set_hidden(tmp_path, [ring.key], False)
+    assert not by_address(build(tmp_path), ring.address).hidden
+    # One drive alone: nothing is "new", everything is.
+    one = tmp_path / "one"
+    town(one, drives=1)
+    assert not any(s.new for s in build(one).spots)
+
+
+def test_every_kind_has_words(tmp_path):
+    from qmdesk import deskwatch
+    deskwatch.register()
+    for kind in list(sightings.LABELS):
+        assert sightings.about_of(kind), kind
+        assert sightings.short_of(kind) and not sightings.short_of(kind).endswith("ss"), kind
+    assert sightings.label_of("karma") == "Karma AP"
+
+
+def test_clusters_are_quick_and_the_same_as_before(app):
+    import random
+    from qmdesk.sightingspage import CLUSTER_PX, SightingsMap
+    m = SightingsMap()
+    m.resize(960, 600)
+    rnd = random.Random(4)
+
+    class S:
+        pass
+    pins = []
+    for i in range(6000):
+        s = S()
+        pins.append({"lat": 39.96 + rnd.uniform(-0.02, 0.02), "lon": -83.0 + rnd.uniform(-0.03, 0.03),
+                     "category": rnd.choice(["flock", "ring", "airtag"]), "alert": rnd.random() < 0.3, "spot": s,
+                     "label": "x", "drives": 1, "count": 1, "moving": False, "first": 0})
+    m.zoom = 15
+    m.center = (39.96, -83.0)
+    m.set_pins(pins)
+    started = time.perf_counter()
+    for _ in range(10):
+        groups = m.clusters()
+    took = (time.perf_counter() - started) / 10
+    assert took < 0.08, took
+    # The same groups as one pin against every group, the old way.
+    old = []
+    for a in m._order:
+        pt = m.to_screen(a["lat"], a["lon"])
+        if not (-30 < pt.x() < m.width() + 30 and -40 < pt.y() < m.height() + 30):
+            continue
+        for g in old:
+            if (g[0].x() - pt.x()) ** 2 + (g[0].y() - pt.y()) ** 2 < CLUSTER_PX ** 2:
+                g[1].append(a)
+                break
+        else:
+            old.append((pt, [a]))
+    assert [[id(x) for x in g[1]] for g in groups] == [[id(x) for x in g[1]] for g in old]
+
+
+def test_details_say_what_and_where_and_fit_turned_screens(app, tmp_path):
+    from qmdesk import theme
+    from qmdesk.sightingspage import pin_tip
+    from test_rotation import overflow
+    app.setStyleSheet(theme.STYLE)
+    root = tmp_path / "data"
+    town(root)
+    ctl, window, page = make_page(app, root)
+    try:
+        window.resize(960, 600)
+        window.show()
+        window.open_page("Sightings")
+        page.load_now()
+        app.processEvents()
+        assert page.b_new.isVisible() and not page.b_hidden.isVisible()
+        assert "1 new on your last drive" in page.summary.text()
+        flock = next(s for s in page.view if s.address == "B4:1E:52:00:10:01")
+        page.open_spot(flock)
+        assert "licence plate" in page.d_about.text() and page.d_about.isVisible()
+        tag = next(s for s in page.view if s.address == "D2:00:00:00:03:99")
+        page.open_spot(tag)
+        assert page.d_about.text().startswith("New:")
+        app.processEvents()
+        from qmdesk.sightingspage import PlaceRow
+        rows = [r for r in page.findChildren(PlaceRow) if r.isVisibleTo(page) and "Most heard" in r.top.text()]
+        assert len(rows) == 1
+        QTest.mouseClick(rows[0], Qt.MouseButton.LeftButton)
+        assert page.map.zoom >= 17
+        assert "AirTag" in pin_tip([{"spot": tag}]) and "2 devices" in pin_tip([{"spot": tag}, {"spot": flock}])
+        for size in ((960, 600), (600, 960), (480, 800), (800, 480)):
+            window.resize(*size)
+            for _ in range(4):
+                app.processEvents()
+            page.open_spot(tag, zoom=False)
+            app.processEvents()
+            bad = overflow(page)
+            assert not bad, (size, "\n".join(bad))
+        # Hide it: off the list, counted under Hidden, and back with Show again.
+        window.resize(960, 600)
+        app.processEvents()
+        page.open_spot(flock, zoom=False)
+        page.b_hide.click()
+        assert all(s.key != flock.key for s in page.view) and page.b_hidden.isVisibleTo(page)
+        assert page.b_hidden.text() == "Hidden  1"
+        page.b_hidden.click()
+        assert [s.key for s in page.view] == [flock.key]
+        page.open_spot(page.view[0], zoom=False)
+        assert page.b_hide.text() == "Show again"
+        page.b_hide.click()
+        assert not page.b_hidden.isVisibleTo(page) and any(s.key == flock.key for s in page.view)
+        # The drive picked stays picked when a new drive shows up.
+        page.drive.setCurrentIndex(2)
+        picked = page.drive.currentText()
+        from sightfixture import drive as one_drive
+        one_drive(root, int(time.time() - 3600))
+        page.load_now()
+        assert page.drive.currentText() == picked
+    finally:
+        app.setStyleSheet("")
+        ctl.close()

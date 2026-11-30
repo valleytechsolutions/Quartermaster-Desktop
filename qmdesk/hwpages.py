@@ -222,8 +222,10 @@ class HardwarePage(Page):
             words = "; ".join("%s (%s) on %s%s" % (r["label"], r["network"], r["port"],
                                                   ", " + r["settings"] if r["settings"] else "") for r in st["radios"])
             words += ". %d node%s heard, shown on LoRa." % (st["live"], "" if st["live"] == 1 else "s")
+        elif st["sticks"]:
+            words = "%s plugged in. It runs through meshtasticd: set it up on LoRa › Radio." % st["sticks"][0]["label"]
         else:
-            words = "none. Plug in a Meshtastic or MeshCore radio for the LoRa page."
+            words = "none. Plug in a Meshtastic or MeshCore radio, or a USB LoRa stick, for the LoRa page."
         self.lora.setText("LoRa: " + words)
 
         nodes = ctl.nodes

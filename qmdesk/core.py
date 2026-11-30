@@ -129,7 +129,9 @@ class Controller:
             from . import lora
             self.lora = lora.Hub(self.logs_dir, gps=self.gps_fix, active_log=self.active_log,
                                  on_change=self.hw.add_change, gps_source=lambda: self.cfg.get("gps_source", "auto"),
-                                 enabled=bool(self.prefs.get("lora", True)), max_hdop=self.cfg.get("gps_max_hdop") or None)
+                                 enabled=bool(self.prefs.get("lora", True)), max_hdop=self.cfg.get("gps_max_hdop") or None,
+                                 messages_path=None if demo else PREFS_PATH.with_name("lora-messages.json"),
+                                 hosts=self.prefs.get("lora_hosts", []))
             if demo:
                 self.lora.scanning = False
                 self.demo_lora = lora.DemoLora(self.lora, self.gps)

@@ -23,7 +23,37 @@ GPS cannot tell which way you face when you are not moving. You are in the middl
 Beside the radar, every **flagged device** has a signal bar. It climbs to the right as you get closer and falls back to
 the left as you move away, gliding between readings, with the signal in dBm and the distance it suggests.
 
-Click a device on the radar to hunt it with Foxhunt.
+Each flagged device also has a small line of its last readings and an arrow beside its signal: up (green) when it is
+getting stronger, so you are getting closer, down when it is fading. A line above the list counts what is flagged
+right now by kind (Flock 3, Axon 1 and so on).
+
+The switch in the radar's top right corner keeps it to **All**, only the **Flagged** devices, only **Wi-Fi** or only
+**BT**, so a busy street does not bury what matters. The choice is remembered.
+
+Click a device on the radar, or double-click it in the list, to hunt it with Foxhunt.
+
+## History
+
+![Recon history](screenshots/recon-history.png)
+
+The **History** tab at the top of Recon sums up every past Recon session and every drive's Drive Alerts, read back
+from their logs (`recon/recon_*.jsonl` and `recon/drive_*.jsonl`). Unlike Sightings, a session with no GPS fix still
+counts, so Recon run at a desk shows up too.
+
+- **The headline numbers**: sessions, flagged devices, alerts, devices back on more than one session, devices that
+  came within a few metres (a best signal of -55 dBm or stronger), and the time logged.
+- **What was found**: a ring of every kind. Click a kind to look at it alone; the chip at the top puts every kind back.
+- **When they show up**: a week of hours, Monday at the top and midnight on the left, brighter where more devices were
+  heard. Hover a square for the count. The busiest hour is named under it.
+- **New devices over time**: how many new Wi-Fi and Bluetooth devices each stretch of time brought, with a red mark
+  where alerts went off.
+- **Devices worth a look**: anything that followed you first, then what keeps coming back. Each row has a small line
+  of its signal and its best reading. Pick one to see its **signal over time** across every visit, on bands from far
+  (red) to very close (green), with its evidence and when it was first and last heard.
+- **How close they came**: the flagged devices by their best signal.
+
+Pick **every log**, only Recon sessions, only drives, or one session from the list at the top. The logs are read in
+the background and kept in a small cache, so opening History again only reads what is new.
 
 ### How sure the places are
 

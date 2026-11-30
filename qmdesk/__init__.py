@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-__version__ = "0.2.20"
+__version__ = "0.2.25"
 
 # The Quartermaster engine ships in engine/ beside this package (see tools/sync-engine.sh). An engine installed
 # system-wide, such as by a package, is used when the copy is not there.

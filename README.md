@@ -47,7 +47,8 @@ of it sits a desktop app.
   so no access point is missed.
 - **[Recon](docs/Recon-and-Foxhunt.md)**: a radar of the devices around you, placed where they most likely are and
   how far, with alerts and tones for cameras, trackers and devices following you, and a signal bar on each flagged
-  device that climbs as you get closer.
+  device that climbs as you get closer. Its History tab charts every past session from the logs: what was found, when
+  in the week, what keeps coming back and how close it came.
 - **[What it detects](docs/Detections.md)**: Flock and other plate cameras, Axon body cameras, trackers, drones,
   skimmers, Wi-Fi Pineapples, Flipper Zeros, Biscuits, Pwnagotchis, deauth floods and evil twins, plus wireless IDS
   checks: networks that drop their security, spoofed copies of your own networks, Karma access points and malformed

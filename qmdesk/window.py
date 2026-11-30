@@ -487,8 +487,8 @@ class MainWindow(QMainWindow):
         else:
             self.rec.setText(text)
             self.rec.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        if color:
-            self.rec.setStyleSheet("color: %s;" % color)
+        if color and self.rec.styleSheet() != "color: %s;" % color:
+            self.rec.setStyleSheet("color: %s;" % color)     # a style sheet pass only when the colour changes
 
     def show_keys(self):
         """Every keyboard shortcut on one card (F1)."""

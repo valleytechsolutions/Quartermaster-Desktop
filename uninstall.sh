@@ -31,6 +31,13 @@ if [ -e /etc/systemd/system/quartermaster-radio.socket ] && ! dpkg -S /usr/lib/q
     sudo systemctl daemon-reload
 fi
 
+# The LoRa rules: ModemManager kept off the radios, and meshtasticd started when a stick is plugged in.
+# meshtasticd itself is Meshtastic's and stays.
+if [ -e /etc/udev/rules.d/99-quartermaster-meshtasticd.rules ] || [ -e /etc/udev/rules.d/71-quartermaster-lora.rules ]; then
+    sudo rm -f /etc/udev/rules.d/99-quartermaster-meshtasticd.rules /etc/udev/rules.d/71-quartermaster-lora.rules
+    sudo udevadm control --reload-rules >/dev/null 2>&1 || true
+fi
+
 if [ "${1:-}" = "--everything" ]; then
     rm -rf "$HOME_DIR" "$HOME/.config/quartermaster-desktop" "$HOME/.cache/quartermaster-desktop"
     echo "Removed the app, its settings, offline maps and map cache. Your logs in ~/quartermaster were kept."

@@ -698,6 +698,8 @@ SPI_STICKS = (("MESHSTICK", "Elecrow MeshStick", "lora-usb-meshstick-1262.yaml")
 DAEMON = "127.0.0.1:4403"       # meshtasticd's API port
 DAEMON_SECONDS = 6.0            # how often to look for meshtasticd while a stick is plugged in
 DAEMON_IDLE_SECONDS = 30.0      # and otherwise
+DROP_RESET_SECONDS = 120.0      # a meshtasticd connection that lasted this long was not fought over
+DROP_MAX_SECONDS = 120.0        # the longest wait before connecting to meshtasticd again
 SYS_USB = Path("/sys/bus/usb/devices")
 
 
@@ -1594,6 +1596,7 @@ class Hub:
         self._daemon_checked = 0.0
         self._host_tries = {}         # "tcp:host:port": next try (monotonic)
         self.host_errors = {}         # "host:port": why it did not answer
+        self._host_drops = Counter()  # "tcp:host:port": connections that ended soon after they opened
         # What happened on each USB serial port, for the Radio tab
         self.reports = {}             # real path: {"port", "usb_id", "product", "words", "state"}
         self._ask = set()             # ports you asked to try, whatever maker they are
@@ -1653,10 +1656,13 @@ class Hub:
     def tick(self):
         """Once a second: look for radios now and then, follow the wardrive and save the journal."""
         now = time.monotonic()
-        if self.enabled and self.scanning and now - self._scanned >= SCAN_SECONDS:
+        if self.scanning and now - self._scanned >= SCAN_SECONDS:
             self._scanned = now
-            self.scan()
-            self.scan_daemons()
+            if self.enabled:
+                self.scan()
+                self.scan_daemons()
+            else:
+                self.sticks = spi_sticks(self.sys_usb)     # shown on the Radio tab, but left alone
         self._follow_drive()
         with self._lock:
             if self.segment is not None:
@@ -1843,6 +1849,7 @@ class Hub:
     def retry_daemons(self):
         """Look for meshtasticd again on the next scan (after it was set up), from any thread."""
         self._host_tries.clear()
+        self._host_drops.clear()
         self._daemon_checked = 0.0
         self._scanned = 0.0
 
@@ -1908,7 +1915,18 @@ class Hub:
             hardware.let_go_port(radio.real, "lora")
             self._tries.pop(radio.real, None)
         else:
-            self._host_tries[radio.real] = time.monotonic() + DAEMON_SECONDS
+            # meshtasticd serves one app at a time and drops the older connection for a newer one. Another app
+            # that keeps reconnecting would fight Quartermaster for it, so each quick drop waits longer.
+            if time.time() - radio.opened >= DROP_RESET_SECONDS:
+                self._host_drops.pop(radio.real, None)
+            self._host_drops[radio.real] += 1
+            drops = self._host_drops[radio.real]
+            wait = min(DROP_MAX_SECONDS, DAEMON_SECONDS * 2 ** (drops - 1))
+            self._host_tries[radio.real] = time.monotonic() + wait
+            if drops >= 3 and not self._stop.is_set():
+                self.host_errors[radio.real[4:]] = (
+                    "keeps closing the connection. meshtasticd talks to one app at a time, so another app may be "
+                    "connected to it; trying again in %s" % _span(wait))
         for token, _ in list(getattr(radio, "pending", {}).values()):
             self.delivery(token, "failed", "the radio was unplugged")
         if radio.state == GONE:

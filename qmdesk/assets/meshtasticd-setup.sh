@@ -91,6 +91,9 @@ if [ -n "$CONFIG" ]; then
 fi
 
 say "Letting meshtasticd use the stick"
+# A stick plugged in later (or again) starts meshtasticd afresh, with no password.
+rule="$(dirname "$0")/99-quartermaster-meshtasticd.rules"
+[ -f "$rule" ] && install -m 0644 "$rule" /etc/udev/rules.d/99-quartermaster-meshtasticd.rules
 udevadm control --reload-rules >/dev/null 2>&1 || true
 udevadm trigger --subsystem-match=usb >/dev/null 2>&1 || true
 

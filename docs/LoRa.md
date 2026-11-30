@@ -35,7 +35,10 @@ press **Set up meshtasticd**. It asks for your password, then:
 1. installs meshtasticd from Meshtastic's own package repository if it is missing (openSUSE's build service for
    Debian 12 and 13, Parrot, Kali and Raspberry Pi OS; the `ppa:meshtastic/beta` archive on Ubuntu),
 2. turns on the stick's settings (`/etc/meshtasticd/config.d/`), keeping any radio settings already there,
-3. reloads the USB permissions and starts the service.
+3. reloads the USB permissions and starts the service,
+4. adds a rule that starts meshtasticd again whenever the stick is plugged in. meshtasticd stops when no stick is
+   there, and systemd gives up restarting it after five tries, so without the rule a stick plugged in later would
+   need your password again.
 
 Quartermaster connects by itself a few seconds later. The installer does the same when it finds a stick plugged in.
 To do it by hand: `sudo bash ~/.local/share/quartermaster-desktop/app/qmdesk/assets/meshtasticd-setup.sh
@@ -50,6 +53,15 @@ checked, one that did not answer as Meshtastic or MeshCore, or one that could no
 means your user is not in the `dialout` group yet: log out and back in once after installing (the installer adds
 you), or run `sudo usermod -aG dialout $USER`. A port whose USB chip is from a maker LoRa boards rarely use is not
 asked by itself: press **Ask it now** next to it.
+
+The installer keeps ModemManager (the service for mobile broadband modems) from probing LoRa boards. Its probe
+holds a newly plugged radio's port for up to half a minute.
+
+A USB stick that meshtasticd runs shows on the **Radio** tab under the stick card, not in the port list. If
+meshtasticd is running but the stick does not connect, the card says why: meshtasticd talks to one app at a time,
+and a newer connection takes over from an older one. If another app (the Meshtastic CLI, a home automation
+integration) keeps connecting to it, Quartermaster waits longer each time instead of taking it back, and the card
+says so. `journalctl -u meshtasticd -b` shows meshtasticd's own log.
 
 ## Sending, and listening only
 

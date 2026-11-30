@@ -65,6 +65,10 @@ def test_lora_page_maps_and_lists_the_mesh_at_960x600(app, tmp_path):
     page.tabs.setCurrentIndex(1)
     window.refresh()
     assert page.packets.rowCount() > 20
+    # Nothing new heard: the list is left as it is, not built again each second.
+    first, heard = page.packets.item(0, 0), ctl.lora.total
+    window.refresh()
+    assert page.packets.item(0, 0) is first or ctl.lora.total != heard   # the demo may have heard one just now
     page.tabs.setCurrentIndex(3)
     window.refresh()
     assert "Heltec V3" in page.radio_text.text() and "LongFast" in page.radio_text.text()

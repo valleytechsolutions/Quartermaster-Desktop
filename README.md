@@ -58,8 +58,10 @@ of it sits a desktop app.
 - **[Foxhunt](docs/Recon-and-Foxhunt.md#foxhunt)**: walk or drive to one device, with a signal meter, warmer or
   colder, Geiger clicks and its likely place on the map.
 - **[Aircraft](docs/Aircraft.md)**: a live map of the planes an RTL-SDR stick hears, each pointing where it flies.
-- **[LoRa](docs/LoRa.md)**: plug in a Meshtastic or MeshCore radio and every node it hears is mapped, listed and
-  logged packet by packet, ready for WDGWars and Wardrift.
+- **[LoRa](docs/LoRa.md)**: plug in a Meshtastic or MeshCore radio, or a USB LoRa stick such as the Elecrow
+  MeshStick or Glytch Mesh Mod, and every node it hears is mapped, listed and logged packet by packet, ready for
+  WDGWars and Wardrift. Message over the mesh on its channels or node to node, and pick its preset (LongFast,
+  LongTurbo and the rest).
 - **[Sensors](docs/Sensors.md)**: tyre pressure sensors, weather stations, meters and remotes heard through rtl_433,
   and a **Car following you?** alert when a car's tyre sensors keep turning up along your route.
 - **[Plan a drive](docs/Plan-a-drive.md)**: draw the streets you mean to cover and see how much you have done.
@@ -75,7 +77,8 @@ of it sits a desktop app.
   side.
 - **[Themes](docs/Themes.md)**: the original Quartermaster look, Light, Dark, WDGWars, Tactical, Arctic and
   Night Drive, chosen in Settings. Maps, radar and charts follow the theme.
-- It only listens. It never connects to or sends anything to the networks and devices it hears.
+- It only listens. It never connects to or sends anything to the networks and devices it hears. The one
+  exception is LoRa messaging: a message you write on the LoRa page goes out from your own radio.
 
 ## Screenshots
 

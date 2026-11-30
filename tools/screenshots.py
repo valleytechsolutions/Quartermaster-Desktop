@@ -102,11 +102,22 @@ def main():
         ctl.gps.t0 = start - i * 4
         ctl.demo_lora.step()
     ctl.gps.t0 = start
+    ctl.hw.take_changes()         # the demo's messages pop up as notes; not in the pictures
     w.open_page("LoRa")
     run(1.0)
     w.pages["LoRa"]._picked(1, 0)
     w.pages["LoRa"].fit_map()
     shot("LoRa")
+    lora_page = w.pages["LoRa"]
+    lora_page.tabs.setCurrentIndex(2)
+    lora_page.messages.entry.setText("Heading to the water tower, anyone near?")
+    lora_page.messages.send()
+    ctl.demo_lora.radio._later = [(0, *item[1:]) for item in ctl.demo_lora.radio._later]
+    ctl.demo_lora.step()
+    lora_page.messages.entry.setText("On my way")
+    ctl.hw.take_changes()
+    shot("LoRa", "lora-messages")
+    lora_page.tabs.setCurrentIndex(0)
 
     route = [(lat, lon), (lat, lon + 0.006), (lat + 0.004, lon + 0.006), (lat + 0.004, lon - 0.004),
              (lat - 0.003, lon - 0.004)]

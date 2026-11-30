@@ -1,4 +1,5 @@
-"""LoRa: the Meshtastic and MeshCore nodes a LoRa radio on USB hears, on a map and in a list, with every packet.
+"""LoRa: the Meshtastic and MeshCore nodes a LoRa radio hears, on a map and in a list, with every packet, and
+messages over the mesh.
 
 Each node sits where it says it is. A node that never gave its position sits, dimmed and ringed, where you heard it
 strongest, which says where you were, not where it is. Picking a node draws a line to every place you heard it from,
@@ -17,6 +18,7 @@ from . import theme, units
 from .locate import bearing_distance
 from .pages import cell, fit_columns, table
 from .tilemap import TileMap
+from .loratabs import MessagesTab, RadioTab
 from .widgets import EmptyHint, Chip, Page, button, card, label
 
 MESHTASTIC_COLOR, MESHCORE_COLOR = theme.MESHTASTIC, theme.MESHCORE
@@ -317,19 +319,17 @@ class LoraPage(Page):
         pl.addWidget(self.log_note)
         self.tabs.addTab(packets, "Packets")
 
-        radios = QWidget()
-        rl = QVBoxLayout(radios)
-        rl.setContentsMargins(2, 8, 2, 0)
-        self.radio_text = label("", None, 9.5, wrap=True)
-        self.radio_text.setTextFormat(Qt.TextFormat.RichText)
-        rl.addWidget(self.radio_text)
-        rl.addStretch(1)
-        self.tabs.addTab(radios, "Radio")
+        self.messages = MessagesTab(ctl)
+        self.tabs.addTab(self.messages, "Messages")
+        self.radios_tab = RadioTab(ctl)
+        self.radio_text = self.radios_tab.radio_text
+        self.tabs.addTab(self.radios_tab, "Radio")
         self.tabs.currentChanged.connect(lambda _: self._fill(force=True))
         sl.addWidget(self.tabs, 1)
 
         self.detail = label("Pick a node on the map or in the list.", "help", 9, wrap=True)
         self.detail.setTextFormat(Qt.TextFormat.RichText)
+        self.detail.linkActivated.connect(self._detail_link)
         sl.addWidget(self.detail)
         side.setMinimumWidth(300)
         self.split.addWidget(side)
@@ -381,7 +381,7 @@ class LoraPage(Page):
     # Actions
     def actions(self):
         self.b_listen = button("Listening", "primary", self.toggle)
-        self.b_listen.setToolTip("Turn LoRa listening off to let go of the radio (for the Meshtastic app, say)")
+        self.b_listen.setToolTip("Turn LoRa off to let go of the radio (for the Meshtastic app, say)")
         self.b_fit = button("Fit map", None, self.fit_map)
         return [self.b_fit, self.b_listen]
 
@@ -489,18 +489,48 @@ class LoraPage(Page):
             self.fit_map()
         unit = units_for(ctl)
         now = time.time()
-        if self.tabs.currentIndex() == 0 or force:
+        tab = self.tabs.currentIndex()
+        if tab == 0 or force:
             self._fill_nodes(self._visible(rows), here, now, unit)
-        if self.tabs.currentIndex() == 1 or force:
+        if tab == 1 or force:
             self._fill_packets(hub.recent(300), now, st)
-        if self.tabs.currentIndex() == 2 or force:
-            self._fill_radios(st)
+        if tab == 2:
+            self.messages.refresh()
+        if tab == 3 or force:
+            self.radios_tab.refresh(st)
+        self.detail.setVisible(tab in (0, 1))
+        unread = st["unread"] if tab != 2 else 0
+        self.tabs.setTabText(2, "Messages  ● %d" % unread if unread else "Messages")
         self._detail(hub, here, now, unit)
+
+    def reading_messages(self):
+        return self.isVisible() and self.tabs.currentIndex() == 2
+
+    def message(self, key):
+        """Open the conversation with one node, from its detail's Message link."""
+        hub = self.ctl.lora
+        if hub is None:
+            return None
+        conv, why = hub.open_direct(*key)
+        if conv is None:
+            self.detail.setText(_html(why))
+            return None
+        self.messages.choose(conv)
+        self.tabs.setCurrentIndex(2)
+        self.messages.entry.setFocus()
+        return conv
+
+    def _detail_link(self, link):
+        if link == "message" and self.map.selected is not None:
+            self.message(self.map.selected)
 
     def _state(self, st):
         radios = st["radios"]
         if not st["enabled"]:
             self.map.empty = "LoRa is off.\nPress Listen to use a LoRa radio."
+        elif not radios and st["sticks"]:
+            self.map.empty = ("The %s is plugged in.\nIt runs through meshtasticd: the Radio tab sets it up."
+                              % st["sticks"][0]["label"])
         elif not radios and not st["nodes"]:
             self.map.empty = ("Plug in a Meshtastic or MeshCore radio over USB.\nIt is found by itself in a few "
                               "seconds, and every node it hears shows here.")
@@ -510,6 +540,8 @@ class LoraPage(Page):
             self.map.empty = "No node heard here has a place on the map yet." if not st["placed"] else ""
         if not st["enabled"]:
             self.state.set("LoRa off. Press Listen to use a LoRa radio.")
+        elif not radios and st["sticks"]:
+            self.state.set("%s found · set it up on the Radio tab" % st["sticks"][0]["label"], "warn")
         elif not radios:
             self.state.set("No LoRa radio. Plug in a Meshtastic or MeshCore radio.")
         else:
@@ -517,8 +549,9 @@ class LoraPage(Page):
             more = "  +%d more" % (len(radios) - 1) if len(radios) > 1 else ""
             words = "%s · %s%s" % (r["label"], r["settings"] or r["network"], more)
             self.state.set("● " + words, "ok" if r["state"] == "listening" else "warn")
-        self.counts.setText("%d heard  ·  %d on the map  ·  %d packets%s" % (
-            st["live"], st["placed"], st["packets"], "  ·  logging" if st["lines"] else ""))
+        self.counts.setText("%d heard  ·  %d on the map  ·  %d packets%s%s" % (
+            st["live"], st["placed"], st["packets"], "  ·  logging" if st["lines"] else "",
+            "  ·  %d new message%s" % (st["unread"], "" if st["unread"] == 1 else "s") if st["unread"] else ""))
 
     def _fill_nodes(self, rows, here, now, units):
         def away(row):
@@ -572,47 +605,9 @@ class LoraPage(Page):
             self.packets.setItem(i, 4, cell("%.1f" % pk["snr"] if pk.get("snr") is not None else "—"))
             hops = pk.get("hops")
             self.packets.setItem(i, 5, cell("direct" if hops == 0 else (str(hops) if hops is not None else "—")))
-        self.log_note.setText("Every packet is logged to %s.lora.jsonl in the logs folder. Message text is never "
-                              "saved." % st["logging"] if st["logging"] else
-                              "Packets are logged once one is heard. Message text is never saved.")
-
-    def _fill_radios(self, st):
-        if not st["radios"]:
-            self.radio_text.setText(
-                "<b>No LoRa radio plugged in.</b><br><br>Plug in a Meshtastic node (Heltec, LILYGO T-Beam or "
-                "T-Echo, RAK WisBlock, Station G2, SenseCAP T1000-E and others) or a MeshCore companion radio over "
-                "USB. It is found by itself in a few seconds.<br><br>Quartermaster only listens. It never sends "
-                "anything over the air and never changes the radio's settings.")
-            return
-        parts = []
-        for r in st["radios"]:
-            lines = ["<b>%s</b> &nbsp;<span style='color:%s'>%s</span>" % (
-                _html(r["label"]), NETWORK_COLORS[r["kind"]], r["network"])]
-            if r["name"]:
-                lines.append("Name: %s" % _html(r["name"]))
-            lines.append("Port: %s" % _html(r["port"]))
-            if r["settings"]:
-                lines.append("Listening on: %s" % _html(r["settings"]))
-            if r["firmware"]:
-                lines.append("Firmware: %s" % _html(r["firmware"]))
-            lines.append("Packets heard: %d" % r["packets"])
-            if r["transmit"] is False:
-                lines.append("<span style='color:%s'>Transmit is off in the radio's settings: fully silent."
-                             "</span>" % theme.GREEN)
-            elif r["transmit"] is True or r["kind"] == "meshtastic":
-                lines.append("<span style='color:%s'>Quartermaster sends nothing over the air, but this radio may "
-                             "still announce itself by its own settings. Set it to CLIENT_MUTE or turn its transmit "
-                             "off in the Meshtastic app for a silent radio.</span>" % theme.AMBER)
-            else:
-                lines.append("<span style='color:%s'>Quartermaster sends nothing over the air. The radio adverts "
-                             "only if its own settings say so.</span>" % theme.MUTED)
-            if r["state"] != "listening":
-                lines.append("<span style='color:%s'>%s</span>" % (theme.AMBER, _html(r["error"] or r["state"])))
-            parts.append("<br>".join(lines))
-        if st["mqtt"]:
-            parts.append("<span style='color:%s'>%d packets that came through the internet (MQTT) were left out."
-                         "</span>" % (theme.MUTED, st["mqtt"]))
-        self.radio_text.setText("<br><br>".join(parts))
+        self.log_note.setText("Every packet is logged to %s.lora.jsonl in the logs folder, without message text "
+                              "(the logs can be uploaded)." % st["logging"] if st["logging"] else
+                              "Packets are logged once one is heard, without message text.")
 
     def _detail(self, hub, here, now, units):
         key = self.map.selected
@@ -660,6 +655,8 @@ class LoraPage(Page):
         if self.height() < 640 and self._layout == "wide":
             # A short screen: three lines, so the list keeps its room.
             bits = [bits[0] + " · " + bits[1]] + bits[2:4]
+        if any(r["kind"] == row["network"] for r in hub.status()["radios"]):
+            bits[0] += " &nbsp;<a href='message' style='color:%s'>Message</a>" % theme.GOLD
         self.detail.setText("<br>".join(bits))
 
 

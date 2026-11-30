@@ -65,9 +65,10 @@ def test_lora_page_maps_and_lists_the_mesh_at_960x600(app, tmp_path):
     page.tabs.setCurrentIndex(1)
     window.refresh()
     assert page.packets.rowCount() > 20
-    page.tabs.setCurrentIndex(2)
+    page.tabs.setCurrentIndex(3)
     window.refresh()
-    assert "Heltec V3" in page.radio_text.text() and "silent" in page.radio_text.text()
+    assert "Heltec V3" in page.radio_text.text() and "LongFast" in page.radio_text.text()
+    assert page.radios_tab.preset.currentText() == "LongFast" and page.radios_tab.transmit.isChecked()
     window.open_page("Hardware")
     window.refresh()
     assert "LoRa: Heltec V3" in window.pages["Hardware"].lora.text()
@@ -116,3 +117,56 @@ def test_a_lora_radio_is_never_offered_for_flashing(tmp_path):
         assert flash_targets(None, Watch()) == []
     finally:
         hardware.mark_port("/dev/ttyUSB0", None)
+
+
+def test_messages_and_radio_settings_from_the_lora_page(app, tmp_path):
+    from qmdesk.lorapage import LoraPage
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    drive(ctl, 60)
+    page = LoraPage(ctl)
+    page.actions()
+    page.resize(960, 560)
+    page.show()
+    page.tabs.setCurrentIndex(2)
+    pump(app)
+    page.refresh()
+    msgs = page.messages
+    assert msgs.convs.count() == 2 and msgs.convs.currentText().startswith("# LongFast")
+    assert len(msgs.chat.messages) >= 3 and msgs.chat.height() > 100
+    assert not msgs.b_send.isEnabled()                      # nothing typed yet
+    msgs.entry.setText("Heading to the water tower")
+    assert msgs.b_send.isEnabled() and msgs.counter.text() == "26/200"
+    msgs.send()
+    assert msgs.entry.text() == "" and msgs.chat.messages[-1]["status"] == "sending"
+    ctl.demo_lora.radio._later = [(0, *item[1:]) for item in ctl.demo_lora.radio._later]
+    ctl.demo_lora.step()
+    page.refresh()
+    assert msgs.chat.messages[-1]["status"] == "heard"
+    assert page.tabs.tabText(2) == "Messages"               # read here, so nothing new
+    # Message a node from its details.
+    page.tabs.setCurrentIndex(0)
+    page.refresh()
+    key = next(k for k in page.keys if k[0] == "meshtastic")
+    page.select(key)
+    assert "Message" in page.detail.text()
+    page._detail_link("message")
+    assert page.tabs.currentIndex() == 2 and msgs.current().endswith(":direct:" + key[1])
+    page.refresh()
+    assert msgs.convs.currentText().startswith("@ ")
+    # The radio's preset, from the Radio tab.
+    page.tabs.setCurrentIndex(3)
+    page.refresh()
+    radio_tab = page.radios_tab
+    radio_tab.preset.setCurrentIndex(radio_tab.preset.findData(9))
+    assert radio_tab.apply(confirm=False)
+    page.refresh()
+    assert ctl.demo_lora.radio.channels[0]["name"] == "LongTurbo" and "LongTurbo" in page.radio_text.text()
+    assert radio_tab.scroll.horizontalScrollBar().maximum() == 0
+    # Turning transmit off stops sending, and says why.
+    radio_tab.transmit.setChecked(False)
+    assert radio_tab.apply(confirm=False)
+    page.tabs.setCurrentIndex(2)
+    page.refresh()
+    assert not msgs.entry.isEnabled() and "Transmit is off" in msgs.b_send.toolTip()
+    page.close()
+    ctl.close()

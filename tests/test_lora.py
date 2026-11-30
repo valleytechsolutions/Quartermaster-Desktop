@@ -69,9 +69,12 @@ def config_reply(nonce):
     node = pv(1, 0x55667788) + pb(2, user(0x55667788, "Hilltop", "HILL")) + \
         pb(3, position(HOME[0] + 0.01, HOME[1])) + pf(5, "<I", int(time.time()) - 600) + pf(4, "<f", 4.5) + pv(9, 1)
     me = pv(1, OWN) + pb(2, user(OWN, "My Heltec", "ME", role=0, hw=43))
+    primary = pv(1, 0) + pb(2, pb(2, b"\x01")) + pv(3, 1)                 # the default channel: no name
+    town = pv(1, 1) + pb(2, pb(2, bytes(16)) + pb(3, b"Town")) + pv(3, 2)
+    off = pv(1, 2) + pv(3, 0)
     return (from_radio(pb(3, pv(1, OWN))) + from_radio(pb(13, pb(1, b"2.5.6.abc"))) +
-            from_radio(pb(5, pb(6, lora_cfg))) + from_radio(pb(4, me)) + from_radio(pb(4, node)) +
-            from_radio(pv(7, nonce)))
+            from_radio(pb(5, pb(6, lora_cfg))) + from_radio(pb(10, primary)) + from_radio(pb(10, town)) +
+            from_radio(pb(10, off)) + from_radio(pb(4, me)) + from_radio(pb(4, node)) + from_radio(pv(7, nonce)))
 
 
 class FakePort:
@@ -126,9 +129,14 @@ def fix():
     return {"valid": True, "latitude": HOME[0], "longitude": HOME[1], "hdop": 0.9, "age_seconds": 0.1}
 
 
+def refuse(host, port):
+    raise ConnectionRefusedError(111, "Connection refused")
+
+
 @pytest.fixture
 def hub(tmp_path):
-    hub = lora.Hub(tmp_path / "logs", gps=fix, threads=False)
+    hub = lora.Hub(tmp_path / "logs", gps=fix, threads=False, tcp_factory=refuse, sys_usb=tmp_path / "no-usb",
+                   sys_tty=tmp_path / "no-tty")
     yield hub
     for radio in list(hub.radios.values()):
         radio.stop()

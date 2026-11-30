@@ -633,15 +633,27 @@ class MainWindow(QMainWindow):
             lab.raise_()
             y -= 8
 
+    def _reading_lora(self):
+        page = self.pages.get("LoRa")
+        return page is not None and page.isVisible() and getattr(page, "reading_messages", lambda: False)()
+
     def refresh(self):
         ctl = self.ctl
         changes = ctl.hw.take_changes()
         added = [name for kind, name in changes if kind == "added"]
         gone = [name for kind, name in changes if kind == "removed"]
+        sticks = [name for kind, name in changes if kind == "stick"]
+        messages = [name for kind, name in changes if kind == "message"]
         if added:
             self.toast("Found %s. It is used automatically." % ", ".join(added), theme.GREEN, 5)
         elif gone:
             self.toast("Unplugged: %s" % ", ".join(gone), theme.AMBER, 4)
+        elif sticks:
+            self.toast("Found the %s. LoRa › Radio sets it up if meshtasticd is not running yet." % sticks[-1],
+                       theme.GREEN, 7)
+        elif messages and not self._reading_lora():
+            more = "  (+%d more)" % (len(messages) - 1) if len(messages) > 1 else ""
+            self.toast("LoRa message · %s%s" % (messages[-1], more), theme.GOLD, 6)
         fix = ctl.gps_fix()
         if fix.get("valid"):
             self.chip_gps.set("GPS  %s sats" % fix.get("satellites", "?") if fix.get("satellites") else "GPS fix",

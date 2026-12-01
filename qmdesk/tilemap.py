@@ -1250,7 +1250,9 @@ class TileMap(QWidget):
     def _on_control(self, point):
         widget = self.childAt(point.toPoint())
         while widget is not None and widget is not self:
-            if isinstance(widget, (QAbstractButton, QAbstractSlider, QAbstractSpinBox, QComboBox, QLineEdit)):
+            # A widget on the map that takes taps itself (a note you tap to close) sets the "map_tap" property.
+            if isinstance(widget, (QAbstractButton, QAbstractSlider, QAbstractSpinBox, QComboBox, QLineEdit)) or \
+                    widget.property("map_tap"):
                 return True
             widget = widget.parentWidget()
         return False

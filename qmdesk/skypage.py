@@ -7,7 +7,7 @@ import html
 import math
 import threading
 
-from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QScrollArea, QSplitter, QVBoxLayout
 
@@ -33,9 +33,11 @@ FEET_COLORS = tuple(zip((2000, 10000, 20000, 30000, 40000, 99999), theme.ALTITUD
 
 
 def altitude_color(feet):
-    if feet is None:
+    """The colour of a plane's height. A height no plane flies at (a garbled reply can say 120,000 ft) takes the
+    highest band: a colour is always given, so one bad message never stops a map drawing its planes."""
+    if not isinstance(feet, (int, float)):
         return theme.MUTED
-    return next(color for top, color in FEET_COLORS if feet <= top)
+    return next((color for top, color in FEET_COLORS if feet <= top), FEET_COLORS[-1][1])
 
 
 def plane_path(size):
@@ -51,19 +53,65 @@ def plane_path(size):
     return path
 
 
+FIT_AGAIN = 15              # seconds after the map was last dragged, pinched or zoomed before it shows every plane again
+EDGE_PLANES = 6             # planes beyond the map shown at its edge, nearest first
+TAP_PX = 28                 # how near a tap must land to a plane to pick it
+
+
 class SkyMap(TileMap):
+    """The planes, fitted into view by itself. Dragged, pinched or zoomed by hand, it stays where it is put for
+    FIT_AGAIN seconds and then shows every plane again; a plane beyond its edge is marked there, so none is lost
+    from sight."""
+
+    planePicked = Signal(str)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.zoom = 9
         self.planes = []          # [(code, lat, lon, heading, feet, name, trail [(lat, lon)], military, ground)]
         self.selected = None
         self.icon = plane_path(26)
+        self.edge_icon = plane_path(15)
+        self.resume_after = FIT_AGAIN
+        self.clicked.connect(self._tapped)
+
+    def user_moved(self):
+        """Moved by hand: the map stops fitting itself, and fits every plane again FIT_AGAIN seconds after the last
+        touch."""
+        if self.following:
+            self.following = False
+            self.followChanged.emit(False)
+        self.hold()
+
+    def _come_back(self):
+        # Unlike a map that follows you, this one comes back to its planes also without a GPS fix.
+        if self.following:
+            return
+        self.follow(True)
+
+    def _tapped(self, lat, lon):
+        tap = self.to_screen(lat, lon)
+        best, code = TAP_PX * TAP_PX, None
+        for plane in self.planes:
+            pt = self.to_screen(plane[1], plane[2])
+            far = (pt.x() - tap.x()) ** 2 + (pt.y() - tap.y()) ** 2
+            if far <= best:
+                best, code = far, plane[0]
+        if code is not None:
+            self.planePicked.emit(code)
 
     def paintEvent(self, event):
         super().paintEvent(event)
         p = QPainter(self)
+        try:
+            self._draw_planes(p)
+        finally:
+            p.end()
+
+    def _draw_planes(self, p):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        labels = []
+        labels, off = [], []
+        view = QRectF(self.rect()).adjusted(-14, -14, 14, 14)
         from .drivefeeds import draw_military_mark
         for code, lat, lon, heading, feet, name, trail, *rest in self.planes:
             military = bool(rest and rest[0])
@@ -79,6 +127,9 @@ class SkyMap(TileMap):
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawPath(path)
             pt = self.to_screen(lat, lon)
+            if not view.contains(pt):
+                off.append((code, pt, heading, name, color))
+                continue
             p.save()
             p.translate(pt)
             p.rotate(heading or 0)
@@ -113,7 +164,61 @@ class SkyMap(TileMap):
                 p.setFont(theme.ui_font(7.5))
                 p.setPen(color)
                 p.drawText(QPointF(x, pt.y() + 5), "on the ground" if ground else "%s ft" % "{:,}".format(int(feet)))
-        p.end()
+        self._draw_edges(p, off)
+
+    def _draw_edges(self, p, off):
+        """Planes beyond the map, at its edge where they are: a small plane pointing its way, and its name. The
+        chosen one first, then the nearest to the middle of the map."""
+        if not off:
+            return
+        safe = QRectF(self.rect()).adjusted(22, 22, -22, -22)
+        if safe.width() < 120 or safe.height() < 120:
+            return
+        mid = safe.center()
+        off.sort(key=lambda item: (item[0] != self.selected,
+                                   (item[1].x() - mid.x()) ** 2 + (item[1].y() - mid.y()) ** 2))
+        drawn = []
+        p.setFont(theme.ui_font(8, QFont.Weight.Bold))
+        for code, pt, heading, name, color in off[:EDGE_PLANES]:
+            dx, dy = pt.x() - mid.x(), pt.y() - mid.y()
+            if not dx and not dy:
+                continue
+            k = min(abs(safe.width() / 2 / dx) if dx else 1e9, abs(safe.height() / 2 / dy) if dy else 1e9)
+            at = QPointF(mid.x() + dx * k, mid.y() + dy * k)
+            angle = math.degrees(math.atan2(dx, -dy))
+            p.save()
+            p.translate(at)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.qcolor(theme.BG, 215))
+            p.drawEllipse(QPointF(0, 0), 13, 13)
+            p.rotate(angle)
+            tip = QPainterPath(QPointF(0, -17))
+            tip.lineTo(5, -11)
+            tip.lineTo(-5, -11)
+            tip.closeSubpath()
+            p.setBrush(color)
+            p.drawPath(tip)
+            p.rotate(-angle + (heading or 0))
+            p.setPen(QPen(QColor(0, 0, 0, 200), 1))
+            p.drawPath(self.edge_icon)
+            p.restore()
+            if code == self.selected:
+                p.setPen(QPen(QColor(theme.TEXT), 2))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(at, 16, 16)
+            wide = p.fontMetrics().horizontalAdvance(name)
+            x = at.x() + 17 if at.x() < mid.x() else at.x() - 17 - wide
+            x = max(2.0, min(self.width() - wide - 2.0, x))
+            y = at.y() + 4 if abs(dy * k) < safe.height() / 2 - 2 else (at.y() + 28 if at.y() < mid.y() else
+                                                                         at.y() - 20)
+            box = QRectF(x - 2, y - 12, wide + 4, 16)
+            if code != self.selected and any(box.intersects(other) for other in drawn):
+                continue
+            drawn.append(box)
+            p.setPen(theme.qcolor(theme.MAP["halo"], 220))
+            p.drawText(QPointF(x + 1, y + 1), name)
+            p.setPen(QColor(theme.TEXT))
+            p.drawText(QPointF(x, y), name)
 
 
 COLUMNS = ("Flight", "Type", "Operator", "Altitude", "Speed", "Climb", "Away", "Heading", "Squawk", "Reg", "Heard")
@@ -279,6 +384,7 @@ class AircraftPage(Page):
         split = QSplitter(Qt.Orientation.Horizontal)
         self.split = split
         self.map = SkyMap()
+        self.map.planePicked.connect(self._pick)
         split.addWidget(self.map)
         side, sl = card()
         sl.addWidget(label("IN VIEW", "section", 9))
@@ -430,12 +536,17 @@ class AircraftPage(Page):
 
     def _picked(self, row, _col):
         if 0 <= row < len(self.codes):
-            self.map.selected = self.codes[row]
-            self.map.follow(False)
-            for code, lat, lon, *_ in self.map.planes:
-                if code == self.map.selected:
-                    self.map.center = (lat, lon)
-            self.refresh()
+            self._pick(self.codes[row])
+
+    def _pick(self, code):
+        """Follow one plane: the map keeps it in the middle until the map is moved by hand, or it is gone."""
+        self.map.selected = code
+        self.map.follow(False)
+        self.map._resume.stop()
+        for plane_code, lat, lon, *_ in self.map.planes:
+            if plane_code == code:
+                self.map.center = (lat, lon)
+        self.refresh()
 
     def refresh(self):
         ctl, sky = self.ctl, self.ctl.sky
@@ -486,6 +597,10 @@ class AircraftPage(Page):
             planes.append((r["code"], r["lat"], r["lon"], r["heading"], r["feet"] if r["feet"] != "ground" else 0,
                            name, r["trail"][-200:], bool(r["info"]["military"]), r["feet"] == "ground"))
         self.map.planes = planes
+        if self.map.selected is not None and not any(p[0] == self.map.selected for p in planes):
+            # The chosen plane is gone (or has no place now): the map goes back to showing every plane.
+            self.map.selected = None
+            self.map.follow(True)
         self.map.update()
         self.codes = [r["code"] for r in rows]
         self.table.setRowCount(len(rows))
@@ -523,7 +638,7 @@ class AircraftPage(Page):
             if self._detail_code != chosen["code"]:
                 self._detail_code = chosen["code"]
                 self.detail_box.verticalScrollBar().setValue(0)
-            if not self.map.following and chosen["lat"] is not None:
+            if not self.map.following and not self.map._resume.isActive() and chosen["lat"] is not None:
                 self.map.center = (chosen["lat"], chosen["lon"])
         elif self._detail_code is not None or not self.detail.text():
             self._detail_code = None
@@ -533,5 +648,5 @@ class AircraftPage(Page):
         if here is None and planes and self.map.following:
             # Never closer than a town: one plane alone would otherwise fill the map with nothing around it.
             self.map.fit([(p[1], p[2]) for p in planes], max_zoom=10)
-        elif here is not None and planes and self.map.selected is None and self.map.following:
+        elif here is not None and planes and self.map.following:
             self.map.fit([here] + [(p[1], p[2]) for p in planes], max_zoom=11)

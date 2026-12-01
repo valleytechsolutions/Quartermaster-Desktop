@@ -132,8 +132,9 @@ def scanning(freqs):
     return len(freqs) > 1 or any(":" in f for f in freqs)
 
 
-def command(index, freqs, mode="am", squelch=0, gain="auto", binary=BINARY, ppm=0):
-    """The rtl_fm command line. A scan needs a squelch, or it would never leave the first channel."""
+def command(index, freqs, mode="am", squelch=0, gain="auto", binary=BINARY, ppm=0, bias=False):
+    """The rtl_fm command line. A scan needs a squelch, or it would never leave the first channel.
+    ppm: the stick's frequency error; bias: switch the bias tee on (only for an rtl_fm that has the option)."""
     words, demod, rate, extra = MODES.get(mode, MODES["am"])
     args = [binary, "-d", str(index), "-M", demod]
     for freq in freqs:
@@ -149,6 +150,8 @@ def command(index, freqs, mode="am", squelch=0, gain="auto", binary=BINARY, ppm=
         args += ["-g", str(gain)]
     if ppm:
         args += ["-p", str(int(ppm))]
+    if bias:
+        args += ["-T"]
     args += list(extra) + ["-"]
     return args
 
@@ -218,9 +221,10 @@ class Listener:
     """One rtl_fm, its sound pumped to a player. state: idle, running, stopped, failed or missing."""
 
     def __init__(self, index, freqs, mode="am", squelch=0, gain="auto", volume=70, launcher=subprocess.Popen,
-                 which=shutil.which, ppm=0):
+                 which=shutil.which, ppm=0, bias=False):
         self.index, self.freqs, self.mode, self.squelch, self.gain, self.ppm = index, list(freqs), mode, squelch, \
             gain, ppm
+        self.bias = bias
         self.launcher, self.which = launcher, which
         self.volume = volume
         self.state, self.error = "idle", ""
@@ -252,7 +256,7 @@ class Listener:
         rate = rate_of(self.mode)
         try:
             self._radio = self.launcher(command(self.index, self.freqs, self.mode, self.squelch, self.gain, binary,
-                                                self.ppm),
+                                                self.ppm, self.bias),
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
         except OSError as exc:
             self.state, self.error = "failed", "Could not start rtl_fm: %s" % (exc.strerror or exc)

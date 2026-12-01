@@ -359,8 +359,14 @@ def sdr_index(dongles, adsb):
     return None, "The only RTL-SDR stick listens for aircraft. Turn Aircraft off in Settings, or plug in a second stick."
 
 
-def command(index, plan, binary=BINARY):
+def command(index, plan, binary=BINARY, ppm=0, bias=False):
+    """The rtl_433 command line. ppm: the stick's frequency error; bias: switch the bias tee on (only for an
+    rtl_433 whose help lists the biastee setting)."""
     args = [binary, "-d", str(index), "-F", "json", "-M", "level", "-M", "time:unix", "-M", "protocol"]
+    if ppm:
+        args += ["-p", str(int(ppm))]
+    if bias:
+        args += ["-t", "biastee=1"]
     freqs = PLANS[plan]
     for freq in freqs:
         args += ["-f", freq]
@@ -372,8 +378,9 @@ def command(index, plan, binary=BINARY):
 class Listener:
     """Runs rtl_433 and feeds what it decodes to a SensorHub, with the GPS fix of each moment."""
 
-    def __init__(self, hub, gps, index, plan, launcher=subprocess.Popen, which=shutil.which):
+    def __init__(self, hub, gps, index, plan, launcher=subprocess.Popen, which=shutil.which, ppm=0, bias=False):
         self.hub, self.gps, self.index, self.plan = hub, gps, index, plan
+        self.ppm, self.bias = ppm, bias
         self.launcher, self.which = launcher, which
         self.state = "idle"
         self.error = ""
@@ -388,7 +395,7 @@ class Listener:
         if not binary:
             self.state, self.error = "missing", INSTALL_HINT
             return False
-        args = command(self.index, self.plan, binary)
+        args = command(self.index, self.plan, binary, self.ppm, self.bias)
         stdbuf = self.which("stdbuf")
         if stdbuf:
             args = [stdbuf, "-oL"] + args      # a line at a time, so each sensor shows as it is heard

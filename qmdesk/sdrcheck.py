@@ -1,0 +1,344 @@
+"""Is the RTL-SDR stick good, and how far off is it? rtl_test (from the rtl-sdr package) answers both: which tuner
+the stick has and the gains it offers, whether samples get lost on the way to the computer, and how many parts per
+million its clock runs fast or slow. This module runs it, ends it, and says what it said in plain words. It also
+tells which of the programs the RTL-SDR tools need are installed, and whether one of them can switch a bias tee on.
+
+Receive only, as everything an RTL-SDR stick does. No Qt here.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+
+from . import listen
+
+BINARY = "rtl_test"
+INSTALL_LINE = "sudo apt install rtl-sdr rtl-433"
+INSTALL_HINT = "rtl_test is missing. Install it with: sudo apt install rtl-sdr"
+CHECK_SECONDS = 4.0         # long enough to see whether samples get lost
+MEASURE_SECONDS = 120.0     # the frequency error has settled by then
+STOP_WAIT = 2.0
+
+# (name shown, what it is for, the program names that count, whether the tools do without it)
+PROGRAMS = (("rtl_adsb", "Aircraft", ("rtl_adsb",), False),
+            ("rtl_fm", "Radio", ("rtl_fm",), False),
+            ("rtl_power", "Spectrum", ("rtl_power",), False),
+            ("rtl_433", "Sensors", ("rtl_433",), False),
+            ("rtl_test", "Checking the stick, here", ("rtl_test",), False),
+            ("readsb or dump1090", "Aircraft, when the system already runs one",
+             ("readsb", "dump1090", "dump1090-fa", "dump1090-mutability"), True))
+
+_PPM = re.compile(r"real sample rate:\s*(\d+)\s+current PPM:\s*(-?\d+)\s+cumulative PPM:\s*(-?\d+)")
+_help = {}
+
+
+def programs(which=shutil.which):
+    """One row for each program: {"name", "use", "path" ("" when it is not installed), "optional"}."""
+    rows = []
+    for name, use, names, optional in PROGRAMS:
+        path = next((found for found in (which(n) for n in names) if found), "")
+        rows.append({"name": name, "use": use, "path": str(path or ""), "optional": optional})
+    return rows
+
+
+def missing(rows):
+    """The programs the tools cannot do without that are not installed."""
+    return [r["name"] for r in rows if not r["path"] and not r["optional"]]
+
+
+# What a program can do, read from its own help
+
+def usage(binary, runner=subprocess.run):
+    """What a program prints as its help. Asked once for each program, and never with a stick opened."""
+    if binary not in _help:
+        try:
+            done = runner([binary, "-h"], capture_output=True, text=True, timeout=5, check=False,
+                          stdin=subprocess.DEVNULL)
+            _help[binary] = (getattr(done, "stdout", "") or "") + (getattr(done, "stderr", "") or "")
+        except (OSError, subprocess.SubprocessError, ValueError):
+            _help[binary] = ""
+    return _help[binary]
+
+
+def forget():
+    """Ask the programs again, after one was installed or replaced."""
+    _help.clear()
+
+
+def has_bias_tee(binary, runner=subprocess.run):
+    """Whether this program lists a bias tee option: -T for the rtl-sdr tools, the biastee setting for rtl_433.
+    Older builds have neither, and are never given an option they would stop on."""
+    text = usage(binary, runner)
+    if os.path.basename(str(binary)) == "rtl_433":
+        return "biastee" in text.lower()
+    return re.search(r"-T\b[^\n]*bias", text, re.I) is not None
+
+
+def bias_tee_tools(which=shutil.which, runner=subprocess.run):
+    """{program name: it can switch the bias tee on} for the four programs that open a stick to listen."""
+    found = {}
+    for name in ("rtl_adsb", "rtl_fm", "rtl_power", "rtl_433"):
+        path = which(name)
+        found[name] = bool(path) and has_bias_tee(path, runner)
+    return found
+
+
+# What rtl_test said
+
+def explain(text):
+    """Why a stick could not be opened, in plain words, or "" when nothing in the text says so."""
+    low = text.lower()
+    if any(w in low for w in listen.BUSY_WORDS):
+        return "The RTL-SDR stick is busy with another program. Stop what is using it, then check again."
+    if any(w in low for w in listen.DENIED_WORDS):
+        return "No permission to use the RTL-SDR stick. Unplug it and plug it in again, or log in again."
+    if "kernel driver is active" in low:
+        return "The TV driver holds the stick. Run ./install.sh again to keep it off, then replug the stick."
+    if any(w in low for w in listen.GONE_WORDS):
+        return "The RTL-SDR stick was not found. Is it plugged in?"
+    return ""
+
+
+def parse_ppm(line):
+    """(sample rate, ppm now, ppm over the whole run) from one line of rtl_test -p, or None."""
+    match = _PPM.search(line)
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3))) if match else None
+
+
+def parse_test(text):
+    """What a run of rtl_test told: the tuner, the gains it offers, the samples lost and any trouble."""
+    tuner = re.search(r"Found (.+?) tuner", text)
+    gains = re.search(r"Supported gain values \((\d+)\):\s*([-0-9. ]+)", text)
+    device = re.search(r"Using device \d+:\s*(.+)", text)
+    losses = [int(n) for n in re.findall(r"lost at least (\d+) bytes", text)]
+    readings = [r for r in (parse_ppm(line) for line in text.splitlines()) if r is not None]
+    return {"tuner": tuner.group(1).strip() if tuner else "",
+            "gains": gains.group(2).split() if gains else [],
+            "device": device.group(1).strip() if device else "",
+            "losses": len(losses), "lost": sum(losses),
+            "sampling": "sampling at" in text.lower() or bool(readings),
+            "ppm": readings[-1][2] if readings else None, "readings": len(readings),
+            "problem": explain(text)}
+
+
+def verdict(result, seconds=CHECK_SECONDS):
+    """("ok", "warn" or "bad", one line of plain words) for what parse_test found."""
+    if result["problem"]:
+        return "bad", result["problem"]
+    if not result["tuner"] and not result["sampling"]:
+        return "bad", "rtl_test did not find a tuner on this stick. Unplug it, plug it in again and check once more."
+    words = "%s tuner" % result["tuner"] if result["tuner"] else "The stick answers"
+    if result["gains"]:
+        words += ", %d gain steps up to %s dB" % (len(result["gains"]), result["gains"][-1])
+    if not result["losses"]:
+        return "ok", "%s, and no samples lost in %d seconds." % (words, round(seconds))
+    return "warn", "%s. Samples were lost %s in %d seconds (%s bytes). Once, right at the start, is common and " \
+                   "harmless; if it goes on, use another USB port or a shorter cable, without a hub." % (
+                       words, "once" if result["losses"] == 1 else "%d times" % result["losses"], round(seconds),
+                       "{:,}".format(result["lost"]))
+
+
+class Job:
+    """One rtl_test on one stick. A check runs for four seconds and is then ended; a measurement of the frequency
+    error (measure=True) runs for up to two minutes, or until it is stopped.
+    state: idle, running, done, stopped (by you), failed or missing."""
+
+    def __init__(self, index, measure=False, launcher=subprocess.Popen, which=shutil.which, seconds=None):
+        self.index, self.measure = index, measure
+        self.kind = "measure" if measure else "check"
+        self.launcher, self.which = launcher, which
+        self.seconds = seconds if seconds is not None else (MEASURE_SECONDS if measure else CHECK_SECONDS)
+        self.state, self.error = "idle", ""
+        self.started = self.ended = None
+        self.process = None
+        self._lines = []
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._by_user = False
+        self._threads = []
+
+    def start(self):
+        binary = self.which(BINARY)
+        if not binary:
+            self.state, self.error = "missing", INSTALL_HINT
+            return False
+        args = [binary, "-d", str(self.index)] + (["-p"] if self.measure else [])
+        stdbuf = self.which("stdbuf")
+        if stdbuf:
+            args = [stdbuf, "-oL"] + args      # a line at a time: rtl_test keeps its lines back when piped
+        try:
+            self.process = self.launcher(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                         stdin=subprocess.DEVNULL, text=True, bufsize=1)
+        except OSError as exc:
+            self.state, self.error = "failed", "Could not start rtl_test: %s" % (exc.strerror or exc)
+            return False
+        self.state, self.started = "running", time.monotonic()
+        for target, name in ((self._read, "stick-check"), (self._timer, "stick-check-end")):
+            thread = threading.Thread(target=target, args=(self.process,), daemon=True, name=name)
+            thread.start()
+            self._threads.append(thread)
+        return True
+
+    def _read(self, process):
+        try:
+            for line in process.stdout:
+                line = line.strip()
+                if line:
+                    with self._lock:
+                        self._lines.append(line)
+                        del self._lines[:-400]
+        except (OSError, ValueError):
+            pass
+        self.ended = time.monotonic()
+        if self.state == "running":
+            # It ended by itself: no stick, a busy stick, or the fake of a test that had no more to say.
+            self.state = "done"
+
+    def _timer(self, process):
+        if not self._stop.wait(self.seconds):
+            self._end(process)
+
+    def _end(self, process):
+        """rtl_test is told to stop: it prints what it still held and goes."""
+        if self.state == "running":
+            self.state = "stopped" if self._by_user else "done"
+        try:
+            process.terminate()
+            process.wait(timeout=STOP_WAIT)
+        except subprocess.TimeoutExpired:
+            try:
+                process.kill()
+            except OSError:
+                pass
+        except OSError:
+            pass
+
+    def stop(self):
+        """Ended by you, or because something else needs the stick: here and now."""
+        self._by_user = True
+        self._stop.set()
+        process = self.process
+        if process is not None:
+            self._end(process)
+        for thread in self._threads:
+            if thread is not threading.current_thread():
+                thread.join(timeout=STOP_WAIT)
+        self._threads = []
+
+    def text(self):
+        with self._lock:
+            return "\n".join(self._lines)
+
+    def status(self):
+        result = parse_test(self.text())
+        now = time.monotonic()
+        took = ((self.ended or now) - self.started) if self.started else 0.0
+        running = self.state == "running"
+        if self.state in ("missing", "failed"):
+            level, words = "bad", self.error
+        elif self.measure:
+            level, words = self._measured(result, running)
+        elif running:
+            level, words = "", "Checking stick %d: listening for %d seconds." % (self.index + 1, round(self.seconds))
+        else:
+            level, words = verdict(result, max(1.0, min(took, self.seconds)))
+        result.update(state=self.state, kind=self.kind, index=self.index, seconds=took, level=level, words=words,
+                      left=max(0.0, self.seconds - took) if running else 0.0)
+        return result
+
+    def _measured(self, result, running):
+        if result["problem"]:
+            return "bad", result["problem"]
+        if result["ppm"] is None:
+            if running:
+                return "", "Measuring stick %d. The first reading comes after about ten seconds." % (self.index + 1)
+            return "warn", "Stopped before the first reading. Let it run for at least half a minute."
+        if running:
+            return "", "%+d ppm so far, from %d reading%s. It settles over a minute or two." % (
+                result["ppm"], result["readings"], "" if result["readings"] == 1 else "s")
+        sure = "" if result["readings"] >= 6 else " Only %d reading%s: a longer run is more exact." % (
+            result["readings"], "" if result["readings"] == 1 else "s")
+        return "ok", "The stick runs %+d ppm off.%s" % (result["ppm"], sure)
+
+
+# Demo mode and tests: what rtl_test would print, with no radio.
+
+DEMO_HEAD = ("Found 1 device(s):", "  0:  Realtek, RTL2838UHIDIR, SN: 00000001", "",
+             "Using device 0: Generic RTL2832U OEM", "Found Rafael Micro R820T tuner",
+             "Supported gain values (29): 0.0 0.9 1.4 2.7 3.7 7.7 8.7 12.5 14.4 15.7 16.6 19.7 20.7 22.9 25.4 "
+             "28.0 29.7 32.8 33.8 36.4 37.2 38.6 40.2 42.1 43.4 43.9 44.5 48.0 49.6",
+             "[R82XX] PLL not locked!", "Sampling at 2048000 S/s.", "",
+             "Info: This tool will continuously read from the device, and report if",
+             "samples get lost. If you observe no further output, everything is fine.", "",
+             "Reading samples in async mode...")
+DEMO_PPM = (47, 43, 41, 40, 39, 39, 38, 38, 38, 38, 38, 38)
+DEMO_USAGE = "Usage:\t[-d device_index (default: 0)]\n\t[-g tuner_gain (default: automatic)]\n" \
+             "\t[-p ppm_error (default: 0)]\n\t[-T enable bias-T on GPIO PIN 0 (works for rtl-sdr.com v3 dongles)]\n"
+
+
+class _DemoLines:
+    def __init__(self, process):
+        self.process, self.sent = process, 0
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        p = self.process
+        if self.sent < len(p.script):
+            wait, line = p.script[self.sent]
+            self.sent += 1
+            if wait and p.stopped.wait(wait):
+                raise StopIteration
+            return line + "\n"
+        if p.finite:
+            raise StopIteration
+        p.stopped.wait()            # nothing more to say until it is ended
+        raise StopIteration
+
+
+class DemoProcess:
+    """Stands in for rtl_test: the lines of a healthy R820T stick, and with -p a frequency error that settles."""
+
+    def __init__(self, args, gap=1.0, finite=False, lost=(), **_):
+        self.args, self.finite = list(args), finite
+        self.stopped = threading.Event()
+        self.returncode = None
+        script = [(0, line) for line in DEMO_HEAD]
+        script += [(0, "lost at least %d bytes" % n) for n in lost]
+        if "-p" in self.args:
+            script += [(gap, "real sample rate: %d current PPM: %d cumulative PPM: %d" % (
+                2048000 + ppm * 2, ppm + (i % 3) - 1, ppm)) for i, ppm in enumerate(DEMO_PPM)]
+        self.script = script
+        self.stdout = _DemoLines(self)
+        self.stderr = None
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        self.stopped.wait(timeout)
+        if not self.stopped.is_set():
+            raise subprocess.TimeoutExpired(BINARY, timeout)
+        self.returncode = 0
+        return 0
+
+    def terminate(self):
+        self.stopped.set()
+        self.returncode = 0
+
+    kill = terminate
+
+
+def demo_launcher(gap=1.0, finite=False, lost=()):
+    return lambda args, **kwargs: DemoProcess(args, gap=gap, finite=finite, lost=lost)
+
+
+def demo_runner(args, **_):
+    """The help of a current rtl-sdr tool, bias tee and all."""
+    class Done:
+        stdout, stderr, returncode = "", DEMO_USAGE, 1
+    return Done()

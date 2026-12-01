@@ -3,7 +3,7 @@ of the release the engine comes from."""
 
 import time
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLineEdit,
                                QListWidget, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
@@ -271,12 +271,6 @@ class SettingsPage(Page):
         self.lock_note.setStyleSheet("color: %s;" % theme.AMBER)
         lay.addWidget(self.lock_note)
 
-        # API keys: what used to be the Uploads page.
-        from .pages import ApiKeysCard
-        self.scroll = scroll
-        self.keys = ApiKeysCard(ctl)
-        lay.addWidget(self.keys)
-
         # Scan profiles: one click to the most thorough scanning the hardware can do.
         prof, pl = card(QGridLayout, spacing=10)
         pl.setColumnStretch(1, 1)
@@ -382,6 +376,10 @@ class SettingsPage(Page):
                 self.rows[key] = row
                 row += 1
             lay.addWidget(box)
+        # API keys, last: what used to be the Uploads page. Saved keys are locked behind Test, Change and Remove.
+        from .pages import ApiKeysCard
+        self.keys = ApiKeysCard(ctl)
+        lay.addWidget(self.keys)
         lay.addStretch(1)
         self._loading = False
         # On a narrow screen each setting's help goes under its name and control instead of between them.
@@ -627,12 +625,19 @@ class SettingsPage(Page):
         self.refresh()
 
     def show_keys(self):
-        """Scroll to API Keys and put the cursor in the first key."""
+        """Scroll to API Keys, at the bottom, and put the cursor in the first key still to add (else on Test).
+        The page may only just have been shown, and restacking for a narrow screen changes its height, so it scrolls
+        again once the layout has settled."""
+        self._scroll_to_keys()
+        for ms in (0, 120, 400):
+            QTimer.singleShot(ms, self, self._scroll_to_keys)
+
+    def _scroll_to_keys(self):
+        self.body.layout().activate()
         self.scroll.ensureWidgetVisible(self.keys, 0, 0)
-        self.scroll.verticalScrollBar().setValue(self.keys.y() - 8)
-        first = next(iter(self.keys.fields.values()), None)
-        if first is not None:
-            first.setFocus()
+        bar = self.scroll.verticalScrollBar()
+        bar.setValue(min(bar.maximum(), self.keys.y() - 8))
+        self.keys.first_focus().setFocus()
 
     def refresh(self):
         cfg = self.ctl.cfg

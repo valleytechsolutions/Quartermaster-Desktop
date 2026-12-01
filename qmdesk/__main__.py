@@ -51,6 +51,11 @@ def main(argv=None):
     from .core import Controller
     from .window import MainWindow
 
+    # Qt's web engine, for the optional MapLibre map engine, has to be loaded before the QApplication is made.
+    from . import maplibre
+    from .prefs import Prefs
+    maplibre.prepare(Prefs())
+
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Quartermaster Desktop")
     app.setDesktopFileName("quartermaster-desktop")

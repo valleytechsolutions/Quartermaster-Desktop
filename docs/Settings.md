@@ -79,7 +79,8 @@ theme simply comes on the next time you open the app. **Keep** goes back to the 
 
 ## Offline maps
 
-The map source and region downloads. See [Offline maps](Offline-maps.md).
+The map source, region downloads and the map engine (built in, or MapLibre as an optional install). See
+[Offline maps](Offline-maps.md).
 
 ## API Keys
 

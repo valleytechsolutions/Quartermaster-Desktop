@@ -524,6 +524,9 @@ class WardrivePage(Page):
         self.pick_note.setCursor(Qt.CursorShape.PointingHandCursor)
         self.pick_note.setToolTip("Tap to close")
         self.pick_note.mousePressEvent = lambda _event: self._map_picked(None, clear=True, remove=True)
+        # It lies over the map, which would take a finger on it as a tap on the map (closing the note, and keeping
+        # the pin): the map lets it have the touch, and Qt turns the touch into a click.
+        self.pick_note.setProperty("map_tap", True)
         self.pick_note.hide()
         col.addWidget(self.pick_note, 0, Qt.AlignmentFlag.AlignLeft)
         self._sky_rows, self._mesh_rows = [], []

@@ -375,6 +375,11 @@ def command(index, plan, binary=BINARY, ppm=0, bias=False):
     return args
 
 
+def lacks(which=shutil.which):
+    """What is missing before this can start, in words that say how to install it, or ""."""
+    return "" if which(BINARY) else INSTALL_HINT
+
+
 class Listener:
     """Runs rtl_433 and feeds what it decodes to a SensorHub, with the GPS fix of each moment."""
 

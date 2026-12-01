@@ -262,6 +262,11 @@ def tune_for(hz, band=CUSTOM):
     return mhz_text(snap(hz)), mode
 
 
+def lacks(which=shutil.which):
+    """What is missing before this can start, in words that say how to install it, or ""."""
+    return "" if which(BINARY) else INSTALL_HINT
+
+
 class Scan:
     """One rtl_power and the sweeps it has made. state: idle, running, stopped, failed or missing."""
 

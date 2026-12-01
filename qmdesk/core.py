@@ -305,11 +305,6 @@ class Controller:
         """The wardrive logs aircraft with the first stick: what holds it now lets go before the drive starts, so the
         drive's receiver gets it at once instead of retrying half a minute later. Done here and now, not on a thread.
         With a second stick plugged in, Radio uses that one and both run."""
-        if self.listening() and self.listener.index == 0:
-            listener, self.listener = self.listener, None
-            listener.stop()
-            self.listen_note = "Radio stopped: the wardrive logs aircraft with this stick. Plug in a second " \
-                               "stick to do both."
         sky = self.sky
         if sky is not None and not self.demo:
             try:
@@ -323,7 +318,7 @@ class Controller:
                     sky.stop()
                 except Exception:
                     pass
-        sdrtools.clear_first_stick(self)    # a spectrum scan, the stick's check and Sensors started by hand, too
+        sdrtools.clear_first_stick(self)    # Radio, a spectrum scan, the stick's check and Sensors started by hand
 
     def stop_wardrive(self, upload=True, save=True):
         """End the wardrive. save=False throws it away: its log, summary, aircraft, mesh and alert files are removed,
@@ -645,13 +640,13 @@ class Controller:
             old.stop()          # here and now: the stick must be free before rtl_fm opens it again
         sdrset.load(self.prefs)
         notes = len(self.stick_notes)
-        index, why = sdrtools.claim(self, sdrtools.RADIO)
+        kwargs = sdrtools.hooks(self, demo_launcher=listen.demo_launcher())
+        index, why = sdrtools.claim(self, sdrtools.RADIO, ready=sdrtools.ready(listen, kwargs))
         if index is None:
             self.listen_note = why
             return why
         # What stopped for it is said under the frequency too, not only in the toast.
         self.listen_note = self.stick_notes[-1] if len(self.stick_notes) > notes else ""
-        kwargs = sdrtools.hooks(self, demo_launcher=listen.demo_launcher())
         listener = listen.Listener(index, freqs, mode, squelch, gain, volume, ppm=sdrset.ppm(),
                                    bias=sdrtools.bias_on(self, listen.BINARY), **kwargs)
         if not listener.start():
@@ -753,8 +748,9 @@ class Controller:
         if self.sensor_listener is not None:
             self.stop_sensors()         # one that stopped by itself: close its log before a new one starts
         sdrset.load(self.prefs)
+        found = sdrtools.hooks(self, demo_launcher=sensors.demo_launcher(self.gps))
         if by_hand:
-            index, why = sdrtools.claim(self, sdrtools.SENSORS)
+            index, why = sdrtools.claim(self, sdrtools.SENSORS, ready=sdrtools.ready(sensors, found))
         else:
             index, why = sensors.sdr_index(self.sensor_dongles(), self.cfg.get("adsb", "auto"))
             if index is not None and sdrtools.in_the_way(self, index):
@@ -766,8 +762,7 @@ class Controller:
         stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
         self.sensor_hub.log_path = self.root / "sensors" / ("sensors_%s.jsonl" % stamp)
         listener = sensors.Listener(self.sensor_hub, self.gps, index, plan, ppm=sdrset.ppm(),
-                                    bias=sdrtools.bias_on(self, sensors.BINARY),
-                                    **sdrtools.hooks(self, demo_launcher=sensors.demo_launcher(self.gps)))
+                                    bias=sdrtools.bias_on(self, sensors.BINARY), **found)
         if not listener.start():
             self.sensor_note = listener.error
             self.sensor_hub.close()

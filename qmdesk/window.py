@@ -407,19 +407,28 @@ class MainWindow(QMainWindow):
         """Tell every page the shape it has to fill: wide, narrow (portrait) or short."""
         shape = shape_of(self.stack.width(), self.stack.height())
         if shape == self.shape and not force:
+            # A wide window that grew or shrank is still wide, but the ADS-B page's tabs sit under a row of
+            # their own and turn short sooner than a page does: they follow the height by themselves.
+            hub = dict.get(self.pages, SDR)
+            if hub is not None and hub.shape_inside(shape) != hub.inner_shape:
+                self._shape_page(hub, shape)
             return shape
         self.shape = shape
         for page in self.pages.values():
-            page.set_shape(shape)
-            # A hidden tab keeps the sizes of its old shape until it is next shown, and its stale minimum would
-            # hold the whole page wider than the screen: forget them all.
-            for layout in page.findChildren(QLayout):
-                layout.invalidate()
-            for widget in page.findChildren(QWidget):
-                widget.updateGeometry()
-            page.updateGeometry()
+            self._shape_page(page, shape)
         self._fit_header()
         return shape
+
+    @staticmethod
+    def _shape_page(page, shape):
+        page.set_shape(shape)
+        # A hidden tab keeps the sizes of its old shape until it is next shown, and its stale minimum would
+        # hold the whole page wider than the screen: forget them all.
+        for layout in page.findChildren(QLayout):
+            layout.invalidate()
+        for widget in page.findChildren(QWidget):
+            widget.updateGeometry()
+        page.updateGeometry()
 
     @property
     def portrait(self):

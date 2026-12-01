@@ -25,10 +25,12 @@ The line under the tabs says how many sticks are plugged in and what each is doi
 - **A free stick is used first**, and the last one of them, so the first stays free for aircraft.
 - **With no stick free, the tool you start last gets it**, and what had it stops. A note at the bottom says what
   stopped. So with one stick, pressing Scan on Spectrum stops Radio, and pressing Listen on Radio stops the scan.
+  Nothing stops for a tool whose program is not installed: it says how to install it, and what ran goes on.
 - **A wardrive keeps its sticks until it ends**: the one it logs aircraft with, and the one it hears sensors with.
   Nothing takes those, and the tool you tried says so. A second stick lets you use the other tools while you drive.
 - **Starting a wardrive takes the first stick for aircraft** (with ADS-B on or on Auto in Settings): Radio, a scan,
-  a check or Sensors you started by hand on that stick stop for it.
+  a check or Sensors you started by hand on that stick stop for it. The same goes when you pull one of two sticks
+  during a wardrive and a tool of yours is left on the only one: it stops, and the wardrive logs aircraft with it.
 - **Aircraft are always heard with the first stick.** The Aircraft tab listens by itself when you open it, if that
   stick is free and you did not press **Stop listening**. It never takes the stick from another tool that way; press
   **Listen** on it and it does.

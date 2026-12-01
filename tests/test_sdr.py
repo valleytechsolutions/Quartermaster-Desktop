@@ -187,6 +187,19 @@ def test_a_dot_shows_what_runs(app, ctl):
         w.open_page("Wardrive")                             # the dot shows from any page
         w.refresh()
         assert w.navs["ADS-B"].badge == theme.GREEN
+        # A check or a measurement holds a stick too: the side bar shows it as the Stick tab does.
+        ctl.stop_sensors()
+        w.refresh()
+        assert w.navs["ADS-B"].badge is None
+        assert ctl.check_stick(0, measure=True) == ""
+        w.refresh()
+        assert w.navs["ADS-B"].badge == theme.GREEN
+        w.open_page("Stick")
+        w.refresh()
+        assert w.navs["ADS-B"].badge == theme.GREEN and hub.buttons["Stick"].running
+        ctl.stop_stick_job()
+        w.refresh()
+        assert w.navs["ADS-B"].badge is None and not hub.buttons["Stick"].running
     finally:
         w.close()
 
@@ -650,11 +663,12 @@ def test_what_rtl_test_said_is_read():
                          "usb_claim_interface error -6\nFailed to open rtlsdr device #0.", "TV driver"),
                         # It opens and gives samples, and cannot tune to anything.
                         ("Using device 0: Generic RTL2832U OEM\nNo supported tuner found\n"
-                         "Enabled direct sampling mode, input 1\nSupported gain values (0): \n"
+                         "Enabled direct sampling mode, input 1\nSupported gain values (1): 0.0 \n"
                          "Sampling at 2048000 S/s.\nReading samples in async mode...", "No tuner was found"),
                         ("", "did not find a tuner")):
         level, told = sdrcheck.verdict(sdrcheck.parse_test(said))
         assert level == "bad" and words in told, said
+        assert sdrcheck.parse_test(said)["gains"] == [], said      # the one gain a tunerless stick lists is no gain
     # Radio and Spectrum say the same of the TV driver.
     for tool in (listen.Listener(0, [100.0e6], "wbfm"), spectrum.Scan(0, 88.0e6, 108.0e6)):
         tool._tail = type(tool._tail)(("Kernel driver is active, or device is claimed by second instance of "
@@ -1143,7 +1157,8 @@ def test_a_wardrives_sticks_are_never_taken(ctl):
     # A second stick: the tools use that one, and still never the wardrive's.
     one_stick(ctl, 2)
     assert ctl.start_spectrum(*FM, **hooks) == "" and ctl.spectrum.index == 1
-    assert ctl.check_stick(0, **hooks).startswith("The wardrive is using")
+    # Asked for by number, the refusal names that stick: the other one is not the wardrive's.
+    assert ctl.check_stick(0, **hooks) == "The wardrive is using stick 1 for aircraft, and keeps it until it ends."
     assert ctl.check_stick(1, launcher=sdrcheck.demo_launcher(), which=NAMES) == "" and not ctl.scanning_spectrum()
     ctl.stop_stick_job()
     ctl.take_stick_notes()
@@ -1172,6 +1187,8 @@ def test_a_stick_plugged_in_during_a_wardrive_is_the_wardrives_before_its_receiv
     one_stick(ctl, 0)
     assert not sdrtools.wardrive_listens(ctl)
     one_stick(ctl)
+    assert sdrtools.wardrive_listens(ctl)
+    drive.cfg = {}                                          # a drive that was never told: Auto, as the engine has it
     assert sdrtools.wardrive_listens(ctl)
     hooks = {"launcher": spectrum.demo_launcher(), "which": NAMES}
     for why in (ctl.start_listen(["121500000"]), ctl.start_spectrum(*FM, **hooks), ctl.check_stick(0, **hooks)):
@@ -1210,6 +1227,95 @@ def test_a_wardrive_start_ends_what_has_the_first_stick(app, ctl):
     assert ctl.start_spectrum(*FM) == "" and ctl.spectrum.index == 1
     ctl._free_first_stick()
     assert ctl.scanning_spectrum() and ctl.take_stick_notes() == []
+
+
+def test_a_tool_left_on_the_only_stick_gives_way_like_any_other(ctl):
+    # Two sticks: Radio takes the second. The other one is pulled, and Radio's is the only stick now, stick 1.
+    assert ctl.start_listen(["121500000"]) == "" and ctl.listener.index == 1
+    radio = ctl.listener
+    one_stick(ctl)
+    assert sdrtools.uses(ctl) == {0: "Radio"} and sdrtools.summary(ctl) == "1 RTL-SDR stick  ·  Radio is using it"
+    ctl.demo = False                                        # (the demo's sky is made up and needs no stick)
+    assert not sdrtools.first_stick_free(ctl)               # the Aircraft tab does not open a busy stick
+    ctl.demo = True
+    # Another tool takes it over from Radio, instead of being handed a stick that is busy.
+    assert ctl.start_spectrum(*FM) == "" and ctl.spectrum.index == 0
+    assert radio.state == "stopped" and not ctl.listening()
+    assert "Radio stopped: Spectrum has the stick now." in ctl.take_stick_notes()[0]
+    ctl.stop_spectrum()
+    # A wardrive that starts gets it for aircraft, and Radio says so under its frequency.
+    one_stick(ctl, 2)
+    assert ctl.start_listen(["121500000"]) == "" and ctl.listener.index == 1
+    radio = ctl.listener
+    ctl._free_first_stick()
+    assert ctl.listening() and ctl.take_stick_notes() == []             # with two sticks both run
+    one_stick(ctl)
+    ctl._free_first_stick()
+    assert radio.state == "stopped" and not ctl.listening() and ctl.listener is None
+    assert ctl.listen_note == "Radio stopped: the wardrive logs aircraft with this stick. Plug in a second stick " \
+                              "to do both."
+    assert ctl.take_stick_notes() == ["Radio stopped: the wardrive logs aircraft with this stick. Another RTL-SDR "
+                                      "stick lets both run."]
+
+
+def test_a_tool_left_on_a_wardrives_only_stick_lets_go(ctl):
+    one_stick(ctl, 2)
+    ctl.demo = False
+    drive = ctl.drive = Tool()                              # logs aircraft with the first of two sticks
+    hooks = {"launcher": spectrum.demo_launcher(), "which": NAMES}
+    assert ctl.start_spectrum(*FM, **hooks) == "" and ctl.spectrum.index == 1
+    scan = ctl.spectrum
+    assert ctl.take_stick_notes() == [] and ctl.scanning_spectrum()
+    # One of the two is pulled. Whichever it was, the scan's program holds the only stick left, and the drive's
+    # receiver would find it busy every half minute for the rest of the drive.
+    one_stick(ctl)
+    assert ctl.take_stick_notes() == ["Spectrum stopped: the wardrive logs aircraft with this stick. Another "
+                                      "RTL-SDR stick lets both run."]
+    assert scan.state == "stopped" and not ctl.scanning_spectrum() and drive.stops == 0
+    assert ctl.spectrum_note == "Stopped: the wardrive logs aircraft with this stick. Plug in a second stick to " \
+                                "do both."
+    assert ctl.take_stick_notes() == []
+    # The sensors the wardrive itself started are its own: they stay.
+    heard = ctl.sensor_listener = Tool(1)
+    ctl.sensor_by_drive = True
+    assert ctl.take_stick_notes() == [] and heard.stops == 0
+    # A drive that logs no aircraft wants no stick: a tool of yours keeps the only one.
+    ctl.sensor_listener, ctl.sensor_by_drive = None, False
+    drive.aircraft, drive._sky_waiting, drive.cfg = None, False, {"adsb": False}
+    assert ctl.start_spectrum(*FM, **hooks) == "" and ctl.spectrum.index == 0
+    assert ctl.take_stick_notes() == [] and ctl.scanning_spectrum()
+    ctl.stop_spectrum()
+
+
+def test_nothing_stops_for_a_tool_whose_program_is_missing(ctl, monkeypatch):
+    one_stick(ctl)
+    assert ctl.start_spectrum(*FM) == ""
+    scan = ctl.spectrum
+    nothing = lambda name: None
+    # The stick's check without rtl_test: the scan goes on, and no line says the stick changed hands.
+    assert ctl.check_stick(0, which=nothing) == sdrcheck.INSTALL_HINT
+    assert ctl.scanning_spectrum() and ctl.take_stick_notes() == []
+    # Radio without rtl_fm, without a sound player, and Sensors without rtl_433: the same.
+    real = sdrtools.hooks
+    have = set()
+    monkeypatch.setattr(sdrtools, "hooks", lambda *args, **kwargs: dict(
+        real(*args, **kwargs), which=lambda name: name if name in have else None))
+    assert ctl.start_listen(["121500000"]) == listen.INSTALL_HINT == ctl.listen_note
+    have.add("rtl_fm")
+    assert ctl.start_listen(["121500000"]) == listen.NO_SPEAKER == ctl.listen_note
+    assert ctl.start_sensors(by_hand=True) == sensors.INSTALL_HINT
+    assert ctl.scanning_spectrum() and scan.state == "running" and ctl.take_stick_notes() == []
+    assert not ctl.listening() and not ctl.sensors_running()
+    monkeypatch.setattr(sdrtools, "hooks", real)
+    # A scan without rtl_power does not end Radio either.
+    ctl.stop_spectrum()
+    assert ctl.start_listen(["121500000"]) == ""
+    assert ctl.start_spectrum(*FM, which=nothing) == spectrum.INSTALL_HINT == ctl.spectrum_note
+    assert ctl.listening() and ctl.take_stick_notes() == []
+    # With the program there, it takes the stick over as ever.
+    assert ctl.start_spectrum(*FM) == "" and not ctl.listening()
+    assert "Radio stopped: Spectrum has the stick now." in ctl.take_stick_notes()[0]
+    ctl.stop_spectrum()
 
 
 def test_sensors_a_wardrive_starts_never_take_a_stick_a_tool_has(ctl):

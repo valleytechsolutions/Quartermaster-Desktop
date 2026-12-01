@@ -124,7 +124,8 @@ def parse_test(text):
     readings = [r for r in (parse_ppm(line) for line in lines) if r is not None]
     first = next((at for at, line in enumerate(lines) if parse_ppm(line) is not None), len(lines))
     return {"tuner": tuner.group(1).strip() if tuner else "",
-            "gains": gains.group(2).split() if gains else [],
+            # With no tuner rtl_test still lists one made-up gain, 0.0: not one to offer for aircraft.
+            "gains": gains.group(2).split() if gains and NO_TUNER not in text.lower() else [],
             "device": device.group(1).strip() if device else "",
             "losses": len(losses), "lost": sum(losses),
             "late_losses": sum("lost at least" in line for line in lines[first + 1:]),
@@ -148,6 +149,11 @@ def verdict(result, seconds=CHECK_SECONDS):
                    "harmless; if it goes on, use another USB port or a shorter cable, without a hub." % (
                        words, "once" if result["losses"] == 1 else "%d times" % result["losses"], round(seconds),
                        "{:,}".format(result["lost"]))
+
+
+def lacks(which=shutil.which):
+    """What is missing before this can start, in words that say how to install it, or ""."""
+    return "" if which(BINARY) else INSTALL_HINT
 
 
 class Job:

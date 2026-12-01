@@ -46,8 +46,9 @@ on a live camera yet; tell us what yours hears.
 
 A **Flock camera caws like a crow**, an **Axon body camera sounds a siren** and an **18+ device gets the scream**,
 while you wardrive and in Recon. Every one of these sounds is made by the app itself (no recording is shipped). Pick
-another tone for any kind in **Settings > Drive Alerts**; Recon uses the same choice for these three kinds. A tone
-turned off stays off.
+another tone for any kind in **Settings > Drive Alerts**; Recon uses the same choice for these three kinds. A kind
+whose tone is turned off there (unticked, set to Silent, or all alert tones off) makes no sound in a wardrive, and
+in Recon gets the ordinary beep every other kind gets.
 
 The tones to pick from, each with a ▶ button beside it to hear it: Siren, Yelp, Chirp, Shutter, Ping, Blip and Beep from
 Quartermaster, the **Crow caw**, and seven more made for the desktop app:

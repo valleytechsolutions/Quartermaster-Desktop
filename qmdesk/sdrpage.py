@@ -164,7 +164,9 @@ class SdrPage(Page):
     def running(self):
         """Whether any tool of the page has a stick, for the dot on the side bar."""
         ctl = self.ctl
-        return ctl.sky is not None or ctl.listening() or ctl.scanning_spectrum() or ctl.sensors_running()
+        job = ctl.stick_job
+        return ctl.sky is not None or ctl.listening() or ctl.scanning_spectrum() or ctl.sensors_running() or \
+            job is not None and job.state == "running"
 
     def shape_inside(self, shape):
         """The shape a tab has to fill: the page's own, less the tabs and the line above it. A window just tall

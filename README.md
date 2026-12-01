@@ -136,7 +136,7 @@ Everything else is in the [wiki](docs/Home.md): [getting started](docs/Getting-s
 Quartermaster Desktop is made by Valleytech Solutions. The engine is Quartermaster's, and so are its credits: Recon
 and Drive Alerts build on SquachWatch-CYD (GPL-3.0), Dragon Detector (MIT), flock-you (MIT) and the other work listed
 in [Quartermaster's credits](https://github.com/valleytechsolutions/Quartermaster#credits).
-The wireless checks, the Sensors page and the exports take their ideas from the Kismet wireless IDS; none of its code
+The wireless checks, the Sensors tab and the exports take their ideas from the Kismet wireless IDS; none of its code
 is used. Sensors are decoded by [rtl_433](https://github.com/merbanan/rtl_433) (GPL-2.0), run as its own program.
 
 Maps © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. Offline map regions are cut from the

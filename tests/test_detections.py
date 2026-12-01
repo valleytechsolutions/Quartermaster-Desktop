@@ -214,6 +214,13 @@ def test_recon_lists_18_plus_and_sounds_its_tone(tmp_path):
     sound = ReconSound(player, lambda: scan, clock=lambda: 50.0)
     sound.play()
     assert player.played == [("scream", "adult")]
+    # Its tone turned off in Drive Alerts, in any of the three ways: Recon's ordinary beep, not the scream.
+    assert sound.tone_for("adult", cfg) == "scream" and sound.tone_for("adult", None) == "scream"
+    for change in ({"drive_alert_mute": ["adult"]}, {"drive_alert_tones": False},
+                   {"drive_alert_sounds": {"adult": "silent"}}):
+        assert sound.tone_for("adult", dict(cfg, **change)) == "beep", change
+    assert sound.tone_for("flock", dict(cfg, drive_alert_mute=["adult"])) == "crow"
+    assert sound.tone_for("adult", dict(cfg, drive_alert_sounds={"adult": "owl"})) == "owl"
     cfg["recon_categories"] = ["flock"]                  # taken off the watch list: not shown
     off = Recon(cfg, Fix(), root=tmp_path, adapters=[], ble=None)
     off.observe("ble", sighting("Kitchen", [LOVENSE_LUSH]), now=100.0)

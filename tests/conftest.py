@@ -1,13 +1,29 @@
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QMDESK_OFFLINE", "1")
+# No test may read or write the settings of whoever runs it: the engine's settings file and the app's own are both
+# found through these, when the modules are first loaded, so they are pointed at an empty folder before that.
+_SETTINGS = tempfile.mkdtemp(prefix="qmdesk-tests-")
+os.environ["QUARTERMASTER_CONFIG"] = os.path.join(_SETTINGS, "quartermaster", "config.json")
+os.environ["XDG_CONFIG_HOME"] = _SETTINGS
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import qmdesk  # noqa: E402  puts the engine on the path
 
 assert qmdesk.__version__
+
+
+def _settings_are_not_the_users():
+    """Checked here, whichever test file is run."""
+    from quartermaster import config
+    from qmdesk import prefs
+    assert str(config.PATH).startswith(_SETTINGS) and str(prefs.PATH).startswith(_SETTINGS)
+
+
+_settings_are_not_the_users()
 
 import pytest  # noqa: E402
 

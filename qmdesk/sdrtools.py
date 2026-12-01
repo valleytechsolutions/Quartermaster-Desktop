@@ -45,7 +45,7 @@ def wardrive_listens(ctl):
         return False
     if getattr(drive, "aircraft", None) is not None or getattr(drive, "_sky_waiting", False):
         return True
-    return getattr(drive, "cfg", {}).get("adsb") == "auto" and stick_count(ctl) > 0
+    return getattr(drive, "cfg", {}).get("adsb", "auto") == "auto" and stick_count(ctl) > 0
 
 
 def viewer_listens(ctl):
@@ -77,8 +77,18 @@ def stop_radio(ctl):
         listener.stop()
 
 
-def holders(ctl):
-    """Who has a stick now."""
+def holders(ctl, count=None):
+    """Who has a stick now. count: how many sticks are plugged in, when the one who asks has counted them.
+
+    A tool is listed on the stick it sits on now, not the number it was started with. Sticks are numbered from
+    0 with no gaps, so when one is pulled a tool started on a later one keeps the stick it opened under a lower
+    number: with two sticks Radio takes stick 2, and once the other is pulled Radio's is the only one, stick 1."""
+    if count is None:
+        count = stick_count(ctl)
+
+    def at(index):
+        return min(index, count - 1) if count > 0 else index
+
     found = []
     if wardrive_listens(ctl):
         found.append(Holder(DRIVE, 0, True, None, "the wardrive, logging aircraft"))
@@ -86,15 +96,15 @@ def holders(ctl):
         found.append(Holder(AIRCRAFT, 0, False, lambda: stop_viewer(ctl), "Aircraft"))
     if ctl.sensors_running():
         by_drive = bool(ctl.sensor_by_drive) and ctl.wardriving
-        found.append(Holder(DRIVE if by_drive else SENSORS, ctl.sensor_listener.index, by_drive, ctl.stop_sensors,
-                            "the wardrive, listening for sensors" if by_drive else "Sensors"))
+        found.append(Holder(DRIVE if by_drive else SENSORS, at(ctl.sensor_listener.index), by_drive,
+                            ctl.stop_sensors, "the wardrive, listening for sensors" if by_drive else "Sensors"))
     if ctl.listening():
-        found.append(Holder(RADIO, ctl.listener.index, False, lambda: stop_radio(ctl), "Radio"))
+        found.append(Holder(RADIO, at(ctl.listener.index), False, lambda: stop_radio(ctl), "Radio"))
     if ctl.scanning_spectrum():
-        found.append(Holder(SPECTRUM, ctl.spectrum.index, False, lambda: stop_spectrum(ctl), "Spectrum"))
+        found.append(Holder(SPECTRUM, at(ctl.spectrum.index), False, lambda: stop_spectrum(ctl), "Spectrum"))
     job = ctl.stick_job
     if job is not None and job.state == "running":
-        found.append(Holder(CHECK, job.index, False, job.stop,
+        found.append(Holder(CHECK, at(job.index), False, job.stop,
                             "measuring its frequency error" if job.measure else "being checked"))
     return found
 
@@ -104,8 +114,11 @@ def note(ctl, words):
     ctl.stick_notes = list(ctl.stick_notes) + [words]
 
 
-def _kept_by_drive(held, count, tool):
+def _kept_by_drive(held, count, tool, want=None):
     what = " and ".join(sorted({"aircraft" if "aircraft" in h.words else "sensors" for h in held if h.fixed}))
+    if want is not None and count > 1:
+        # One stick was asked for by number (the Stick tab's check): the others may well be free.
+        return "The wardrive is using stick %d for %s, and keeps it until it ends." % (want + 1, what)
     if count == 1:
         return "The wardrive is using the only RTL-SDR stick for %s, and keeps it until it ends. Plug in a second " \
                "stick to use %s while you drive." % (what, tool)
@@ -113,15 +126,22 @@ def _kept_by_drive(held, count, tool):
            "to use %s while you drive." % (what, tool)
 
 
-def claim(ctl, tool, want=None):
+def ready(tool, found):
+    """What claim() asks before it stops anything for a tool: "" when the tool's program is installed, or the
+    words that say how to install it. tool: its module (listen, spectrum, sensors, sdrcheck); found: hooks()."""
+    return lambda: tool.lacks(found.get("which") or shutil.which)
+
+
+def claim(ctl, tool, want=None, ready=None):
     """A stick for a tool the user just started: (index, "") or (None, why not). want: only this stick will do.
-    When every stick is busy, the one that gives way first is stopped, and a note says which."""
+    When every stick is busy, the one that gives way first is stopped, and a note says which. ready: asked just
+    before that, so nothing is stopped for a tool that cannot start; it answers "" or why not."""
     count = stick_count(ctl)
     if count <= 0:
         return None, NO_STICK
     if want is not None and want >= count:
         return None, "Stick %d is not plugged in." % (want + 1)
-    held = [h for h in holders(ctl) if h.name != tool and h.index < count]
+    held = [h for h in holders(ctl, count) if h.name != tool]
     if want is not None:
         held = [h for h in held if h.index == want]
     used = {h.index for h in held}
@@ -130,8 +150,11 @@ def claim(ctl, tool, want=None):
         return free[-1], ""
     movable = sorted((h for h in held if not h.fixed), key=lambda h: (GIVE_WAY.index(h.name), -h.index))
     if not movable:
-        return None, _kept_by_drive(held, count, tool)
+        return None, _kept_by_drive(held, count, tool, want)
     loser = movable[0]
+    why = ready() if ready is not None else ""
+    if why:
+        return None, why
     loser.stop()
     if tool == CHECK:
         note(ctl, "%s stopped while the stick is checked." % loser.name)
@@ -170,19 +193,27 @@ def free_for_aircraft(ctl):
     return why
 
 
+DRIVE_TAKES = "the wardrive logs aircraft with this stick"
+
+
 def clear_first_stick(ctl):
-    """A wardrive is about to log aircraft with the first stick: a spectrum scan, a stick check and sensors
-    started by hand let go of it, here and now. (Radio and the Aircraft tab's own listening are ended by the
-    Controller, as before.)"""
+    """A wardrive is about to log aircraft with the first stick, or logs them and has lost it: Radio, a spectrum
+    scan, a stick check and sensors started by hand let go of it, here and now. (The Aircraft tab's own listening
+    is ended by the Controller: it comes back on the drive's receiver.) Returns whether anything stopped."""
+    stopped = False
     for h in holders(ctl):
-        if h.index != 0 or h.fixed or h.name not in (SPECTRUM, CHECK, SENSORS):
+        if h.index != 0 or h.fixed or h.name not in (RADIO, SPECTRUM, CHECK, SENSORS):
             continue
         h.stop()
+        stopped = True
         name = "The stick's check" if h.name == CHECK else h.name
-        note(ctl, "%s stopped: the wardrive logs aircraft with this stick. %s" % (name, SECOND_STICK))
+        note(ctl, "%s stopped: %s. %s" % (name, DRIVE_TAKES, SECOND_STICK))
+        words = "topped: %s. Plug in a second stick to do both." % DRIVE_TAKES
         if h.name == SPECTRUM:
-            ctl.spectrum_note = "Stopped: the wardrive logs aircraft with this stick. Plug in a second stick " \
-                                "to do both."
+            ctl.spectrum_note = "S" + words
+        elif h.name == RADIO:
+            ctl.listen_note = "Radio s" + words
+    return stopped
 
 
 # What the sticks are doing, in words
@@ -204,7 +235,7 @@ def summary(ctl):
     count = stick_count(ctl)
     if count <= 0:
         return "No RTL-SDR stick plugged in"
-    busy = sorted((h.index, h.words) for h in holders(ctl) if h.index < count)
+    busy = sorted((h.index, h.words) for h in holders(ctl, count))
     parts = ["1 RTL-SDR stick" if count == 1 else "%d RTL-SDR sticks" % count]
     if ctl.demo and ctl.sky is not None:
         parts.append("Aircraft: the demo's own sky")
@@ -256,11 +287,11 @@ def start_spectrum(ctl, lo_hz, hi_hz, gain="auto", band=spectrum.CUSTOM, launche
     if old is not None and old.state == "running":
         old.stop()              # here and now: the stick must be free before rtl_power opens it again
     sdrset.load(ctl.prefs)
-    index, why = claim(ctl, SPECTRUM)
+    found = hooks(ctl, launcher, which, spectrum.demo_launcher())
+    index, why = claim(ctl, SPECTRUM, ready=ready(spectrum, found))
     if index is None:
         ctl.spectrum_note = why
         return why
-    found = hooks(ctl, launcher, which, spectrum.demo_launcher())
     scan = spectrum.Scan(index, lo_hz, hi_hz, sdrset.gain_value(gain), sdrset.ppm(),
                          bias_on(ctl, spectrum.BINARY, found.get("which")), band, **found)
     if not scan.start():
@@ -283,9 +314,28 @@ def stick_port(ctl, index):
 
 
 def watch(ctl):
-    """Looked at about once a second. rtl_power does not end when its stick is pulled: it goes on printing the
-    last thing it measured, so the scan would say "Scanning" over a still picture and keep the stick's place.
-    A scan whose stick has gone from its USB port is ended here, with a line that says why."""
+    """Looked at about once a second: what a pulled stick leaves behind. Returns whether anything was ended.
+
+    rtl_power does not end when its stick is pulled: it goes on printing the last thing it measured, so the scan
+    would say "Scanning" over a still picture and keep the stick's place. A scan whose stick has gone from its
+    USB port is ended here, with a line that says why.
+
+    And with two sticks, a wardrive on the first and a tool of yours on the second: when one is pulled and the
+    tool is left on the only stick, it lets go, as it would have had the drive started with one stick."""
+    ended = _scan_unplugged(ctl)
+    if ctl.wardriving and not ctl.demo and _by_hand(ctl) and stick_count(ctl) == 1 and wardrive_listens(ctl):
+        ended = clear_first_stick(ctl) or ended
+    return ended
+
+
+def _by_hand(ctl):
+    """Whether a tool the user started has a stick (the Aircraft tab aside, which a wardrive carries along)."""
+    job = ctl.stick_job
+    return ctl.listening() or ctl.scanning_spectrum() or job is not None and job.state == "running" or \
+        ctl.sensors_running() and not ctl.sensor_by_drive
+
+
+def _scan_unplugged(ctl):
     scan = ctl.spectrum
     if scan is None or scan.state != "running" or getattr(scan, "port", None) is None:
         return False
@@ -316,10 +366,10 @@ def start_job(ctl, index=0, measure=False, launcher=None, which=None, seconds=No
     old = ctl.stick_job
     if old is not None and old.state == "running":
         old.stop()
-    index, why = claim(ctl, CHECK, want=index)
+    found = hooks(ctl, launcher, which, sdrcheck.demo_launcher())
+    index, why = claim(ctl, CHECK, want=index, ready=ready(sdrcheck, found))
     if index is None:
         return why
-    found = hooks(ctl, launcher, which, sdrcheck.demo_launcher())
     job = sdrcheck.Job(index, measure, seconds=seconds, **found)
     ctl.stick_job = job
     if not job.start():

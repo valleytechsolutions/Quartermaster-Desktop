@@ -267,7 +267,10 @@ def test_the_aircraft_page_draws_what_the_real_viewer_decodes(app, tmp_path):
                     "satellites": 9, "status": "fix", "source": "test", "fix_mode": 3}
 
     clock = [100.0]
-    ctl = Controller(cfg=config.load(os.devnull), gps=Gps(), root=tmp_path, demo=False)
+    # Not the demo, so it gets a settings file of its own and a country already chosen: nothing is guessed and
+    # saved, and nothing of the settings of whoever runs this is read.
+    ctl = Controller(cfg=dict(config.load(os.devnull), country_set=True), gps=Gps(), root=tmp_path, demo=False,
+                     config_path=tmp_path / "config.json")
     w = MainWindow(ctl, splash=False)
     w.resize(1100, 700)
     w.show()
@@ -318,7 +321,10 @@ def test_one_plane_and_no_gps_does_not_zoom_into_nothing(app, tmp_path):
             return {"valid": False, "status": "no_fix", "source": "none"}
 
     clock = [100.0]
-    ctl = Controller(cfg=config.load(os.devnull), gps=Gps(), root=tmp_path, demo=False)
+    # Not the demo, so it gets a settings file of its own and a country already chosen: nothing is guessed and
+    # saved, and nothing of the settings of whoever runs this is read.
+    ctl = Controller(cfg=dict(config.load(os.devnull), country_set=True), gps=Gps(), root=tmp_path, demo=False,
+                     config_path=tmp_path / "config.json")
     w = MainWindow(ctl, splash=False)
     w.resize(1100, 700)
     w.show()

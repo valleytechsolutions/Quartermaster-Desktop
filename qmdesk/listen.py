@@ -176,6 +176,13 @@ def find_player(which=shutil.which):
     return None
 
 
+def lacks(which=shutil.which):
+    """What is missing before this can start, in words that say how to install it, or ""."""
+    if not which(BINARY):
+        return INSTALL_HINT
+    return "" if find_player(which) is not None else NO_SPEAKER
+
+
 def pick_stick(count, aircraft=False, sensors=None):
     """Which stick to listen with: (index, "") or (None, why not). aircraft: stick 0 is listening for aircraft now;
     sensors: the index rtl_433 has now, or None. The last free stick is taken, so the first stays for aircraft."""
@@ -248,14 +255,11 @@ class Listener:
         return "%s %s" % (words_for(self.freqs), MODES.get(self.mode, MODES["am"])[0])
 
     def start(self):
-        binary = self.which(BINARY)
-        if not binary:
-            self.state, self.error = "missing", INSTALL_HINT
+        why = lacks(self.which)
+        if why:
+            self.state, self.error = "missing", why
             return False
-        player = find_player(self.which)
-        if player is None:
-            self.state, self.error = "missing", NO_SPEAKER
-            return False
+        binary, player = self.which(BINARY), find_player(self.which)
         rate = rate_of(self.mode)
         try:
             self._radio = self.launcher(command(self.index, self.freqs, self.mode, self.squelch, self.gain, binary,

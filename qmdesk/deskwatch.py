@@ -136,9 +136,12 @@ class ReconSound:
         self._at = {}
 
     def tone_for(self, kind, cfg):
-        chosen = (cfg.get("drive_alert_sounds") or {}).get(kind) if isinstance(cfg, dict) else None
-        if chosen == "silent":
-            return "beep"       # turned off for wardrive alerts: Recon still beeps, as it does for every kind
+        if not isinstance(cfg, dict):
+            cfg = {}
+        chosen = (cfg.get("drive_alert_sounds") or {}).get(kind)
+        if chosen == "silent" or kind in (cfg.get("drive_alert_mute") or ()) or cfg.get("drive_alert_tones") is False:
+            # Turned off for wardrive alerts, any of the three ways: Recon still beeps, as it does for every kind.
+            return "beep"
         if chosen in tones.TONES:
             return chosen
         return drive_watch.DEFAULT_TONES.get(kind, "beep")

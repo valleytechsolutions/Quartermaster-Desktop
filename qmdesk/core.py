@@ -15,7 +15,7 @@ import time
 
 from quartermaster import accounts, adsb, config, flasher, mesh, tones, uploads, wigle
 from quartermaster.engine import DEFAULT_ROOT, Wardrive
-from quartermaster.recon_engine import Recon
+from quartermaster.recon_engine import Recon as EngineRecon
 from quartermaster.tracker import BLE, BT, WIFI
 
 from . import enginefit, sdrset, sdrtools, sensors
@@ -32,6 +32,19 @@ ROUTE_EVERY_M = 6.0          # a new route point once the car has moved this far
 MOVING_MPS = 1.0             # m/s: slower than this, the GPS course is noise
 HEAT_EVERY = 3.0             # seconds between heat map rebuilds
 LIVE_LIMIT = 400             # rows in the live list
+
+
+class Recon(EngineRecon):
+    """The engine's Recon, with its list of graded sightings kept in bounds. The engine empties it past 8,000 for
+    Bluetooth and Deep scan frames, but never for Wi-Fi networks: hours of Recon in a city kept every network it
+    ever heard."""
+
+    CACHE_LIMIT = 8000
+
+    def classify(self, transport, item):
+        if len(self._cache) > self.CACHE_LIMIT:
+            self._cache.clear()
+        return super().classify(transport, item)
 
 
 def distance_m(a, b):
@@ -580,13 +593,45 @@ class Controller:
         return self._heading
 
     def route_heat(self):
-        """The route with each point's share of finds, 0 to 1, smoothed over its neighbours."""
-        if not self.route:
+        """The route with each point's share of finds, 0 to 1, smoothed over its neighbours (two each side).
+
+        Asked for every second. Only the last few points of a route change, so after hours of driving (tens of
+        thousands of points) only those are worked out again, unless the busiest stretch moved."""
+        route = self.route
+        if not route:
+            self._route_heat = None
             return []
-        counts = [c for _, _, c in self.route]
-        smooth = [sum(counts[max(0, i - 2):i + 3]) / len(counts[max(0, i - 2):i + 3]) for i in range(len(counts))]
+        n = len(route)
+        held = getattr(self, "_route_heat", None)
+        if held is not None and held["route"] is route and n >= held["n"] >= 8:
+            # Points before n_old - 3 keep their neighbours and their counts: their smoothed values stand.
+            keep = held["n"] - 3
+            smooth = held["smooth"][:keep]
+            counts = [c for _, _, c in route[max(0, keep - 2):]]
+            base = max(0, keep - 2)
+            for i in range(keep, n):
+                window = counts[max(0, i - 2) - base:i + 3 - base]
+                smooth.append(sum(window) / len(window))
+            top = max(held["top_head"], max(smooth[max(0, keep - 2):], default=0.0)) or 1.0
+            if top == held["top"]:
+                out = held["out"][:keep]
+                out.extend((lat, lon, v / top) for (lat, lon, _), v in zip(route[keep:], smooth[keep:]))
+                head = max(held["top_head"], max(smooth[max(0, held["n"] - 5):max(0, n - 5)], default=0.0))
+                self._route_heat = {"route": route, "n": n, "smooth": smooth, "top": top, "out": out,
+                                    "top_head": head}
+                return out
+        import numpy as np
+        counts = np.fromiter((c for _, _, c in route), dtype=np.float64, count=n)
+        sums = np.concatenate(([0.0], np.cumsum(counts)))
+        index = np.arange(n)
+        lo, hi = np.maximum(0, index - 2), np.minimum(n, index + 3)
+        smooth = ((sums[hi] - sums[lo]) / (hi - lo)).tolist()
         top = max(smooth) or 1.0
-        return [(lat, lon, s / top) for (lat, lon, _), s in zip(self.route, smooth)]
+        out = [(lat, lon, v / top) for (lat, lon, _), v in zip(route, smooth)]
+        # The highest value among the points that can no longer change, for the next call.
+        head = max(smooth[:max(0, n - 5)], default=0.0)
+        self._route_heat = {"route": route, "n": n, "smooth": smooth, "top": top, "out": out, "top_head": head}
+        return out
 
     def live(self, kinds=None, limit=LIVE_LIMIT):
         if self.drive is None:

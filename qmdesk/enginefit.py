@@ -12,6 +12,7 @@ from . import __version__
 DMI = Path("/sys/class/dmi/id")
 DEVICE_TREE_MODEL = Path("/proc/device-tree/model")
 PROFILE = "desktop"
+RECON_BLE_SECONDS = 0.5
 
 
 def machine():
@@ -56,6 +57,10 @@ def apply():
     skyfit.apply()
     if adsb.rtl_command is not rtl_command:
         adsb.rtl_command = rtl_command
+    # Recon reads Bluetooth as often as a wardrive does on the desktop (Maximum coverage: every half second), not
+    # once a second as on the CardputerZero: an alert comes sooner, and fewer signal readings are lost to Foxhunt.
+    from quartermaster import recon_engine
+    recon_engine.BLE_INTERVAL = min(recon_engine.BLE_INTERVAL, RECON_BLE_SECONDS)
     wigle.DISPLAY_SIZES.setdefault(PROFILE, "desktop")
     if wigle.pre_header is not pre_header:
         wigle.pre_header = pre_header

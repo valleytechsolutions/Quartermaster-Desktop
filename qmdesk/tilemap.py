@@ -507,9 +507,9 @@ class TileMap(QWidget):
             self._draw_pins(p)
         if wars is not None and wars.rabbits:
             self._draw_rabbits(p, wars.rabbits)
-        self._draw_position(p)
         if wars is not None and self.wars_legend and (wars.territory or wars.tiles):
             self._draw_wars_legend(p, wars)
+        self._draw_position(p)              # you, over the key: never hidden while driving
         self._draw_overlay(p)
         p.end()
 

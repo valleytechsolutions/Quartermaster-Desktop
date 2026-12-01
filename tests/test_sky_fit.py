@@ -307,6 +307,23 @@ def test_the_aircraft_page_draws_what_the_real_viewer_decodes(app, tmp_path):
         for code, lat, lon, *_ in page.map.planes:
             pt = page.map.to_screen(lat, lon)
             assert 20 <= pt.x() <= page.map.width() - 20 and 20 <= pt.y() <= page.map.height() - 20
+        # What the pane says of one with no place: never that it sent none, which nobody can know.
+        from qmdesk import skypage
+        from qmdesk.drivefeeds import sky_planes
+        rows = {r["code"]: r for r in sky_planes(sky, HERE, clock[0])}
+
+        def where(row, now):
+            return {name: words for name, words, _colour in dict(skypage.plane_facts(row, False, now))["WHERE"]}
+        said = where(rows["a00003"], clock[0])
+        assert said["Position"].startswith("not known yet. Many military") and "Position heard" not in said
+        # One that was on the map and went quiet about its place: said as that, beside how long ago it was.
+        clock[0] += 70
+        hear(velocity(PLANE, 200, 200))                             # still heard, with no word of where
+        row = next(r for r in sky_planes(sky, HERE, clock[0]) if r["code"] == "a00001")
+        assert row["lat"] is None and row["at"] is not None
+        said = where(row, clock[0])
+        assert said["Position"] == "not known now: its last one is too old to show"
+        assert said["Position heard"].startswith("1 min")
     finally:
         ctl.sky = None
         w.close()

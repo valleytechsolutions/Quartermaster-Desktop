@@ -190,6 +190,9 @@ def plane_facts(r, miles, now=None):
     where = []
     if r["lat"] is not None:
         where.append(("Position", "%.5f, %.5f" % (r["lat"], r["lon"]), None))
+    elif r.get("at") is not None:
+        # It was on the map, and has not said where it is for a while (the next line says how long).
+        where.append(("Position", "not known now: its last one is too old to show", None))
     else:
         # It may have sent one that could not be placed yet: no word here says it never did.
         where.append(("Position", "not known yet. Many military and older aircraft never send one", None))

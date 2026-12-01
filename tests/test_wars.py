@@ -288,6 +288,10 @@ def test_pins_scale_and_ground_on_the_wardrive_map(app, tmp_path):
         from PySide6.QtCore import QPoint
         from PySide6.QtTest import QTest
         pin = page.pins.items[0]
+        page.map.follow(False)                                  # the demo drive moves on: hold the map still
+        page.map.center = (pin["lat"], pin["lon"])
+        page.map.update()
+        settle(app, 0.1)
         spot = page.map.to_screen(pin["lat"], pin["lon"])
         finger = QTest.createTouchDevice()
         for widget, at in ((page.map, QPoint(int(spot.x()), int(spot.y()) - 12)), (page.pick_note, None)):

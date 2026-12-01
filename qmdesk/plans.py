@@ -16,6 +16,7 @@ from .widgets import EmptyHint, Page, button, card, label, side_by_side
 
 PLAN_COLOR = theme.PLAN
 COVERED_M = 40.0
+CELL_LAT, CELL_LON = 0.0004, 0.0016     # covered() grid cells: each wider than COVERED_M up to 77° north or south
 
 
 def plans_dir(root):
@@ -60,14 +61,22 @@ def densify(points, step=20.0):
 
 
 def covered(plan, route):
-    """Share of the plan driven: its points that have a route point within COVERED_M."""
+    """Share of the plan driven: its points that have a route point within COVERED_M.
+
+    Checked every few seconds during a drive, so the route is put in a grid first: each point of the plan looks
+    only at the route points in its own cell and the cells around it. Looking through the whole route for each
+    point of the plan froze the window for seconds after a few hours with a long plan shown."""
     if len(plan) < 2 or not route:
         return 0.0
     dense = densify(plan)
+    grid = {}
+    for r in route:
+        grid.setdefault((int(r[0] // CELL_LAT), int(r[1] // CELL_LON)), []).append(r[:2])
     near = 0
     for p in dense:
-        if any(abs(p[0] - r[0]) < 0.0006 and abs(p[1] - r[1]) < 0.0008 and distance_m(p, r[:2]) < COVERED_M
-               for r in route):
+        gy, gx = int(p[0] // CELL_LAT), int(p[1] // CELL_LON)
+        if any(distance_m(p, r) < COVERED_M for dy in (-1, 0, 1) for dx in (-1, 0, 1)
+               for r in grid.get((gy + dy, gx + dx), ())):
             near += 1
     return near / len(dense)
 

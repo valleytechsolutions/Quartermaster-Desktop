@@ -257,7 +257,9 @@ def test_pinch_zooms_about_the_fingers(app):
     assert len(clicks) == 1
     m.touch({8: QPointF(102, 101)})
     m.touch({})
-    assert len(clicks) == 1 and m.zoom == 16
+    assert len(clicks) == 1 and 15 <= m.zoom <= 16      # gliding in
+    QTest.qWait(400)
+    assert m.zoom == 16
 
     # Pinching never goes past the last level.
     m.touch({1: QPointF(290, 200), 2: QPointF(310, 200)})

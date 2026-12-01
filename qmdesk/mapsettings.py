@@ -5,18 +5,20 @@ import shutil
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QProcess, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QProgressBar, QWidget)
 
-from . import offline, theme, tilemap
+from . import maplibre, offline, theme, tilemap
 from .widgets import button, card, fmt_size, label, stack
 
 SOURCES = (("auto", "Offline files first, then online"), ("offline", "Offline files only"),
            ("online", "Online only"))
 AREAS = ((5, "Around me, 5 km"), (10, "Around me, 10 km"), (25, "Around me, 25 km"), (50, "Around me, 50 km"),
          ("view", "What the Wardrive map shows"))
+ENGINES = (("builtin", "Built in: lightest, best on small computers"),
+           ("maplibre", "MapLibre: the engine the WDGWars site uses"))
 DETAIL = ((15, "Streets and buildings"), (14, "Streets only, smaller file"))
 BYTES_PER_TILE = 9000    # a rough average for a mix of town and country
 MAX_TILES = 90000
@@ -53,8 +55,10 @@ class MapsCard(QWidget):
         g.addWidget(label("OFFLINE MAPS", "section", 9.5), 0, 0, 1, 3)
 
         g.addWidget(label("Map source", None, 10.5, QFont.Weight.DemiBold), 1, 0)
-        g.addWidget(label("Offline files only never uses the network for maps, for drives out of signal. Places "
-                          "with no file fall back to tiles you have seen before.", "help", 9, wrap=True), 1, 1)
+        g.addWidget(label("Online, the map comes from OpenFreeMap (the same OpenStreetMap data the WDGWars map "
+                          "shows), drawn here in the theme's colours, and every place shown is kept on this "
+                          "computer for use with no signal. Offline files only never uses the network.",
+                          "help", 9, wrap=True), 1, 1)
         self.source = combo(SOURCES)
         mode = ctl.prefs.get("map_source") or "auto"
         self.source.setCurrentIndex(self.source.values.index(mode) if mode in self.source.values else 0)
@@ -109,12 +113,39 @@ class MapsCard(QWidget):
         holder = QWidget()
         holder.setLayout(side)
         g.addWidget(holder, 6, 1, 1, 2)
+
+        g.addWidget(label("Map engine", None, 10.5, QFont.Weight.DemiBold), 7, 0)
+        g.addWidget(label("What draws the streets. The built-in engine needs nothing more. MapLibre is the engine "
+                          "of the WDGWars website: smooth on a laptop with a graphics chip, and an extra download "
+                          "of about 150 MB the first time. Both use the same offline maps, the same cached "
+                          "WDGWars territory and the same pins.", "help", 9, wrap=True), 7, 1)
+        self.engine = combo(ENGINES)
+        chosen = ctl.prefs.get("map_engine") or "builtin"
+        self.engine.setCurrentIndex(self.engine.values.index(chosen) if chosen in self.engine.values else 0)
+        self.engine.currentIndexChanged.connect(self._engine)
+        g.addWidget(self.engine, 7, 2)
+        row = QHBoxLayout()
+        self.engine_row = row
+        self.engine_note = label("", "muted", 9.5, wrap=True)
+        self.engine_note.setTextInteractionFlags(self.engine_note.textInteractionFlags() |
+                                                 Qt.TextInteractionFlag.TextSelectableByMouse)
+        row.addWidget(self.engine_note, 1)
+        self.b_install = button("Install MapLibre", "primary", self._install)
+        self.b_restart = button("Restart now", "primary", self._restart)
+        row.addWidget(self.b_install)
+        row.addWidget(self.b_restart)
+        holder = QWidget()
+        holder.setLayout(row)
+        g.addWidget(holder, 8, 1, 1, 2)
+        self._installer = None
+        self._engine_state()
         self._listed = None
         tilemap.set_source(mode)
 
     def fit(self, narrow):
         """A narrow screen puts the name, area, detail and Download under each other."""
         stack(self.form, narrow)
+        stack(self.engine_row, narrow)
 
     # Where the area comes from
     def _bbox(self):
@@ -205,6 +236,7 @@ class MapsCard(QWidget):
         lib = self._library()
         lib.scan(force=True)
         tilemap.renderer().clear()
+        maplibre.refresh_all()
         self._listed = None
         self._fill()
 
@@ -238,11 +270,73 @@ class MapsCard(QWidget):
         Path(path).unlink(missing_ok=True)
         self._changed_files()
 
+    # The map engine
+    def _engine_state(self, note=None):
+        """What the engine row says and offers, from the choice, what is installed and what is running."""
+        want = self.engine.values[self.engine.currentIndex()]
+        running = maplibre.ENGINE["name"]
+        installing = self._installer is not None
+        ready = maplibre.available()
+        self.b_install.setVisible(want == "maplibre" and not ready and not installing)
+        self.b_restart.setVisible(not installing and (want == "maplibre" and ready and running != "maplibre" or
+                                                      want == "builtin" and running == "maplibre"))
+        if note is None:
+            if installing:
+                note = "Installing MapLibre…"
+            elif want == "maplibre" and not ready:
+                note = "MapLibre needs Qt's web engine, about 150 MB. Press Install MapLibre to add it."
+            elif want == "maplibre" and maplibre.ENGINE["failed"]:
+                note = "MapLibre could not start (%s), so the built-in engine is drawing." % maplibre.ENGINE["failed"]
+            elif self.b_restart.isVisible():
+                note = "The app restarts to change the engine."
+            elif running == "maplibre":
+                note = "MapLibre is drawing the maps."
+            else:
+                note = ""
+        self.engine_note.setText(note)
+
+    def _engine(self, index):
+        want = self.engine.values[index]
+        if want == "builtin" or maplibre.available():
+            self.ctl.prefs.set("map_engine", want)
+        self._engine_state()
+
+    def _install(self):
+        argv, words = maplibre.install_command()
+        if argv is None:
+            self._engine_state(words)
+            return
+        proc = QProcess(self)
+        proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        proc.finished.connect(lambda code, _status: self._installed(proc, code))
+        self._installer = proc
+        self._engine_state()
+        proc.start(argv[0], argv[1:])
+
+    def _installed(self, proc, code):
+        self._installer = None
+        output = bytes(proc.readAll()).decode("utf-8", "replace").strip().splitlines()
+        import importlib
+        importlib.invalidate_caches()
+        if code == 0 and maplibre.available():
+            self.ctl.prefs.set("map_engine", "maplibre")
+            self._engine_state("MapLibre is installed. Restart the app to use it.")
+        else:
+            last = output[-1] if output else "no output"
+            self._engine_state("The install did not finish: %s" % last[:200])
+        proc.deleteLater()
+
+    def _restart(self):
+        window = self.window()
+        if hasattr(window, "reopen"):
+            window.reopen()
+
     def _source(self, index):
         mode = self.source.values[index]
         self.ctl.prefs.set("map_source", mode)
         tilemap.set_source(mode)
         tilemap.renderer().clear()
+        maplibre.refresh_all()
 
     def refresh(self):
         self._fill()

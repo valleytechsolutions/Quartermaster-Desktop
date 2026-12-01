@@ -38,6 +38,13 @@ if [ -e /etc/udev/rules.d/99-quartermaster-meshtasticd.rules ] || [ -e /etc/udev
     sudo udevadm control --reload-rules >/dev/null 2>&1 || true
 fi
 
+# The Hackberry app's battery gauge access. The i2c group stays: Raspberry Pi OS has it of its own.
+if [ -e /etc/modules-load.d/quartermaster-hackberry.conf ] || [ -e /etc/udev/rules.d/72-quartermaster-i2c.rules ]; then
+    sudo rm -f /etc/modules-load.d/quartermaster-hackberry.conf /etc/udev/rules.d/72-quartermaster-i2c.rules
+    sudo udevadm control --reload-rules >/dev/null 2>&1 || true
+fi
+rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$ENTRY" "${XDG_CONFIG_HOME:-$HOME/.config}/quartermaster-desktop/device"
+
 if [ "${1:-}" = "--everything" ]; then
     rm -rf "$HOME_DIR" "$HOME/.config/quartermaster-desktop" "$HOME/.cache/quartermaster-desktop"
     echo "Removed the app, its settings, offline maps and map cache. Your logs in ~/quartermaster were kept."

@@ -3,6 +3,8 @@
 Quartermaster Desktop runs on **Parrot OS, Kali, Debian 12 and 13 (trixie), Ubuntu 22.04 and later, Raspberry Pi OS
 and Armbian**, on x86-64 (Intel N100 and up) and 64-bit ARM (Raspberry Pi 4 and 5, most Armbian boards).
 
+On a **HackberryPi CM5**, use the [Hackberry app](HackberryPi.md) line instead.
+
 ## The short way
 
 Open a terminal, paste this line and press Enter. In a Linux terminal, paste with **Ctrl+Shift+V**.

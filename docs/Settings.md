@@ -39,6 +39,9 @@ on wider ones. Ctrl+B or the logo switches it at any time.
 
 **Drive summary**: the card shown when a wardrive stops. See [Wardrive](Wardrive.md#when-the-drive-stops).
 
+**WDGWars ground**: with the Wars layer on, a short note when you drive onto another team's ground, or back onto
+your own when one of your cells is about to be lost. See [WDGWars on the map](Plan-a-drive.md#wdgwars-on-the-map).
+
 The line under the profiles says whether the radio helper is ready, and the **Flock detection** line says which ways
 of hearing a Flock camera can run on this computer (see [What it detects](Detections.md#flock-cameras-every-way-there-is)).
 **API Keys** is the last card, at the very bottom. If it is not installed, run the installer again.

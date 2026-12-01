@@ -373,6 +373,14 @@ class SettingsPage(Page):
         self.summary_box.setChecked(ctl.prefs.get("drive_summary", True))
         self.summary_box.toggled.connect(lambda on: self.ctl.prefs.set("drive_summary", bool(on)))
         pl.addWidget(self.summary_box, 7, 2)
+        pl.addWidget(label("WDGWars ground", None, 10.5, QFont.Weight.DemiBold), 10, 0)
+        pl.addWidget(label("With the Wars layer on, a short note when you drive onto another team's ground, or "
+                           "back onto your own when a cell of yours is about to be lost.", "help", 9, wrap=True),
+                     10, 1)
+        self.ground_box = QCheckBox("On")
+        self.ground_box.setChecked(ctl.prefs.get("wars_ground_alerts", True))
+        self.ground_box.toggled.connect(lambda on: self.ctl.prefs.set("wars_ground_alerts", bool(on)))
+        pl.addWidget(self.ground_box, 10, 2)
         self.helper = label("", "help", 9, wrap=True)
         pl.addWidget(self.helper, 8, 0, 1, 3)
         lay.addWidget(prof)

@@ -25,6 +25,7 @@ TILE = 256
 MIN_ZOOM, MAX_ZOOM = 2, 19
 DEFAULT_SERVER = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 ATTRIBUTION = "© OpenStreetMap contributors"
+MILES = False                     # the window keeps this to the app's distance units, for every map's scale bar
 USER_AGENT = "QuartermasterDesktop/0.1 (+https://github.com/valleytechsolutions/Quartermaster)"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "quartermaster-desktop" / "tiles"
 MEMORY_TILES = 256
@@ -140,6 +141,8 @@ class TileMap(QWidget):
         self.show_heat = True
         self.wars = None          # a wars.Wars: WDGWars territory and targets, drawn while show_wars is on
         self.show_wars = False
+        self.pins = []            # [{"lat", "lon", "when", "name"}]: spots pinned by hand
+        self.pin_pick = None      # the "when" of a tapped pin
         self.wars_legend = True   # the key of who holds what, in the map's bottom left corner
         self.wars_pick = None     # a tapped cell, drawn with a bright edge
         self.show_route = True
@@ -500,11 +503,13 @@ class TileMap(QWidget):
         self._draw_overlays(p)
         self._draw_circle(p)
         self._draw_markers(p)
+        if self.pins:
+            self._draw_pins(p)
         if wars is not None and wars.rabbits:
             self._draw_rabbits(p, wars.rabbits)
+        self._draw_position(p)
         if wars is not None and self.wars_legend and (wars.territory or wars.tiles):
             self._draw_wars_legend(p, wars)
-        self._draw_position(p)
         self._draw_overlay(p)
         p.end()
 
@@ -925,7 +930,7 @@ class TileMap(QWidget):
         p.setFont(font)
         fm = p.fontMetrics()
         mine = wars.me.get("team")
-        room = self.width() - 16 - 250              # beside the map credit in the other corner
+        room = self.width() - 16 - 360              # beside the map credit and the scale in the other corner
         lift = 0
         if room < 320:                              # a narrow map: the key goes full width, over the credit
             room, lift = self.width() - 16, 24
@@ -992,6 +997,37 @@ class TileMap(QWidget):
                 p.setPen(ring)
                 p.drawText(pt + QPointF(12, 4), r.get("name", ""))
 
+    def _draw_pins(self, p):
+        """Pins dropped by hand: a map pin with its point on the spot, named when the map is close in."""
+        w, h = self.width(), self.height()
+        color = QColor(theme.PINK)
+        font = theme.ui_font(8, QFont.Weight.DemiBold)
+        for pin in self.pins:
+            pt = self.to_screen(pin["lat"], pin["lon"])
+            if pt.x() < -20 or pt.y() < -30 or pt.x() > w + 20 or pt.y() > h + 10:
+                continue
+            chosen = pin["when"] == self.pin_pick
+            r = 7.5 if chosen else 6.0
+            head = QPointF(pt.x(), pt.y() - r * 2.2)
+            path = QPainterPath(pt)
+            path.lineTo(head.x() - r * 0.9, head.y() + r * 0.6)
+            path.arcTo(QRectF(head.x() - r, head.y() - r, 2 * r, 2 * r), 210, -240)
+            path.closeSubpath()
+            p.setPen(QPen(QColor(0, 0, 0, 200), 2.5 if chosen else 1.5))
+            p.setBrush(color)
+            p.drawPath(path)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(theme.BG))
+            p.drawEllipse(head, r * 0.38, r * 0.38)
+            if chosen or (pin.get("name") and self.zoom >= 15):
+                from .pins import Pins
+                text = Pins.label(pin)
+                p.setFont(font)
+                p.setPen(QColor(0, 0, 0, 170))
+                p.drawText(head + QPointF(r + 5, 5), text)
+                p.setPen(QColor(theme.TEXT))
+                p.drawText(head + QPointF(r + 4, 4), text)
+
     def _draw_markers(self, p):
         for lat, lon, color, _label in self.markers:
             pt = self.to_screen(lat, lon)
@@ -1039,6 +1075,49 @@ class TileMap(QWidget):
         p.drawRoundedRect(box, 4, 4)
         p.setPen(QColor(theme.MUTED))
         p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        if self.show_scale:
+            self._draw_scale(p, box)
+
+    show_scale = True             # a scale bar beside the map credit
+    miles = None                  # the scale bar in feet and miles; None: as the app is set (MILES)
+
+    def scale(self, most=96):
+        """(pixels, words) for the longest round distance that fits in most pixels at the centre of the map."""
+        lat = max(-85.0, min(85.0, self.center[0]))
+        per_px = 2 * math.pi * 6378137 * math.cos(math.radians(lat)) / (TILE * 2 ** self.zoom)
+        if per_px <= 0:
+            return None
+        if (MILES if self.miles is None else self.miles):
+            steps = [(f * 0.3048, "%d ft" % f) for f in (10, 20, 50, 100, 200, 500, 1000, 2000)]
+            steps += [(m * 1609.344, ("%g mi" % m)) for m in (0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)]
+        else:
+            steps = [(m, "%d m" % m) for m in (5, 10, 20, 50, 100, 200, 500)]
+            steps += [(k * 1000.0, "%d km" % k) for k in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)]
+        best = None
+        for metres, words in steps:
+            if metres / per_px <= most:
+                best = (metres / per_px, words)
+        return best
+
+    def _draw_scale(self, p, credit):
+        found = self.scale()
+        if found is None or credit.left() < 130:
+            return
+        px, words = found
+        fm = p.fontMetrics()
+        width = max(px, fm.horizontalAdvance(words)) + 14
+        box = QRectF(credit.left() - width - 6, credit.top() - 6, width, credit.height() + 6)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.qcolor(theme.BG, 170))
+        p.drawRoundedRect(box, 4, 4)
+        x0, y = box.left() + 7, box.bottom() - 4
+        p.setPen(QPen(QColor(theme.TEXT), 1.5))
+        p.drawLine(QPointF(x0, y), QPointF(x0 + px, y))
+        p.drawLine(QPointF(x0, y - 4), QPointF(x0, y))
+        p.drawLine(QPointF(x0 + px, y - 4), QPointF(x0 + px, y))
+        p.setPen(QColor(theme.TEXT))
+        p.drawText(QRectF(box.left(), box.top() - 1, box.width(), box.height() - 3), Qt.AlignmentFlag.AlignCenter,
+                   words)
 
     # Mouse
     def _hold_page(self):

@@ -44,7 +44,7 @@ KEYS = (("Anywhere", (("F5", "Start or stop the wardrive"), ("Alt+1 … Alt+0", 
                       ("Ctrl+Shift+R", "Turn the screen a quarter, clockwise"),
                       ("F1", "These shortcuts"), ("Ctrl+Q", "Quit"))),
         ("Wardrive page", (("M", "Full-screen map with the counters on top, and back"), ("F", "Follow your position"),
-                           ("+  /  −", "Zoom the map"), ("Ctrl+F", "Filter the live list"),
+                           ("P", "Pin where you are"), ("+  /  −", "Zoom the map"), ("Ctrl+F", "Filter the live list"),
                            ("Esc", "Leave the full-screen map, or clear the filter"),
                            ("Right-click", "A row: show on map, foxhunt, copy. The header: choose columns"))))
 
@@ -683,6 +683,8 @@ class MainWindow(QMainWindow):
 
     def refresh(self):
         ctl = self.ctl
+        from . import tilemap, units
+        tilemap.MILES = units.imperial(ctl.cfg, ctl.prefs)      # every map's scale bar, in the units of the road
         for words in ctl.take_stick_notes():
             self.toast(words, theme.AMBER, 6)       # an RTL-SDR stick changed hands: what stopped, and for what
         changes = ctl.hw.take_changes()

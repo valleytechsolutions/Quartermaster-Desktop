@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QHe
 
 from quartermaster.tracker import BLE, BT, WIFI
 
-from . import drivefeeds, theme, units, wars
+from . import drivefeeds, pins, theme, units, wars
 from .core import distance_m
 from .drivefeeds import MESH, SKY, FeedBar, FeedRow, WardriveMap
 from .widgets import BandCard, Chip, Page, Reflow, StatCard, button, fmt_time, label
@@ -476,11 +476,16 @@ class WardrivePage(Page):
         self.map.wars = self.wars
         self.map.show_wars = bool(ctl.prefs.get("wars_layer"))
         self.b_wars.setChecked(self.map.show_wars)
+        self.pins = pins.for_controller(ctl)
+        self.map.pins = self.pins.items
+        self.b_pin = button("Pin", "mapTool", self.drop_pin)
+        self.b_pin.setToolTip("Pin this spot (P): where you are now, kept on the map and in the plan's GPX")
+        self._ground = None             # the WDGWars team whose ground you are on, for the heads-up
         col = QVBoxLayout()
         col.setSpacing(6)
         row = QHBoxLayout()
         row.setSpacing(5)
-        for b in (self.b_follow, self.b_heat, self.b_route, self.b_points, self.b_plan, self.b_wars):
+        for b in (self.b_follow, self.b_heat, self.b_route, self.b_points, self.b_plan, self.b_wars, self.b_pin):
             row.addWidget(b)
         self.tools_row = row
         self.tools_more = QHBoxLayout()     # Plan and Wars move down here when the map is too narrow for one line
@@ -518,7 +523,7 @@ class WardrivePage(Page):
         self.pick_note.setTextFormat(Qt.TextFormat.PlainText)
         self.pick_note.setCursor(Qt.CursorShape.PointingHandCursor)
         self.pick_note.setToolTip("Tap to close")
-        self.pick_note.mousePressEvent = lambda _event: self._map_picked(None, clear=True)
+        self.pick_note.mousePressEvent = lambda _event: self._map_picked(None, clear=True, remove=True)
         self.pick_note.hide()
         col.addWidget(self.pick_note, 0, Qt.AlignmentFlag.AlignLeft)
         self._sky_rows, self._mesh_rows = [], []
@@ -637,6 +642,7 @@ class WardrivePage(Page):
         for keys, call in (("Ctrl+F", self._find), ("M", lambda: self.full_screen(not self.full)),
                            ("F", lambda: self.b_follow.click()), ("+", lambda: self.map.zoom_by(1)),
                            ("=", lambda: self.map.zoom_by(1)), ("-", lambda: self.map.zoom_by(-1)),
+                           ("P", self.drop_pin),
                            ("Escape", self._escape)):
             QShortcut(QKeySequence(keys), self, activated=call,
                       context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -726,12 +732,55 @@ class WardrivePage(Page):
                                     theme.AMBER, 6)
         self._wars_changed()
 
+    def drop_pin(self):
+        """Pin where you are (the map's centre with no GPS fix)."""
+        fix = self.ctl.gps_fix()
+        if fix.get("valid"):
+            lat, lon = fix["latitude"], fix["longitude"]
+        else:
+            lat, lon = self.map.center
+        pin = self.pins.add(lat, lon)
+        self.map.pins = self.pins.items
+        self.map.update()
+        win = self.window()
+        if hasattr(win, "toast"):
+            win.toast("Pinned %s%s. Tap the pin to see or remove it." % (
+                pins.Pins.label(pin), "" if fix.get("valid") else " at the map's centre (no GPS fix)"), theme.PINK, 4)
+
+    def _ground_note(self, fix):
+        """A heads-up when you drive onto another team's WDGWars ground, or off it."""
+        if not (self.map.show_wars and fix.get("valid") and self.ctl.prefs.get("wars_ground_alerts", True)):
+            self._ground = None
+            return
+        tile = self.wars.tile_at(fix["latitude"], fix["longitude"])
+        team = (tile.get("team") or "") if tile else ""
+        if team == self._ground:
+            return
+        first = self._ground is None
+        self._ground = team
+        if first or not team:
+            return
+        mine = self.wars.me.get("team", "")
+        win = self.window()
+        if not hasattr(win, "toast"):
+            return
+        if mine and team == mine:
+            state = tile.get("state")
+            words = "Back on your team's ground" + (": this cell is %s" % state if state in
+                                                   ("critical", "vulnerable") else "")
+            win.toast(words, theme.GOLD if state not in ("critical", "vulnerable") else theme.AMBER, 4)
+        else:
+            count = tile.get("aps")
+            win.toast("Entering %s ground%s" % (team, "  ·  %d networks held" % count if count else ""),
+                      tile.get("color") or wars.team_color(team, mine), 5)
+
     def _wars_poll(self):
         if not self.map.show_wars:
             return
         fix = self.ctl.gps_fix()
         place = (fix["latitude"], fix["longitude"]) if fix.get("valid") else self.map.center
         self.wars.poll(place, self.map.geo_bounds(), self.map.zoom)
+        self._ground_note(fix)
 
     def _wars_changed(self):
         self.b_wars.setToolTip(self.wars.words() if self.map.show_wars else
@@ -916,7 +965,8 @@ class WardrivePage(Page):
         self.ctl.prefs.set(key, bool(on))
         self.sky_bar.set_dimmed(not self.map.show_planes)
         self.mesh_bar.set_dimmed(not self.map.show_mesh)
-        if not on and self.map.selected and (self.map.selected[0] == "plane") == (attr != "show_mesh"):
+        if not on and self.map.selected and self.map.selected[0] in ("plane", "node") and \
+                (self.map.selected[0] == "plane") == (attr != "show_mesh"):
             self._map_picked(None, clear=True)
         self.map.set_planes(self._sky_rows)
         self.map.update()
@@ -933,10 +983,15 @@ class WardrivePage(Page):
         self.map.fit(spots, margin=70, max_zoom=13)
         self.map.update()
 
-    def _map_picked(self, found, clear=False):
+    def _map_picked(self, found, clear=False, remove=False):
         if clear:
+            if remove and self.map.selected and self.map.selected[0] == "pin":
+                self.pins.remove(self.map.selected[1])
+                self.map.pins = self.pins.items
+                self.window().toast("Pin removed", theme.MUTED, 3)
             self.map.selected = None
             self.map.wars_pick = None
+            self.map.pin_pick = None
             self.map.update()
         self._pick_note()
 
@@ -947,8 +1002,11 @@ class WardrivePage(Page):
             return
         miles = units.imperial(self.ctl.cfg, self.ctl.prefs)
         kind = self.map.selected[0]
+        fix = self.ctl.gps_fix()
+        here = (fix["latitude"], fix["longitude"]) if fix.get("valid") else None
         text = (drivefeeds.plane_detail(chosen, miles) if kind == "plane" else
                 wars.detail(chosen, self.wars.me.get("team", "")) if kind == "wars" else
+                pins.Pins.detail(chosen, here, miles) if kind == "pin" else
                 drivefeeds.node_detail(chosen, miles))
         self.pick_note.setText(text)
         glass(self.pick_note)
@@ -1027,6 +1085,9 @@ class WardrivePage(Page):
         for w in (self.hud, self.b_center):
             if w.isVisible():
                 bottom = min(bottom, w.mapTo(self.map, w.rect().topLeft()).y())
+        # The WDGWars key sits in the bottom left corner, above the readout when that is there.
+        self.map.legend_lift = (self.map.height() - self.hud.mapTo(self.map, self.hud.rect().topLeft()).y() - 4
+                                if self.hud.isVisible() else 0)
         if bottom - top > 80:
             self.map.safe = QRectF(0, top + 4, self.map.width(), bottom - top - 8)
         else:
@@ -1162,7 +1223,7 @@ class WardrivePage(Page):
     def _fit_tools(self):
         """The map buttons on one line when they fit beside the full-screen button, else Plan and Wars go on a
         second line, so no button ever cuts its own name."""
-        moved = (self.b_plan, self.b_wars)
+        moved = (self.b_plan, self.b_wars, self.b_pin)
         buttons = (self.b_follow, self.b_heat, self.b_route, self.b_points) + moved
         need = sum(b.sizeHint().width() for b in buttons) + 5 * len(buttons) + self.b_focus.sizeHint().width() + 30
         down = need > self.map.width()

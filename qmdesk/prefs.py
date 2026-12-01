@@ -27,6 +27,7 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto", "map_files": [
             "listen_preset": "air_guard", "listen_freq": "", "listen_mode": "am", "listen_squelch": 0,
             "listen_gain": "auto", "listen_volume": 70,
             "wars_layer": False,
+            "wars_ground_alerts": True,
             # ADS-B and the RTL-SDR tools (sdrpage.py): the tab last open, the settings every tool shares, and
             # what Spectrum looked at last.
             "sdr_tab": "Aircraft",

@@ -159,6 +159,13 @@ class MapsCard(QWidget):
             return self.window().toast("That area is too big for one file. Pick a smaller one.", theme.AMBER)
         name = self.name.text().strip() or time.strftime("Region %Y-%m-%d %H%M")
         self.job = offline.Download(name, bbox, maxzoom, folder=self._library().folder).start()
+        # The WDGWars territory of the same region, so the Wars layer has it with no internet too.
+        try:
+            from . import wars
+            west, south, east, north = bbox
+            wars.for_controller(self.ctl).fetch_region((south, west, north, east))
+        except Exception:
+            pass
         self.progress.setVisible(True)
         self.progress.setValue(0)
         self.b_cancel.setVisible(True)

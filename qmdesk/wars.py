@@ -41,7 +41,9 @@ MAX_SPAN = 30.0             # degrees: a map showing more than this asks only ar
 SOLO = "Solo players"       # cells held by players with no team
 MOVED_KM = 1.5              # a new place this far away asks the game state again sooner
 FILE = "map.json"
-MAX_TILES = 20000
+CELLS = "territory.json"    # every team's cells, kept apart: large, and written only when they change
+MAX_TILES = 20000           # cells read from one answer
+MAX_KEPT = 50000            # cells kept on disk from every area seen, so the territory is there with no internet
 MAX_RABBITS = 500
 
 
@@ -539,6 +541,8 @@ class Wars(QObject):
         self._next_territory = 0.0
         self._zoom = 12
         self._cells_zoom = None         # True when the territory on hand is cells (zoom 6+), False for outlines
+        self.territory_when = 0.0       # when the territory was last asked about
+        self._region = None             # a region to keep for offline use, asked after the question in flight
         self.note = ""
         self.when = 0.0
         self.unread = 0
@@ -563,9 +567,17 @@ class Wars(QObject):
             return
         self.rabbits = [r for r in data.get("rabbits", []) if isinstance(r, dict) and "lat" in r and "lon" in r]
         self.tiles = self._read_saved(data.get("tiles"))
-        self.territory = self._read_saved(data.get("territory"))
+        try:
+            kept = json.loads((self.path.parent / CELLS).read_text())
+        except (OSError, ValueError):
+            kept = {}
+        if not isinstance(kept, dict):
+            kept = {}
+        # Cells kept before territory.json existed lived in map.json.
+        self.territory = self._read_saved(kept.get("cells", data.get("territory")))
         area_ = data.get("territory_area")
         self.territory_area = tuple(area_) if isinstance(area_, list) and len(area_) == 4 else None
+        self.territory_when = float(data.get("territory_when") or 0)
         self.me = data.get("me") if isinstance(data.get("me"), dict) else {}
         self.when = float(data.get("when") or 0)
         self.tiles_known = bool(data.get("tiles_known"))
@@ -579,13 +591,15 @@ class Wars(QObject):
                               "ring": [tuple(c) for c in t["ring"]] if t.get("ring") else None,
                               "team": t.get("team", ""), "strength": t.get("strength"),
                               "owner": t.get("owner", ""), "aps": t.get("aps"), "state": t.get("state", ""),
-                              "color": t.get("color", "")})
+                              "color": t.get("color", ""), "users": t.get("users"), "towers": t.get("towers"),
+                              "seen": t.get("seen", 0)})
         return tiles
 
-    def _save(self, state_shape, territory_shape=None):
+    def _save(self, state_shape, territory_shape=None, cells=False):
         data = {"when": self.when, "rabbits": self.rabbits, "tiles": self.tiles, "me": self.me,
-                "tiles_known": self.tiles_known, "territory": self.territory,
-                "territory_area": list(self.territory_area) if self.territory_area else None}
+                "tiles_known": self.tiles_known,
+                "territory_area": list(self.territory_area) if self.territory_area else None,
+                "territory_when": self.territory_when}
         try:
             old = json.loads(self.path.read_text())
         except (OSError, ValueError):
@@ -597,13 +611,18 @@ class Wars(QObject):
             data["game_state_shape"] = state_shape
         if territory_shape is not None:
             data["territory_shape"] = territory_shape
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".part")
-            tmp.write_text(json.dumps(data))
-            os.replace(tmp, self.path)
-        except OSError:
-            pass
+        files = [(self.path, data)]
+        if cells:
+            files.append((self.path.parent / CELLS, {"cells": [dict(t, box=list(t["box"]) if t.get("box") else None)
+                                                               for t in self.territory]}))
+        for path, value in files:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_suffix(".part")
+                tmp.write_text(json.dumps(value, separators=(",", ":")))
+                os.replace(tmp, path)
+            except OSError:
+                pass
 
     # Asking
     def has_key(self):
@@ -687,17 +706,22 @@ class Wars(QObject):
             return
         statuses = []
         state_shape = territory_shape = None
+        cells = False
         if "territory" in result:
             asked, status, found, territory_shape = result["territory"]
             if status == 200 and found is not None:
-                self.territory = found["tiles"]
+                self._merge(found["tiles"], asked, int(self._zoom) >= 6, now)
+                cells = True
                 self.territory_area = asked
+                self.territory_when = now
                 self._cells_zoom = int(self._zoom) >= 6
                 self.territory_unread = found["unread"]
                 self.territory_note = ""
             elif status == 404:
                 # This account or server has no territory feed: stop asking, say so, keep the rest working.
                 self.territory_note = "no route"
+                self.territory, self.territory_area = [], None
+                cells = True
             elif status in (401, 403):
                 self.territory_note = "refused"
             elif status == 429:
@@ -730,10 +754,12 @@ class Wars(QObject):
         elif all(s == 200 for s in statuses):
             self.note = ""
             self.when = now
-            self._save(state_shape, territory_shape)
+            self._save(state_shape, territory_shape, cells)
         else:
             self.note = "error %s" % ",".join(str(s) for s in statuses if s != 200)
         self.changed.emit()
+        if self._region is not None:
+            self.fetch_region(self._region)
 
     def words(self):
         """One line for the map: what the layer shows, or why it cannot."""
@@ -752,6 +778,8 @@ class Wars(QObject):
                                                        teams, "" if teams == 1 else "s"))
         elif self.territory_note == "no route":
             bits.append("no territory feed")
+        if self.territory and self.territory_when and self.clock() - self.territory_when > 15 * 60:
+            bits.append("territory as of %s" % time.strftime("%d %b %H:%M", time.localtime(self.territory_when)))
         bits.append("%d target%s" % (len(self.rabbits), "" if len(self.rabbits) == 1 else "s"))
         if self.tiles:
             bits.append("%d of yours wearing off" % len(self.tiles))
@@ -766,6 +794,43 @@ class Wars(QObject):
         self.timer.stop()
 
     # What the map asks
+    def _merge(self, tiles, asked, cells, now):
+        """Fold a new answer into what is kept: the cells inside the area asked about are replaced by the answer's,
+        cells elsewhere stay (seen before, kept for when there is no internet). Team outlines (zoomed far out) replace
+        the outlines kept. The oldest cells go first when there are too many."""
+        hulls = [t for t in tiles if t.get("ring")]
+        fresh = [dict(t, seen=now) for t in tiles if t.get("box")]
+        kept = [t for t in self.territory if t.get("box")]
+        old_hulls = [t for t in self.territory if t.get("ring")]
+        if cells or fresh:
+            s, w, n, e = asked
+            kept = [t for t in kept if not (s <= t["box"][0] and t["box"][2] <= n + 1e-9 and w <= t["box"][1]
+                                            and t["box"][3] <= e + 1e-9)]
+            kept += fresh
+            if len(kept) > MAX_KEPT:
+                kept.sort(key=lambda t: t.get("seen", 0))
+                kept = kept[-MAX_KEPT:]
+        if hulls or not cells:
+            old_hulls = hulls
+        self.territory = kept + old_hulls
+
+    def fetch_region(self, bounds):
+        """Keep the territory of a whole region (an offline map being saved), asked in the background now."""
+        wanted = area(bounds)
+        if wanted is None or self.territory_note == "no route" or not self.has_key():
+            return False
+        if self._busy:
+            self._region = wanted
+            return True
+        self._region = None
+        key = self._accounts()["wdgwars_key"]
+        self._busy = True
+        self._zoom = 12
+        threading.Thread(target=self._work, args=(key, False, False, None, wanted), daemon=True,
+                         name="wdgwars-region").start()
+        self.timer.start()
+        return True
+
     @staticmethod
     def _inside(tile, lat, lon):
         if tile.get("box"):

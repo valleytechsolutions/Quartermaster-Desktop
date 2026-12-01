@@ -76,8 +76,10 @@ def town_tile(z, x, y):
     for i in range(0, 4097, 512):
         kind = "major_road" if i == 2048 else "minor_road"
         name = "Main Street" if i == 2048 else "Elm %d" % i
-        roads.append((2, {"kind": kind, "name": name}, [[(i, -64), (i, 4160)]]))
-        roads.append((2, {"kind": kind, "name": name + " Ave"}, [[(-64, i), (4160, i)]]))
+        # Real tiles keep a point where streets meet, so the fixture does too.
+        cross = [-64] + list(range(0, 4097, 512)) + [4160]
+        roads.append((2, {"kind": kind, "name": name}, [[(i, c) for c in cross]]))
+        roads.append((2, {"kind": kind, "name": name + " Ave"}, [[(c, i) for c in cross]]))
     data = layer("roads", roads)
     data += layer("landuse", [(3, {"kind": "park"}, [[(600, 600), (1400, 600), (1400, 1400), (600, 1400)]])])
     data += layer("water", [(3, {"kind": "lake"}, [[(2600, 2600), (3600, 2600), (3600, 3600), (2600, 3600)]])])

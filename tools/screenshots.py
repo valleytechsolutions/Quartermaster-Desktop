@@ -71,7 +71,7 @@ def main():
     run(1.5)
     fix = ctl.gps_fix()
     lat, lon = fix["latitude"], fix["longitude"]
-    make_town(work / "town.pmtiles", offline.area_around(lat, lon, 4), maxzoom=14)
+    make_town(work / "town.pmtiles", offline.area_around(lat, lon, 6), maxzoom=14)
     (work / "maps").mkdir()
     os.replace(work / "town.pmtiles", work / "maps" / "Town.pmtiles")
     tilemap.renderer().library = offline.Library(work / "maps")
@@ -136,15 +136,21 @@ def main():
     shot("LoRa", "lora-messages")
     lora_page.tabs.setCurrentIndex(0)
 
-    route = [(lat, lon), (lat, lon + 0.006), (lat + 0.004, lon + 0.006), (lat + 0.004, lon - 0.004),
-             (lat - 0.003, lon - 0.004)]
     page = w.pages["Plan"]
-    for a, b in route:
-        page._add(a, b)
-    page.name.setText("Downtown loop")
+    w.open_page("Plan")
+    page._tap(lat, lon)
+    page._tap(lat, lon + 0.02)
+    page.set_mode("start")
+    page._tap(lat - 0.002, lon - 0.002)
+    page.set_mode("squares")
+    end = time.time() + 20
+    while (page.pending or page._soon.isActive()) and time.time() < end:
+        app.processEvents()
+    page.name.setText("Take downtown")
     page._save()
     page._use()
-    page.map.fit(route)
+    page.map.fit(page.points)
+    page.map.zoom_by(0.3)
     shot("Plan")
 
     ctl.start_wardrive()

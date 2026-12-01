@@ -18,14 +18,12 @@ from . import theme
 from .boot import ASSETS, BootScreen
 from .hwpages import HardwarePage, NodesPage
 from .pages import AboutPage, LogsPage
-from .skypage import AircraftPage
+from .sdrpage import NAME as SDR, SdrPage
 from .lorapage import LoraPage
 from .analyzepage import AnalyzePage
 from .foxhunt import FoxhuntPage
 from .plans import PlanPage
 from .reconpage import ReconPage
-from .listenpage import ListenPage
-from .sensorspage import SensorsPage
 from .settingspage import SettingsPage
 from .sightingspage import SightingsPage
 from .statspage import StatsPage
@@ -33,8 +31,7 @@ from .wardrive import WardrivePage
 from .widgets import Banner, BatteryChip, Chip, ElideLabel, fmt_time, label, shape_of
 
 NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "✛", FoxhuntPage),
-       ("Aircraft", "✈", AircraftPage), ("LoRa", "⌇", LoraPage), ("Sensors", "≋", SensorsPage),
-       ("Listen", "♫", ListenPage), ("Plan", "⤳", PlanPage),
+       (SDR, "✈", SdrPage), ("LoRa", "⌇", LoraPage), ("Plan", "⤳", PlanPage),
        ("Analyze", "▦", AnalyzePage), ("Sightings", "⌖", SightingsPage), ("Logs", "≡", LogsPage),
        ("Stats", "▲", StatsPage),
        ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),
@@ -50,6 +47,31 @@ KEYS = (("Anywhere", (("F5", "Start or stop the wardrive"), ("Alt+1 … Alt+0", 
                            ("+  /  −", "Zoom the map"), ("Ctrl+F", "Filter the live list"),
                            ("Esc", "Leave the full-screen map, or clear the filter"),
                            ("Right-click", "A row: show on map, foxhunt, copy. The header: choose columns"))))
+
+
+class Pages(dict):
+    """The pages of the side bar, by name. A tab of the ADS-B page is found under its own name too (Aircraft,
+    Radio, Spectrum, Sensors, Stick, and Listen as Radio was called), so that what asked for one of them when each
+    was a page of its own still gets it. Going through the pages gives the side bar's only."""
+
+    def tab(self, name):
+        hub = dict.get(self, SDR)
+        return hub.page_named(name) if hub is not None and isinstance(name, str) else None
+
+    def __missing__(self, name):
+        page = self.tab(name)
+        if page is None:
+            raise KeyError(name)
+        return page
+
+    def __contains__(self, name):
+        return dict.__contains__(self, name) or self.tab(name) is not None
+
+    def get(self, name, default=None):
+        try:
+            return self[name]
+        except KeyError:
+            return default
 
 
 class MainWindow(QMainWindow):
@@ -121,7 +143,7 @@ class MainWindow(QMainWindow):
         self.nav_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.nav_area.setWidget(nav)
         self.stack = QStackedWidget()
-        self.pages, self.navs = {}, {}
+        self.pages, self.navs = Pages(), {}
         group = QButtonGroup(self)
         group.setExclusive(True)
         for i, (name, glyph, cls) in enumerate(NAV):
@@ -367,8 +389,7 @@ class MainWindow(QMainWindow):
         marks = {"Wardrive": theme.RED if ctl.wardriving else None,
                  "Recon": theme.AMBER if ctl.recon_running else None,
                  "Settings": theme.GOLD if up.get("uploading") or (up.get("keys") and up.get("waiting")) else None,
-                 "Aircraft": theme.GREEN if getattr(ctl, "sky", None) is not None else None,
-                 "Listen": theme.GREEN if ctl.listening() else None}
+                 SDR: theme.GREEN if dict.get(self.pages, SDR).running() else None}
         if alerts:
             marks["Wardrive"] = theme.RED
         for name, b in self.navs.items():
@@ -550,6 +571,11 @@ class MainWindow(QMainWindow):
             self._side_text(self.b_window, name="Window" if self.isFullScreen() else "Full screen")
 
     def open_page(self, name):
+        if name not in self.navs and name in self.pages:
+            # A tab of the ADS-B page, asked for by its own name: that page, on that tab. The tab is set first, so
+            # only it wakes up when the page comes on screen.
+            dict.get(self.pages, SDR).open_tab(name)
+            name = SDR
         page = self.pages[name]
         self.stack.setCurrentWidget(page)
         self.navs[name].setChecked(True)
@@ -646,6 +672,8 @@ class MainWindow(QMainWindow):
 
     def refresh(self):
         ctl = self.ctl
+        for words in ctl.take_stick_notes():
+            self.toast(words, theme.AMBER, 6)       # an RTL-SDR stick changed hands: what stopped, and for what
         changes = ctl.hw.take_changes()
         added = [name for kind, name in changes if kind == "added"]
         gone = [name for kind, name in changes if kind == "removed"]

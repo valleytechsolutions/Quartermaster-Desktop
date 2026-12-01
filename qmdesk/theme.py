@@ -324,6 +324,11 @@ QToolButton#rotTile { background: %(RAISED)s; border: 1px solid %(LINE)s; border
 QToolButton#rotTile:hover { border-color: %(FAINT)s; color: %(TEXT)s; }
 QToolButton#rotTile:checked { background: %(ACCENT_TINT)s; border-color: %(GOLD_DIM)s; color: %(GOLD)s; }
 QToolButton#rotTile:disabled { color: %(FAINT)s; }
+QPushButton#tab { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+                  padding: 8px 2px; color: %(MUTED)s; font-weight: 600; }
+QPushButton#tab:hover { color: %(TEXT)s; }
+QPushButton#tab:checked { color: %(GOLD)s; border-bottom: 2px solid %(GOLD)s; }
+#tabRow { border: none; border-bottom: 1px solid %(LINE)s; }
 QPushButton#filter { border-radius: 14px; padding: 4px 12px; color: %(MUTED)s; }
 QPushButton#filter:checked { background: %(ACCENT_TINT)s; color: %(GOLD)s; border-color: %(GOLD_DIM)s; }
 QPushButton#mapTool { background: rgba(%(BG_RGB)s,205); border: 1px solid %(LINE)s; border-radius: 13px;

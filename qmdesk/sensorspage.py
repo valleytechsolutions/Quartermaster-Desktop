@@ -74,7 +74,7 @@ class SensorsPage(Page):
             self.ctl.stop_sensors()
             self.window().toast("Stopped listening for sensors")
         else:
-            why = self.ctl.start_sensors()
+            why = self.ctl.start_sensors(by_hand=True)     # pressed here: it gets a stick as any tool does
             if why:
                 self.window().toast(why, theme.AMBER, 6)
             else:

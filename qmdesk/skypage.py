@@ -11,7 +11,7 @@ from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QScrollArea, QSplitter, QVBoxLayout
 
-from . import theme, units
+from . import sdrtools, theme, units
 from .pages import cell, fit_columns, table
 from .tilemap import TileMap
 from .widgets import EmptyHint, Chip, ElideLabel, Page, button, card, label
@@ -348,6 +348,11 @@ class AircraftPage(Page):
 
     def toggle(self):
         if self.ctl.sky is None:
+            # Aircraft are heard with the first stick: what has it now stops for them, unless a wardrive does.
+            why = sdrtools.free_for_aircraft(self.ctl)
+            if why:
+                self.window().toast(why, theme.AMBER, 7)
+                return
             self.stopped = False
             self.ctl.sky_open()
         else:
@@ -369,13 +374,9 @@ class AircraftPage(Page):
         # Aircraft turned Off in Settings stays off (the demo turns it off for its drives, but has its own sky).
         if ctl.sky is not None or self.stopped or (ctl.cfg.get("adsb", "auto") is False and not ctl.demo):
             return False
-        try:
-            sticks = len(ctl.sensor_dongles())
-        except OSError:
-            sticks = 0
-        # A stick taken by Sensors or Listen is not free for aircraft.
-        busy = (1 if ctl.sensors_running() else 0) + (1 if getattr(ctl, "listening", lambda: False)() else 0)
-        if sticks > busy or ctl.wardriving and ctl.drive is not None and \
+        # Only when nothing else has the first stick: Radio, Spectrum, Sensors and the stick's check keep it until
+        # they are stopped, or until Listen is pressed here.
+        if sdrtools.first_stick_free(ctl) or ctl.wardriving and ctl.drive is not None and \
                 getattr(ctl.drive, "aircraft", None) is not None:
             ctl.sky_open()
             self.refresh()
@@ -439,6 +440,10 @@ class AircraftPage(Page):
             self.state.set("Not listening")
             self.count.setText("Plug in an RTL-SDR stick and press Listen.")
             self.table.setRowCount(0)
+            if self.map.planes:
+                # It stopped without Stop being pressed here (another tool took the stick): no planes left behind.
+                self.map.planes = []
+                self.map.update()
             return
         st = sky.status()
         self.state.set(st.get("detail") or st.get("state", ""), "ok" if st.get("listening") else "warn")

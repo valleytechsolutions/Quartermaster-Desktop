@@ -1,0 +1,393 @@
+"""Stick: the RTL-SDR stick itself. Which sticks are plugged in and what each is doing, whether a stick is good
+(rtl_test: its tuner, its gains, samples lost on the way), how far off its clock runs, the three settings every
+tool shares (the frequency correction, the gain for aircraft, the bias tee), and whether the programs the tools
+need are installed. sdrcheck.py does the asking; this page shows it."""
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QScrollArea,
+                               QSpinBox, QVBoxLayout, QWidget)
+
+from . import sdrcheck, sdrset, sdrtools, theme
+from .widgets import Chip, Page, Regrid, button, card, label
+
+
+def _gone(widget):
+    """A row that is rebuilt: off the page at once, not only when Qt gets round to deleting it."""
+    if widget is not None:
+        widget.hide()
+        widget.setParent(None)
+        widget.deleteLater()
+
+
+class StickPage(Page):
+    title = "Stick"
+    which = None                # a test's stand-ins for finding a program and asking for its help
+    runner = None
+
+    def __init__(self, ctl, parent=None):
+        super().__init__(ctl, parent)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        outer.addWidget(scroll)
+        inner = QWidget()
+        scroll.setWidget(inner)
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(16, 14, 16, 20)
+        lay.setSpacing(12)
+
+        # The sticks, and what each is doing.
+        sticks, self.sticks_box = card(spacing=6)
+        self.sticks_box.addWidget(label("STICKS", "section", 9))
+        self.stick_rows = QVBoxLayout()
+        self.stick_rows.setSpacing(6)
+        self.sticks_box.addLayout(self.stick_rows)
+        self.sticks_note = label("", "help", 9, wrap=True)
+        self.sticks_box.addWidget(self.sticks_note)
+        lay.addWidget(sticks)
+        self._sticks_sig = None
+        self._use_chips = []
+
+        # Is it good?
+        check, cl = card(spacing=8)
+        top = QHBoxLayout()
+        top.addWidget(label("CHECK THE STICK", "section", 9))
+        top.addStretch(1)
+        self.pick = QComboBox()
+        self.pick.setToolTip("The stick to check or measure")
+        top.addWidget(self.pick)
+        cl.addLayout(top)
+        cl.addWidget(label("Check listens for four seconds with rtl_test and tells which tuner the stick has, the "
+                           "gains it offers, and whether samples get lost on the way to the computer. What is "
+                           "using the stick stops for it, unless a wardrive is.", "help", 9, wrap=True))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.check_chip = Chip("Not checked yet")
+        row.addWidget(self.check_chip, 0, Qt.AlignmentFlag.AlignTop)
+        self.check_words = label("Press Check, at the top.", "muted", 9.5, wrap=True)
+        row.addWidget(self.check_words, 1)
+        cl.addLayout(row)
+        self.gains_words = label("", "muted", 8.5, wrap=True)
+        self.gains_words.hide()
+        cl.addWidget(self.gains_words)
+        lay.addWidget(check)
+
+        # How far off is it?
+        measure, ml = card(spacing=8)
+        ml.addWidget(label("MEASURE THE FREQUENCY ERROR", "section", 9))
+        ml.addWidget(label("A stick's clock runs a little fast or slow, so everything it tunes is a little off: "
+                           "so many parts per million (ppm). This measures it against the computer's clock for up "
+                           "to two minutes; the number settles as it runs. A stick with a TCXO reads close to 0.",
+                           "help", 9, wrap=True))
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self.ppm_value = label("—", None, 20, QFont.Weight.Bold)
+        self.ppm_value.setStyleSheet("color: %s;" % theme.GOLD)
+        self.ppm_value.setMinimumWidth(104)
+        row.addWidget(self.ppm_value)
+        self.measure_words = label("Press Measure. Nothing else can use the stick while it runs.", "muted", 9.5,
+                                   wrap=True)
+        row.addWidget(self.measure_words, 1)
+        ml.addLayout(row)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.b_measure = button("Measure", None, self.toggle_measure)
+        self.b_measure.setMinimumHeight(36)
+        row.addWidget(self.b_measure)
+        self.b_use = button("Use this correction", "primary", self.use_measured)
+        self.b_use.setMinimumHeight(36)
+        self.b_use.setEnabled(False)
+        row.addWidget(self.b_use)
+        row.addStretch(1)
+        ml.addLayout(row)
+        lay.addWidget(measure)
+
+        # What every tool is started with.
+        settings, g = card(QGridLayout, spacing=10)
+        g.setColumnStretch(1, 1)
+        g.addWidget(label("SETTINGS FOR EVERY TOOL", "section", 9), 0, 0, 1, 3)
+        g.addWidget(label("Frequency correction", None, 10.5, QFont.Weight.DemiBold), 1, 0)
+        g.addWidget(label("The stick's frequency error in ppm, as measured above. Aircraft, Radio, Spectrum and "
+                          "Sensors all tune that much the other way. 0 for a stick with a TCXO.", "help", 9,
+                          wrap=True), 1, 1)
+        stepper = QWidget()
+        sl = QHBoxLayout(stepper)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(4)
+        self.ppm = QSpinBox()
+        self.ppm.setRange(sdrset.PPM_LOW, sdrset.PPM_HIGH)
+        self.ppm.setSuffix(" ppm")
+        self.ppm.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.ppm.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.ppm.setMinimumWidth(84)
+        self.ppm.setMinimumHeight(36)
+        # Two buttons a finger can hit, in place of the spin box's own small arrows.
+        for text, step in (("−", -1), ("+", 1)):
+            b = button(text, None, lambda _=False, s=step: self.ppm.setValue(self.ppm.value() + s))
+            b.setFixedSize(40, 36)
+            b.setAutoRepeat(True)
+            b.setToolTip("One ppm %s" % ("less" if step < 0 else "more"))
+            sl.addWidget(b)
+            if step < 0:
+                sl.addWidget(self.ppm)
+        g.addWidget(stepper, 1, 2)
+        g.addWidget(label("Gain for aircraft", None, 10.5, QFont.Weight.DemiBold), 2, 0)
+        g.addWidget(label("How much the stick amplifies while it listens for aircraft. Automatic lets the tuner "
+                          "choose. Maximum hears the furthest planes with a small antenna; less helps when a strong "
+                          "signal nearby drowns the rest. Radio and Spectrum have a gain of their own.", "help", 9,
+                          wrap=True), 2, 1)
+        self.gain = QComboBox()
+        self.gain.setMinimumHeight(36)
+        g.addWidget(self.gain, 2, 2)
+        self.bias_name = label("Bias tee", None, 10.5, QFont.Weight.DemiBold)
+        g.addWidget(self.bias_name, 3, 0)
+        self.bias_help = label("", "help", 9, wrap=True)
+        g.addWidget(self.bias_help, 3, 1)
+        self.bias = QCheckBox("On")
+        self.bias.setMinimumHeight(32)
+        g.addWidget(self.bias, 3, 2)
+        self.settings_note = label("A change is used the next time a tool starts: stop what is running and start "
+                                   "it again.", "muted", 9, wrap=True)
+        g.addWidget(self.settings_note, 4, 0, 1, 3)
+        lay.addWidget(settings)
+        self.grid = Regrid(g)
+
+        # The programs behind the tools.
+        programs, self.programs_box = card(spacing=6)
+        self.programs_box.addWidget(label("PROGRAMS", "section", 9))
+        self.program_rows = QGridLayout()
+        self.program_rows.setHorizontalSpacing(10)
+        self.program_rows.setVerticalSpacing(6)
+        self.program_rows.setColumnStretch(1, 1)
+        self.programs_box.addLayout(self.program_rows)
+        self.install_row = QWidget()
+        il = QHBoxLayout(self.install_row)
+        il.setContentsMargins(0, 4, 0, 0)
+        il.setSpacing(8)
+        self.install_words = label("", "muted", 9, wrap=True)
+        il.addWidget(self.install_words, 1)
+        self.b_copy = button("Copy", None, self.copy_install)
+        self.b_copy.setToolTip("Copy the install line, to paste in a terminal")
+        il.addWidget(self.b_copy, 0, Qt.AlignmentFlag.AlignTop)
+        self.programs_box.addWidget(self.install_row)
+        lay.addWidget(programs)
+        lay.addStretch(1)
+
+        self.b_check = button("Check", "primary", self.check)
+        self.measured = None        # the ppm of the last measurement
+        self._probed = False
+        self._job_seen = None
+        self._bias = {}
+        self._fill_gain()
+        self.ppm.setValue(sdrset.clean_ppm(ctl.prefs.get("sdr_ppm", 0)))
+        self.bias.setChecked(bool(ctl.prefs.get("sdr_bias_tee", False)))
+        self.ppm.valueChanged.connect(lambda value: self.ctl.set_sdr("sdr_ppm", int(value)))
+        self.gain.activated.connect(lambda _i: self.ctl.set_sdr("adsb_gain", self.gain.currentData()))
+        self.bias.toggled.connect(self._bias_toggled)
+        self._show_bias()
+
+    def actions(self):
+        return [self.b_check]
+
+    def set_shape(self, shape):
+        """Portrait: each setting's name and control on one line, and what it does under them."""
+        super().set_shape(shape)
+        self.grid.set_narrow(shape == "narrow")
+
+    # The settings
+    def _fill_gain(self):
+        """Automatic, Maximum, and each gain the stick offers: its own list once a check has read it."""
+        prefs = self.ctl.prefs
+        chosen = sdrset.clean_gain(prefs.get("adsb_gain", "auto"))
+        gains = [str(x) for x in prefs.get("sdr_gains") or sdrset.USUAL_GAINS]
+        self.gain.blockSignals(True)
+        self.gain.clear()
+        self.gain.addItem("Automatic", "auto")
+        self.gain.addItem("Maximum (%s dB)" % sdrset.MAX_GAIN, "max")
+        for value in gains:
+            self.gain.addItem("%s dB" % value, sdrset.clean_gain(value))
+        if self.gain.findData(chosen) < 0:
+            self.gain.addItem("%s dB" % chosen, chosen)
+        self.gain.setCurrentIndex(max(0, self.gain.findData(chosen)))
+        self.gain.blockSignals(False)
+
+    def _bias_toggled(self, on):
+        self.ctl.set_sdr("sdr_bias_tee", bool(on))
+        self._show_bias()
+
+    def _show_bias(self):
+        """The bias tee is only offered when an installed rtl_adsb or rtl_fm can switch it on."""
+        able = [name for name in ("rtl_adsb", "rtl_fm", "rtl_power", "rtl_433") if self._bias.get(name)]
+        shown = bool(self._bias.get("rtl_adsb") or self._bias.get("rtl_fm"))
+        for w in (self.bias_name, self.bias_help, self.bias):
+            w.setVisible(shown)
+        tools = {"rtl_adsb": "Aircraft", "rtl_fm": "Radio", "rtl_power": "Spectrum", "rtl_433": "Sensors"}
+        self.bias_help.setText(
+            "Puts 4.5 V on the antenna lead, to feed an amplifier (LNA) at the antenna, for an RTL-SDR Blog V3 or "
+            "V4 stick. It must stay off with a plain antenna: one that is a short circuit to DC can damage the "
+            "stick. Used by %s. Turning it off here stops the tools from switching it on; unplug the stick to be "
+            "sure the power is gone." % ", ".join(tools[name] for name in able))
+        self.bias.setText("On: 4.5 V on the lead" if self.bias.isChecked() else "Off")
+
+    def probe(self):
+        """Look for the programs, and ask each what it can do. Once when the tab is first opened, and after
+        Check, in case one was installed since."""
+        ctl = self.ctl
+        which = self.which or ((lambda name: name) if ctl.demo else None)
+        rows = sdrcheck.programs(which) if which is not None else sdrcheck.programs()
+        self._bias = sdrtools.bias_tools(ctl, self.which, self.runner)
+        self._probed = True
+        while self.program_rows.count():
+            _gone(self.program_rows.takeAt(0).widget())
+        for i, row in enumerate(rows):
+            name = label(row["name"], None, 10, QFont.Weight.DemiBold)
+            name.setFont(theme.mono_font(9.5, True))
+            self.program_rows.addWidget(name, i, 0)
+            use = label(row["use"] + (" (optional)" if row["optional"] else ""), "muted", 9, wrap=True)
+            self.program_rows.addWidget(use, i, 1)
+            if row["path"]:
+                chip = Chip("Installed", "ok")
+                chip.setToolTip(row["path"])
+            else:
+                chip = Chip("Not installed", "" if row["optional"] else "bad")
+            self.program_rows.addWidget(chip, i, 2, Qt.AlignmentFlag.AlignRight)
+        lacking = sdrcheck.missing(rows)
+        self.install_row.setVisible(bool(lacking))
+        self.install_words.setText("Missing: %s. Install with:  %s" % (", ".join(lacking), sdrcheck.INSTALL_LINE))
+        self._show_bias()
+        return rows
+
+    def copy_install(self):
+        QApplication.clipboard().setText(sdrcheck.INSTALL_LINE)
+        self.window().toast("Copied: %s" % sdrcheck.INSTALL_LINE)
+
+    # Check and measure
+    def _index(self):
+        index = self.pick.currentData()
+        return int(index) if index is not None else 0
+
+    def check(self):
+        why = self.ctl.check_stick(self._index())
+        if why:
+            self.window().toast(why, theme.AMBER, 7)
+        self.refresh()
+
+    def toggle_measure(self):
+        job = self.ctl.stick_job
+        if job is not None and job.measure and job.state == "running":
+            self.ctl.stop_stick_job()
+        else:
+            why = self.ctl.check_stick(self._index(), measure=True)
+            if why:
+                self.window().toast(why, theme.AMBER, 7)
+            else:
+                self.measured = None
+        self.refresh()
+
+    def use_measured(self):
+        if self.measured is None:
+            return
+        value = sdrset.clean_ppm(self.measured)
+        self.ppm.setValue(value)
+        self.ctl.set_sdr("sdr_ppm", value)
+        self.window().toast("Frequency correction set to %+d ppm, for every tool from its next start" % value)
+
+    def shown(self):
+        if not self._probed:
+            self.probe()
+        self.refresh()
+
+    # What is shown
+    def _show_sticks(self):
+        ctl = self.ctl
+        try:
+            sticks = list(ctl.sensor_dongles())
+        except OSError:
+            sticks = []
+        uses = sdrtools.uses(ctl)
+        sig = [(s.get("usb_id"), s.get("label"), s.get("port")) for s in sticks]
+        if sig != self._sticks_sig:
+            self._sticks_sig = sig
+            while self.stick_rows.count():
+                item = self.stick_rows.takeAt(0)
+                if item.layout() is not None:
+                    while item.layout().count():
+                        _gone(item.layout().takeAt(0).widget())
+            self._use_chips = []
+            for i, stick in enumerate(sticks):
+                row = QHBoxLayout()
+                row.setSpacing(8)
+                row.addWidget(label("Stick %d" % (i + 1), None, 10.5, QFont.Weight.DemiBold))
+                about = label("%s  ·  USB port %s  ·  %s" % (stick.get("label") or "RTL-SDR", stick.get("port", "?"),
+                                                             stick.get("usb_id", "")), "muted", 9, wrap=True)
+                row.addWidget(about, 1)
+                chip = Chip("Free")
+                row.addWidget(chip, 0, Qt.AlignmentFlag.AlignTop)
+                self._use_chips.append(chip)
+                self.stick_rows.addLayout(row)
+            chosen = self._index()
+            self.pick.blockSignals(True)
+            self.pick.clear()
+            for i in range(len(sticks)):
+                self.pick.addItem("Stick %d" % (i + 1), i)
+            self.pick.setCurrentIndex(chosen if chosen < len(sticks) else 0)
+            self.pick.blockSignals(False)
+            self.pick.setVisible(len(sticks) > 1)
+            self.sticks_note.setText(
+                "No RTL-SDR stick plugged in. Any RTL2832U stick works, such as an RTL-SDR Blog V3 or V4 or a "
+                "Nooelec NESDR: plug one in and it shows here." if not sticks else
+                "One stick does one thing at a time. With one stick, the tool you start last gets it and the one "
+                "before stops; a wardrive keeps its stick until it ends. A second stick lets two tools run."
+                if len(sticks) == 1 else
+                "One stick does one thing at a time. A tool takes the last stick that is free, so the first stays "
+                "for aircraft; a wardrive keeps its sticks until it ends.")
+        for i, chip in enumerate(self._use_chips):
+            words = uses.get(i)
+            chip.set((words[0].upper() + words[1:]) if words else "Free", "ok" if words else "")
+
+    def refresh(self):
+        ctl = self.ctl
+        self._show_sticks()
+        job = ctl.stick_job
+        running = job is not None and job.state == "running"
+        measuring = running and job.measure
+        self.b_check.setEnabled(not (running and not job.measure))
+        self.b_check.setText("Checking…" if running and not job.measure else "Check")
+        self.b_measure.setText("Stop" if measuring else "Measure")
+        name = "danger" if measuring else ""
+        if self.b_measure.objectName() != name:
+            self.b_measure.setObjectName(name)
+            self.b_measure.style().unpolish(self.b_measure)
+            self.b_measure.style().polish(self.b_measure)
+        if job is None:
+            return
+        st = job.status()
+        if job.measure:
+            if st["ppm"] is not None:
+                self.measured = st["ppm"]
+                self.ppm_value.setText("%+d ppm" % st["ppm"])
+            elif running:
+                self.ppm_value.setText("…")
+            words = st["words"]
+            if running:
+                words += "  %d s left." % round(st["left"])
+            self.measure_words.setText(words)
+            self.b_use.setEnabled(self.measured is not None and not running)
+        else:
+            self.check_chip.set({"ok": "Good", "warn": "Works, with a warning", "bad": "Not working"}.get(
+                st["level"], "Checking…"), st["level"])
+            self.check_words.setText(st["words"])
+            if st["gains"]:
+                self.gains_words.setText("Gains, in dB: %s" % "  ".join(st["gains"]))
+                self.gains_words.show()
+            if not running and self._job_seen is not job:
+                # Once for each check: the gains this very stick offers are what the aircraft gain is picked from.
+                self._job_seen = job
+                if st["gains"] and list(ctl.prefs.get("sdr_gains") or []) != st["gains"]:
+                    ctl.prefs.set("sdr_gains", st["gains"])
+                    self._fill_gain()
+                self.probe()

@@ -125,8 +125,9 @@ class PlanPage(Page):
         self.b_wars.setToolTip("WDGWars: shade the territory and show the White Rabbit targets")
         tools.addWidget(self.b_wars, 0, Qt.AlignmentFlag.AlignLeft)
         self.wars_note = label("", None, 8.5)
+        self.wars_note.setWordWrap(True)
         self.wars_note.hide()
-        tools.addWidget(self.wars_note, 0, Qt.AlignmentFlag.AlignLeft)
+        tools.addWidget(self.wars_note)
         tools.addStretch(1)
         self.map.wars = self.wars
         self.map.show_wars = bool(ctl.prefs.get("wars_layer"))
@@ -253,7 +254,7 @@ class PlanPage(Page):
             self.b_wars.setChecked(on)
             self._wars_changed()
         if on:
-            self.wars.poll(self.map.center)
+            self.wars.poll(self.map.center, self.map.geo_bounds(), self.map.zoom)
         fix = self.ctl.gps_fix()
         if fix.get("valid"):
             self.map.set_position(fix["latitude"], fix["longitude"], self.ctl.heading(), center=False)

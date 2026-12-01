@@ -140,6 +140,8 @@ class TileMap(QWidget):
         self.show_heat = True
         self.wars = None          # a wars.Wars: WDGWars territory and targets, drawn while show_wars is on
         self.show_wars = False
+        self.wars_legend = True   # the key of who holds what, in the map's bottom left corner
+        self.wars_pick = None     # a tapped cell, drawn with a bright edge
         self.show_route = True
         self._tiles = OrderedDict()
         self._pending = set()
@@ -388,6 +390,12 @@ class TileMap(QWidget):
         cx, cy = world_px(*self.center, self.zoom)
         return latlon(cx + point.x() - self.width() / 2, cy + point.y() - self.height() / 2, self.zoom)
 
+    def geo_bounds(self):
+        """(south, west, north, east) of what the map shows."""
+        north, west = self.to_latlon(QPointF(0, 0))
+        south, east = self.to_latlon(QPointF(self.width(), self.height()))
+        return min(south, north), min(west, east), max(south, north), max(west, east)
+
     # Tiles
     def _tile_path(self, z, x, y):
         return self.cache / str(z) / str(x) / ("%d.png" % y)
@@ -476,9 +484,10 @@ class TileMap(QWidget):
         self._vector_shown = False
         self._draw_tiles(p)
         wars = self.wars if self.show_wars else None
-        if wars is not None and wars.tiles:
-            self._draw_layer(p, "wars", self._draw_wars_tiles, (id(wars.tiles), len(wars.tiles),
-                                                                 wars.me.get("team")))
+        if wars is not None and (wars.tiles or wars.territory):
+            self._draw_layer(p, "wars", self._draw_wars_tiles, (id(wars.tiles), len(wars.tiles), id(wars.territory),
+                                                                 len(wars.territory), wars.me.get("team"),
+                                                                 id(getattr(self, "wars_pick", None))))
         if self.show_heat and self.heat:
             self._draw_layer(p, "heat", self._draw_heat, (id(self.heat), len(self.heat), theme.HEAT_LEVEL))
         if self.show_route and len(self.route) >= 2:
@@ -493,6 +502,8 @@ class TileMap(QWidget):
         self._draw_markers(p)
         if wars is not None and wars.rabbits:
             self._draw_rabbits(p, wars.rabbits)
+        if wars is not None and self.wars_legend and (wars.territory or wars.tiles):
+            self._draw_wars_legend(p, wars)
         self._draw_position(p)
         self._draw_overlay(p)
         p.end()
@@ -827,35 +838,134 @@ class TileMap(QWidget):
             for lat, lon in points:
                 p.drawEllipse(self.to_screen(lat, lon), 5, 5)
 
+    def _wars_path(self, tile, view):
+        x0, y0, x1, y1 = view
+        if tile.get("ring"):
+            corners = [self.to_screen(lat, lon) for lat, lon in tile["ring"]]
+        else:
+            s, w, n, e = tile["box"]
+            corners = [self.to_screen(n, w), self.to_screen(n, e), self.to_screen(s, e), self.to_screen(s, w)]
+        xs, ys = [c.x() for c in corners], [c.y() for c in corners]
+        if max(xs) < x0 or min(xs) > x1 or max(ys) < y0 or min(ys) > y1:
+            return None
+        path = QPainterPath(corners[0])
+        for c in corners[1:]:
+            path.lineTo(c)
+        path.closeSubpath()
+        return path
+
     def _draw_wars_tiles(self, p):
-        """WDGWars territory: each tile shaded in its team's colour, fainter as it wears off."""
+        """WDGWars: every team's cells in its own colour (as on the portal), then your own cells that are wearing
+        off, edged amber (critical) or red (vulnerable) with a hatch, so ground about to be lost stands out."""
         from .wars import team_color
         wars = self.wars
-        x0, y0, x1, y1 = self._view_bounds()
+        view = self._view_bounds()
         mine = wars.me.get("team")
-        for tile in wars.tiles:
-            if tile.get("ring"):
-                corners = [self.to_screen(lat, lon) for lat, lon in tile["ring"]]
-            else:
-                s, w, n, e = tile["box"]
-                corners = [self.to_screen(n, w), self.to_screen(n, e), self.to_screen(s, e), self.to_screen(s, w)]
-            xs, ys = [c.x() for c in corners], [c.y() for c in corners]
-            if max(xs) < x0 or min(xs) > x1 or max(ys) < y0 or min(ys) > y1:
+        small = self.zoom < 13           # cells only a few pixels wide: fill, no edges
+        for tile in wars.territory:
+            path = self._wars_path(tile, view)
+            if path is None:
                 continue
-            color = QColor(team_color(tile.get("team", ""), mine))
+            color = QColor(team_color(tile.get("team", ""), mine, tile.get("color", "")))
             strength = tile.get("strength")
-            share = 1.0 if strength is None else 0.35 + 0.65 * strength
-            path = QPainterPath(corners[0])
-            for c in corners[1:]:
-                path.lineTo(c)
-            path.closeSubpath()
+            share = 1.0 if strength is None else 0.4 + 0.6 * strength
             fill = QColor(color)
-            fill.setAlpha(int(70 * share))
-            edge = QColor(color)
-            edge.setAlpha(int(200 * share))
+            fill.setAlpha(int((95 if small else 72) * share))
             p.setBrush(fill)
-            p.setPen(QPen(edge, 1.5))
+            if small:
+                p.setPen(Qt.PenStyle.NoPen)
+            else:
+                edge = QColor(color)
+                edge.setAlpha(int(190 * share))
+                p.setPen(QPen(edge, 1.2))
             p.drawPath(path)
+        own = bool(wars.territory)
+        for tile in wars.tiles:
+            path = self._wars_path(tile, view)
+            if path is None:
+                continue
+            state = tile.get("state") or ""
+            team = QColor(team_color(tile.get("team", ""), mine, tile.get("color", "")))
+            warn = {"critical": QColor(theme.AMBER), "vulnerable": QColor(theme.RED)}.get(state)
+            edge = QColor(warn or team)
+            if not own:                  # no territory feed: these are the only cells, fill them
+                fill = QColor(team)
+                strength = tile.get("strength")
+                fill.setAlpha(int(70 * (1.0 if strength is None else 0.35 + 0.65 * strength)))
+                p.setBrush(fill)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawPath(path)
+            if warn is not None:
+                hatch = QColor(warn)
+                hatch.setAlpha(110)
+                p.setBrush(QBrush(hatch, Qt.BrushStyle.BDiagPattern))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawPath(path)
+            edge.setAlpha(230)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(edge, 2.2 if warn is not None else 1.5,
+                          Qt.PenStyle.SolidLine if warn is not None else Qt.PenStyle.DashLine))
+            p.drawPath(path)
+        pick = getattr(self, "wars_pick", None)
+        if pick is not None:
+            path = self._wars_path(pick, view)
+            if path is not None:
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(QColor(0, 0, 0, 200), 5))
+                p.drawPath(path)
+                p.setPen(QPen(QColor(theme.TEXT), 2.5))
+                p.drawPath(path)
+
+    def _draw_wars_legend(self, p, wars):
+        """Which colour is which team, and how many cells each holds on screen: the key to the territory."""
+        rows = wars.legend(self.geo_bounds())
+        if not rows:
+            return
+        font = theme.ui_font(8, QFont.Weight.DemiBold)
+        p.setFont(font)
+        fm = p.fontMetrics()
+        mine = wars.me.get("team")
+        room = self.width() - 16 - 250              # beside the map credit in the other corner
+        lift = 0
+        if room < 320:                              # a narrow map: the key goes full width, over the credit
+            room, lift = self.width() - 16, 24
+        chips = []
+        for team, color, count in rows:
+            text = "%s %d" % (team if len(team) <= 16 else team[:15] + "…", count)
+            if team == mine:
+                text = "★ " + text
+            chips.append((text, color, fm.horizontalAdvance(text) + 24))
+        # As many as fit on one line, then "+N".
+        shown, used = [], 0
+        for i, chip in enumerate(chips):
+            extra = 0 if i == len(chips) - 1 else fm.horizontalAdvance("+%d" % (len(chips) - i - 1)) + 14
+            if used + chip[2] + extra > room and shown:
+                break
+            shown.append(chip)
+            used += chip[2] + 4
+        more = len(chips) - len(shown)
+        h = fm.height() + 8
+        x, y = 8.0, self.height() - h - 8 - self.legend_lift - lift
+        width = used + (fm.horizontalAdvance("+%d" % more) + 14 if more else 0) + 4
+        p.setPen(QPen(theme.qcolor(theme.LINE, 200), 1))
+        p.setBrush(theme.qcolor(theme.BG, 215))
+        p.drawRoundedRect(QRectF(x - 2, y - 2, width, h + 4), 8, 8)
+        for text, color, w in shown:
+            sw = QRectF(x + 6, y + h / 2 - 5, 10, 10)
+            fill = QColor(color)
+            fill.setAlpha(200)
+            p.setBrush(fill)
+            p.setPen(QPen(QColor(color), 1))
+            p.drawRoundedRect(sw, 2, 2)
+            p.setPen(QColor(theme.TEXT))
+            p.drawText(QRectF(x + 20, y, w - 20, h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
+            x += w + 4
+        if more:
+            p.setPen(QColor(theme.MUTED))
+            p.drawText(QRectF(x + 2, y, 200, h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                       "+%d" % more)
+
+    legend_lift = 0               # pages move the key up when something else sits in the bottom corner
 
     def _draw_rabbits(self, p, rabbits):
         """WDGWars White Rabbit targets: a ring and a dot, named when the map is close in."""

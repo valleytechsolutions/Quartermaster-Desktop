@@ -468,7 +468,8 @@ class WardrivePage(Page):
         self.b_plan = self._map_button("Plan", "Show the planned drive chosen on the Plan page", self._plan_toggle)
         self.b_plan.setChecked(bool(ctl.prefs.get("show_plan")))
         self._plan = (None, [])
-        self.b_wars = self._map_button("Wars", "WDGWars: the territory near you and the White Rabbit targets",
+        self.b_wars = self._map_button("Wars", "WDGWars: who holds the ground (tap a cell), and the White Rabbit "
+                                               "targets",
                                        self._wars_toggle)
         self.wars = wars.for_controller(ctl)
         self.wars.changed.connect(self._wars_changed)
@@ -730,11 +731,11 @@ class WardrivePage(Page):
             return
         fix = self.ctl.gps_fix()
         place = (fix["latitude"], fix["longitude"]) if fix.get("valid") else self.map.center
-        self.wars.poll(place)
+        self.wars.poll(place, self.map.geo_bounds(), self.map.zoom)
 
     def _wars_changed(self):
         self.b_wars.setToolTip(self.wars.words() if self.map.show_wars else
-                               "WDGWars: the territory near you and the White Rabbit targets")
+                               "WDGWars: who holds the ground (tap a cell), and the White Rabbit targets")
         if self.map.show_wars:
             self.map.update()
 
@@ -935,6 +936,7 @@ class WardrivePage(Page):
     def _map_picked(self, found, clear=False):
         if clear:
             self.map.selected = None
+            self.map.wars_pick = None
             self.map.update()
         self._pick_note()
 
@@ -944,7 +946,9 @@ class WardrivePage(Page):
             self.pick_note.hide()
             return
         miles = units.imperial(self.ctl.cfg, self.ctl.prefs)
-        text = (drivefeeds.plane_detail(chosen, miles) if self.map.selected[0] == "plane" else
+        kind = self.map.selected[0]
+        text = (drivefeeds.plane_detail(chosen, miles) if kind == "plane" else
+                wars.detail(chosen, self.wars.me.get("team", "")) if kind == "wars" else
                 drivefeeds.node_detail(chosen, miles))
         self.pick_note.setText(text)
         glass(self.pick_note)

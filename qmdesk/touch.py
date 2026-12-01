@@ -10,8 +10,9 @@ sweep: findChildren is answered in C++, and an area already done is skipped by a
 nothing. No event filter sits on the whole application, which would run Python for every event.
 """
 
-from PySide6.QtCore import QObject, QTimer
-from PySide6.QtWidgets import QAbstractItemView, QAbstractScrollArea, QApplication, QScroller, QScrollerProperties
+from PySide6.QtCore import QEvent, QObject, QTimer
+from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QAbstractSlider, QApplication, QScrollBar,
+                               QScroller, QScrollerProperties)
 
 SWEEP_MS = 1500
 DONE = "qm_touch"           # the property an area gets once it scrolls by finger
@@ -60,6 +61,41 @@ def enable(area, mouse=False):
     return True
 
 
+def hold_page(widget):
+    """A finger on this widget works the widget: every scrolling page it sits in stays where it is."""
+    parent = widget.parentWidget()
+    while parent is not None:
+        if isinstance(parent, QAbstractScrollArea) and parent.viewport() is not None and \
+                QScroller.hasScroller(parent.viewport()):
+            QScroller.scroller(parent.viewport()).stop()
+        parent = parent.parentWidget()
+
+
+class SliderGuard(QObject):
+    """Sliders inside a scrolling page: dragging one sideways moves the slider, not the page."""
+
+    PRESSES = (QEvent.Type.TouchBegin, QEvent.Type.MouseButtonPress)
+
+    def eventFilter(self, watched, event):
+        if event.type() in self.PRESSES:
+            hold_page(watched)
+        return False
+
+
+GUARD = None
+
+
+def guard_sliders(root):
+    global GUARD
+    if GUARD is None:
+        GUARD = SliderGuard()
+    for slider in root.findChildren(QAbstractSlider):
+        if isinstance(slider, QScrollBar) or slider.property(DONE):
+            continue
+        slider.setProperty(DONE, True)
+        slider.installEventFilter(GUARD)
+
+
 def sweep(roots, mouse=False):
     """Set up every scrolling area under the given widgets. Returns how many were new."""
     count = 0
@@ -71,6 +107,7 @@ def sweep(roots, mouse=False):
             areas.append(root)
         for area in areas:
             count += enable(area, mouse)
+        guard_sliders(root)
     return count
 
 

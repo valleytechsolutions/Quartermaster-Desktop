@@ -287,18 +287,37 @@ class Controller:
             return
         if self.recon_running:
             self.stop_recon()
-        if self.listening() and self.listener.index == 0 and self.cfg.get("adsb", "auto") is not False:
-            # The wardrive logs aircraft with the first stick: Listen gives it back rather than leave the drive
-            # without aircraft. With a second stick plugged in, Listen uses that one and both run.
-            self.stop_listen()
-            self.listen_note = "Listen stopped: the wardrive logs aircraft with this stick. Plug in a second " \
-                               "stick to do both."
+        if self.cfg.get("adsb", "auto") is not False:
+            self._free_first_stick()
         self.drive = self._factory()
         self.route, self.heat, self.points, self._last_total, self._heading = [], [], [], 0, None
         self.locator = Locator()
         self.drive.start()
         if self.prefs.get("sensors", "auto") == "auto" and not self.sensors_running():
             self.sensor_by_drive = self.start_sensors() == ""
+
+    def _free_first_stick(self):
+        """The wardrive logs aircraft with the first stick: what holds it now lets go before the drive starts, so the
+        drive's receiver gets it at once instead of retrying half a minute later. Done here and now, not on a thread.
+        With a second stick plugged in, Listen uses that one and both run."""
+        if self.listening() and self.listener.index == 0:
+            listener, self.listener = self.listener, None
+            listener.stop()
+            self.listen_note = "Listen stopped: the wardrive logs aircraft with this stick. Plug in a second " \
+                               "stick to do both."
+        sky = self.sky
+        if sky is not None and not self.demo:
+            try:
+                st = sky.status()
+            except Exception:
+                st = {}
+            if not st.get("shared") and getattr(sky, "proc", None) is not None:
+                # The Aircraft page's own rtl_adsb: the viewer comes back on the drive's receiver (_follow_drive_sky).
+                self.sky, self.sky_by_drive = None, None
+                try:
+                    sky.stop()
+                except Exception:
+                    pass
 
     def stop_wardrive(self, upload=True, save=True):
         """End the wardrive. save=False throws it away: its log, summary, aircraft, mesh and alert files are removed,

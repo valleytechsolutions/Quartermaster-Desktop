@@ -3,6 +3,25 @@
 Quartermaster Desktop uses the detections of the Quartermaster engine, and a new install watches for **all of them**.
 **Settings > Watch for everything** turns them all back on if you narrowed them down.
 
+## Flock cameras, every way there is
+
+A Flock camera is listened for in every way at once, from the scans the wardrive already runs, so none of them takes
+anything away from it:
+
+- **Wi-Fi**: Flock network names and the makers' addresses, in every scan of every adapter.
+- **Bluetooth**: Flock's Bluetooth batteries (Penguin) and the Flock service, on every Bluetooth adapter.
+- **Deep scan**: the probe requests Flock cameras send, heard on channels 1, 6 and 11 by a spare USB adapter in
+  monitor mode. It needs an adapter you can spare; the ones that keep a band (6 GHz) for the wardrive are never taken.
+
+When one way cannot run here (no Bluetooth adapter, no spare adapter for Deep scan), the others still catch it.
+**Settings > Scan profile** shows which ways are listening on this computer, and why one is not.
+
+## Alert sounds
+
+A **Flock camera caws like a crow** and an **Axon body camera sounds a siren**, while you wardrive and in Recon. The
+crow is made by the app itself (no recording is shipped). Pick another tone for any kind in **Settings > Drive
+Alerts**; Recon uses the same choice for these two kinds. A tone turned off stays off.
+
 Every alert says how sure it is. A **strong** match is a signature that is hard to fake. A **weak** match is a name or
 an address pattern, which anyone can copy, so treat it as a hint.
 

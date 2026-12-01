@@ -266,3 +266,30 @@ def test_settings_api_keys_are_the_last_card(app, tmp_path):
         assert page.touch_box.currentData() == "touch"
     finally:
         w.close()
+
+
+def test_a_finger_on_a_slider_moves_the_slider_not_the_page(app, tmp_path):
+    w = window_with(tmp_path, app, (600, 960))
+    try:
+        w.open_page("Listen")
+        settle(app)
+        w.touch.sweep()
+        page = w.pages["Listen"]
+        slider = page.volume
+        slider.setValue(0)
+        area = next(a for a in page.findChildren(QAbstractScrollArea) if a.isAncestorOf(slider))
+        area.ensureWidgetVisible(slider)
+        settle(app, 0.2)
+        before = area.verticalScrollBar().value()
+        device = QTest.createTouchDevice()
+        start = QPoint(8, slider.height() // 2)
+        QTest.touchEvent(slider, device).press(0, start, slider)
+        for step in range(1, 12):
+            QTest.qWait(16)
+            QTest.touchEvent(slider, device).move(0, start + QPoint(step * (slider.width() // 14), step), slider)
+        QTest.touchEvent(slider, device).release(0, start + QPoint(slider.width() - 10, 11), slider)
+        settle(app, 0.5)
+        assert slider.value() > 50, slider.value()
+        assert abs(area.verticalScrollBar().value() - before) < 5
+    finally:
+        w.close()

@@ -9,11 +9,33 @@ flight, altitude, speed, distance from you, heading and squawk. Emergency squawk
 Opening the page with an RTL-SDR stick plugged in starts listening by itself; **Stop listening** stops it until you
 press **Listen** again.
 
-The list gives each plane's flight, exact type, operator, altitude, speed, distance, heading, squawk and
-registration. Click a flight to follow it: the map centres on it and the note below says everything known of it:
-callsign and airline (or air force), type (Boeing 787-9 Dreamliner, B789) and the class it sends (Airliner,
-Helicopter, Drone...), year built, registration, ICAO address, country of registration, altitude, speed, heading,
-climbing or descending, distance, squawk, signal and how many messages were heard.
+The list gives each plane's flight, exact type, operator, altitude, speed, climb rate, distance, heading, squawk,
+registration and when it was last heard. Tap a flight to follow it: the map centres on it and the box below lists
+everything it says, in four groups:
+
+- **Who**: callsign, ICAO address, registration, country of registration, military or state (and how that is known),
+  exact type and type code, the class it sends (Airliner, Helicopter, Drone...), operator, owner and year built.
+- **Flying**: barometric and GPS altitude, ground speed, indicated and true airspeed (with km/h or mph), track,
+  magnetic heading, climb or descent rate, and the squawk with what it means (7700 emergency, 1200 VFR...).
+- **Where**: its position, distance and bearing from you, how high above the horizon it is, and when its position was
+  last heard.
+- **Heard**: signal strength, how many messages, first and last heard.
+
+### Military aircraft
+
+Military and other state aircraft are drawn in a colour of their own with a **★** star, on this map and on the
+Wardrive map, and their row starts with ★. The count at the top says how many are around, and the box at the top right
+shows **All aircraft**, **Military only** or **Civil only**. A plane counts as military when:
+
+- its **callsign** is one only state aircraft use: RCH (Reach), CNV (Convoy), PAT, SAM, SPAR, PEDRO, EVAC, TEAL,
+  RRR (Royal Air Force), GAF, CTM, CFC and other air forces' designators, always followed by a flight number;
+- its **ICAO address** is in a block a state keeps for its military: the US block above the last civil N-number, and
+  the UK, French, German, Italian, Canadian, Australian and other military blocks;
+- its **type** is military only (C-17, KC-135, C-130, F-16, Black Hawk, V-22, Eurofighter...);
+- or the aircraft list marks it military.
+
+The details say which of these it was, so you can judge it. Not every military aircraft sends ADS-B, and some send it
+with a civil-looking address.
 
 ### Exact aircraft types
 

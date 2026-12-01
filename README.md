@@ -57,7 +57,10 @@ of it sits a desktop app.
   LoRa radio or ESP32 board and it is used straight away. Add, pair and flash Quartermaster Nodes from the app.
 - **[Foxhunt](docs/Recon-and-Foxhunt.md#foxhunt)**: walk or drive to one device, with a signal meter, warmer or
   colder, Geiger clicks and its likely place on the map.
-- **[Aircraft](docs/Aircraft.md)**: a live map of the planes an RTL-SDR stick hears, each pointing where it flies.
+- **[Aircraft](docs/Aircraft.md)**: a live map of the planes an RTL-SDR stick hears, each pointing where it flies,
+  with everything each one says and military aircraft marked with a star.
+- **[Listen](docs/Listen.md)**: hear airband, weather radio, marine, family radios, ham and FM with an RTL-SDR stick,
+  scan, and record. Receive only.
 - **[LoRa](docs/LoRa.md)**: plug in a Meshtastic or MeshCore radio, or a USB LoRa stick such as the Elecrow
   MeshStick or Glytch Mesh Mod, and every node it hears is mapped, listed and logged packet by packet, ready for
   WDGWars and Wardrift. Message over the mesh on its channels or node to node, and pick its preset (LongFast,

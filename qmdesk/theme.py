@@ -334,6 +334,11 @@ QHeaderView::section {
 }
 QTableCornerButton::section { background: %(RAISED)s; border: none; }
 
+QSlider { min-height: 26px; }
+QSlider::groove:horizontal { height: 6px; background: %(LINE)s; border-radius: 3px; }
+QSlider::sub-page:horizontal { background: %(GOLD)s; border-radius: 3px; }
+QSlider::handle:horizontal { background: %(TEXT)s; border: 2px solid %(GOLD)s; width: 18px; height: 18px;
+                             margin: -8px 0; border-radius: 11px; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar::handle:vertical { background: %(LINE)s; border-radius: 4px; min-height: 30px; }
 QScrollBar::handle:vertical:hover { background: %(FAINT)s; }

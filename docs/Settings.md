@@ -39,7 +39,9 @@ on wider ones. Ctrl+B or the logo switches it at any time.
 
 **Drive summary**: the card shown when a wardrive stops. See [Wardrive](Wardrive.md#when-the-drive-stops).
 
-The line under the profiles says whether the radio helper is ready. If it is not installed, run the installer again.
+The line under the profiles says whether the radio helper is ready, and the **Flock detection** line says which ways
+of hearing a Flock camera can run on this computer (see [What it detects](Detections.md#flock-cameras-every-way-there-is)).
+**API Keys** is the last card, at the very bottom. If it is not installed, run the installer again.
 
 ## Display
 
@@ -49,6 +51,10 @@ The line under the profiles says whether the radio helper is ready. If it is not
 **Automatic**, which follows a convertible's tilt sensor. **Leave it to the system** (the default) never touches the
 screen. After a turn you pick by hand, a card asks whether to keep it and turns the screen back by itself after 15
 seconds if nobody answers. See [Screen rotation](Screen-rotation.md).
+
+**Finger scrolling**: every list, table and page scrolls under a finger, as on a tablet, glides on after a flick and
+stops under a touch; a tap is a click. A finger on a map moves the map. If dragging with a finger still selects
+instead of scrolling, your touch screen reaches Linux as a mouse: pick **Finger or mouse**.
 
 ## Appearance
 

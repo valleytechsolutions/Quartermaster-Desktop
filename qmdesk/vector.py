@@ -16,6 +16,7 @@ from . import theme
 
 TILE = 256
 CACHE_TILES = 240
+RENDER_THREADS = 2
 GREEN = {"park", "forest", "wood", "nature_reserve", "grass", "grassland", "meadow", "garden", "golf_course",
          "cemetery", "playground", "recreation_ground", "pitch", "scrub", "village_green", "national_park",
          "protected_area", "farmland", "allotments", "orchard", "vineyard", "wetland"}
@@ -370,8 +371,11 @@ class TileRenderer(QObject):
         self._queued = set()
         self._lock = threading.Lock()
         self._wake = threading.Condition(self._lock)
-        self._thread = threading.Thread(target=self._run, daemon=True, name="map-render")
-        self._thread.start()
+        # Two drawing threads: Qt draws with Python's lock let go, so a second core draws the next tile meanwhile.
+        self._threads = [threading.Thread(target=self._run, daemon=True, name="map-render-%d" % i)
+                         for i in range(RENDER_THREADS)]
+        for thread in self._threads:
+            thread.start()
 
     def covers(self, z, x, y):
         return self.library.pick(z, x, y) is not None
@@ -443,7 +447,10 @@ class TileRenderer(QObject):
                     self._decoded[skey] = layers
                     while len(self._decoded) > 24:
                         self._decoded.popitem(last=False)
-            return render(layers, z, dx, dy, k, scale)
+            image = render(layers, z, dx, dy, k, scale)
+            if getattr(f, "credit", None):
+                image.setText("credit", f.credit)
+            return image
         data = f.tile(sz, sx, sy)
         if data is None:
             return QImage()

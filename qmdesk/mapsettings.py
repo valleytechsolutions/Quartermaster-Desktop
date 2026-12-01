@@ -53,8 +53,10 @@ class MapsCard(QWidget):
         g.addWidget(label("OFFLINE MAPS", "section", 9.5), 0, 0, 1, 3)
 
         g.addWidget(label("Map source", None, 10.5, QFont.Weight.DemiBold), 1, 0)
-        g.addWidget(label("Offline files only never uses the network for maps, for drives out of signal. Places "
-                          "with no file fall back to tiles you have seen before.", "help", 9, wrap=True), 1, 1)
+        g.addWidget(label("Online, the map comes from OpenFreeMap (the same OpenStreetMap data the WDGWars map "
+                          "shows), drawn here in the theme's colours, and every place shown is kept on this "
+                          "computer for use with no signal. Offline files only never uses the network.",
+                          "help", 9, wrap=True), 1, 1)
         self.source = combo(SOURCES)
         mode = ctl.prefs.get("map_source") or "auto"
         self.source.setCurrentIndex(self.source.values.index(mode) if mode in self.source.values else 0)

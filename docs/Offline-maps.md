@@ -25,9 +25,18 @@ with street and place names, and stays sharp at every zoom.
 
 | Choice | |
 | --- | --- |
-| Offline files first, then online | The default. Uses your files where they cover, and OpenStreetMap tiles elsewhere. |
-| Offline files only | Never uses the network for maps. Places with no file fall back to tiles you have seen before. |
-| Online only | Always uses the tile server. |
+| Offline files first, then online | The default. Uses your files where they cover, and the online map elsewhere. |
+| Offline files only | Never uses the network for maps. Places with no file use the online map tiles seen before. |
+| Online only | Always the online map. |
+
+## The online map
+
+Online, the map comes from [OpenFreeMap](https://openfreemap.org): OpenStreetMap data in the OpenMapTiles layout, the
+same data the WDGWars website shows. It is free, needs no key and sets no limit. The app fetches only the tiles on
+screen, in the background (the map shows a coarser tile until the sharp one arrives), draws them in the theme's
+colours like your offline files, and keeps every one in `~/.cache/quartermaster-desktop/vector` (up to 600 MB, the
+oldest go first). So any place the map has shown once works with no signal. Where a vector tile cannot be fetched,
+OpenStreetMap picture tiles seen before stand in.
 
 ## Your own map files
 

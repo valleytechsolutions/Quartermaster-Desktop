@@ -45,6 +45,22 @@ def renderer():
     return _renderer
 
 
+_online_renderer = None
+
+
+def online_renderer():
+    """The renderer of the online vector map (OpenFreeMap), with threads of its own; None with no network allowed
+    (QMDESK_OFFLINE=1, as in the tests)."""
+    global _online_renderer
+    if _online_renderer is None and os.environ.get("QMDESK_OFFLINE") != "1":
+        from .onlinemap import OnlineLibrary, source
+        from .vector import TileRenderer
+        online = source()
+        _online_renderer = TileRenderer(OnlineLibrary(online))
+        online.ready = _online_renderer.ready.emit
+    return _online_renderer
+
+
 def set_source(mode):
     SOURCE["mode"] = mode if mode in ("auto", "offline", "online") else "auto"
 HEAT_CELL = 22          # pixels per heat map cell
@@ -155,6 +171,7 @@ class TileMap(QWidget):
         self._touch = None          # the fingers on a touch screen, while any are down
         self._last_tap = None       # (time, place), for a double tap
         self._vector_shown = False
+        self._credit = ""
         # The heat map, the route and the dots are drawn once into pictures a little bigger than the map, and
         # only drawn again when what they show changes, the zoom changes or the map moves past the margin. While
         # driving the map is drawn 30 times a second, and thousands of dots each time made it stutter.
@@ -191,6 +208,8 @@ class TileMap(QWidget):
         self._gesture_end.setInterval(250)
         self._gesture_end.timeout.connect(lambda: self.settle(self._gesture_at))
         renderer().ready.connect(self.update)
+        if self.online and online_renderer() is not None:
+            online_renderer().ready.connect(self.update)
         # Use the proxy the system or the environment sets, as browsers on the same computer do.
         QNetworkProxyFactory.setUseSystemConfiguration(True)
         self._net = QNetworkAccessManager(self) if self.online else None
@@ -320,12 +339,26 @@ class TileMap(QWidget):
         self.markers = markers
         self.update()
 
+    smooth_zoom = True            # buttons, keys, the wheel and double taps glide to the new level
+
     def zoom_by(self, step, anchor=None):
-        self._stop_snap()
-        new = max(MIN_ZOOM, min(MAX_ZOOM, round(self.zoom) + step))
-        if new == self.zoom:
+        """One or more whole levels in or out. On screen it glides there (a quick wheel spin adds up); a hidden
+        map jumps."""
+        gliding = self._snap.state() == QVariantAnimation.State.Running
+        base = self._snap_to[0] if gliding else round(self.zoom)
+        new = max(MIN_ZOOM, min(MAX_ZOOM, base + step))
+        if not (self.smooth_zoom and self.isVisible()):
+            self._stop_snap()
+            if new != self.zoom:
+                self.set_zoom(new, anchor)
             return
-        self.set_zoom(new, anchor)
+        if new == self.zoom and not gliding:
+            return
+        self._snap.stop()
+        self._snap_to = (new, anchor)
+        self._snap.setStartValue(float(self.zoom))
+        self._snap.setEndValue(float(new))
+        self._snap.start()
 
     def set_zoom(self, zoom, anchor=None):
         """Zoom to a level, whole or not. The place under anchor (a point on the map) stays where it is, unless
@@ -412,6 +445,14 @@ class TileMap(QWidget):
                 return None          # being drawn: a coarser tile stands in meanwhile
             if drawn is not False:
                 return drawn
+        # Online: OpenFreeMap's vector tiles, drawn here and kept on disk. Raster tiles only where those fail.
+        online = online_renderer() if self.online and mode != "offline" else None
+        if online is not None:
+            drawn = online.get(z, x, y, self._scale())
+            if drawn is None:
+                return None
+            if drawn is not False:
+                return drawn
         image = self._tiles.get(key)
         if image is not None:
             self._tiles.move_to_end(key)
@@ -485,6 +526,7 @@ class TileMap(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(self.rect(), QColor(theme.MAP_BG))
         self._vector_shown = False
+        self._credit = ""
         self._draw_tiles(p)
         wars = self.wars if self.show_wars else None
         if wars is not None and (wars.tiles or wars.territory):
@@ -628,6 +670,8 @@ class TileMap(QWidget):
                                               source.height() * k))
         if image.text("vector"):
             self._vector_shown = True
+            if image.text("credit"):
+                self._credit = image.text("credit")
         else:
             # Darken the light OSM style so it sits in a dark theme, and the heat stands out. Light themes keep it.
             if theme.TILE_SHADE:
@@ -641,6 +685,9 @@ class TileMap(QWidget):
                 break
             key = (z, x >> up, y >> up)
             image = renderer().cached(key + (self._scale(),)) if SOURCE["mode"] != "online" else None
+            online = online_renderer() if self.online else None
+            if image is None and online is not None:
+                image = online.cached(key + (self._scale(),))
             if image is None:
                 image = self._tiles.get(key)
             if image is None:
@@ -1066,7 +1113,8 @@ class TileMap(QWidget):
 
     def _draw_overlay(self, p):
         p.setFont(theme.ui_font(8))
-        text = ATTRIBUTION + (" · Protomaps" if self._vector_shown else "")
+        text = ATTRIBUTION + ((" · " + self._credit if self._credit else " · Protomaps")
+                              if self._vector_shown else "")
         rect = p.fontMetrics().boundingRect(text)
         box = QRectF(self.width() - rect.width() - 14, self.height() - rect.height() - 8, rect.width() + 10,
                      rect.height() + 4)

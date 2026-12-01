@@ -153,3 +153,223 @@ def test_stop_does_not_wait_for_a_sweep(monkeypatch):
     release.set()
     time.sleep(0.2)
     assert handed == []         # the sweep that came back after Stop was not handed on
+
+
+# The second pass: tables that are refilled, the list nobody sees, and the once-a-second floor
+
+def demo_window(app, tmp_path, size=(1280, 800)):
+    import os
+    from quartermaster import config
+    from qmdesk import enginefit
+    from qmdesk.core import Controller
+    from qmdesk.window import MainWindow
+    enginefit.apply()
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    window = MainWindow(ctl, splash=False)
+    window.timer.stop()                 # the test says when a second passes
+    window.resize(*size)
+    window.show()
+    settle(app)
+    return ctl, window
+
+
+def settle(app, rounds=5):
+    for _ in range(rounds):
+        app.processEvents()
+
+
+def table_shape(t):
+    return ([t.columnWidth(c) for c in range(t.columnCount())],
+            [t.isColumnHidden(c) for c in range(t.columnCount())],
+            [int(t.horizontalHeader().sectionResizeMode(c).value) for c in range(t.columnCount())])
+
+
+def test_a_table_refilled_with_the_same_rows_does_not_measure_every_row_for_every_cell(app, tmp_path):
+    from PySide6.QtWidgets import QHeaderView
+    from qmdesk import core, widgets
+    ctl, window = demo_window(app, tmp_path)
+    try:
+        page = window.pages["Aircraft"]
+        window.open_page("Aircraft")
+        sky = ctl.sky_open()
+        rnd = random.Random(1)
+        while len(sky.seen) < 80:
+            code = "a%05x" % rnd.randrange(1 << 20)
+            sky.seen[code] = core.DemoPlane(code, "TST%d" % len(sky.seen), 39.96 + rnd.uniform(-0.3, 0.3),
+                                            -82.99 + rnd.uniform(-0.3, 0.3), rnd.uniform(0, 360), 30000, 400)
+        page.refresh()
+        settle(app)                     # the row count settles: from here on every fill is a refill
+        assert page.table.rowCount() == 80
+        before = table_shape(page.table)
+        took = []
+        for _ in range(3):
+            start = time.perf_counter()
+            page.refresh()
+            took.append(time.perf_counter() - start)
+            settle(app)
+        # It was about a second for 80 planes on a fast computer, every second. Held, it is some 25 ms.
+        assert min(took) < 0.3, took
+        # The same widths, the same columns shown, and every column sizing itself to its contents again.
+        assert table_shape(page.table) == before
+        modes = set(before[2]) - {int(QHeaderView.ResizeMode.Stretch.value)}
+        assert modes == {int(QHeaderView.ResizeMode.ResizeToContents.value)}
+        # A fill that fails half way still gives the columns back.
+        with pytest.raises(RuntimeError):
+            with widgets.filling(page.table):
+                raise RuntimeError("stopped half way")
+        assert table_shape(page.table) == before
+        # And the columns still follow what is in them: a longer name widens its column.
+        widest = max(sky.seen.values(), key=lambda plane: len(plane.flight))
+        widest.flight = "A VERY LONG CALLSIGN INDEED"
+        page.refresh()
+        settle(app)
+        assert page.table.columnWidth(0) > before[0][0]
+    finally:
+        ctl.sky_close()
+        window.close()
+        ctl.close()
+
+
+def test_the_sensors_table_is_refilled_in_a_blink(app, tmp_path):
+    ctl, window = demo_window(app, tmp_path)
+    try:
+        page = window.pages["Sensors"]
+        window.open_page("Sensors")
+        hub, rnd = ctl.sensor_hub, random.Random(3)
+        fix = {"valid": True, "latitude": 39.96, "longitude": -82.99}
+
+        def heard(ident, pressure):
+            hub.feed({"model": "Ford", "type": "TPMS", "id": ident, "pressure_kPa": pressure, "rssi": -14.0,
+                      "snr": 8.0, "freq": 315.0}, fix, time.time())
+        idents = ["%08x" % rnd.randrange(1 << 32) for _ in range(100)]
+        for ident in idents:
+            heard(ident, 220)
+        page.refresh()
+        settle(app)
+        assert page.table.rowCount() >= 100
+        before = table_shape(page.table)
+        took = []
+        for k in range(3):
+            heard(idents[k], 230 + k)   # one more message from one sensor: the whole table is filled again
+            start = time.perf_counter()
+            page.refresh()
+            took.append(time.perf_counter() - start)
+            settle(app)
+        assert min(took) < 0.3, took    # it froze the window for three seconds each time
+        assert table_shape(page.table)[1:] == before[1:]
+    finally:
+        window.close()
+        ctl.close()
+
+
+def test_the_live_list_rests_while_the_full_screen_map_hides_it(app, tmp_path):
+    from qmdesk import wardrive
+    ctl, window = demo_window(app, tmp_path)
+    page = window.pages["Wardrive"]
+    fills = []
+    real = wardrive.LiveModel.set_rows
+
+    def counted(model, rows):
+        fills.append(len(rows))
+        real(model, rows)
+    wardrive.LiveModel.set_rows = counted
+    try:
+        ctl.start_wardrive()
+        end = time.monotonic() + 8
+        while time.monotonic() < end and not ctl.live():
+            app.processEvents()
+            time.sleep(0.05)
+        page.refresh()
+        assert fills and page.model.rowCount() == fills[-1]
+        shown = len(fills)
+        page.full_screen(True)
+        settle(app)
+        assert page.live_box.isHidden()
+        for _ in range(3):
+            page.refresh()
+        assert len(fills) == shown      # nobody sees the list: it is not filled or sorted
+        # The map, the counters and the bars go on as before.
+        assert page.s_wifi.isVisible() and page.map.isVisible()
+        time.sleep(1.6)                 # more is heard meanwhile
+        page.refresh()
+        page.full_screen(False)
+        settle(app)
+        assert len(fills) == shown + 1  # back on screen: filled at once, with what is known now
+        assert page.model.rowCount() == len(ctl.live(wardrive.KINDS[page.filter]))
+        page.refresh()
+        assert len(fills) == shown + 2
+    finally:
+        wardrive.LiveModel.set_rows = real
+        ctl.stop_wardrive(upload=False, save=False)
+        window.close()
+        ctl.close()
+
+
+def test_a_second_of_the_window_asks_for_the_uploads_once_and_leaves_a_settled_top_bar_alone(app, tmp_path):
+    ctl, window = demo_window(app, tmp_path)
+    try:
+        window.open_page("About")
+        asked = []
+        real = ctl.upload_status
+        ctl.upload_status = lambda: (asked.append(1), real())[1]
+        window.refresh()
+        assert len(asked) == 1          # it listed the logs folder twice a second, on every page
+        assert window.chip_up._full == "No upload keys"
+        # With nothing new the upload chip is not touched: no layout and no repaint of the top bar every second.
+        changes = []
+        real_elide = window.chip_up._elide
+        window.chip_up._elide = lambda: (changes.append(1), real_elide())[1]
+        for _ in range(3):
+            window.refresh()
+        assert not changes
+        # Asked for by itself, the badges still read the status themselves.
+        del asked[:]
+        window._badges()
+        assert len(asked) == 1
+    finally:
+        window.close()
+        ctl.close()
+
+
+def test_planes_take_no_frames_from_a_map_that_is_not_on_screen(app):
+    from qmdesk import drivefeeds
+    m = drivefeeds.WardriveMap()
+    m.resize(600, 400)
+    from qmdesk.core import DEMO_START, DemoGps, DemoSky
+    plane = drivefeeds.sky_planes(DemoSky(DemoGps(DEMO_START)), DEMO_START, lookup=lambda code: {})[0]
+    assert plane["lat"] is not None and plane["gs"]
+    m.center, m.zoom = (plane["lat"], plane["lon"]), 11
+    m.set_planes([plane])
+    assert not m._flying.isActive()     # not shown yet: nothing to draw
+    m.show()
+    app.processEvents()
+    assert m._flying.isActive()
+    m.hide()
+    app.processEvents()
+    assert not m._flying.isActive()     # another page is open: ten wake-ups a second saved
+    m.set_planes([plane])
+    assert not m._flying.isActive()
+    m.show()
+    app.processEvents()
+    assert m._flying.isActive()         # and they fly again the moment the map is back
+    m.set_planes([dict(plane, gs=0)])
+    assert not m._flying.isActive()     # nothing moves: no frames
+    m.close()
+
+
+def test_points_land_in_the_same_place_after_the_map_moves(app):
+    m = tilemap.TileMap(online=False)
+    m.resize(800, 500)
+    m.following = False
+    for center, zoom in (((40.0, -105.0), 15), ((40.01, -105.02), 15), ((40.01, -105.02), 12.5),
+                         ((-33.9, 151.2), 9), ((40.0, -105.0), 15)):
+        m.center, m.zoom = center, zoom
+        cx, cy = tilemap.world_px(center[0], center[1], zoom)
+        for lat, lon in ((center[0] + 0.001, center[1] - 0.002), (center[0] - 0.02, center[1] + 0.03)):
+            x, y = tilemap.world_px(lat, lon, zoom)
+            spot = m.to_screen(lat, lon)
+            assert abs(spot.x() - (x - cx + m.width() / 2)) < 1e-6
+            assert abs(spot.y() - (y - cy + m.height() / 2)) < 1e-6
+            back = m.to_latlon(spot)
+            assert abs(back[0] - lat) < 1e-6 and abs(back[1] - lon) < 1e-6
+    m.close()

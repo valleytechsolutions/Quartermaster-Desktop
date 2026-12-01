@@ -22,7 +22,7 @@ from .charts import (Bars, Columns, Curve, GradeBadge, Ring, RouteSketch, Timeli
                      security_color)
 from .oui import RANDOM, UNKNOWN, VENDORS
 from .tilemap import TileMap
-from .widgets import Page, Reflow, button, card, fmt_time, label
+from .widgets import Page, Reflow, button, card, filling, fmt_time, label
 
 LATEST, EVERY = "latest", "every"
 COLOR_MODES = ("Band", "Security", "Signal")
@@ -1260,14 +1260,15 @@ class AnalyzePage(Page):
         self.sec_extra.set([f for f in flags if f[1]])
         risky = r.risky()[:500]
         self.risky.setRowCount(len(risky))
-        for i, (d, why) in enumerate(risky):
-            self.risky.setItem(i, 0, cell(d.name or "(hidden)", data=d))
-            self.risky.setItem(i, 1, cell(d.mac, mono=True))
-            self.risky.setItem(i, 2, cell(d.security, security_color(d.security)))
-            self.risky.setItem(i, 3, cell(why, theme.AMBER))
-            self.risky.setItem(i, 4, cell("%d dBm" % d.best if d.best is not None else "",
-                                          theme.rssi_color(d.best), True))
-            self.risky.setItem(i, 5, cell(d.vendor, theme.FAINT if d.vendor in (RANDOM, UNKNOWN) else None))
+        with filling(self.risky):
+            for i, (d, why) in enumerate(risky):
+                self.risky.setItem(i, 0, cell(d.name or "(hidden)", data=d))
+                self.risky.setItem(i, 1, cell(d.mac, mono=True))
+                self.risky.setItem(i, 2, cell(d.security, security_color(d.security)))
+                self.risky.setItem(i, 3, cell(why, theme.AMBER))
+                self.risky.setItem(i, 4, cell("%d dBm" % d.best if d.best is not None else "",
+                                              theme.rssi_color(d.best), True))
+                self.risky.setItem(i, 5, cell(d.vendor, theme.FAINT if d.vendor in (RANDOM, UNKNOWN) else None))
         fit_table(self.risky, 14)
         self.risky_box.setVisible(bool(risky))
 
@@ -1323,13 +1324,14 @@ class AnalyzePage(Page):
                 b["names"][d.name] = b["names"].get(d.name, 0) + 1
         rows = sorted(blocks.items(), key=lambda kv: -(kv[1]["wifi"] + kv[1]["bt"]))[:100]
         self.v_oui.setRowCount(len(rows))
-        for i, (key, b) in enumerate(rows):
-            top = max(b["names"], key=b["names"].get) if b["names"] else ""
-            self.v_oui.setItem(i, 0, cell(key, mono=True))
-            self.v_oui.setItem(i, 1, cell(b["vendor"], theme.FAINT if b["vendor"] == UNKNOWN else None))
-            self.v_oui.setItem(i, 2, cell(b["wifi"] or "", theme.WIFI_COLOR))
-            self.v_oui.setItem(i, 3, cell(b["bt"] or "", theme.BLE_COLOR))
-            self.v_oui.setItem(i, 4, cell(top))
+        with filling(self.v_oui):
+            for i, (key, b) in enumerate(rows):
+                top = max(b["names"], key=b["names"].get) if b["names"] else ""
+                self.v_oui.setItem(i, 0, cell(key, mono=True))
+                self.v_oui.setItem(i, 1, cell(b["vendor"], theme.FAINT if b["vendor"] == UNKNOWN else None))
+                self.v_oui.setItem(i, 2, cell(b["wifi"] or "", theme.WIFI_COLOR))
+                self.v_oui.setItem(i, 3, cell(b["bt"] or "", theme.BLE_COLOR))
+                self.v_oui.setItem(i, 4, cell(top))
         fit_table(self.v_oui, 14)
 
     def get_vendors(self):
@@ -1397,21 +1399,22 @@ class AnalyzePage(Page):
                 (self.al_kind is None or a["category"] == self.al_kind)]
         self.al_table.setRowCount(len(rows))
         conf_color = {"high": theme.RED, "medium": theme.AMBER, "low": theme.MUTED}
-        for i, a in enumerate(rows):
-            self.al_table.setItem(i, 0, cell(when(a["first"]), theme.RED if a["alert"] else None, data=a))
-            self.al_table.setItem(i, 1, cell(a["label"] + ("  ⚠ following" if a["following"] else ""),
-                                             category_color(a["category"])))
-            self.al_table.setItem(i, 2, cell(a["name"] or "—"))
-            self.al_table.setItem(i, 3, cell(a["address"], mono=True))
-            self.al_table.setItem(i, 4, cell(a["confidence"], conf_color.get(a["confidence"])))
-            self.al_table.setItem(i, 5, cell("%d×" % a["count"]))
-            self.al_table.setItem(i, 6, cell("%d dBm" % a["best"] if a["best"] is not None else "",
-                                             theme.rssi_color(a["best"]), True))
-            self.al_table.setItem(i, 7, cell("%.5f, %.5f" % (a["lat"], a["lon"]) if a["lat"] is not None else "—",
-                                             mono=True))
-            self.al_table.setItem(i, 8, cell("Live" if a["source"] == "live" else "Log signatures",
-                                             theme.GREEN if a["source"] == "live" else theme.MUTED))
-            self.al_table.setItem(i, 9, cell(a["evidence"], theme.MUTED))
+        with filling(self.al_table):
+            for i, a in enumerate(rows):
+                self.al_table.setItem(i, 0, cell(when(a["first"]), theme.RED if a["alert"] else None, data=a))
+                self.al_table.setItem(i, 1, cell(a["label"] + ("  ⚠ following" if a["following"] else ""),
+                                                 category_color(a["category"])))
+                self.al_table.setItem(i, 2, cell(a["name"] or "—"))
+                self.al_table.setItem(i, 3, cell(a["address"], mono=True))
+                self.al_table.setItem(i, 4, cell(a["confidence"], conf_color.get(a["confidence"])))
+                self.al_table.setItem(i, 5, cell("%d×" % a["count"]))
+                self.al_table.setItem(i, 6, cell("%d dBm" % a["best"] if a["best"] is not None else "",
+                                                 theme.rssi_color(a["best"]), True))
+                self.al_table.setItem(i, 7, cell("%.5f, %.5f" % (a["lat"], a["lon"]) if a["lat"] is not None else "—",
+                                                 mono=True))
+                self.al_table.setItem(i, 8, cell("Live" if a["source"] == "live" else "Log signatures",
+                                                 theme.GREEN if a["source"] == "live" else theme.MUTED))
+                self.al_table.setItem(i, 9, cell(a["evidence"], theme.MUTED))
 
     # Picking and jumping
     def open_tab(self, name, busiest=True):

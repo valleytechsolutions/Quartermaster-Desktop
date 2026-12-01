@@ -7,7 +7,7 @@ import time
 from PySide6.QtWidgets import QHBoxLayout
 
 from . import sensors, theme
-from .pages import cell, fit_columns, page_layout, table
+from .pages import cell, filling, fit_columns, page_layout, table
 from .widgets import EmptyHint, Chip, Page, Reflow, StatCard, button, label
 
 COLUMNS = ("Kind", "Model", "ID", "Reading", "Signal", "Heard", "Places", "Spread", "Last heard")
@@ -154,12 +154,13 @@ class SensorsPage(Page):
         self._sig = sig
         self._keys = [r["key"] for r in rows]
         self.table.setRowCount(len(rows))
-        for i, r in enumerate(rows):
-            color = theme.GOLD if r["mine"] else theme.RED if r["followed"] else None
-            values = (r["kind"] + ("  (mine)" if r["mine"] else "  (followed you?)" if r["followed"] else ""),
-                      r["model"], r["id"], r["reading"] or "—",
-                      "—" if r["level"] is None else "%.1f dB" % r["level"], r["count"], r["places"],
-                      "%.1f km" % (r["spread"] / 1000.0) if r["spread"] >= 100 else "—", ago(r["age"]))
-            for col, value in enumerate(values):
-                self.table.setItem(i, col, cell(value, color, mono=col == 2))
+        with filling(self.table):
+            for i, r in enumerate(rows):
+                color = theme.GOLD if r["mine"] else theme.RED if r["followed"] else None
+                values = (r["kind"] + ("  (mine)" if r["mine"] else "  (followed you?)" if r["followed"] else ""),
+                          r["model"], r["id"], r["reading"] or "—",
+                          "—" if r["level"] is None else "%.1f dB" % r["level"], r["count"], r["places"],
+                          "%.1f km" % (r["spread"] / 1000.0) if r["spread"] >= 100 else "—", ago(r["age"]))
+                for col, value in enumerate(values):
+                    self.table.setItem(i, col, cell(value, color, mono=col == 2))
         self.table._fitter.fit()        # readings change how wide the columns need to be

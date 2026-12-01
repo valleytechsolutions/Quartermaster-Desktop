@@ -12,7 +12,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QScrollArea, QSplitter, QVBoxLayout
 
 from . import sdrtools, theme, units
-from .pages import cell, fit_columns, table
+from .pages import cell, filling, fit_columns, table
 from .tilemap import TileMap
 from .widgets import EmptyHint, Chip, ElideLabel, Page, button, card, label
 
@@ -489,27 +489,28 @@ class AircraftPage(Page):
         if mono_now is None:
             import time
             mono_now = time.monotonic()
-        for i, r in enumerate(rows):
-            info, feet = r["info"], r["feet"]
-            name_color = theme.RED if info["emergency"] else theme.MILITARY if info["military"] else \
-                theme.GOLD if r["code"] == self.map.selected else None
-            values = (
-                cell(("★ " if info["military"] else "") + info["name"], name_color, mono=True),
-                cell(info["model"] or info["type_code"] or info["kind"] or "—"),
-                cell(info["military"] or info["operator"] or info["owner"] or "—",
-                     theme.MILITARY if info["military"] else None),
-                cell(feet_words(feet) or "—", altitude_color(feet if feet != "ground" else 0)),
-                cell("%d kt" % r["gs"] if r["gs"] is not None else "—"),
-                cell(("+%d" % r["rate"] if r["rate"] > 0 else "%d" % r["rate"]) if r["rate"] is not None else "—"),
-                cell(units.distance(r["km"] * 1000.0, miles) if r["km"] is not None else "—"),
-                cell("%03d°" % r["heading"] if r["heading"] is not None else "—"),
-                cell(r["squawk"] or "—", theme.RED if info["emergency"] else None, mono=True),
-                cell(info["registration"] or "—", None, mono=True),
-                cell(_ago(mono_now - r["last"]) if r.get("last") is not None else "—"))
-            tip = plane_detail(r, miles)
-            for col, item in enumerate(values):
-                item.setToolTip(tip)
-                self.table.setItem(i, col, item)
+        with filling(self.table):       # every second, with every plane in the sky: see pages.filling
+            for i, r in enumerate(rows):
+                info, feet = r["info"], r["feet"]
+                name_color = theme.RED if info["emergency"] else theme.MILITARY if info["military"] else \
+                    theme.GOLD if r["code"] == self.map.selected else None
+                values = (
+                    cell(("★ " if info["military"] else "") + info["name"], name_color, mono=True),
+                    cell(info["model"] or info["type_code"] or info["kind"] or "—"),
+                    cell(info["military"] or info["operator"] or info["owner"] or "—",
+                         theme.MILITARY if info["military"] else None),
+                    cell(feet_words(feet) or "—", altitude_color(feet if feet != "ground" else 0)),
+                    cell("%d kt" % r["gs"] if r["gs"] is not None else "—"),
+                    cell(("+%d" % r["rate"] if r["rate"] > 0 else "%d" % r["rate"]) if r["rate"] is not None else "—"),
+                    cell(units.distance(r["km"] * 1000.0, miles) if r["km"] is not None else "—"),
+                    cell("%03d°" % r["heading"] if r["heading"] is not None else "—"),
+                    cell(r["squawk"] or "—", theme.RED if info["emergency"] else None, mono=True),
+                    cell(info["registration"] or "—", None, mono=True),
+                    cell(_ago(mono_now - r["last"]) if r.get("last") is not None else "—"))
+                tip = plane_detail(r, miles)
+                for col, item in enumerate(values):
+                    item.setToolTip(tip)
+                    self.table.setItem(i, col, item)
         if hasattr(self.table, "_fitter"):
             self.table._fitter.fit()
         chosen = next((r for r in every if r["code"] == self.map.selected), None)

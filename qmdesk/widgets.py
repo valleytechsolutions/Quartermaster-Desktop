@@ -1,8 +1,10 @@
 """Small building blocks shared by the pages."""
 
+import contextlib
+
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from . import theme
 
@@ -256,8 +258,12 @@ class StatCard(QFrame):
         if sub is not None:
             self.sub.setText(sub)
 
+    _color = None
+
     def set_color(self, color):
-        self.value.setStyleSheet("color: %s;" % color)
+        if color != self._color:        # a style sheet pass only when the colour changes, not every second
+            self._color = color
+            self.value.setStyleSheet("color: %s;" % color)
 
 
 class BandBar(QWidget):
@@ -704,6 +710,24 @@ class Reflow(QWidget):
             used += span
         self.box.invalidate()
         self.updateGeometry()
+
+
+@contextlib.contextmanager
+def filling(table):
+    """Hold a table's columns still while it is refilled cell by cell.
+
+    Every column sizes itself to what is in it. On a table that is on screen, each cell put in made the header
+    measure every row of every such column again, so a refill cost rows x rows: 80 aircraft took a second, a hundred
+    sensors three. Held, the columns are measured once, when the fill is over: the same widths, the same columns."""
+    header = table.horizontalHeader()
+    modes = [header.sectionResizeMode(c) for c in range(header.count())]
+    for c in range(len(modes)):
+        header.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
+    try:
+        yield table
+    finally:
+        for c, mode in enumerate(modes):
+            header.setSectionResizeMode(c, mode)
 
 
 def fmt_time(seconds):

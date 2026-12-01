@@ -376,13 +376,15 @@ class MainWindow(QMainWindow):
         self.awake.stop(int(self.winId()))
         return 0
 
-    def _badges(self):
-        """A small dot on a page's button while something runs there, so it shows from any page."""
+    def _badges(self, up=None):
+        """A small dot on a page's button while something runs there, so it shows from any page. up: the upload
+        status when the caller has just read it, so the logs folder is listed once a second and not twice."""
         ctl = self.ctl
-        try:
-            up = ctl.upload_status()
-        except Exception:
-            up = {}
+        if up is None:
+            try:
+                up = ctl.upload_status()
+            except Exception:
+                up = {}
         alerts = 0
         if ctl.wardriving:
             alerts = ((ctl.status().get("watch") or {}).get("alerts", 0))
@@ -712,15 +714,19 @@ class MainWindow(QMainWindow):
             self._rec_text("")
         try:
             up = ctl.upload_status()
-            self.chip_up.set("Uploading" if up["uploading"] else ("%d to send" % up["waiting"] if up["waiting"]
-                                                                   else "Uploads done"),
-                             "warn" if up["uploading"] else ("" if up["waiting"] else "ok") if up["keys"] else "")
+            # Set once: a chip set to one text and then another is laid out and painted again every second.
             if not up["keys"]:
                 self.chip_up.set("No upload keys")
+            elif up["uploading"]:
+                self.chip_up.set("Uploading", "warn")
+            else:
+                self.chip_up.set("%d to send" % up["waiting"] if up["waiting"] else "Uploads done",
+                                 "" if up["waiting"] else "ok")
         except Exception:
+            up = {}
             self.chip_up.set("Uploads")
         self.chip_clock.set(time.strftime("%H:%M"))
-        self._badges()
+        self._badges(up)
         self.refresh_battery()
         self._fit_header()
         page = self.stack.currentWidget()

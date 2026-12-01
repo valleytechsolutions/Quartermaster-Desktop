@@ -396,6 +396,7 @@ def glass(widget, radius=8):
 
 class WardrivePage(Page):
     title = "Wardrive"
+    _radio_look = None
 
     def __init__(self, ctl, parent=None):
         super().__init__(ctl, parent)
@@ -767,6 +768,8 @@ class WardrivePage(Page):
         if hasattr(win, "map_full_screen"):
             win.map_full_screen(on)
         self.live_box.setVisible(not on)
+        if not on:
+            self._fill_live()           # left as it was while the map had the screen
         self.root.setContentsMargins(*((0, 0, 0, 0) if on else (14, 12, 14, 12)))
         if on:
             self.root.removeWidget(self.stats_box)
@@ -874,9 +877,11 @@ class WardrivePage(Page):
                 text = "●  Radios starting"
         self.radio_line.setText(text)
         self.radio_line.setToolTip("\n".join(lines))
-        self.radio_line.setStyleSheet("background: rgba(%s,215); border: 1px solid %s; border-radius: 8px; "
-                                      "padding: 4px 9px; color: %s;" % (theme.BG_RGB, theme.LINE, theme.AMBER if trouble
-                                                                          else theme.GREEN))
+        look = "background: rgba(%s,215); border: 1px solid %s; border-radius: 8px; padding: 4px 9px; color: %s;" % (
+            theme.BG_RGB, theme.LINE, theme.AMBER if trouble else theme.GREEN)
+        if look != self._radio_look:    # a style sheet pass only when the look changes, not every second
+            self._radio_look = look
+            self.radio_line.setStyleSheet(look)
         self.radio_line.adjustSize()
         self.radio_line.show()
 
@@ -1312,8 +1317,15 @@ class WardrivePage(Page):
             self.map.set_points([(lat, lon, colors[(kind, band)], 6.0 if kind == WIFI else 3.5)
                                  for lat, lon, kind, band in sorted(ctl.points, key=lambda p: p[2] == WIFI)])
 
+        if not self.live_box.isHidden():
+            self._fill_live()
+
+    def _fill_live(self):
+        """The live list, filled and sorted again. Not while the full-screen map hides it: sorting a few hundred rows
+        that nobody sees took a fortieth of every second away from the map. It is filled the moment it comes back."""
+        ctl = self.ctl
         samples = self.rate.samples
-        self.model.mark_new = running and len(samples) > 1 and samples[-1][0] - samples[0][0] > 30
+        self.model.mark_new = ctl.wardriving and len(samples) > 1 and samples[-1][0] - samples[0][0] > 30
         # Keep the chosen row chosen while the list refreshes underneath it.
         picked = self._row(self.table.currentIndex())
         self.model.set_rows(ctl.live(KINDS[self.filter]))

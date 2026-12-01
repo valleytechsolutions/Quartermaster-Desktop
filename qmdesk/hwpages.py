@@ -14,7 +14,7 @@ import os
 
 from .devices import (BOOT_HELP, CHIP_LABELS, FLASH_BOARDS, board_choices_for, board_name, bundled_firmware,
                       default_name, foreign, lights_of, node_state, old_firmware)
-from .pages import cell, fit_columns, table
+from .pages import cell, filling, fit_columns, table
 from .widgets import EmptyHint, Page, Reflow, StatCard, button, card, label, stack
 
 TONE = {"ok": theme.GREEN, "warn": theme.AMBER, "bad": theme.RED, "": theme.MUTED}
@@ -170,28 +170,29 @@ class HardwarePage(Page):
         bands = sorted({b for a in adapters for b in a["bands"]}, key=["2.4", "5", "6"].index)
         self.s_wifi.set(str(len(adapters)), bands_text(bands) if adapters else "None found")
         self.wifi.setRowCount(len(adapters))
-        for i, a in enumerate(adapters):
-            r = running.get(a["interface"])
-            if r and r.get("error"):
-                state, color = r["error"], theme.AMBER
-            elif r:
-                state, color = "Scanning · %s sweeps" % r.get("sweeps", 0), theme.GREEN
-            else:
-                state, color = "Ready", theme.MUTED
-            deep = "Yes" if a["monitor"] and len(adapters) > 1 else ("Can listen" if a["monitor"] else "No")
-            self.wifi.setItem(i, 0, cell(a.get("label", ""), theme.TEXT))
-            self.wifi.setItem(i, 1, cell(a["interface"], mono=True))
-            if a.get("six_off"):
-                # The adapter has 6 GHz, but the Wi-Fi country in force keeps it off.
-                band_cell = cell(bands_text(a["bands"]) + "  ·  6 GHz off", theme.AMBER)
-                band_cell.setToolTip(SIX_OFF)
-            else:
-                band_cell = cell(bands_text(a["bands"]), theme.BAND_COLORS.get(a["bands"][-1]) if a["bands"] else None)
-            self.wifi.setItem(i, 2, band_cell)
-            self.wifi.setItem(i, 3, cell(a.get("chipset") or a.get("driver", "")))
-            self.wifi.setItem(i, 4, cell(a.get("usb_id") or "built-in", mono=True))
-            self.wifi.setItem(i, 5, cell(deep, theme.GREEN if deep == "Yes" else None))
-            self.wifi.setItem(i, 6, cell(state, color))
+        with filling(self.wifi):
+            for i, a in enumerate(adapters):
+                r = running.get(a["interface"])
+                if r and r.get("error"):
+                    state, color = r["error"], theme.AMBER
+                elif r:
+                    state, color = "Scanning · %s sweeps" % r.get("sweeps", 0), theme.GREEN
+                else:
+                    state, color = "Ready", theme.MUTED
+                deep = "Yes" if a["monitor"] and len(adapters) > 1 else ("Can listen" if a["monitor"] else "No")
+                self.wifi.setItem(i, 0, cell(a.get("label", ""), theme.TEXT))
+                self.wifi.setItem(i, 1, cell(a["interface"], mono=True))
+                if a.get("six_off"):
+                    # The adapter has 6 GHz, but the Wi-Fi country in force keeps it off.
+                    band_cell = cell(bands_text(a["bands"]) + "  ·  6 GHz off", theme.AMBER)
+                    band_cell.setToolTip(SIX_OFF)
+                else:
+                    band_cell = cell(bands_text(a["bands"]), theme.BAND_COLORS.get(a["bands"][-1]) if a["bands"] else None)
+                self.wifi.setItem(i, 2, band_cell)
+                self.wifi.setItem(i, 3, cell(a.get("chipset") or a.get("driver", "")))
+                self.wifi.setItem(i, 4, cell(a.get("usb_id") or "built-in", mono=True))
+                self.wifi.setItem(i, 5, cell(deep, theme.GREEN if deep == "Yes" else None))
+                self.wifi.setItem(i, 6, cell(state, color))
         self._attention(hw.stalled)
 
         fix = ctl.gps_fix()
@@ -484,25 +485,26 @@ class NodesPage(Page):
             return
         self.rows = nodes.found() + nodes.known()
         self.table.setRowCount(len(self.rows))
-        for i, n in enumerate(self.rows):
-            word, tone = node_state(n) if n["configured"] else ("New", "warn")
-            link = "hub" if n["hub"] else ("wireless %s dBm" % n["link_rssi"] if n["link_rssi"] is not None
-                                           else "wireless") if n["wireless"] else "USB"
-            self.table.setItem(i, 0, cell(n["name"] if n["configured"] else default_name(n),
-                                          theme.GOLD if not n["configured"] else theme.TEXT))
-            self.table.setItem(i, 1, cell(board_name(n) if n["board"] else ""))
-            self.table.setItem(i, 2, cell(link))
-            self.table.setItem(i, 3, cell(n["firmware"] or "", theme.AMBER if old_firmware(n) else None, mono=True))
-            self.table.setItem(i, 4, cell(word, TONE[tone]))
-            channels = [str(c) for c in n["plan_channels"]]
-            shown = cell(" ".join(channels[:3]) + (" +%d" % (len(channels) - 3) if len(channels) > 3 else ""), mono=True)
-            shown.setToolTip("Channels: " + ", ".join(channels) if channels else "No channels yet")
-            self.table.setItem(i, 5, shown)
-            self.table.setItem(i, 6, cell("{:,}".format(n["networks"]) if n["networks"] else ""))
-            if n["id"] == self.selected and self.table.currentRow() != i:
-                self.table.blockSignals(True)
-                self.table.selectRow(i)
-                self.table.blockSignals(False)
+        with filling(self.table):
+            for i, n in enumerate(self.rows):
+                word, tone = node_state(n) if n["configured"] else ("New", "warn")
+                link = "hub" if n["hub"] else ("wireless %s dBm" % n["link_rssi"] if n["link_rssi"] is not None
+                                               else "wireless") if n["wireless"] else "USB"
+                self.table.setItem(i, 0, cell(n["name"] if n["configured"] else default_name(n),
+                                              theme.GOLD if not n["configured"] else theme.TEXT))
+                self.table.setItem(i, 1, cell(board_name(n) if n["board"] else ""))
+                self.table.setItem(i, 2, cell(link))
+                self.table.setItem(i, 3, cell(n["firmware"] or "", theme.AMBER if old_firmware(n) else None, mono=True))
+                self.table.setItem(i, 4, cell(word, TONE[tone]))
+                channels = [str(c) for c in n["plan_channels"]]
+                shown = cell(" ".join(channels[:3]) + (" +%d" % (len(channels) - 3) if len(channels) > 3 else ""), mono=True)
+                shown.setToolTip("Channels: " + ", ".join(channels) if channels else "No channels yet")
+                self.table.setItem(i, 5, shown)
+                self.table.setItem(i, 6, cell("{:,}".format(n["networks"]) if n["networks"] else ""))
+                if n["id"] == self.selected and self.table.currentRow() != i:
+                    self.table.blockSignals(True)
+                    self.table.selectRow(i)
+                    self.table.blockSignals(False)
         if self.selected is None and self.rows:
             self.selected = self.rows[0]["id"]
             self.table.selectRow(0)

@@ -42,8 +42,9 @@ def pre_header(os_version="", *, display_profile="cardputer", _original=wigle.pr
 
 
 def apply():
-    from . import deskwatch
+    from . import deskwatch, skyfit
     deskwatch.register()
+    skyfit.apply()
     wigle.DISPLAY_SIZES.setdefault(PROFILE, "desktop")
     if wigle.pre_header is not pre_header:
         wigle.pre_header = pre_header

@@ -360,6 +360,66 @@ def test_the_crow_is_a_real_sound_of_three_calls():
     assert "crow" in tones.ORDER
 
 
+def test_seven_more_tones_each_its_own_sound():
+    """AAAAAAAA, sonar, klaxon, radar lock, laser, owl and arcade: all made by the app, all different, none clipped,
+    listed after the engine's tones with Silent last, and a changed list gets a new folder for its sound files."""
+    import numpy as np
+    from quartermaster import tones
+    from qmdesk import deskwatch, sounds
+    sounds.register()
+    sounds.register()                                   # twice is the same as once
+    new = ("scream", "sonar", "klaxon", "radar", "laser", "owl", "arcade")
+    assert sounds.NEW == new and len(set(new)) == 7
+    assert tones.ORDER == ("crow", "siren", "yelp", "chirp", "shutter", "ping", "blip") + new + ("silent",)
+    assert tones.name("scream") == "AAAAAAAA" and tones.name("radar") == "Radar lock"
+    heard = {}
+    for tone in new:
+        samples = tones.render(tone, "high")
+        seconds = len(samples) / tones.RATE
+        assert 0.5 < seconds <= 2.6, (tone, seconds)                # an alert, not a song
+        peak = int(np.abs(samples.astype(int)).max())
+        assert 20000 < peak < 32767, (tone, peak)                   # loud, never clipped flat
+        assert abs(int(samples[0])) < 2500 and abs(int(samples[-1])) < 2500, tone      # no click at either end
+        assert tones.render(tone, "low").astype(int).max() < peak / 2                   # the volume setting works
+        spectrum = np.abs(np.fft.rfft(samples.astype(float)))
+        heard[tone] = (round(seconds, 2), int(np.argmax(spectrum) * tones.RATE / len(samples)))
+        assert tones.wav_bytes(tone)[:4] == b"RIFF"
+    assert len(set(heard.values())) == 7, heard                     # seven different sounds
+    # The scream is one long held "ah": sound from start to end with no gap, strongest where a shouted "ah" is.
+    scream = tones.render("scream", "high").astype(float)
+    window = tones.RATE // 20
+    loud = [np.abs(scream[i:i + window]).max() for i in range(window, int(len(scream) * 0.9), window)]
+    assert min(loud) > 6000 and len(scream) / tones.RATE >= 2.4
+    assert 300 < heard["scream"][1] < 1600
+    # The owl is low and the laser high.
+    assert heard["owl"][1] < 500 < heard["radar"][1]
+    before = deskwatch.tone_folder()
+    label, shape = tones.TONES["owl"]
+    tones.TONES["owl"] = (label, [shape[0][:4] + (99,) + shape[0][5:]])
+    try:
+        assert deskwatch.tone_folder() != before
+    finally:
+        tones.TONES["owl"] = (label, shape)
+
+
+def test_the_tone_picker_shows_names_and_keeps_keys(tmp_path):
+    from PySide6.QtWidgets import QApplication
+    from quartermaster import drive_watch, tones
+    from qmdesk import deskwatch
+    from qmdesk.settingspage import CheckEditor
+    QApplication.instance() or QApplication([])
+    deskwatch.register()
+    kinds = [(k, drive_watch.NAMES.get(k, k)) for k in drive_watch.TYPES]
+    dlg = CheckEditor("Alert me about", kinds, ["flock"], None, sounds={"flock": "scream", "axon": "beep"}, muted=[])
+    combo = dlg.tones["flock"]
+    assert combo.currentText() == "AAAAAAAA" and combo.currentData() == "scream"
+    assert [combo.itemData(i) for i in range(combo.count())] == list(tones.ORDER)
+    assert "Crow caw" in [combo.itemText(i) for i in range(combo.count())]
+    assert dlg.tones["axon"].currentData() == "beep"            # a tone set by hand is kept, not swapped
+    other = next(k for k in drive_watch.TYPES if k not in ("flock", "axon"))
+    assert dlg.tones[other].currentData() == drive_watch.DEFAULT_TONES.get(other, "blip")
+
+
 # The aircraft list: exact types
 
 def test_aircraft_list_in_either_format_gives_the_exact_type(tmp_path):

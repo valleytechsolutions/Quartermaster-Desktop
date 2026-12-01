@@ -45,11 +45,28 @@ def contrast(a, b):
     return (hi + 0.05) / (lo + 0.05)
 
 
-def test_seven_themes_in_order():
-    assert theme.ORDER == ("default", "light", "dark", "wdgwars", "tactical", "arctic", "night")
+def test_eight_themes_in_order():
+    """The four asked for first (Dark is the standard look, Light, BWM in black and red, WDGWars in blue and purple),
+    then the rest."""
+    assert theme.ORDER == ("default", "light", "bwm", "wdgwars", "dark", "tactical", "arctic", "night")
     assert set(theme.ORDER) == set(theme.THEMES)
-    assert [n for _k, n, _a in theme.names()] == ["Quartermaster", "Light", "Dark", "WDGWars", "Tactical", "Arctic",
+    assert [n for _k, n, _a in theme.names()] == ["Dark", "Light", "BWM", "WDGWars", "Graphite", "Tactical", "Arctic",
                                                    "Night Drive"]
+
+
+def hue(colour):
+    return QColor(colour).hslHueF() * 360
+
+
+def test_bwm_is_black_and_red_and_wdgwars_is_blue_and_purple():
+    bwm = theme.palette("bwm")
+    assert QColor(bwm["BG"]).lightnessF() < 0.05 and QColor(bwm["PANEL"]).lightnessF() < 0.08
+    assert hue(bwm["GOLD"]) > 340 or hue(bwm["GOLD"]) < 10                 # the accent is red
+    assert bwm["RED"].lower() != bwm["GOLD"].lower()                       # and an alert is not the accent
+    wars = theme.palette("wdgwars")
+    assert QColor(wars["BG"]).lightnessF() < 0.05
+    assert 195 <= hue(wars["GOLD"]) <= 225                                 # electric blue
+    assert 255 <= hue(wars["VIOLET"]) <= 290 and 255 <= hue(wars["TOP_LINE"]) <= 290     # neon purple
 
 
 @pytest.mark.parametrize("key", theme.ORDER)

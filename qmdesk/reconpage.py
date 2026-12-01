@@ -91,13 +91,24 @@ class SignalList(QListWidget):
         self.setUniformItemSizes(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setResizeMode(QListWidget.ResizeMode.Adjust)
+        # The glide runs only while a bar still has somewhere to go and the list is in view: nothing ticks at rest.
         self.timer = QTimer(self)
+        self.timer.setInterval(40)
         self.timer.timeout.connect(self._glide)
-        self.timer.start(40)
 
     def set_level(self, key, level):
         self.target[key] = level
-        self.shown.setdefault(key, 0.0)
+        if abs(level - self.shown.setdefault(key, 0.0)) > 0.002 and self.isVisible() and not self.timer.isActive():
+            self.timer.start()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if any(abs(goal - self.shown.get(key, 0.0)) > 0.002 for key, goal in self.target.items()):
+            self.timer.start()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.timer.stop()
 
     def level(self, key):
         return self.shown.get(key, 0.0)
@@ -116,7 +127,9 @@ class SignalList(QListWidget):
                 moved = True
             else:
                 self.shown[key] = goal
-        if moved and self.isVisible():
+        if not moved:
+            self.timer.stop()
+        elif self.isVisible():
             self.viewport().update()
 
 
@@ -205,17 +218,42 @@ class Radar(QWidget):
         self.heading = None
         self.range_m = 100
         self.angle = 0.0
-        self.running = False
+        self._running = False
         self.target = None
         self._hits = []
+        # The sweep turns only while Recon scans and the scope is in view: nothing ticks at rest.
         self.timer = QTimer(self)
+        self.timer.setInterval(33)
         self.timer.timeout.connect(self._turn)
-        self.timer.start(33)
+
+    @property
+    def running(self):
+        return self._running
+
+    @running.setter
+    def running(self, on):
+        self._running = bool(on)
+        self._sweep()
+
+    def _sweep(self):
+        turn = self._running and self.isVisible()
+        if turn != self.timer.isActive():
+            if turn:
+                self.timer.start()
+            else:
+                self.timer.stop()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._sweep()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._sweep()
 
     def _turn(self):
-        if self.running and self.isVisible():
-            self.angle = (self.angle + 3.0) % 360
-            self.update()
+        self.angle = (self.angle + 3.0) % 360
+        self.update()
 
     def set_items(self, items, heading=None):
         self.items = items

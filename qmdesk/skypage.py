@@ -55,7 +55,7 @@ class SkyMap(TileMap):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.zoom = 9
-        self.planes = []          # [(code, lat, lon, heading, feet, name, trail [(lat, lon)], military)]
+        self.planes = []          # [(code, lat, lon, heading, feet, name, trail [(lat, lon)], military, ground)]
         self.selected = None
         self.icon = plane_path(26)
 
@@ -92,24 +92,27 @@ class SkyMap(TileMap):
                 p.setPen(QPen(QColor(theme.TEXT), 2))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawEllipse(pt, 20, 20)
-            labels.append((code == self.selected, pt, name, feet, color))
+            labels.append((code == self.selected, pt, name, feet, color, len(rest) > 1 and bool(rest[1])))
         # Labels last, the chosen plane's first, and never one over another.
         drawn = []
-        for chosen, pt, name, feet, color in sorted(labels, key=lambda item: not item[0]):
+        for chosen, pt, name, feet, color, ground in sorted(labels, key=lambda item: not item[0]):
             p.setFont(theme.ui_font(8.5, QFont.Weight.Bold))
-            box = p.fontMetrics().boundingRect(name).translated(int(pt.x() + 14), int(pt.y() - 8))
+            wide = p.fontMetrics().horizontalAdvance(name)
+            # To the right of the plane, or to its left when that would run off the map.
+            x = pt.x() + 14 if pt.x() + 16 + wide <= self.width() or pt.x() - 14 - wide < 0 else pt.x() - 14 - wide
+            box = p.fontMetrics().boundingRect(name).translated(int(x), int(pt.y() - 8))
             box = box.adjusted(-2, -1, 2, 15)
             if not chosen and any(box.intersects(other) for other in drawn):
                 continue
             drawn.append(box)
             p.setPen(theme.qcolor(theme.MAP["halo"], 220))
-            p.drawText(QPointF(pt.x() + 15, pt.y() - 7), name)
+            p.drawText(QPointF(x + 1, pt.y() - 7), name)
             p.setPen(QColor(theme.TEXT))
-            p.drawText(QPointF(pt.x() + 14, pt.y() - 8), name)
+            p.drawText(QPointF(x, pt.y() - 8), name)
             if feet is not None:
                 p.setFont(theme.ui_font(7.5))
                 p.setPen(color)
-                p.drawText(QPointF(pt.x() + 14, pt.y() + 5), "%s ft" % "{:,}".format(int(feet)))
+                p.drawText(QPointF(x, pt.y() + 5), "on the ground" if ground else "%s ft" % "{:,}".format(int(feet)))
         p.end()
 
 
@@ -188,7 +191,7 @@ def plane_facts(r, miles, now=None):
     if r["lat"] is not None:
         where.append(("Position", "%.5f, %.5f" % (r["lat"], r["lon"]), None))
     else:
-        where.append(("Position", "not heard yet (it needs two position messages)", None))
+        where.append(("Position", "not sent yet. Many military and older aircraft never send one", None))
     if r["km"] is not None:
         where.append(("Distance", units.distance(r["km"] * 1000.0, miles), None))
     if r.get("bearing") is not None:
@@ -449,6 +452,8 @@ class AircraftPage(Page):
         rows = [r for r in every if shown == "all" or (shown == "military") == bool(r["info"]["military"])]
         placed = sum(1 for r in rows if r["lat"] is not None)
         words = "%d aircraft  ·  %d on the map" % (len(every), placed)
+        if len(rows) > placed:
+            words += "  ·  %d sent no position" % (len(rows) - placed)
         if military:
             words += "  ·  %d military" % military
         if shown != "all":
@@ -462,7 +467,7 @@ class AircraftPage(Page):
             if r["info"]["what"]:
                 name += "  " + r["info"]["what"]
             planes.append((r["code"], r["lat"], r["lon"], r["heading"], r["feet"] if r["feet"] != "ground" else 0,
-                           name, r["trail"][-200:], bool(r["info"]["military"])))
+                           name, r["trail"][-200:], bool(r["info"]["military"]), r["feet"] == "ground"))
         self.map.planes = planes
         self.map.update()
         self.codes = [r["code"] for r in rows]
@@ -508,6 +513,7 @@ class AircraftPage(Page):
                                 "registration, both altitudes, speeds, climb, squawk, where it is from you and how "
                                 "well it is heard.")
         if here is None and planes and self.map.following:
-            self.map.fit([(p[1], p[2]) for p in planes])
+            # Never closer than a town: one plane alone would otherwise fill the map with nothing around it.
+            self.map.fit([(p[1], p[2]) for p in planes], max_zoom=10)
         elif here is not None and planes and self.map.selected is None and self.map.following:
             self.map.fit([here] + [(p[1], p[2]) for p in planes], max_zoom=11)

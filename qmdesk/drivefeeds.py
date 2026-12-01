@@ -68,15 +68,20 @@ def sky_planes(sky, here, now=None, lookup=None):
                 trail = [(pt[1], pt[2]) for pt in sky.track(seen.hex) if now - pt[0] <= TRAIL_SECONDS]
             except Exception:
                 trail = []
+        # On the ground (skyfit.py), what it said in the air is not what it does now.
+        flying = seen.altitude != "ground"
+
+        def air(name):
+            return getattr(seen, name, None) if flying else None
         out.append({"code": seen.hex, "lat": seen.lat if placed else None, "lon": seen.lon if placed else None,
                     "at": at, "heading": seen.heading, "feet": seen.altitude, "gs": getattr(seen, "gs", None),
-                    "rate": getattr(seen, "rate", None), "km": km, "squawk": getattr(seen, "squawk", "") or "",
+                    "rate": air("rate"), "km": km, "squawk": getattr(seen, "squawk", "") or "",
                     "info": info, "trail": trail, "last": last, "first": getattr(seen, "first", None),
                     "rssi": getattr(seen, "rssi", None), "messages": getattr(seen, "messages", None),
-                    "category": getattr(seen, "category", "") or "", "ias": getattr(seen, "ias", None),
-                    "tas": getattr(seen, "tas", None), "geo_feet": getattr(seen, "alt_geom", None),
-                    "track": getattr(seen, "track", None), "mag_heading": getattr(seen, "mag_heading", None),
-                    "baro_rate": getattr(seen, "baro_rate", None), "geom_rate": getattr(seen, "geom_rate", None),
+                    "category": getattr(seen, "category", "") or "", "ias": air("ias"),
+                    "tas": air("tas"), "geo_feet": air("alt_geom"),
+                    "track": getattr(seen, "track", None), "mag_heading": air("mag_heading"),
+                    "baro_rate": air("baro_rate"), "geom_rate": air("geom_rate"),
                     "baro_feet": getattr(seen, "alt_baro", None), "bearing": angle, "placed": placed})
     return out
 

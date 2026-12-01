@@ -42,6 +42,19 @@ while you wardrive and in Recon. Every one of these sounds is made by the app it
 another tone for any kind in **Settings > Drive Alerts**; Recon uses the same choice for these three kinds. A tone
 turned off stays off.
 
+The tones to pick from, each with a ▶ button beside it to hear it: Siren, Yelp, Chirp, Shutter, Ping, Blip and Beep from
+Quartermaster, the **Crow caw**, and seven more made for the desktop app:
+
+| Tone | What you hear |
+| --- | --- |
+| **AAAAAAAA** | One long shouted "ah" that cracks upward and trails off. About two and a half seconds |
+| **Sonar** | A submarine's ping, and its echo coming back twice, fainter each time |
+| **Klaxon** | Two blasts of a dive horn: ah-OO-gah |
+| **Radar lock** | Beeps that come faster and faster, then one solid tone |
+| **Laser** | Three shots of a ray gun: pew, pew, pew |
+| **Owl** | Hoo, hoo-hoo, hooo. Soft and low, for a quiet car |
+| **Arcade** | A quick run up the notes of an old arcade machine paying out |
+
 Every alert says how sure it is. A **strong** match is a signature that is hard to fake. A **weak** match is a name or
 an address pattern, which anyone can copy, so treat it as a hint.
 

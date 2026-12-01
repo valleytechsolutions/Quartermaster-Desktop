@@ -55,7 +55,27 @@ One node plugged in can be the hub for others that run on a battery or USB power
 2. Press **Open pairing**. Power on the wireless node.
 3. It shows under **Add a wireless node**. Double-click it to add it.
 
-Nodes running other wardriver firmware that speaks the node protocol can join too.
+How it works, in short:
+
+- The nodes talk to the hub over **ESP-NOW**, the ESP32's own radio link, so they need no Wi-Fi network and no
+  cable. Only the hub is plugged in. Up to 17 wireless nodes can join one hub, and a node out of the hub's reach
+  is relayed by one that is in reach, up to three hops.
+- The app shares the channels out between the nodes, so each one sweeps its own part of the bands and none of them
+  doubles another. Dual-band boards (ESP32-C5) are given 5 GHz first.
+- **The hub does not scan.** It stays on one channel to hear its nodes, which is why its row says *hub* and shows no
+  channels. Use your spare board for it.
+- Every sighting comes with its age, so the app puts it at the place you were when the node heard it, not where you
+  are when it arrives.
+- The link is encrypted with a key of your own that the app makes the first time. A stranger's node cannot join:
+  you open pairing and you pick the node.
+
+**Other wardriver nodes.** Nodes of the ESP32 Dual Band Wardriver (C5 Wardriver, in node mode with its encryption
+off) and Piglet nodes can join the same hub: open pairing and double-click them like any other. To make such a
+node talk to your hub only, pick the hub and press **Copy** next to **Hub address**, then enter that address as
+the node's Core MAC. These nodes report Wi-Fi networks and Bluetooth addresses only, with no Bluetooth names or
+services, so Bluetooth alerts (trackers, Flock batteries, 18+) never come from them. A Quartermaster node sends
+Bluetooth names and maker numbers; alerts that need a service or the maker's data need a Bluetooth adapter on the
+computer itself.
 
 ### Flash a board
 

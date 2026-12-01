@@ -2,6 +2,7 @@
 Nodes: ESP32 boards scanning beside your adapters, on USB or wireless through a hub, and flashing the node firmware
 onto a board from here."""
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox,
                                QProgressBar, QScrollArea, QVBoxLayout, QWidget)
@@ -17,6 +18,14 @@ from .pages import cell, fit_columns, table
 from .widgets import EmptyHint, Page, Reflow, StatCard, button, card, label, stack
 
 TONE = {"ok": theme.GREEN, "warn": theme.AMBER, "bad": theme.RED, "": theme.MUTED}
+
+
+def radio_address(node):
+    """A node's radio address as AA:BB:CC:DD:EE:FF: its id is that address, twelve hex digits. "" when it is not."""
+    text = str(node.get("id") or "")
+    if len(text) != 12 or any(c not in "0123456789abcdefABCDEF" for c in text):
+        return ""
+    return ":".join(text[i:i + 2] for i in range(0, 12, 2)).upper()
 BAND_TEXT = {"2.4": "2.4", "5": "5", "6": "6"}
 
 
@@ -295,11 +304,19 @@ class NodesPage(Page):
         self.hub = QCheckBox("Hub for wireless nodes (it then does not scan)")
         self.hub.toggled.connect(self._hub)
         dl.addWidget(self.hub, 6, 0, 1, 3)
+        # The hub's own radio address: a C5 Wardriver node set to talk to one Core only is given this one.
+        self.hub_address = label("", "muted", 9.5)
+        self.hub_address.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.hub_address.setToolTip("The hub's radio address. On a C5 Wardriver node, enter it as the Core MAC to "
+                                    "bind that node to this hub.")
+        self.b_copy = button("Copy", None, self._copy_address)
+        dl.addWidget(self.hub_address, 7, 0, 1, 2)
+        dl.addWidget(self.b_copy, 7, 2)
         self.b_update = button("Update", None, self._update)
         self.b_remove = button("Remove", "danger", self._remove)
-        dl.addWidget(self.b_update, 7, 0, 1, 2)
-        dl.addWidget(self.b_remove, 7, 2)
-        dl.setRowStretch(8, 1)
+        dl.addWidget(self.b_update, 8, 0, 1, 2)
+        dl.addWidget(self.b_remove, 8, 2)
+        dl.setRowStretch(9, 1)
         top.addWidget(detail, 2)
         lay.addLayout(top)
 
@@ -410,6 +427,10 @@ class NodesPage(Page):
         for w in (self.name, self.ble, self.light, self.b_ident, self.hub, self.b_update, self.b_remove):
             w.setEnabled(has and node["configured"])
         self.b_add.setVisible(has and not node["configured"])
+        address = radio_address(node) if has and node["hub"] else ""
+        self.hub_address.setText("Hub address  %s" % address if address else "")
+        self.hub_address.setVisible(bool(address))
+        self.b_copy.setVisible(bool(address))
         if not has:
             self.d_title.setText("Pick a node")
             self.d_facts.setText("New boards plugged in show here by themselves.")
@@ -424,6 +445,9 @@ class NodesPage(Page):
             facts = "%s  ·  firmware %s  ·  %s" % (board_name(node), node["firmware"], kind)
         else:
             facts = "Not heard since the app started"
+        if foreign(node):
+            facts += "\nIt reports Wi-Fi networks and Bluetooth addresses only: no Bluetooth names or services, so " \
+                     "no Bluetooth alerts come from it."
         if node["error"]:
             facts += "\n" + node["error"]
         self.d_facts.setText(facts)
@@ -536,6 +560,13 @@ class NodesPage(Page):
             self._toast("Its light blinks for 5 seconds")
         else:
             self._toast("It is not plugged in or heard right now", theme.AMBER)
+
+    def _copy_address(self):
+        node = self._node()
+        address = radio_address(node) if node is not None else ""
+        if address:
+            QApplication.clipboard().setText(address)
+            self._toast("Hub address copied")
 
     def _hub(self, on):
         node = self._node()

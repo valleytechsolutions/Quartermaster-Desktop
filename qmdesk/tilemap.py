@@ -849,8 +849,19 @@ class TileMap(QWidget):
         p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
     # Mouse
+    def _hold_page(self):
+        """A finger (or a drag) on the map moves the map: a scrolling page the map sits in stays where it is."""
+        from PySide6.QtWidgets import QAbstractScrollArea, QScroller
+        widget = self.parentWidget()
+        while widget is not None:
+            if isinstance(widget, QAbstractScrollArea) and widget.viewport() is not None and \
+                    QScroller.hasScroller(widget.viewport()):
+                QScroller.scroller(widget.viewport()).stop()
+            widget = widget.parentWidget()
+
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            self._hold_page()
             self._stop_snap()
             self._drag = (event.position(), self.center, False)
 
@@ -912,6 +923,8 @@ class TileMap(QWidget):
         if kind == QEvent.Type.TouchBegin and event.points() and self._on_control(event.points()[0].position()):
             event.ignore()          # a button on the map: Qt turns the touch into a click for it
             return False
+        if kind == QEvent.Type.TouchBegin:
+            self._hold_page()
         if kind == QEvent.Type.TouchCancel:
             self.touch({}, cancel=True)
         else:

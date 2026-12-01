@@ -167,6 +167,8 @@ def palette(key):
     # The two LoRa mesh networks: Meshtastic green and MeshCore orange, darker on a light theme.
     t.setdefault("MESHTASTIC", "#67ea94" if t["dark"] else "#16834a")
     t.setdefault("MESHCORE", "#ff9a1f" if t["dark"] else "#b25c00")   # how bright the heat map is: the night theme turns it down
+    # Military and other state aircraft: one colour of their own, apart from the height colours.
+    t.setdefault("MILITARY", t["CYAN"])
     # Aircraft by height, low to high: green, lime, yellow, orange, pink, violet.
     t.setdefault("ALTITUDE", tuple(t[k] for k in ("GREEN", "LIME", "YELLOW", "ORANGE", "PINK", "VIOLET")))
     t.setdefault("MAP_BG", mix(t["MAP"]["land"], t["BG"], 0.45))

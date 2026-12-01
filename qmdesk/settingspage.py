@@ -88,7 +88,7 @@ def with_new_kinds(cfg):
     return {"drive_alert_types": [k for k in drive_watch.TYPES if k in chosen], "drive_alert_sounds": sounds}
 
 
-# Scanning that never stops: what DEFAULTS_VERSION 4 puts back on an install that had changed it.
+# Scanning that never stops: what defaults version 4 puts back on an install that had changed it.
 CONTINUOUS = ("wifi_adapters", "wifi_bands", "wifi_pause", "min_rssi", "ble", "ble_random", "ble_interval")
 
 
@@ -98,20 +98,37 @@ def upgrade(cfg, applied):
     if applied < 2:
         changes = dict(MAXIMUM)
         changes.update(everything(dict(cfg, **changes)))
-        return changes
-    changes = {}
-    if applied < 3:
-        # Version 3 brought new Drive Alert kinds: they are added, and the kinds you chose stay as they are.
-        changes.update(with_new_kinds(cfg))
-    if applied < 4:
-        # Version 4: Wi-Fi and Bluetooth scan without a pause on every adapter, and an Axon body camera always
-        # gets the siren (unless its sound was turned off on purpose).
-        changes.update({key: MAXIMUM[key] for key in CONTINUOUS})
-        sounds = dict(changes.get("drive_alert_sounds") or cfg.get("drive_alert_sounds") or {})
-        if sounds.get("axon") != "silent":
-            sounds["axon"] = "siren"
-        changes["drive_alert_sounds"] = sounds
+    else:
+        changes = {}
+        if applied < 3:
+            # Version 3 brought new Drive Alert kinds: they are added, and the kinds you chose stay as they are.
+            changes.update(with_new_kinds(cfg))
+        if applied < 4:
+            # Version 4: Wi-Fi and Bluetooth scan without a pause on every adapter.
+            changes.update({key: MAXIMUM[key] for key in CONTINUOUS})
+    if applied < 5:
+        changes.update(flock_everywhere(dict(cfg, **changes)))
     return changes
+
+
+def flock_everywhere(cfg):
+    """Version 5 (and 4 before it for the siren): Flock cameras are watched for every way there is, in a wardrive and
+    in Recon, Deep scan listens for their probes when a spare adapter can, a Flock camera caws like a crow and an Axon
+    body camera gets the siren. A sound turned off on purpose stays off."""
+    from . import sounds
+    types = list(cfg.get("drive_alert_types") or ())
+    if "flock" not in types:
+        types.insert(0, "flock")
+    categories = list(cfg.get("recon_categories") or ())
+    if "flock" not in categories:
+        categories.insert(0, "flock")
+    tones_now = dict(cfg.get("drive_alert_sounds") or {})
+    if tones_now.get("flock") != "silent":
+        tones_now["flock"] = sounds.CROW
+    if tones_now.get("axon") != "silent":
+        tones_now["axon"] = "siren"
+    return {"drive_alert_types": types, "recon_categories": categories, "drive_alerts": True, "deep_scan": True,
+            "drive_alert_sounds": tones_now}
 
 
 def watching_everything(cfg):
@@ -296,6 +313,10 @@ class SettingsPage(Page):
                            "you.", "help", 9, wrap=True), 3, 1)
         self.b_all = button("Watch for everything", "primary", self._everything)
         pl.addWidget(self.b_all, 3, 2)
+        # Which of the ways to hear a Flock camera can run here: each one that cannot is covered by the others.
+        self.flock_ways = label("", "help", 9, wrap=True)
+        self.flock_ways.setTextFormat(Qt.TextFormat.RichText)
+        pl.addWidget(self.flock_ways, 9, 0, 1, 3)
         pl.addWidget(label("Keep the screen on", None, 10.5, QFont.Weight.DemiBold), 4, 0)
         pl.addWidget(label("While Quartermaster Desktop is open, no screensaver, no blank screen and no sleep, so a "
                            "drive is never cut short. Everything goes back to normal when you quit.", "help", 9,
@@ -450,8 +471,24 @@ class SettingsPage(Page):
         holder = QWidget()
         holder.setLayout(state)
         g.addWidget(holder, 3, 1, 1, 2)
+        g.addWidget(label("Finger scrolling", None, 10.5, QFont.Weight.DemiBold), 4, 0)
+        g.addWidget(label("Every list, table and page scrolls under a finger, as on a tablet, and a tap is a click. "
+                          "If dragging with a finger still selects instead of scrolling, your touch screen reaches "
+                          "Linux as a mouse: pick Finger or mouse.", "help", 9, wrap=True), 4, 1)
+        self.touch_box = QComboBox()
+        for key, text in (("touch", "Finger"), ("mouse", "Finger or mouse")):
+            self.touch_box.addItem(text, key)
+        self.touch_box.setCurrentIndex(max(0, self.touch_box.findData(self.ctl.prefs.get("touch_drag", "touch"))))
+        self.touch_box.activated.connect(self._touch_drag)
+        g.addWidget(self.touch_box, 4, 2)
         self._rot_hooked = False
         return box
+
+    def _touch_drag(self, _index):
+        self.ctl.prefs.set("touch_drag", self.touch_box.currentData())
+        touch = getattr(self.window(), "touch", None)
+        if touch is not None:
+            touch.redo()
 
     def _rotation(self):
         rotation = getattr(self.window(), "rotation", None)
@@ -566,6 +603,23 @@ class SettingsPage(Page):
         self.refresh()
         self.window().toast("Maximum coverage is on" if values is MAXIMUM else "Quartermaster defaults are back")
 
+    def _show_flock_ways(self):
+        try:
+            ways = self.ctl.flock_ways()
+        except Exception:
+            ways = []
+        if not ways:
+            self.flock_ways.setText("")
+            return
+        parts = []
+        for way, on, words in ways:
+            parts.append('<span style="color:%s">%s %s</span>: %s' % (
+                theme.GREEN if on else theme.AMBER, "●" if on else "○", way,
+                words.replace("&", "&amp;").replace("<", "&lt;")))
+        count = sum(1 for _, on, _ in ways if on)
+        self.flock_ways.setText("<b>Flock detection</b>, %d of %d ways listening: %s" % (
+            count, len(ways), " &nbsp;·&nbsp; ".join(parts)))
+
     def _sidebar(self, _index):
         self.ctl.prefs.set("sidebar", self.side_box.currentData())
         win = self.window()
@@ -650,6 +704,7 @@ class SettingsPage(Page):
             maxed = all(config.shown(k, cfg.get(k)) == config.shown(k, v) for k, v in MAXIMUM.items())
             self.b_max.setText("Maximum coverage is on" if maxed else "Use Maximum coverage")
             self.b_all.setText("Watching for everything" if watching_everything(cfg) else "Watch for everything")
+            self._show_flock_ways()
             if radio_helper.wanted(cfg):
                 state, words = radio_helper.state(cfg, diy=True)
                 if state == "missing":

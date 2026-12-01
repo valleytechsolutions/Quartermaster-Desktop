@@ -364,9 +364,6 @@ ICAO_BLOCKS = (
     (0x738000, 0x73FFFF, "Israel"), (0x880000, 0x887FFF, "Thailand"), (0x750000, 0x757FFF, "Malaysia"),
     (0x768000, 0x76FFFF, "Singapore"), (0x758000, 0x75FFFF, "Philippines"), (0x8A0000, 0x8A7FFF, "Indonesia"),
 )
-# Address ranges that, in practice, carry state and military aircraft. A hint, shown as one.
-MILITARY_BLOCKS = ((0xADF7C8, 0xAFFFFF, "US military range"), (0x43C000, 0x43CFFF, "UK military range"),
-                   (0x3F4000, 0x3F7FFF, "German military range"), (0x3B7000, 0x3BFFFF, "French military range"))
 SQUAWKS = {"7500": "Hijack", "7600": "Radio failure", "7700": "Emergency", "1200": "VFR (Americas)",
            "7000": "VFR (Europe)", "2000": "Entering controlled airspace", "1277": "Search and rescue",
            "0000": "No code"}
@@ -403,15 +400,10 @@ def icao_country(code):
     return ""
 
 
-def icao_military(code):
-    try:
-        n = int(code, 16)
-    except (TypeError, ValueError):
-        return ""
-    for lo, hi, name in MILITARY_BLOCKS:
-        if lo <= n <= hi:
-            return name
-    return ""
+def icao_military(code, callsign=""):
+    """Words for a military or state aircraft from its address or callsign (planeid.py), else ""."""
+    from . import planeid
+    return planeid.military(code, callsign)
 
 
 def _air_row(code, callsign, squawk, category, first, last, best, weakest, near, far, log):
@@ -423,7 +415,7 @@ def _air_row(code, callsign, squawk, category, first, last, best, weakest, near,
     flags = []
     if squawk in EMERGENCY_SQUAWKS:
         flags.append(SQUAWKS[squawk])
-    military = icao_military(code)
+    military = icao_military(code, callsign)
     if military:
         flags.append("Likely military")
     if category == "A7":

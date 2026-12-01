@@ -24,6 +24,7 @@ from .analyzepage import AnalyzePage
 from .foxhunt import FoxhuntPage
 from .plans import PlanPage
 from .reconpage import ReconPage
+from .listenpage import ListenPage
 from .sensorspage import SensorsPage
 from .settingspage import SettingsPage
 from .sightingspage import SightingsPage
@@ -32,7 +33,8 @@ from .wardrive import WardrivePage
 from .widgets import Banner, BatteryChip, Chip, ElideLabel, fmt_time, label, shape_of
 
 NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "✛", FoxhuntPage),
-       ("Aircraft", "✈", AircraftPage), ("LoRa", "⌇", LoraPage), ("Sensors", "≋", SensorsPage), ("Plan", "⤳", PlanPage),
+       ("Aircraft", "✈", AircraftPage), ("LoRa", "⌇", LoraPage), ("Sensors", "≋", SensorsPage),
+       ("Listen", "♫", ListenPage), ("Plan", "⤳", PlanPage),
        ("Analyze", "▦", AnalyzePage), ("Sightings", "⌖", SightingsPage), ("Logs", "≡", LogsPage),
        ("Stats", "▲", StatsPage),
        ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),
@@ -266,6 +268,10 @@ class MainWindow(QMainWindow):
         self.fast.timeout.connect(self._run_calls)
         self.fast.start(100)
         self.open_page("Wardrive")
+        # Finger scrolling on every list, table and page, as on a tablet (touch.py).
+        from .touch import Touch
+        self.touch = Touch(ctl.prefs, self)
+        self.touch.start()
         from .awake import KeepAwake
         self.awake = KeepAwake()
         QTimer.singleShot(800, self.keep_awake)
@@ -361,7 +367,8 @@ class MainWindow(QMainWindow):
         marks = {"Wardrive": theme.RED if ctl.wardriving else None,
                  "Recon": theme.AMBER if ctl.recon_running else None,
                  "Settings": theme.GOLD if up.get("uploading") or (up.get("keys") and up.get("waiting")) else None,
-                 "Aircraft": theme.GREEN if getattr(ctl, "sky", None) is not None else None}
+                 "Aircraft": theme.GREEN if getattr(ctl, "sky", None) is not None else None,
+                 "Listen": theme.GREEN if ctl.listening() else None}
         if alerts:
             marks["Wardrive"] = theme.RED
         for name, b in self.navs.items():

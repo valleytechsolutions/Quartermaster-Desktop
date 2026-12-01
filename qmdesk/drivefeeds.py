@@ -50,7 +50,7 @@ def sky_planes(sky, here, now=None, lookup=None):
     except Exception:
         return []
     out = []
-    for seen, km, _angle in rows:
+    for seen, km, angle in rows:
         at = getattr(seen, "pos_time", None)
         last = getattr(seen, "last", None) or at
         if last is None or now - last > NOW_SECONDS:
@@ -75,7 +75,9 @@ def sky_planes(sky, here, now=None, lookup=None):
                     "rssi": getattr(seen, "rssi", None), "messages": getattr(seen, "messages", None),
                     "category": getattr(seen, "category", "") or "", "ias": getattr(seen, "ias", None),
                     "tas": getattr(seen, "tas", None), "geo_feet": getattr(seen, "alt_geom", None),
-                    "placed": placed})
+                    "track": getattr(seen, "track", None), "mag_heading": getattr(seen, "mag_heading", None),
+                    "baro_rate": getattr(seen, "baro_rate", None), "geom_rate": getattr(seen, "geom_rate", None),
+                    "baro_feet": getattr(seen, "alt_baro", None), "bearing": angle, "placed": placed})
     return out
 
 
@@ -119,10 +121,31 @@ def feet_words(feet):
     return "{:,} ft".format(int(feet))
 
 
+def draw_military_mark(p, pt, size=7.0):
+    """A small star in a ring beside a military plane, so it stands out from the airliners whatever its height."""
+    centre = QPointF(pt.x() + 12, pt.y() + 11)
+    star = QPainterPath()
+    for i in range(10):
+        r = size if i % 2 == 0 else size * 0.42
+        a = math.radians(-90 + 36 * i)
+        point = QPointF(centre.x() + r * math.cos(a), centre.y() + r * math.sin(a))
+        if i == 0:
+            star.moveTo(point)
+        else:
+            star.lineTo(point)
+    star.closeSubpath()
+    p.setPen(QPen(QColor(0, 0, 0, 220), 2.4))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(star)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(theme.MILITARY))
+    p.drawPath(star)
+
+
 def plane_lines(plane):
     """Two short lines for a plane's label: who it is, then how it flies."""
     info = plane["info"]
-    first = info["name"]
+    first = ("★ " if info["military"] else "") + info["name"]
     if info["emergency"]:
         first = "%s  %s" % (plane["squawk"], first)
     who = info["military"] or info["operator"]
@@ -517,8 +540,8 @@ class WardriveMap(TileMap):
             if spot is None:
                 continue
             pt = self.to_screen(*spot)
-            color = QColor(theme.RED if plane["info"]["emergency"] else altitude_color(
-                plane["feet"] if plane["feet"] != "ground" else 0))
+            color = QColor(theme.RED if plane["info"]["emergency"] else theme.MILITARY if plane["info"]["military"]
+                           else altitude_color(plane["feet"] if plane["feet"] != "ground" else 0))
             selected = plane["code"] == chosen
             if self.show_trails and len(plane["trail"]) > 1:
                 path = QPainterPath(self.to_screen(*plane["trail"][0]))
@@ -544,6 +567,8 @@ class WardriveMap(TileMap):
             p.setBrush(color)
             p.drawPath(self.icon)
             p.restore()
+            if plane["info"]["military"]:
+                draw_military_mark(p, pt)
             if selected:
                 p.setPen(QPen(QColor(theme.TEXT), 2))
                 p.setBrush(Qt.BrushStyle.NoBrush)

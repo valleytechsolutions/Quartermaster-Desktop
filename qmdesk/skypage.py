@@ -1,16 +1,33 @@
 """Aircraft: a live map of the planes an RTL-SDR stick hears, each one pointing where it flies, with its trail, and
-a list beside it. It shares the wardrive's receiver when a wardrive is listening, as on the CardputerZero."""
+a list beside it with everything each plane says. Military and other state aircraft are drawn in a colour of their
+own with a star, and the list can show only them. It shares the wardrive's receiver when a wardrive is listening, as
+on the CardputerZero."""
 
+import html
+import math
 import threading
 
 from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QHBoxLayout, QSplitter, QVBoxLayout
+from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QScrollArea, QSplitter, QVBoxLayout
 
-from . import theme
+from . import theme, units
 from .pages import cell, fit_columns, table
 from .tilemap import TileMap
 from .widgets import EmptyHint, Chip, ElideLabel, Page, button, card, label
+
+
+def feet_words(feet):
+    if feet == "ground":
+        return "on the ground"
+    if feet is None:
+        return ""
+    return "{:,} ft".format(int(feet))
+
+
+def plane_detail(plane, miles, now=None):
+    from .drivefeeds import plane_detail as detail
+    return detail(plane, miles, now)
 
 FEET_COLORS = tuple(zip((2000, 10000, 20000, 30000, 40000, 99999), theme.ALTITUDE))
 
@@ -38,7 +55,7 @@ class SkyMap(TileMap):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.zoom = 9
-        self.planes = []          # [(code, lat, lon, heading, feet, name, trail [(lat, lon)])]
+        self.planes = []          # [(code, lat, lon, heading, feet, name, trail [(lat, lon)], military)]
         self.selected = None
         self.icon = plane_path(26)
 
@@ -47,8 +64,10 @@ class SkyMap(TileMap):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         labels = []
-        for code, lat, lon, heading, feet, name, trail in self.planes:
-            color = QColor(altitude_color(feet))
+        from .drivefeeds import draw_military_mark
+        for code, lat, lon, heading, feet, name, trail, *rest in self.planes:
+            military = bool(rest and rest[0])
+            color = QColor(theme.MILITARY if military else altitude_color(feet))
             if len(trail) > 1:
                 pts = [self.to_screen(a, b) for a, b in trail]
                 path = QPainterPath(pts[0])
@@ -67,6 +86,8 @@ class SkyMap(TileMap):
             p.setBrush(color)
             p.drawPath(self.icon)
             p.restore()
+            if military:
+                draw_military_mark(p, pt)
             if code == self.selected:
                 p.setPen(QPen(QColor(theme.TEXT), 2))
                 p.setBrush(Qt.BrushStyle.NoBrush)
@@ -92,7 +113,126 @@ class SkyMap(TileMap):
         p.end()
 
 
-COLUMNS = ("Flight", "Type", "Operator", "Altitude", "Speed", "Away", "Heading", "Squawk", "Reg")
+COLUMNS = ("Flight", "Type", "Operator", "Altitude", "Speed", "Climb", "Away", "Heading", "Squawk", "Reg", "Heard")
+FILTERS = (("all", "All aircraft"), ("military", "Military only"), ("civil", "Civil only"))
+
+
+def _ago(seconds):
+    if seconds is None:
+        return ""
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return "%d s ago" % seconds
+    if seconds < 3600:
+        return "%d min ago" % (seconds // 60)
+    return "%d h %02d min ago" % (seconds // 3600, seconds % 3600 // 60)
+
+
+def _knots(kt, miles):
+    if kt is None:
+        return ""
+    return "%d kt (%s)" % (round(kt), units.speed(kt * 0.514444, miles))
+
+
+def _rate(fpm):
+    if fpm is None:
+        return ""
+    if abs(fpm) <= 64:
+        return "level"
+    return "%s %s ft/min" % ("climbing" if fpm > 0 else "descending", "{:,}".format(abs(int(fpm))))
+
+
+def _heading(degrees):
+    return "" if degrees is None else "%03d° %s" % (round(degrees) % 360, units.compass(degrees))
+
+
+def elevation(feet, km):
+    """Degrees above the horizon a plane is seen at, with the Earth's curve taken off. None when not known."""
+    if km is None or not isinstance(feet, (int, float)):
+        return None
+    metres = feet * 0.3048 - (km * 1000.0) ** 2 / (2 * 6371000.0 * 4 / 3)   # 4/3 Earth: radio sees past the curve
+    return math.degrees(math.atan2(metres, max(1.0, km * 1000.0)))
+
+
+def plane_facts(r, miles, now=None):
+    """Everything known of one aircraft, in groups: [(title, [(name, value, colour or None)])], empty ones left out."""
+    info = r["info"]
+    kind = info["kind"]
+    if r.get("category"):
+        kind = "%s (%s)" % (kind, r["category"]) if kind else r["category"]
+    military = info["military"]
+    if military and info.get("military_why"):
+        military = "%s, from its %s" % (military, info["military_why"])
+    who = [("Callsign", info["callsign"], None), ("ICAO address", r["code"].upper(), None),
+           ("Registration", info["registration"], None), ("Registered in", info["country"], None),
+           ("Military", military, theme.MILITARY), ("Type", info["model"], None), ("Type code", info["type_code"], None),
+           ("Kind", kind, None), ("Operator", info["operator"], None), ("Owner", info["owner"], None),
+           ("Built", str(info["year"] or ""), None)]
+    squawk = r["squawk"]
+    if squawk and info.get("squawk_words"):
+        squawk = "%s, %s" % (squawk, info["squawk_words"].lower() if not info["emergency"] else
+                              info["emergency"].upper())
+    baro = r.get("baro_feet", r["feet"])
+    flying = [("Altitude", feet_words(baro if baro is not None else r["feet"]), altitude_color(
+                  r["feet"] if r["feet"] != "ground" else 0) if r["feet"] is not None else None),
+              ("GPS altitude", feet_words(r.get("geo_feet")), None),
+              ("Ground speed", _knots(r["gs"], miles), None),
+              ("Indicated airspeed", _knots(r.get("ias"), miles), None),
+              ("True airspeed", _knots(r.get("tas"), miles), None),
+              ("Track", _heading(r.get("track", r["heading"])), None),
+              ("Magnetic heading", _heading(r.get("mag_heading")), None),
+              ("Vertical rate", _rate(r["rate"]), None),
+              ("GPS vertical rate", _rate(r.get("geom_rate")) if r.get("baro_rate") is not None else "", None),
+              ("Squawk", squawk, theme.RED if info["emergency"] else None)]
+    where = []
+    if r["lat"] is not None:
+        where.append(("Position", "%.5f, %.5f" % (r["lat"], r["lon"]), None))
+    else:
+        where.append(("Position", "not heard yet (it needs two position messages)", None))
+    if r["km"] is not None:
+        where.append(("Distance", units.distance(r["km"] * 1000.0, miles), None))
+    if r.get("bearing") is not None:
+        where.append(("Bearing from you", _heading(r["bearing"]), None))
+    up = elevation(r["feet"], r["km"])
+    if up is not None:
+        where.append(("Elevation", "%.1f° above the horizon" % up if up >= 0 else "below the horizon", None))
+    if now is not None and r.get("at") is not None:
+        where.append(("Position heard", _ago(now - r["at"]), None))
+    heard = []
+    if r.get("rssi") is not None:
+        heard.append(("Signal", "%.1f dBFS" % r["rssi"], None))
+    if r.get("messages"):
+        heard.append(("Messages", "{:,}".format(r["messages"]), None))
+    if now is not None and r.get("first") is not None:
+        heard.append(("First heard", _ago(now - r["first"]), None))
+    if now is not None and r.get("last") is not None:
+        heard.append(("Last heard", _ago(now - r["last"]), None))
+    groups = (("WHO", who), ("FLYING", flying), ("WHERE", where), ("HEARD", heard))
+    return [(title, [row for row in rows if row[1]]) for title, rows in groups if any(row[1] for row in rows)]
+
+
+def facts_html(r, miles, now=None):
+    """plane_facts as a small two-column table per group."""
+    info = r["info"]
+    title = html.escape(info["name"])
+    if info["military"]:
+        title = '<span style="color:%s">★ %s</span>' % (theme.MILITARY, title)
+    if info["emergency"]:
+        title = '<span style="color:%s">%s %s</span>' % (theme.RED, html.escape(info["emergency"].upper()), title)
+    what = html.escape(info["what"] or "")
+    out = ['<div style="font-size:11pt; font-weight:600">%s</div>' % title]
+    if what:
+        out.append('<div style="color:%s">%s</div>' % (theme.MUTED, what))
+    for group, rows in plane_facts(r, miles, now):
+        out.append('<div style="color:%s; font-size:8pt; font-weight:700; margin-top:8px">%s</div>' % (
+            theme.GOLD, group))
+        out.append('<table cellspacing="0" cellpadding="1">')
+        for name, value, color in rows:
+            style = ' style="color:%s"' % color if color else ""
+            out.append('<tr><td style="color:%s; padding-right:12px">%s</td><td%s>%s</td></tr>' % (
+                theme.MUTED, html.escape(name), style, html.escape(str(value))))
+        out.append("</table>")
+    return "".join(out)
 
 
 class AircraftPage(Page):
@@ -111,12 +251,22 @@ class AircraftPage(Page):
         self.count.setObjectName("muted")
         self.count.setFont(theme.ui_font(10))
         top.addWidget(self.count, 1)
-        # The altitude colours, on a line of their own under the state.
+        # All, only military, or only civil aircraft, in the list and on the map.
+        self.filter = QComboBox()
+        for key, text in FILTERS:
+            self.filter.addItem(text, key)
+        self.filter.setCurrentIndex(max(0, self.filter.findData(ctl.prefs.get("sky_filter", "all"))))
+        self.filter.activated.connect(self._filtered)
+        self.filter.setToolTip("Military and other state aircraft are known by their address block, their callsign "
+                               "or their type, and drawn in their own colour with a star.")
+        top.addWidget(self.filter)
+        # The altitude colours, on a line of their own under the state, with the military colour last.
         self.legend = label("", None, 8.5, QFont.Weight.Bold, wrap=True)
         self.legend.setTextFormat(Qt.TextFormat.RichText)
         self.legend.setText(" &nbsp; ".join(
-            '<span style="color:%s; white-space:nowrap">▲ %s</span>' % (
-                color, "{:,} ft".format(feet) if feet < 99999 else "higher") for feet, color in FEET_COLORS))
+            ['<span style="color:%s; white-space:nowrap">▲ %s</span>' % (
+                color, "{:,} ft".format(feet) if feet < 99999 else "higher") for feet, color in FEET_COLORS] +
+            ['<span style="color:%s; white-space:nowrap">★ military</span>' % theme.MILITARY]))
         root.addLayout(top)
         root.addWidget(self.legend)
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -126,13 +276,23 @@ class AircraftPage(Page):
         side, sl = card()
         sl.addWidget(label("IN VIEW", "section", 9))
         self.table = table(COLUMNS)
-        self.table_hint = EmptyHint(self.table, lambda: "Listening. Planes show here as soon as they are heard." if self.ctl.sky is not None else "Plug in an RTL-SDR stick and press Listen to see the planes around you.")
+        self.table_hint = EmptyHint(self.table, self._hint)
         self.table.cellClicked.connect(self._picked)
         # Flight, type, how far, altitude first; the squawk code is the first to go when the list is narrow.
-        fit_columns(self.table, (0, 1, 5, 3, 2, 4, 8, 6, 7))
-        sl.addWidget(self.table, 1)
-        self.detail = label("Pick a plane to follow it and see everything it says.", "help", 9.5, wrap=True)
-        sl.addWidget(self.detail)
+        fit_columns(self.table, (0, 1, 6, 3, 2, 4, 5, 9, 10, 7, 8))
+        sl.addWidget(self.table, 3)
+        # Everything the chosen plane says, in a box that scrolls by itself (and under a finger).
+        self.detail = label("Tap a plane to follow it and see everything it says.", "help", 9.5, wrap=True)
+        self.detail.setTextFormat(Qt.TextFormat.RichText)
+        self.detail.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.detail_box = QScrollArea()
+        self.detail_box.setWidgetResizable(True)
+        self.detail_box.setFrameShape(QFrame.Shape.NoFrame)
+        self.detail_box.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.detail_box.setWidget(self.detail)
+        self.detail_box.setMinimumHeight(70)
+        sl.addWidget(self.detail_box, 2)
         # The exact type of each plane comes from a free list of registered aircraft, saved once.
         types = QHBoxLayout()
         self.types_note = ElideLabel("")
@@ -154,6 +314,18 @@ class AircraftPage(Page):
         split.setSizes([760, 460])
         root.addWidget(split, 1)
         self.codes = []
+        self._detail_code = None
+
+    def _hint(self):
+        if self.ctl.sky is None:
+            return "Plug in an RTL-SDR stick and press Listen to see the planes around you."
+        if self.filter.currentData() == "military":
+            return "No military aircraft heard right now. They show here, with a star, as soon as one is."
+        return "Listening. Planes show here as soon as they are heard."
+
+    def _filtered(self, _index):
+        self.ctl.prefs.set("sky_filter", self.filter.currentData())
+        self.refresh()
 
     def set_shape(self, shape):
         """Portrait: the sky map on top, the list of planes under it."""
@@ -198,7 +370,9 @@ class AircraftPage(Page):
             sticks = len(ctl.sensor_dongles())
         except OSError:
             sticks = 0
-        if sticks > (1 if ctl.sensors_running() else 0) or ctl.wardriving and ctl.drive is not None and \
+        # A stick taken by Sensors or Listen is not free for aircraft.
+        busy = (1 if ctl.sensors_running() else 0) + (1 if getattr(ctl, "listening", lambda: False)() else 0)
+        if sticks > busy or ctl.wardriving and ctl.drive is not None and \
                 getattr(ctl.drive, "aircraft", None) is not None:
             ctl.sky_open()
             self.refresh()
@@ -265,50 +439,74 @@ class AircraftPage(Page):
             return
         st = sky.status()
         self.state.set(st.get("detail") or st.get("state", ""), "ok" if st.get("listening") else "warn")
-        from . import units
-        from .drivefeeds import feet_words, plane_detail, sky_planes
+        from .drivefeeds import sky_planes
         miles = units.imperial(ctl.cfg, ctl.prefs)
         clock = getattr(sky, "mono", None)
-        rows = sky_planes(sky, here, clock() if callable(clock) else None)
+        now = clock() if callable(clock) else None
+        every = sky_planes(sky, here, now)
+        military = sum(1 for r in every if r["info"]["military"])
+        shown = self.filter.currentData()
+        rows = [r for r in every if shown == "all" or (shown == "military") == bool(r["info"]["military"])]
         placed = sum(1 for r in rows if r["lat"] is not None)
-        self.count.setText("%d aircraft  ·  %d on the map" % (len(rows), placed))
+        words = "%d aircraft  ·  %d on the map" % (len(every), placed)
+        if military:
+            words += "  ·  %d military" % military
+        if shown != "all":
+            words += "  ·  showing %d" % len(rows)
+        self.count.setText(words)
         planes = []
         for r in rows:
             if r["lat"] is None:
                 continue
-            label = r["info"]["name"]
+            name = ("★ " if r["info"]["military"] else "") + r["info"]["name"]
             if r["info"]["what"]:
-                label += "  " + r["info"]["what"]
+                name += "  " + r["info"]["what"]
             planes.append((r["code"], r["lat"], r["lon"], r["heading"], r["feet"] if r["feet"] != "ground" else 0,
-                           label, r["trail"][-200:]))
+                           name, r["trail"][-200:], bool(r["info"]["military"])))
         self.map.planes = planes
         self.map.update()
         self.codes = [r["code"] for r in rows]
         self.table.setRowCount(len(rows))
+        mono_now = now
+        if mono_now is None:
+            import time
+            mono_now = time.monotonic()
         for i, r in enumerate(rows):
             info, feet = r["info"], r["feet"]
+            name_color = theme.RED if info["emergency"] else theme.MILITARY if info["military"] else \
+                theme.GOLD if r["code"] == self.map.selected else None
             values = (
-                cell(info["name"], theme.RED if info["emergency"] else theme.GOLD if r["code"] == self.map.selected
-                     else None, mono=True),
+                cell(("★ " if info["military"] else "") + info["name"], name_color, mono=True),
                 cell(info["model"] or info["type_code"] or info["kind"] or "—"),
                 cell(info["military"] or info["operator"] or info["owner"] or "—",
-                     theme.AMBER if info["military"] else None),
+                     theme.MILITARY if info["military"] else None),
                 cell(feet_words(feet) or "—", altitude_color(feet if feet != "ground" else 0)),
                 cell("%d kt" % r["gs"] if r["gs"] is not None else "—"),
+                cell(("+%d" % r["rate"] if r["rate"] > 0 else "%d" % r["rate"]) if r["rate"] is not None else "—"),
                 cell(units.distance(r["km"] * 1000.0, miles) if r["km"] is not None else "—"),
                 cell("%03d°" % r["heading"] if r["heading"] is not None else "—"),
                 cell(r["squawk"] or "—", theme.RED if info["emergency"] else None, mono=True),
-                cell(info["registration"] or "—", None, mono=True))
+                cell(info["registration"] or "—", None, mono=True),
+                cell(_ago(mono_now - r["last"]) if r.get("last") is not None else "—"))
+            tip = plane_detail(r, miles)
             for col, item in enumerate(values):
-                item.setToolTip(plane_detail(r, miles))
+                item.setToolTip(tip)
                 self.table.setItem(i, col, item)
         if hasattr(self.table, "_fitter"):
             self.table._fitter.fit()
-        chosen = next((r for r in rows if r["code"] == self.map.selected), None)
+        chosen = next((r for r in every if r["code"] == self.map.selected), None)
         if chosen is not None:
-            self.detail.setText(plane_detail(chosen, miles))
+            self.detail.setText(facts_html(chosen, miles, mono_now))
+            if self._detail_code != chosen["code"]:
+                self._detail_code = chosen["code"]
+                self.detail_box.verticalScrollBar().setValue(0)
             if not self.map.following and chosen["lat"] is not None:
                 self.map.center = (chosen["lat"], chosen["lon"])
+        elif self._detail_code is not None or not self.detail.text():
+            self._detail_code = None
+            self.detail.setText("Tap a plane to follow it and see everything it says: who flies it, its type and "
+                                "registration, both altitudes, speeds, climb, squawk, where it is from you and how "
+                                "well it is heard.")
         if here is None and planes and self.map.following:
             self.map.fit([(p[1], p[2]) for p in planes])
         elif here is not None and planes and self.map.selected is None and self.map.following:

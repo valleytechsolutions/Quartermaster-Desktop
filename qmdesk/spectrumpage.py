@@ -126,7 +126,7 @@ class SpectrumChart(QWidget):
             p.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()))
             text = mhz_label(mark, every)
             wide = p.fontMetrics().horizontalAdvance(text) + 8
-            left = min(max(x - wide / 2.0, 0.0), self.width() - wide)
+            left = min(max(x - wide / 2.0, area.left() - 4.0), self.width() - wide)   # clear of "MHz"
             _write(p, QRectF(left, area.bottom() + 3, wide, 16), text, theme.MUTED, 7.5,
                    Qt.AlignmentFlag.AlignHCenter)
             mark += every

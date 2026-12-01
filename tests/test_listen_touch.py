@@ -141,7 +141,7 @@ def test_sensors_never_take_the_stick_listen_has(tmp_path):
     try:
         assert ctl.start_listen(["121500000"]) == ""
         assert ctl.listener.index == 1
-        assert "Listen" in ctl.start_sensors()
+        assert "Radio" in ctl.start_sensors()          # the Radio tab, which was the Listen page
         ctl.stop_listen()
         assert ctl.start_sensors() == ""
         assert ctl.start_listen(["121500000"]) == "" and ctl.listener.index == 0

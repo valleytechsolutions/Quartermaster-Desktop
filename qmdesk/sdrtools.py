@@ -143,7 +143,7 @@ def in_the_way(ctl, index):
     or ""."""
     for h in holders(ctl):
         if h.index == index and h.name == RADIO:
-            return "Listen is using that RTL-SDR stick. Stop Listen first, or plug in another stick."
+            return "Radio is using that RTL-SDR stick. Stop Radio first, or plug in another stick."
         if h.index == index and h.name in (SPECTRUM, CHECK):
             return "%s is using that RTL-SDR stick. Stop it first, or plug in another stick." % (
                 "Spectrum" if h.name == SPECTRUM else "The stick's check")

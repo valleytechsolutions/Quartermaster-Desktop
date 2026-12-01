@@ -887,7 +887,7 @@ class WardrivePage(Page):
         if kind == SKY:
             items = (("Show the aircraft on the map", "drive_map_planes", "show_planes"),
                      ("Show where they flew", "drive_map_trails", "show_trails"))
-            page, words = "Aircraft", "Open the Aircraft page"
+            page, words = "Aircraft", "Open the Aircraft tab"
         else:
             items = (("Show the LoRa nodes on the map", "drive_map_mesh", "show_mesh"),)
             page, words = "LoRa", "Open the LoRa page"

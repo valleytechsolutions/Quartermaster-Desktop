@@ -304,11 +304,11 @@ class Controller:
     def _free_first_stick(self):
         """The wardrive logs aircraft with the first stick: what holds it now lets go before the drive starts, so the
         drive's receiver gets it at once instead of retrying half a minute later. Done here and now, not on a thread.
-        With a second stick plugged in, Listen uses that one and both run."""
+        With a second stick plugged in, Radio uses that one and both run."""
         if self.listening() and self.listener.index == 0:
             listener, self.listener = self.listener, None
             listener.stop()
-            self.listen_note = "Listen stopped: the wardrive logs aircraft with this stick. Plug in a second " \
+            self.listen_note = "Radio stopped: the wardrive logs aircraft with this stick. Plug in a second " \
                                "stick to do both."
         sky = self.sky
         if sky is not None and not self.demo:

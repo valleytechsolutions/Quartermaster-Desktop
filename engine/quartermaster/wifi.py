@@ -320,6 +320,9 @@ class AdapterScanner:
             previous = fresh
 
 
+STOP_WAIT = 0.5    # seconds stop() waits for sweeps under way to finish
+
+
 class WifiFleet:
     """One scan thread per adapter; results are pushed to `sink(networks, adapter)`.
 
@@ -408,8 +411,12 @@ class WifiFleet:
             self.running = {}
         for _, gone, thread in entries:
             gone.set()
+        # A sweep under way can take several seconds to come back. Waiting for it would freeze the window that
+        # pressed Stop, and nothing is lost by not waiting: a sweep that ends after its stop is never handed on
+        # (see _loop), and the wardrive no longer writes rows once it has stopped. The threads end by themselves.
+        deadline = time.monotonic() + STOP_WAIT
         for _, _, thread in entries:
-            thread.join(timeout=25)
+            thread.join(timeout=max(0.0, deadline - time.monotonic()))
 
     def status(self):
         return [{"interface": s.interface, "method": s.method, "sweeps": s.sweeps,

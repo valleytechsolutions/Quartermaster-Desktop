@@ -81,14 +81,11 @@ class LiveModel(QAbstractTableModel):
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         row = self.rows[index.row()]
         col = index.column()
+        if role == Qt.ItemDataRole.UserRole:  # sorting: asked for twice per comparison, so only this column
+            return self._SORT[col](self, row)
         fresh = self.mark_new and row.get("since", 99) < NEW_FOR
         if role == Qt.ItemDataRole.DisplayRole:
             return self._text(row, col)
-        if role == Qt.ItemDataRole.UserRole:  # sorting
-            return [row["type"], row["name"].lower(), row["mac"], self.vendor(row["mac"]).lower(),
-                    row["channel"] or 0, row["band"], row["security"],
-                    row["rssi"] if row["rssi"] is not None else -999,
-                    row["best"] if row["best"] is not None else -999, row["sightings"], -row["age"]][col]
         if role == Qt.ItemDataRole.UserRole + 1:  # the signal bars
             return row["rssi"]
         if role == Qt.ItemDataRole.BackgroundRole and fresh:
@@ -123,6 +120,13 @@ class LiveModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.TextAlignmentRole and col in (COL["Ch"], COL["Best"], COL["Seen"], COL["Last"]):
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         return None
+
+    _SORT = (lambda self, row: row["type"], lambda self, row: row["name"].lower(), lambda self, row: row["mac"],
+             lambda self, row: self.vendor(row["mac"]).lower(), lambda self, row: row["channel"] or 0,
+             lambda self, row: row["band"], lambda self, row: row["security"],
+             lambda self, row: row["rssi"] if row["rssi"] is not None else -999,
+             lambda self, row: row["best"] if row["best"] is not None else -999,
+             lambda self, row: row["sightings"], lambda self, row: -row["age"])
 
     def _text(self, row, col):
         name = self.COLUMNS[col]
@@ -187,9 +191,11 @@ class SortProxy(QSortFilterProxyModel):
 
     open_only = False
 
-    def lessThan(self, left, right):
-        return (self.sourceModel().data(left, Qt.ItemDataRole.UserRole) <
-                self.sourceModel().data(right, Qt.ItemDataRole.UserRole))
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        # The model gives each column's real value for sorting; Qt compares them itself, much faster than a
+        # comparison written in Python, which ran thousands of times a second while driving.
+        self.setSortRole(Qt.ItemDataRole.UserRole)
 
     def filterAcceptsRow(self, source_row, source_parent):
         if self.open_only:
@@ -1155,9 +1161,18 @@ class WardrivePage(Page):
             self._milestones(st.get("wifi", 0))
 
     def distance(self):
-        """Metres driven on this drive."""
+        """Metres driven on this drive. The route only grows (its last point may gain finds, never move), so
+        only the new part is added each second instead of the whole drive again."""
         route = self.ctl.route
-        return sum(distance_m(a[:2], b[:2]) for a, b in zip(route, route[1:]))
+        held = getattr(self, "_distance", None)
+        if held is None or held[0] is not route or held[1] > len(route) or \
+                (held[1] and route[held[1] - 1][:2] != held[3]):
+            held = (route, 0, 0.0, None)
+        _, done, metres, _ = held
+        for a, b in zip(route[max(0, done - 1):], route[max(1, done):]):
+            metres += distance_m(a[:2], b[:2])
+        self._distance = (route, len(route), metres, route[-1][:2] if route else None)
+        return metres
 
     def refresh(self):
         ctl = self.ctl
@@ -1170,9 +1185,12 @@ class WardrivePage(Page):
                                       getattr(self.window(), "stack", None) is not None and
                                       self.window().stack.currentWidget() is self)
             self.b_start.setText("Stop wardrive" if running else "Start wardrive")
-            self.b_start.setObjectName("danger" if running else "primary")
-            self.b_start.style().unpolish(self.b_start)
-            self.b_start.style().polish(self.b_start)
+            look = "danger" if running else "primary"
+            if self.b_start.objectName() != look:
+                # Restyling a button costs a style sheet pass: only when it changes, not every second.
+                self.b_start.setObjectName(look)
+                self.b_start.style().unpolish(self.b_start)
+                self.b_start.style().polish(self.b_start)
         miles = units.imperial(ctl.cfg, ctl.prefs)
         bands = st.get("bands") or {}
         total = st.get("total", 0)
@@ -1227,7 +1245,11 @@ class WardrivePage(Page):
         self.map.set_heat(ctl.heat)
         if ctl.points is not self._points_from:
             self._points_from = ctl.points
-            self.map.set_points([(lat, lon, QColor(theme.device_color(kind, band)), 6.0 if kind == WIFI else 3.5)
+            colors = {}
+            for _lat, _lon, kind, band in ctl.points:
+                if (kind, band) not in colors:
+                    colors[(kind, band)] = QColor(theme.device_color(kind, band))
+            self.map.set_points([(lat, lon, colors[(kind, band)], 6.0 if kind == WIFI else 3.5)
                                  for lat, lon, kind, band in sorted(ctl.points, key=lambda p: p[2] == WIFI)])
 
         samples = self.rate.samples

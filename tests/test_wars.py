@@ -283,6 +283,27 @@ def test_pins_scale_and_ground_on_the_wardrive_map(app, tmp_path):
         assert page.pins.items == [] and json.loads((tmp_path / pins.FILE).read_text()) == []
         page.drop_pin()
         assert len(pins.Pins(tmp_path).items) == 1               # kept on disk
+        # A finger on the note: the note lies over the map, and the map must not take it as a tap of its own
+        # (that closed the note and kept the pin, in 0.2.31).
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+        pin = page.pins.items[0]
+        page.map.follow(False)                                  # the demo drive moves on: hold the map still
+        page.map.center = (pin["lat"], pin["lon"])
+        page.map.update()
+        settle(app, 0.1)
+        spot = page.map.to_screen(pin["lat"], pin["lon"])
+        finger = QTest.createTouchDevice()
+        for widget, at in ((page.map, QPoint(int(spot.x()), int(spot.y()) - 12)), (page.pick_note, None)):
+            at = widget.mapTo(w, at if at is not None else widget.rect().center())
+            QTest.touchEvent(w, finger).press(0, at)
+            settle(app, 0.05)
+            QTest.touchEvent(w, finger).release(0, at)
+            settle(app, 0.4)
+            if widget is page.map:
+                assert page.map.selected == ("pin", pin["when"]) and page.pick_note.isVisible()
+        assert page.pins.items == [] and not page.pick_note.isVisible()
+        page.drop_pin()
         # The scale bar: a round distance, in the road's units.
         page.map.miles = False
         px, words = page.map.scale()

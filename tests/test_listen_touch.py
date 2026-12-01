@@ -229,7 +229,7 @@ def test_the_aircraft_page_marks_and_filters_military(app, tmp_path):
         names = [page.table.item(r, 0).text() for r in range(page.table.rowCount())]
         assert len(names) == 7 and sum(n.startswith("★") for n in names) == 1
         assert "1 military" in page.count.text()
-        assert any(p[-1] for p in page.map.planes)
+        assert any(p[7] for p in page.map.planes)       # the military flag; the last one says "on the ground"
         page.filter.setCurrentIndex(page.filter.findData("military"))
         page._filtered(0)
         assert page.table.rowCount() == 1 and page.table.item(0, 0).text() == "★ RCH871"

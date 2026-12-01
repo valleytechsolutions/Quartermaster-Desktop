@@ -56,7 +56,7 @@ narrow band and slower for a wide one.
   frequency: `frequency_mhz, db, peak_db`.
 
 The bands: FM radio, Airband, 2 m ham, Marine VHF, Weather, 70 cm ham, 433 MHz ISM, FRS / GMRS, 868 MHz ISM, 915 MHz
-ISM and ADS-B 1090. **Custom** takes any start and end from 24 to 1766 MHz, at most 500 MHz apart. A band is cut into
+ISM and ADS-B 1090. **Your own start and end** takes any range from 24 to 1766 MHz, at most 500 MHz apart. A band is cut into
 at most 600 slices, so a wide band shows less detail than a narrow one; scan wide to find where something is, then
 narrow to look at it. A look wider than 300 MHz is measured in whole 1 MHz slices and ends on a whole one.
 

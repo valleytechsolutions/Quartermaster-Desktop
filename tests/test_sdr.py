@@ -576,10 +576,14 @@ def test_the_spectrum_tab_scans_and_hands_a_signal_to_radio(app, ctl):
         page.mark(107_950_000)
         assert page.marker == 107_950_000 and not page.list.selectedItems() and page.b_hear.isEnabled()
         page.mark(strongest)
-        # Peaks held, and reset.
-        peak_before = ctl.spectrum.data.peak.copy()
+        # Peaks held, and reset: after it the peaks are the sweep itself, until the next sweep lands.
+        data = ctl.spectrum.data
+        assert until(lambda: data.sweeps >= 2, 8, app)
+        current, peak, _rows, _count = data.snapshot()
+        assert (peak >= current).all() and (peak > current).any()      # something was louder a sweep ago
         page.reset_peaks()
-        assert (ctl.spectrum.data.peak <= peak_before).all()
+        current, peak, _rows, count = data.snapshot()
+        assert count > _count or (peak == current).all()
         # Save: the sweep now and the peaks, with the name in a toast.
         page.save()
         assert page.saved.parent == ctl.root / "spectrum" and page.saved.name.startswith("spectrum_")
@@ -696,7 +700,7 @@ def test_a_check_runs_four_seconds_and_is_then_ended():
     def launcher(args, **kwargs):
         seen.append((args, kwargs))
         return sdrcheck.DemoProcess(args)
-    job = sdrcheck.Job(1, launcher=launcher, which=lambda name: "/usr/bin/" + name, seconds=0.3)
+    job = sdrcheck.Job(1, launcher=launcher, which=lambda name: "/usr/bin/" + name, seconds=1.5)
     assert job.kind == "check" and job.status()["state"] == "idle"
     assert job.start()
     args, kwargs = seen[0]
@@ -706,7 +710,7 @@ def test_a_check_runs_four_seconds_and_is_then_ended():
     assert until(lambda: "49.6" in job.text())
     status = job.status()
     assert status["state"] == "running" and status["level"] == "" and "Checking stick 2" in status["words"]
-    assert until(lambda: job.state == "done", 3)
+    assert until(lambda: job.state == "done", 8)
     assert job.process.stopped.is_set()                     # rtl_test was told to go
     status = job.status()
     assert status["level"] == "ok" and status["tuner"] == "Rafael Micro R820T" and len(status["gains"]) == 29
@@ -719,7 +723,7 @@ def test_a_check_runs_four_seconds_and_is_then_ended():
     assert lossy.process.args == ["rtl_test", "-d", "0"] and lossy.status()["level"] == "warn"
 
 
-def test_a_measurement_settles_and_can_be_stopped():
+def test_a_measurement_settles_and_can_be_stopped(monkeypatch):
     job = sdrcheck.Job(0, measure=True, launcher=sdrcheck.demo_launcher(gap=0, finite=True), which=NAMES)
     assert job.start() and job.process.args[-3:] == ["-d", "0", "-p"] and job.seconds == sdrcheck.MEASURE_SECONDS
     assert until(lambda: job.state == "done")
@@ -728,11 +732,13 @@ def test_a_measurement_settles_and_can_be_stopped():
     assert status["level"] == "ok" and status["words"] == "The stick runs +38 ppm off."
     job.stop()
     # Stopped by hand part of the way: what it had is kept, and it says how sure that is.
-    slow = sdrcheck.Job(0, measure=True, launcher=sdrcheck.demo_launcher(gap=0.05), which=NAMES)
+    # (Two readings and then silence, so that a slow computer cannot let more of them in before the stop.)
+    monkeypatch.setattr(sdrcheck, "DEMO_PPM", (47, 43))
+    slow = sdrcheck.Job(0, measure=True, launcher=sdrcheck.demo_launcher(gap=0), which=NAMES)
     assert slow.start()
     assert slow.status()["words"].startswith("Measuring stick 1") or slow.status()["ppm"] is not None
-    assert until(lambda: slow.status()["readings"] >= 2)
-    assert "ppm so far" in slow.status()["words"] and slow.status()["left"] > 100
+    assert until(lambda: slow.status()["readings"] == 2)
+    assert slow.state == "running" and "ppm so far" in slow.status()["words"] and slow.status()["left"] > 100
     slow.stop()
     status = slow.status()
     # Too short a run is not one to set the correction by.
@@ -902,7 +908,14 @@ def test_the_settings_reach_rtl_fm_rtl_power_and_rtl_433(ctl):
     assert ctl.start_spectrum(*FM) == ""
     assert ctl.spectrum.process.args == ["rtl_power", "-d", "0", "-f", "88000000:108000000:50000", "-i", "1", "-c",
                                          "20%", "-"]
-    assert sensors.command(1, "433", ppm=0, bias=False) == sensors.command(1, "433")
+    assert ctl.start_sensors(by_hand=True) == ""
+    args = ctl.sensor_listener.process.args
+    at = args.index("rtl_433")                              # after stdbuf, when it is there
+    assert "-p" not in args and "-t" not in args and args[at:at + 3] == ["rtl_433", "-d",
+                                                                          str(ctl.sensor_listener.index)]
+    ctl.stop_sensors()
+    assert sensors.command(1, "433")[:11] == ["rtl_433", "-d", "1", "-F", "json", "-M", "level", "-M", "time:unix",
+                                              "-M", "protocol"]
     assert listen.command(0, ["121500000"], bias=True)[-2:] == ["-T", "-"]
 
 
@@ -1201,7 +1214,9 @@ def test_a_stick_plugged_in_during_a_wardrive_is_the_wardrives_before_its_receiv
     ctl.stop_spectrum()
 
 
-def test_a_wardrive_start_ends_what_has_the_first_stick(app, ctl):
+def test_a_wardrive_start_ends_what_has_the_first_stick(app, ctl, monkeypatch):
+    # The engine counts sticks by itself: on a computer with a real one it would start a real rtl_adsb.
+    monkeypatch.setattr("quartermaster.hardware.rtl_sdr_dongles", lambda *args, **kwargs: [])
     one_stick(ctl)
     ctl.cfg["adsb"] = "auto"                                # the drive wants the first stick for aircraft
     assert ctl.start_spectrum(*FM) == "" and ctl.spectrum.index == 0

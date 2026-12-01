@@ -7,7 +7,7 @@
 | A Wi-Fi adapter | Yes | The built-in one works. More USB adapters scan more bands at once, and a spare one lets Deep scan listen. A 6 GHz (Wi-Fi 6E or 7) adapter finds 6 GHz networks. |
 | Bluetooth | Recommended | The built-in one works. |
 | A GPS receiver | For wardriving | Any USB GPS (u-blox and the like), or one already served by `gpsd`. Without a fix, nothing is logged. |
-| An RTL-SDR stick | For Aircraft | Any RTL2832U stick with a 1090 MHz antenna. |
+| An RTL-SDR stick | For the ADS-B page: Aircraft, Radio, Spectrum and Sensors | Any RTL2832U stick. A 1090 MHz antenna for aircraft. A second stick lets two of them run at once. |
 | Quartermaster Nodes | Optional | ESP32-C5, C3, C6 and S3 boards scanning beside your adapters. |
 
 ![The boot screen](screenshots/boot.png)
@@ -31,7 +31,7 @@
 | Wardrive | Numbers, map and live list while you log. |
 | Recon | Radar of what is around you, flagged devices and alerts. |
 | Foxhunt | Walk or drive to one device. |
-| Aircraft | Live plane map from an RTL-SDR stick. |
+| ADS-B | Everything an RTL-SDR stick does, in tabs: the live plane map, Radio, Spectrum, Sensors and the stick's check and settings. See [ADS-B and the RTL-SDR toolkit](RTL-SDR.md). |
 | Plan | Draw a drive to cover. |
 | Logs | Every log and where it has been uploaded. Open one to see everything in it, kind by kind, on a map. |
 | Hardware | Everything plugged in: Wi-Fi, Bluetooth, GPS, RTL-SDR and ESP32 boards, and the fix for any adapter that does not start. |

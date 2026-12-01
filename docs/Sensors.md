@@ -2,20 +2,25 @@
 
 ![Sensors](screenshots/sensors.png)
 
-The Sensors page lists what an RTL-SDR stick hears on the sub-GHz bands through
+**Sensors** is a tab of the **ADS-B** page. See [ADS-B and the RTL-SDR toolkit](RTL-SDR.md) for the other tabs.
+
+It lists what an RTL-SDR stick hears on the sub-GHz bands through
 [rtl_433](https://github.com/merbanan/rtl_433): tyre pressure sensors, weather stations, utility meters, doorbells,
 alarm sensors and remotes. It only listens. Each sensor gets one row, with what it last said, how strong it was, how
 often it was heard and over how much of your route.
 
 ## What you need
 
-- An RTL-SDR stick. Aircraft use the first stick while they are on or on Auto, so sensors take a **second stick**. With
-  only one stick, turn **Aircraft** off in Settings and sensors use it.
+- An RTL-SDR stick. Pressing **Listen** here uses a stick that is free, the last one first. With only one stick it
+  takes it from the Aircraft, Radio or Spectrum tab, and a note says what stopped.
+- Along with a wardrive, sensors take a **second stick**, because the wardrive logs aircraft with the first while
+  Aircraft are on or on Auto. With only one stick, turn **Aircraft** off in Settings and sensors use it.
 - `rtl_433`. The installer adds it (`sudo apt install rtl-433`). The page says so when it is missing.
 
 ## Listening
 
-- **Listen** starts it at once. **Stop** ends it.
+- **Listen** starts it at once. **Stop** ends it. While a wardrive is using every stick, Listen says so: the wardrive
+  keeps its sticks until it ends.
 - With **Settings > Network watch and sensors > Sensors** on **Auto** (the default), it also listens with every
   wardrive whenever a stick is free, and stops with the wardrive.
 - **Sensor frequencies** on Auto picks from your country: 315 and 433.92 MHz in the Americas and Japan, 433.92 and

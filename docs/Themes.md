@@ -36,7 +36,8 @@ The choice is kept as `"theme"` in `~/.config/quartermaster-desktop/desktop.json
 
 ## Pictures of every page
 
-`tools/themeshots.py` takes a picture of every page in every theme, at 960x600 and in portrait, from the demo:
+`tools/themeshots.py` takes a picture of every page, and of every tab of the ADS-B page, in every theme, at 960x600 and
+in portrait, from the demo:
 
     QT_QPA_PLATFORM=offscreen python3 tools/themeshots.py /tmp/themes
 

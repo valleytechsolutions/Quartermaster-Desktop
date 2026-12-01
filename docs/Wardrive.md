@@ -79,7 +79,8 @@ was heard best), with a ring each time a packet comes in. The **LORA** bar says 
 ten minutes, how many in all, how many packets this drive has logged, and the last one heard with its signal.
 
 Tap a bar to choose what the map shows (the planes, their trails, the LoRa nodes), to fit the map to the planes for
-a look around (it comes back to you by itself), or to open the Aircraft or LoRa page. Your choice is remembered.
+a look around (it comes back to you by itself), or to open the Aircraft tab or the LoRa page. Your choice is
+remembered.
 
 The map uses OpenStreetMap. With [offline maps](Offline-maps.md) it works with no connection.
 

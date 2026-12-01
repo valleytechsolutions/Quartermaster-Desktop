@@ -57,16 +57,21 @@ of it sits a desktop app.
   LoRa radio or ESP32 board and it is used straight away. Add, pair and flash Quartermaster Nodes from the app.
 - **[Foxhunt](docs/Recon-and-Foxhunt.md#foxhunt)**: walk or drive to one device, with a signal meter, warmer or
   colder, Geiger clicks and its likely place on the map.
-- **[Aircraft](docs/Aircraft.md)**: a live map of the planes an RTL-SDR stick hears, each pointing where it flies,
-  with everything each one says and military aircraft marked with a star.
-- **[Listen](docs/Listen.md)**: hear airband, weather radio, marine, family radios, ham and FM with an RTL-SDR stick,
-  scan, and record. Receive only.
+- **[ADS-B and the RTL-SDR toolkit](docs/RTL-SDR.md)**: everything an RTL-SDR stick does on one page, a tab for
+  each: Aircraft, Radio, Spectrum, Sensors and the Stick itself. Receive only.
+  - **[Aircraft](docs/Aircraft.md)**: a live map of the planes the stick hears, each pointing where it flies, with
+    everything each one says and military aircraft marked with a star.
+  - **[Radio](docs/Listen.md)**: hear airband, weather radio, marine, family radios, ham and FM, scan, and record.
+  - **[Spectrum](docs/RTL-SDR.md#spectrum)**: scan a band and see what is on the air, with the peaks held, a
+    waterfall and the strongest signals listed. Tap one to hear it on Radio.
+  - **[Sensors](docs/Sensors.md)**: tyre pressure sensors, weather stations, meters and remotes heard through
+    rtl_433, and a **Car following you?** alert when a car's tyre sensors keep turning up along your route.
+  - **[Stick](docs/RTL-SDR.md#stick)**: what each stick is doing, a check of the stick, its frequency error measured
+    and corrected, the gain for aircraft and the bias tee.
 - **[LoRa](docs/LoRa.md)**: plug in a Meshtastic or MeshCore radio, or a USB LoRa stick such as the Elecrow
   MeshStick or Glytch Mesh Mod, and every node it hears is mapped, listed and logged packet by packet, ready for
   WDGWars and Wardrift. Message over the mesh on its channels or node to node, and pick its preset (LongFast,
   LongTurbo and the rest).
-- **[Sensors](docs/Sensors.md)**: tyre pressure sensors, weather stations, meters and remotes heard through rtl_433,
-  and a **Car following you?** alert when a car's tyre sensors keep turning up along your route.
 - **[Plan a drive](docs/Plan-a-drive.md)**: draw the streets you mean to cover and see how much you have done, with
   WDGWars territory and White Rabbit targets over the map (also on the Wardrive map).
 - **[Analyze](docs/Analyze.md)**: after a drive, the route, security, most seen networks, vendors (OUI) and every
@@ -96,6 +101,7 @@ of it sits a desktop app.
 | ![Hardware](docs/screenshots/hardware.png) Hardware | ![Nodes](docs/screenshots/nodes.png) Nodes |
 | ![Stats](docs/screenshots/stats.png) Stats | ![Logs](docs/screenshots/logs.png) Logs |
 | ![LoRa](docs/screenshots/lora.png) LoRa | ![Sensors](docs/screenshots/sensors.png) Sensors |
+| ![Spectrum](docs/screenshots/spectrum.png) Spectrum | ![Stick](docs/screenshots/stick.png) RTL-SDR stick |
 | ![Boot](docs/screenshots/boot.png) Start | |
 
 ## Runs on

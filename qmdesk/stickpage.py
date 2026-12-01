@@ -12,6 +12,12 @@ from . import sdrcheck, sdrset, sdrtools, theme
 from .widgets import Chip, Page, Regrid, button, card, label
 
 
+# What a stick is doing, short enough for a chip (sdrtools.holders has the long words).
+SHORT_USE = {"being checked": "Checking", "measuring its frequency error": "Measuring",
+             "the wardrive, logging aircraft": "Wardrive: aircraft",
+             "the wardrive, listening for sensors": "Wardrive: sensors"}
+
+
 def _gone(widget):
     """A row that is rebuilt: off the page at once, not only when Qt gets round to deleting it."""
     if widget is not None:
@@ -319,14 +325,17 @@ class StickPage(Page):
                         _gone(item.layout().takeAt(0).widget())
             self._use_chips = []
             for i, stick in enumerate(sticks):
-                row = QHBoxLayout()
-                row.setSpacing(8)
-                row.addWidget(label("Stick %d" % (i + 1), None, 10.5, QFont.Weight.DemiBold))
+                # Its number and what it is doing on one line, what it is under them: whole on a narrow screen too.
+                row = QGridLayout()
+                row.setHorizontalSpacing(8)
+                row.setVerticalSpacing(1)
+                row.setColumnStretch(0, 1)
+                row.addWidget(label("Stick %d" % (i + 1), None, 10.5, QFont.Weight.DemiBold), 0, 0)
+                chip = Chip("Free")
+                row.addWidget(chip, 0, 1, Qt.AlignmentFlag.AlignRight)
                 about = label("%s  ·  USB port %s  ·  %s" % (stick.get("label") or "RTL-SDR", stick.get("port", "?"),
                                                              stick.get("usb_id", "")), "muted", 9, wrap=True)
-                row.addWidget(about, 1)
-                chip = Chip("Free")
-                row.addWidget(chip, 0, Qt.AlignmentFlag.AlignTop)
+                row.addWidget(about, 1, 0, 1, 2)
                 self._use_chips.append(chip)
                 self.stick_rows.addLayout(row)
             chosen = self._index()
@@ -347,7 +356,8 @@ class StickPage(Page):
                 "for aircraft; a wardrive keeps its sticks until it ends.")
         for i, chip in enumerate(self._use_chips):
             words = uses.get(i)
-            chip.set((words[0].upper() + words[1:]) if words else "Free", "ok" if words else "")
+            chip.set(SHORT_USE.get(words, words) if words else "Free", "ok" if words else "")
+            chip.setToolTip("Stick %d: %s" % (i + 1, words) if words else "Nothing is using this stick")
 
     def refresh(self):
         ctl = self.ctl

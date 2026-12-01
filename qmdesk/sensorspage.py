@@ -28,11 +28,12 @@ class SensorsPage(Page):
     def __init__(self, ctl, parent=None):
         super().__init__(ctl, parent)
         lay = page_layout(self)
-        lay.addWidget(label("Tyre pressure sensors, weather stations, utility meters, doorbells and remotes, heard "
-                            "with rtl_433 on an RTL-SDR stick. It only listens. A car whose tyre sensors keep "
-                            "turning up along your route, kilometres apart, raises a Car following you? alert "
-                            "while you wardrive. Mark your own car's sensors as yours so they never do.", "help",
-                            9.5, wrap=True))
+        self.help = label("Tyre pressure sensors, weather stations, utility meters, doorbells and remotes, heard "
+                          "with rtl_433 on an RTL-SDR stick. It only listens. A car whose tyre sensors keep "
+                          "turning up along your route, kilometres apart, raises a Car following you? alert "
+                          "while you wardrive. Mark your own car's sensors as yours so they never do.", "help",
+                          9.5, wrap=True)
+        lay.addWidget(self.help)
         stats = self.counters = Reflow(min_width=112)
         self.cards = {}
         for key, title, color in (("all", "Sensors", theme.GOLD), (sensors.TYRE, "Tyre sensors", theme.CYAN),
@@ -54,9 +55,10 @@ class SensorsPage(Page):
         # Too narrow for every column: the least useful step aside first, and come back when there is room.
         fit_columns(self.table, (0, 3, 2, 8, 4, 1, 5, 7, 6))
         lay.addWidget(self.table, 1)
-        lay.addWidget(label("Select your car's tyre sensors and press Mine (again to undo), or press My car while "
-                            "driving to mark the four strongest. Gold rows are yours; red rows seemed to follow you.",
-                            "muted", 8.5, wrap=True))
+        self.foot = label("Select your car's tyre sensors and press Mine (again to undo), or press My car while "
+                          "driving to mark the four strongest. Gold rows are yours; red rows seemed to follow you.",
+                          "muted", 8.5, wrap=True)
+        lay.addWidget(self.foot)
         self._keys = []
         self._sig = None
         self.b_listen = button("Listen", "primary", self.toggle)
@@ -65,9 +67,12 @@ class SensorsPage(Page):
         return [self.b_listen, button("Mine", None, self.mark_mine), button("My car", None, self.my_car_now)]
 
     def set_shape(self, shape):
-        """Portrait: a shorter name on the folder button, so the state and its note keep the room."""
+        """Portrait: a shorter name on the folder button, so the state and its note keep the room. A short
+        screen: the words above and under the list step aside, so the list has rows to show."""
         super().set_shape(shape)
         self.b_folder.setText("Folder" if shape == "narrow" else "Open folder")
+        self.help.setVisible(shape != "short")
+        self.foot.setVisible(shape != "short")
 
     def toggle(self):
         if self.ctl.sensors_running():

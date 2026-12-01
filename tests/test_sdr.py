@@ -728,7 +728,8 @@ def test_the_stick_tab_checks_measures_and_sets(app, ctl):
         assert ctl.stick_job.state == "running" and not ctl.stick_job.measure
         page.refresh()
         assert page.b_check.text() == "Checking…" and not page.b_check.isEnabled()
-        assert [c.text() for c in page._use_chips] == ["Being checked", "Free"]
+        assert [c.text() for c in page._use_chips] == ["Checking", "Free"]
+        assert page._use_chips[0].toolTip() == "Stick 1: being checked"
         page.toggle_measure()                               # a measurement takes the stick over from the check
         assert ctl.stick_job.measure and ctl.stick_job.state == "running"
         page.refresh()

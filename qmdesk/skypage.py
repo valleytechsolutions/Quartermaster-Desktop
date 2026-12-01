@@ -342,6 +342,14 @@ class AircraftPage(Page):
         total = max(400, (self.split.height() if narrow else self.split.width()))
         self.split.setSizes([total * 3 // 5, total * 2 // 5])
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # A very short page (the tab on an 800 x 480 screen): the colour key and the room kept for a plane's
+        # details go to the list of planes.
+        tight = event.size().height() < 400
+        self.legend.setVisible(not tight)
+        self.detail_box.setMinimumHeight(44 if tight else 70)
+
     def actions(self):
         self.b_listen = button("Listen", "primary", self.toggle)
         return [self.b_listen]

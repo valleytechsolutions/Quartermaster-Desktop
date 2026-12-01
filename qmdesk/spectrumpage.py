@@ -522,7 +522,6 @@ class SpectrumPage(Page):
         narrow = shape == "narrow"
         stack(self.controls, narrow)
         stack(self.body, narrow)
-        self.help.setVisible(shape != "short")
         self.side.setMinimumWidth(0 if narrow else 214)
         self.side.setMaximumWidth(16777215 if narrow else 260)
         self._list_height()
@@ -530,9 +529,12 @@ class SpectrumPage(Page):
                                 QSizePolicy.Policy.Maximum if narrow else QSizePolicy.Policy.Preferred)
 
     def _list_height(self):
-        """Portrait: the list keeps to a few rows on a small screen, so the pictures keep the room."""
+        """The pictures come first. A short screen drops the words on top; a small portrait one drops them too
+        and keeps the list of signals to a few rows, which scroll."""
+        small = self.shape == "narrow" and self.height() < 700
+        self.help.setVisible(self.shape != "short" and not small)
         if self.shape == "narrow":
-            self.list.setMaximumHeight(150 if self.height() < 760 else 262)
+            self.list.setMaximumHeight(118 if small else 150 if self.height() < 800 else 262)
         else:
             self.list.setMaximumHeight(16777215)
 

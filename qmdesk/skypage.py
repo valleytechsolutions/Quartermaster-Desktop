@@ -191,7 +191,8 @@ def plane_facts(r, miles, now=None):
     if r["lat"] is not None:
         where.append(("Position", "%.5f, %.5f" % (r["lat"], r["lon"]), None))
     else:
-        where.append(("Position", "not sent yet. Many military and older aircraft never send one", None))
+        # It may have sent one that could not be placed yet: no word here says it never did.
+        where.append(("Position", "not known yet. Many military and older aircraft never send one", None))
     if r["km"] is not None:
         where.append(("Distance", units.distance(r["km"] * 1000.0, miles), None))
     if r.get("bearing") is not None:
@@ -466,7 +467,7 @@ class AircraftPage(Page):
         placed = sum(1 for r in rows if r["lat"] is not None)
         words = "%d aircraft  ·  %d on the map" % (len(every), placed)
         if len(rows) > placed:
-            words += "  ·  %d sent no position" % (len(rows) - placed)
+            words += "  ·  %d with no position yet" % (len(rows) - placed)
         if military:
             words += "  ·  %d military" % military
         if shown != "all":

@@ -171,12 +171,59 @@ def test_a_plane_on_the_ground_is_placed_and_says_so():
     # A parked plane tells no heading.
     d.frame(surface(PLANE, lat, lon + 0.0002, 0, movement=1), 8.0)
     assert plane.gs == 0.0 and plane.track is None
-    # One too far to be heard on the ground is not placed from the stick: it would be a guess.
-    other = PLANE + 1
-    far = away(HERE, 120, 10)
+
+
+def test_a_ground_message_from_far_away_is_never_put_a_zone_off():
+    """One half read from the stick puts a plane 110 to 230 km away 167 km from where it is, close to you. Both
+    halves have to give the same place; whatever is placed, or kept to be placed, is where the plane is."""
+    def hear(km, bearing, halves, step):
+        d = modes.Decoder()
+        d.receiver = HERE
+        lat, lon = away(HERE, km, bearing)
+        for i, odd in enumerate(halves):
+            d.frame(surface(PLANE, lat, lon, odd), 10.0 + i * step)
+        plane = d.planes[PLANE]
+        for kept in ((plane.lat, plane.lon) if plane.placed else None, plane.held):
+            if kept is not None:
+                assert modes.distance_km(kept[0], kept[1], lat, lon) < 0.05, (km, bearing, halves)
+        return plane.placed
+
+    for bearing in range(0, 360, 5):
+        for km in range(86, 235, 4):
+            # Both halves, in turn. Past the corner of the half zone around the stick (118 km) there is no telling.
+            assert not hear(km, bearing, (0, 1, 0, 1), 1.0) or km < 122, (km, bearing)
+            assert not hear(km, bearing, (0, 0, 0), 5.0), (km, bearing)           # a parked plane, one half heard
+            assert not hear(km, bearing, (1, 1, 1), 5.0), (km, bearing)
+        for km in (1, 20, 50, 80):
+            assert hear(km, bearing, (0, 1), 1.0), (km, bearing)                  # near: both halves place it
+            assert hear(km, bearing, (1, 0), 5.0), (km, bearing)
+            assert not hear(km, bearing, (0, 0, 0), 5.0), (km, bearing)           # and one half alone never does
+
+
+def test_a_plane_that_lands_far_away_stays_where_it_is():
+    """Tracked in the air 150 km away, then it sends the ground message: its own last place is what that is read
+    from, not the stick, so it does not jump 167 km to beside you."""
+    d = modes.Decoder()
+    d.receiver = HERE
+    lat, lon = away(HERE, 150, 90)
     for i in range(4):
-        d.frame(surface(other, far[0], far[1], i & 1), 10.0 + i)
-    assert not d.planes[other].placed and d.planes[other].held is None
+        d.frame(airborne(PLANE, lat, lon, 3000, i & 1), 1.0 + i)
+    plane = d.planes[PLANE]
+    assert plane.placed and modes.distance_km(plane.lat, plane.lon, lat, lon) < 0.02
+    for i in range(6):
+        d.frame(surface(PLANE, lat, lon, i & 1, movement=90), 6.0 + i)
+        assert plane.placed and modes.distance_km(plane.lat, plane.lon, lat, lon) < 0.02
+    assert plane.alt_baro == "ground"
+    # Long after its last place, with only the stick to go by, it is not placed anew: the old place is not moved.
+    for i in range(6):
+        d.frame(surface(PLANE, lat, lon, i & 1, movement=1), 400.0 + i)
+        assert modes.distance_km(plane.lat, plane.lon, lat, lon) < 0.02 and plane.pos_time < 20
+    # It takes off: a ground half and an air half are never read as one pair.
+    d.frame(surface(PLANE, lat, lon, 0), 500.0)
+    d.frame(airborne(PLANE, lat, lon, 500, 1), 500.5)
+    d.frame(airborne(PLANE, lat, lon, 500, 0), 501.0)
+    d.frame(airborne(PLANE, lat, lon, 500, 1), 501.5)
+    assert plane.placed and plane.pos_time == 501.5 and modes.distance_km(plane.lat, plane.lon, lat, lon) < 0.02
 
 
 def reply(address, feet):
@@ -249,7 +296,7 @@ def test_the_aircraft_page_draws_what_the_real_viewer_decodes(app, tmp_path):
         assert modes.distance_km(drawn["a00001"][1], drawn["a00001"][2], air[0], air[1]) < 0.02
         assert drawn["a00002"][4] == 0                              # on the ground: drawn in the lowest colour
         assert "3 aircraft" in page.count.text() and "2 on the map" in page.count.text()
-        assert "1 sent no position" in page.count.text()
+        assert "1 with no position yet" in page.count.text()
         rows = {page.table.item(r, 0).text(): r for r in range(page.table.rowCount())}
         assert page.table.item(rows["N1A"], 3).text() == "on the ground"       # N1A is what a00002 is registered as
         page.map.grab()

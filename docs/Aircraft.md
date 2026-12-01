@@ -29,6 +29,16 @@ everything it says, in four groups:
   last heard.
 - **Heard**: signal strength, how many messages, first and last heard.
 
+### Listed but not on the map
+
+A plane is drawn once its position is known, and it sends that in two halves. With a GPS fix of your own, one half is
+enough for a plane within 150 km, where it can only be in one place; further out, or with no GPS fix, both halves have
+to be heard within ten seconds of each other. Either way a second message has to agree before the plane is drawn. A
+plane on the ground is drawn once both of its halves give the same place.
+
+The line above the list counts the rest as "with no position yet". Many military and older aircraft never send a
+position: they are listed with their altitude and speed, and never reach the map.
+
 ### Military aircraft
 
 Military and other state aircraft are drawn in a colour of their own with a **★** star, on this map and on the

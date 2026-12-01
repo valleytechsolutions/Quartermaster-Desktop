@@ -906,6 +906,27 @@ def test_a_wardrives_sticks_are_never_taken(ctl):
     ctl.sensor_listener = None
 
 
+def test_a_stick_plugged_in_during_a_wardrive_is_the_wardrives_before_its_receiver_starts(ctl):
+    ctl.demo = False
+    drive = ctl.drive = Tool()
+    # Started with no stick, Aircraft on Auto: no receiver yet. The engine's upkeep starts one a few seconds
+    # after a stick is plugged in. A tool started in between must not get there first.
+    drive.aircraft, drive._sky_waiting, drive.cfg = None, False, {"adsb": "auto"}
+    one_stick(ctl, 0)
+    assert not sdrtools.wardrive_listens(ctl)
+    one_stick(ctl)
+    assert sdrtools.wardrive_listens(ctl)
+    hooks = {"launcher": spectrum.demo_launcher(), "which": NAMES}
+    for why in (ctl.start_listen(["121500000"]), ctl.start_spectrum(*FM, **hooks), ctl.check_stick(0, **hooks)):
+        assert why.startswith("The wardrive is using the only RTL-SDR stick for aircraft"), why
+    assert not ctl.listening() and not ctl.scanning_spectrum() and ctl.stick_job is None
+    # With Aircraft off in Settings the wardrive never wants the stick: the tools have it.
+    drive.cfg = {"adsb": False}
+    assert not sdrtools.wardrive_listens(ctl)
+    assert ctl.start_spectrum(*FM, **hooks) == "" and ctl.spectrum.index == 0
+    ctl.stop_spectrum()
+
+
 def test_a_wardrive_start_ends_what_has_the_first_stick(app, ctl):
     one_stick(ctl)
     ctl.cfg["adsb"] = "auto"                                # the drive wants the first stick for aircraft

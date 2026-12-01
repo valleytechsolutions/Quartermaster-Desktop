@@ -49,10 +49,11 @@ of it sits a desktop app.
   how far, with alerts and tones for cameras, trackers and devices following you, and a signal bar on each flagged
   device that climbs as you get closer. Its History tab charts every past session from the logs: what was found, when
   in the week, what keeps coming back and how close it came.
-- **[What it detects](docs/Detections.md)**: Flock and other plate cameras, Axon body cameras, trackers, drones,
-  skimmers, Wi-Fi Pineapples, Flipper Zeros, Biscuits, Pwnagotchis, deauth floods and evil twins, plus wireless IDS
-  checks: networks that drop their security, spoofed copies of your own networks, Karma access points and malformed
-  network names. All on from the start.
+- **[What it detects](docs/Detections.md)**: Flock and other plate cameras (with or without Deep scan), Axon body
+  cameras, trackers, drones, skimmers, Wi-Fi Pineapples, Flipper Zeros, Biscuits, Pwnagotchis, 18+ adult toys, deauth
+  floods and evil twins, plus wireless IDS checks: networks that drop their security, spoofed copies of your own
+  networks, Karma access points and malformed network names. All on from the start, each with a tone you choose:
+  a crow for Flock, a siren for Axon, and thirteen more.
 - **[Hardware and nodes](docs/Hardware-and-nodes.md)**: plug in any Wi-Fi adapter, Bluetooth dongle, GPS, RTL-SDR,
   LoRa radio or ESP32 board and it is used straight away. Add, pair and flash Quartermaster Nodes from the app.
 - **[Foxhunt](docs/Recon-and-Foxhunt.md#foxhunt)**: walk or drive to one device, with a signal meter, warmer or
@@ -84,8 +85,9 @@ of it sits a desktop app.
   with Quartermaster's own uploader, and exports to KML (Google Earth), GPX and GeoJSON.
 - **[Stats](docs/Stats.md)**: your own numbers, ranks and a month of growth on WiGLE, WDGWars and Wardrift, side by
   side.
-- **[Themes](docs/Themes.md)**: the original Quartermaster look, Light, Dark, WDGWars, Tactical, Arctic and
-  Night Drive, chosen in Settings. Maps, radar and charts follow the theme.
+- **[Themes](docs/Themes.md)**: Dark (the standard Quartermaster look), Light, BWM (black and red), WDGWars
+  (cyberpunk blue and purple), Graphite, Tactical, Arctic and Night Drive, chosen in Settings. Maps, radar and charts
+  follow the theme.
 - It only listens. It never connects to or sends anything to the networks and devices it hears. The one
   exception is LoRa messaging: a message you write on the LoRa page goes out from your own radio.
 

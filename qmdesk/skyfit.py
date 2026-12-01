@@ -12,9 +12,11 @@ the horizon even for one at 50,000 ft, so it can only be in that one zone: the a
 readsb or dump1090 gives once it is told where it stands. A place found this way is still held back until a second
 message agrees with it, as before, and both halves heard together still come first and correct it.
 
-A plane taxiing or parked tells its place in another message, with zones a quarter the size, that the engine
-skips. It is read here from the stick's place (a plane on the ground is never heard from far), or from where the
-plane itself was a moment ago. Its altitude is then "ground", as a readsb says it.
+A plane taxiing or parked tells its place in another message, with zones a quarter the size (167 km), that the
+engine skips. One half of that read from the stick would put a plane 110 to 230 km away a whole zone off, and such
+a plane is heard now and then (from a hill, or one that sends the ground message while it flies). So it is read
+from where the plane itself was a moment ago, or from the stick when both halves, each read alone, give the same
+place: a zone off, the two are 2.8 km apart or more. Its altitude is then "ground", as a readsb says it.
 
 Kept apart from the engine (tools/sync-engine.sh), and put in place by enginefit.apply().
 """
@@ -24,9 +26,10 @@ import math
 from quartermaster import modes
 
 NEAR_KM = 150.0             # a 667 km zone, less the 517 km no plane is heard beyond (the horizon at 50,000 ft)
-GROUND_KM = 60.0            # on the ground a plane is heard from the airport you are at, or drive past
 GROUND_AFTER_S = 120.0      # its own last place serves for this long: it cannot have left the 167 km ground zone
 GROUND_MOVED_KM = 40.0
+GROUND_PAIR_KM = 0.25       # the two halves of one place agree to a few metres; a zone off they are 2.8 km apart
+GROUND_ROLL_KM_S = 0.1      # and it rolls no faster than this between the two (190 knots)
 GROUND_LEFT_S = 15.0        # no word from the ground for this long, and radar replies give its altitude again
 _MOVE = ((124, 124, 175.0, 0.0), (109, 123, 100.0, 5.0), (94, 108, 70.0, 2.0), (39, 93, 15.0, 1.0),
          (13, 38, 2.0, 0.5), (9, 12, 1.0, 0.25), (2, 8, 0.125, 0.125), (1, 1, 0.0, 0.0))
@@ -65,13 +68,27 @@ def _within(fix, ref, km):
 
 
 def _ground_fix(self, plane, odd, lat_cpr, lon_cpr, now):
-    here = self.receiver
-    if here is not None:
-        return _within(surface_local(lat_cpr, lon_cpr, odd, here[0], here[1]), here, GROUND_KM)
+    """(fix or None, whether two messages already agree on it)."""
+    mine = (lat_cpr, lon_cpr, now, True)            # the fourth marks a ground half: never paired with one in the air
+    other = plane.even if odd else plane.odd
+    if odd:
+        plane.odd = mine
+    else:
+        plane.even = mine
     before = (plane.lat, plane.lon, plane.pos_time) if plane.placed else plane.held
     if before is not None and now - before[2] <= GROUND_AFTER_S:
-        return _within(surface_local(lat_cpr, lon_cpr, odd, before[0], before[1]), before, GROUND_MOVED_KM)
-    return None
+        fix = _within(surface_local(lat_cpr, lon_cpr, odd, before[0], before[1]), before, GROUND_MOVED_KM)
+        if fix is not None:
+            return fix, False
+    here = self.receiver
+    if here is None or other is None or len(other) < 4 or not 0 <= now - other[2] <= modes.PAIR_SECONDS:
+        return None, False
+    fix = surface_local(lat_cpr, lon_cpr, odd, here[0], here[1])
+    twin = surface_local(other[0], other[1], 1 - odd, here[0], here[1])
+    if fix is None or twin is None:
+        return None, False
+    apart = modes.distance_km(fix[0], fix[1], twin[0], twin[1])
+    return (fix, True) if apart <= GROUND_PAIR_KM + GROUND_ROLL_KM_S * (now - other[2]) else (None, False)
 
 
 def _air_fix(self, plane, odd, lat_cpr, lon_cpr, now):
@@ -82,7 +99,7 @@ def _air_fix(self, plane, odd, lat_cpr, lon_cpr, now):
         plane.odd = mine
     else:
         plane.even = mine
-    if other is not None and now - other[2] <= modes.PAIR_SECONDS:
+    if other is not None and len(other) == 3 and now - other[2] <= modes.PAIR_SECONDS:
         fix = modes.cpr_global(other, mine, True) if odd else modes.cpr_global(mine, other, False)
         if fix is not None:
             return fix, True
@@ -98,11 +115,13 @@ def _air_fix(self, plane, odd, lat_cpr, lon_cpr, now):
 
 
 def _position(self, plane, odd, lat_cpr, lon_cpr, now):
-    """Decoder._position: a fix becomes the plane's place when it agrees with the one before, as in the engine."""
+    """Decoder._position: a fix becomes the plane's place when it agrees with the one before, as in the engine,
+    or when it is the place two ground messages gave apart from each other."""
     if not lat_cpr and not lon_cpr:
         return
+    sure = paired = False
     if getattr(self, "_grounded", False):
-        fix, paired = _ground_fix(self, plane, odd, lat_cpr, lon_cpr, now), False
+        fix, sure = _ground_fix(self, plane, odd, lat_cpr, lon_cpr, now)
     else:
         fix, paired = _air_fix(self, plane, odd, lat_cpr, lon_cpr, now)
     if fix is None:
@@ -113,7 +132,7 @@ def _position(self, plane, odd, lat_cpr, lon_cpr, now):
         if paired:
             plane.placed, plane.held = False, None
         return
-    if before is not None and modes.distance_km(before[0], before[1], fix[0], fix[1]) <= \
+    if sure or before is not None and modes.distance_km(before[0], before[1], fix[0], fix[1]) <= \
             modes.SLACK_KM + modes.FASTEST_KM_S * max(0.0, now - before[2]):
         plane.lat, plane.lon, plane.pos_time, plane.placed, plane.held = fix[0], fix[1], now, True, None
     else:

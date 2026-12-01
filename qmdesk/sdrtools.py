@@ -37,11 +37,15 @@ def stick_count(ctl):
 
 
 def wardrive_listens(ctl):
-    """Whether a wardrive's aircraft receiver has the first stick, now or in a moment."""
+    """Whether a wardrive's aircraft receiver has the first stick, now or in a moment. With Aircraft on Auto, a
+    stick plugged in during the drive is the drive's a few seconds later, when its upkeep starts the receiver: no
+    tool may take it in between, or the receiver would find it busy and the drive would log no aircraft."""
     drive = ctl.drive if ctl.wardriving else None
     if drive is None or ctl.demo:
         return False
-    return getattr(drive, "aircraft", None) is not None or bool(getattr(drive, "_sky_waiting", False))
+    if getattr(drive, "aircraft", None) is not None or getattr(drive, "_sky_waiting", False):
+        return True
+    return getattr(drive, "cfg", {}).get("adsb") == "auto" and stick_count(ctl) > 0
 
 
 def viewer_listens(ctl):

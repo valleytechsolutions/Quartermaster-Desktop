@@ -833,9 +833,14 @@ def open_logs(paths, root=None, with_companions=True, progress=None):
     if good:
         if progress:
             progress("Reading %d WiGLE log%s" % (len(good), _s(len(good))), 0.5)
-        report = analysis.analyze(good, root=root)
+        try:
+            report = analysis.analyze(good, root=root)
+        except Exception as exc:        # none of them could be read after all: the other logs still show
+            book.missing.extend((p, str(exc) or exc.__class__.__name__) for p in good)
+    if report is not None:
         book.report = report
-        book.files.extend(good)
+        book.missing.extend(report.unreadable)
+        book.files.extend(p for p in good if p in report.files)
         book._span(report.started, report.ended)
         book.route = report.route
         alerts = report.alerts

@@ -1044,6 +1044,11 @@ class AnalyzePage(Page):
             self.state.setStyleSheet("")
             self.report = report
             self._show()
+            left = getattr(report, "unreadable", None)
+            if left and report.devices:
+                self.state.setText("%s  ·  left out %s: %s" % (self.state.text(),
+                    left[0][0].name if len(left) == 1 else "%d unreadable logs" % len(left), left[0][1]))
+                self.state.setStyleSheet("color: %s;" % theme.AMBER)
         if self._pending:
             self._pending = None
             self.load()

@@ -633,10 +633,10 @@ class WardriveMap(TileMap):
 
     def _label(self, p, at, lines, drawn, force=False, size=8.5):
         """Lines of words with a halo, unless they would cover another label (the chosen one always shows)."""
-        fonts = [theme.ui_font(size, QFont.Weight.Bold) if bold else theme.ui_font(size - 0.5)
-                 for _text, _color, bold in lines]
-        heights = [QFontMetrics(f).height() for f in fonts]
-        width = max(QFontMetrics(f).horizontalAdvance(t) for f, (t, _c, _b) in zip(fonts, lines))
+        fonts = [_label_font(size, bold) for _text, _color, bold in lines]
+        heights = [m.height() for _f, m in fonts]
+        width = max(m.horizontalAdvance(t) for (_f, m), (t, _c, _b) in zip(fonts, lines))
+        fonts = [f for f, _m in fonts]
         box = QRectF(at.x() - 2, at.y() - heights[0] + 2, width + 4, sum(heights))
         if not force and any(box.intersects(other) for other in drawn):
             return
@@ -653,6 +653,19 @@ class WardriveMap(TileMap):
             p.setPen(color)
             p.drawText(QPointF(at.x(), y), text)
             y += h - 1
+
+
+_LABEL_FONTS = {}
+
+
+def _label_font(size, bold):
+    """The font and its metrics for map labels, made once (per theme font) instead of on every frame."""
+    key = (size, bold, theme.NAME)
+    found = _LABEL_FONTS.get(key)
+    if found is None:
+        font = theme.ui_font(size, QFont.Weight.Bold) if bold else theme.ui_font(size - 0.5)
+        found = _LABEL_FONTS[key] = (font, QFontMetrics(font))
+    return found
 
 
 # The words on the bars

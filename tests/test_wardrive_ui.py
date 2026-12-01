@@ -540,7 +540,7 @@ def test_follow_me_button_on_the_wardrive_map(app, tmp_path):
 
 def test_every_map_in_the_app_pinches(app, tmp_path):
     """Touch screen and touchpad pinch on every map of every page, as the base map does it."""
-    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtCore import QPointF, Qt, QVariantAnimation
     from PySide6.QtGui import QNativeGestureEvent
     from PySide6.QtTest import QTest
     from qmdesk.tilemap import TileMap
@@ -552,6 +552,15 @@ def test_every_map_in_the_app_pinches(app, tmp_path):
     window.show()
     run(app, 0.3, window)
     seen = []
+
+    def settled(m):
+        # The glide to the whole level takes 170 ms; on a busy machine the frames come late, so wait for its end.
+        QTest.qWait(250)
+        for _ in range(60):
+            if m._snap.state() != QVariantAnimation.State.Running:
+                break
+            QTest.qWait(50)
+
     for name, page in window.pages.items():
         maps = page.findChildren(TileMap)
         if not maps:
@@ -569,7 +578,7 @@ def test_every_map_in_the_app_pinches(app, tmp_path):
             m.touch({1: mid - QPointF(60, 0), 2: mid + QPointF(60, 0)})
             assert abs(m.zoom - 13) < 1e-6, (name, type(m).__name__, m.zoom)
             m.touch({})
-            QTest.qWait(250)
+            settled(m)
             assert m.zoom == 13, (name, type(m).__name__)
             # A touchpad pinch out, as Wayland and X11 (XInput 2.4) report it.
             for _ in range(6):
@@ -579,7 +588,7 @@ def test_every_map_in_the_app_pinches(app, tmp_path):
             assert m.zoom > 13.9
             m.event(QNativeGestureEvent(Qt.NativeGestureType.EndNativeGesture, QTest.createTouchDevice(),
                                         2, mid, mid, mid, 0.0, QPointF(0, 0)))
-            QTest.qWait(250)
+            settled(m)
             assert m.zoom == 14, (name, type(m).__name__, m.zoom)
     assert {"WardriveMap", "MeshMap", "SightingsMap", "SkyMap", "AnalyzeMap", "LogMap", "TileMap"} <= set(seen), seen
     window.close()

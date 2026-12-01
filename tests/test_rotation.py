@@ -279,8 +279,10 @@ def test_automatic_follows_the_sensor(app, tmp_path, monkeypatch):
         assert fake.turns == [90] and w.ctl.prefs["rotation"] == "auto" and w.rotation.confirm is None
         w.rotation.choose("0")
         assert not w.rotation.auto_timer.isActive()
+        assert w.rotation.confirm is not None       # a hand-picked turn asks "Keep?"
     finally:
         w.close()
+    assert w.rotation.confirm is None               # closing the window takes the modal card with it
 
 
 # Every page on every shape

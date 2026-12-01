@@ -113,7 +113,7 @@ class MainWindow(QMainWindow):
         nav.setObjectName("navList")
         nl = QVBoxLayout(nav)
         nl.setContentsMargins(0, 0, 0, 0)
-        nl.setSpacing(4)
+        nl.setSpacing(3)
         self.nav_area = QScrollArea()
         self.nav_area.setObjectName("navArea")
         self.nav_area.setFrameShape(QFrame.Shape.NoFrame)
@@ -465,7 +465,7 @@ class MainWindow(QMainWindow):
         self.side.setFixedWidth(SIDE_RAIL if rail else SIDE_WIDE)
         self.side_layout.setContentsMargins(*((8, 10, 8, 8) if rail else (12, 16, 12, 12)))
         self.side_layout.setSpacing(2 if rail else 4)
-        self.nav_list.layout().setSpacing(2 if rail else 4)
+        self.nav_list.layout().setSpacing(2 if rail else 3)
         self.brand_gap.changeSize(0, 6 if rail else 14)
         self.brand_names.setVisible(not rail)
         for b in self._side_labels:
@@ -817,6 +817,7 @@ class MainWindow(QMainWindow):
                 return
         self.timer.stop()
         self.rotation.stop()
+        self.touch.stop()
         self.updates.stop()
         self.awake.stop(int(self.winId()))
         self.ctl.close()

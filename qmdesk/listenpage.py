@@ -66,8 +66,12 @@ class ListenPage(Page):
         top = QHBoxLayout()
         self.readout = FitLabel("121.500 MHz", 26)
         self.readout.setStyleSheet("color: %s;" % theme.GOLD)
+        # The frequency shrinks its letters to fit; the state beside it always stays whole.
+        self.readout.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top.addWidget(self.readout, 1)
         self.state = Chip("Not listening")
+        # As wide as its longest word, so it does not jump about as Scanning and Signal take turns.
+        self.state.setMinimumWidth(self.state.sizeHint().width())
         top.addWidget(self.state, 0, Qt.AlignmentFlag.AlignVCenter)
         nl.addLayout(top)
         self.meter = LevelBar()

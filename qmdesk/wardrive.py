@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QHe
 
 from quartermaster.tracker import BLE, BT, WIFI
 
-from . import drivefeeds, theme, units
+from . import drivefeeds, theme, units, wars
 from .core import distance_m
 from .drivefeeds import MESH, SKY, FeedBar, FeedRow, WardriveMap
 from .widgets import BandCard, Chip, Page, Reflow, StatCard, button, fmt_time, label
@@ -467,12 +467,24 @@ class WardrivePage(Page):
         self.b_plan = self._map_button("Plan", "Show the planned drive chosen on the Plan page", self._plan_toggle)
         self.b_plan.setChecked(bool(ctl.prefs.get("show_plan")))
         self._plan = (None, [])
+        self.b_wars = self._map_button("Wars", "WDGWars: the territory near you and the White Rabbit targets",
+                                       self._wars_toggle)
+        self.wars = wars.for_controller(ctl)
+        self.wars.changed.connect(self._wars_changed)
+        self.map.wars = self.wars
+        self.map.show_wars = bool(ctl.prefs.get("wars_layer"))
+        self.b_wars.setChecked(self.map.show_wars)
         col = QVBoxLayout()
         col.setSpacing(6)
         row = QHBoxLayout()
         row.setSpacing(5)
-        for b in (self.b_follow, self.b_heat, self.b_route, self.b_points, self.b_plan):
+        for b in (self.b_follow, self.b_heat, self.b_route, self.b_points, self.b_plan, self.b_wars):
             row.addWidget(b)
+        self.tools_row = row
+        self.tools_more = QHBoxLayout()     # Plan and Wars move down here when the map is too narrow for one line
+        self.tools_more.setSpacing(5)
+        self.tools_more.addStretch(1)
+        self.map.installEventFilter(self)
         row.addStretch(1)
         self.gps_chip = Chip("", "warn")
         self.gps_chip.hide()
@@ -481,6 +493,7 @@ class WardrivePage(Page):
         self.b_focus.setToolTip("Full-screen map, with the counters on top (M)")
         row.addWidget(self.b_focus)
         col.addLayout(row)
+        col.addLayout(self.tools_more)
         self.map_tools = col        # the counters join the top of this while the map is full screen
         # What each radio is doing, and why one is not. One short line while all is well, every adapter when not.
         self.radio_line = label("", None, 8.5, QFont.Weight.DemiBold)
@@ -700,6 +713,29 @@ class WardrivePage(Page):
         self.map.show_route = self.b_route.isChecked()
         self.map.show_points = self.b_points.isChecked()
         self.map.update()
+
+    def _wars_toggle(self, on):
+        self.ctl.prefs.set("wars_layer", bool(on))
+        self.map.show_wars = bool(on)
+        if on:
+            self._wars_poll()
+            if not self.wars.has_key():
+                self.window().toast("Add your WDGWars API key in Settings > API Keys to see the territory",
+                                    theme.AMBER, 6)
+        self._wars_changed()
+
+    def _wars_poll(self):
+        if not self.map.show_wars:
+            return
+        fix = self.ctl.gps_fix()
+        place = (fix["latitude"], fix["longitude"]) if fix.get("valid") else self.map.center
+        self.wars.poll(place)
+
+    def _wars_changed(self):
+        self.b_wars.setToolTip(self.wars.words() if self.map.show_wars else
+                               "WDGWars: the territory near you and the White Rabbit targets")
+        if self.map.show_wars:
+            self.map.update()
 
     def _plan_toggle(self, on):
         self.ctl.prefs.set("show_plan", bool(on))
@@ -1107,10 +1143,28 @@ class WardrivePage(Page):
             self.table.setColumnHidden(COL[name], name not in shown)
 
     def eventFilter(self, watched, event):
-        if watched is self.table.viewport() and event.type() == QEvent.Type.Resize:
+        if watched is self.map and event.type() == QEvent.Type.Resize and hasattr(self, "b_focus"):
+            self._fit_tools()
+        if hasattr(self, "table") and watched is self.table.viewport() and event.type() == QEvent.Type.Resize:
             self._fit_columns()
             self._place_empty()
         return super().eventFilter(watched, event)
+
+    def _fit_tools(self):
+        """The map buttons on one line when they fit beside the full-screen button, else Plan and Wars go on a
+        second line, so no button ever cuts its own name."""
+        moved = (self.b_plan, self.b_wars)
+        buttons = (self.b_follow, self.b_heat, self.b_route, self.b_points) + moved
+        need = sum(b.sizeHint().width() for b in buttons) + 5 * len(buttons) + self.b_focus.sizeHint().width() + 30
+        down = need > self.map.width()
+        if down == (self.tools_more.indexOf(self.b_wars) >= 0):
+            return
+        for i, b in enumerate(moved):
+            (self.tools_row if down else self.tools_more).removeWidget(b)
+            if down:
+                self.tools_more.insertWidget(i, b)
+            else:
+                self.tools_row.insertWidget(self.tools_row.indexOf(self.b_points) + 1 + i, b)
 
     def _place_empty(self):
         vp = self.table.viewport()
@@ -1177,6 +1231,12 @@ class WardrivePage(Page):
     def refresh(self):
         ctl = self.ctl
         ctl.tick()
+        on = bool(ctl.prefs.get("wars_layer"))
+        if on != self.map.show_wars:            # turned on or off on the Plan page
+            self.map.show_wars = on
+            self.b_wars.setChecked(on)
+            self._wars_changed()
+        self._wars_poll()
         st = ctl.status()
         running = ctl.wardriving
         self.sample(st)

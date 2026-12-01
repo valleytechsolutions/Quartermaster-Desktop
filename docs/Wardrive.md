@@ -33,6 +33,7 @@ On a small screen the names end in … and the numbers shrink a little rather th
 | Line | The route you drove, coloured from blue (little found) to red (a lot). |
 | Dots | A dot for every network and device, in its band colour. Wi-Fi dots are larger. Where a network was heard from several places, its dot is put where it most likely is. |
 | Plan | The drive you planned on the [Plan](Plan-a-drive.md) page, with how much of it you have covered. |
+| Wars | WDGWars over the map: the territory near you in each team's colour, the White Rabbit targets and your team and rank. Needs your WDGWars API key; hold the pointer on it for the latest. See [WDGWars on the map](Plan-a-drive.md#wdgwars-on-the-map). |
 | ⤢ | Full-screen map (**M**): the map fills the screen and the numbers (Wi-Fi by band, Bluetooth, the last minute, open Wi-Fi, alerts, the drive) stay on top of it. **Exit**, **M** or **Esc** brings the side bar, the header and the list back. |
 
 Drag to move the map, and zoom with the wheel, **+** and **−**, a double-click or a double tap. On a touch screen,

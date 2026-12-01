@@ -6,9 +6,10 @@ import re
 import time
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout
 
-from . import theme
+from . import theme, wars
 from .core import distance_m
 from .tilemap import TileMap
 from .widgets import EmptyHint, Page, button, card, label, side_by_side
@@ -115,6 +116,22 @@ class PlanPage(Page):
         self.map = TileMap()
         self.map.follow(False)
         self.map.clicked.connect(self._add)
+        # WDGWars over the map, as on the Wardrive map: plan the drive through the territory you want.
+        self.wars = wars.for_controller(ctl)
+        tools = QVBoxLayout(self.map)
+        tools.setContentsMargins(8, 8, 8, 8)
+        tools.setSpacing(6)
+        self.b_wars = button("Wars", "mapTool", self._wars_toggle, checkable=True)
+        self.b_wars.setToolTip("WDGWars: shade the territory and show the White Rabbit targets")
+        tools.addWidget(self.b_wars, 0, Qt.AlignmentFlag.AlignLeft)
+        self.wars_note = label("", None, 8.5)
+        self.wars_note.hide()
+        tools.addWidget(self.wars_note, 0, Qt.AlignmentFlag.AlignLeft)
+        tools.addStretch(1)
+        self.map.wars = self.wars
+        self.map.show_wars = bool(ctl.prefs.get("wars_layer"))
+        self.b_wars.setChecked(self.map.show_wars)
+        self.wars.changed.connect(self._wars_changed)
         body.addWidget(self.map)
         root.addLayout(body, 1)
         self._listed = None
@@ -215,8 +232,28 @@ class PlanPage(Page):
         self._listed = None
         self._fill()
 
+    def _wars_toggle(self, on):
+        self.ctl.prefs.set("wars_layer", bool(on))
+        self.map.show_wars = bool(on)
+        self._wars_changed()
+        self.refresh()
+
+    def _wars_changed(self):
+        self.wars_note.setVisible(self.map.show_wars)
+        self.wars_note.setText(self.wars.words())
+        self.wars_note.setStyleSheet("background: rgba(%s,210); border: 1px solid %s; border-radius: 8px; "
+                                     "padding: 4px 9px; color: %s;" % (theme.BG_RGB, theme.LINE, theme.TEXT))
+        self.map.update()
+
     def refresh(self):
         self._fill()
+        on = bool(self.ctl.prefs.get("wars_layer"))
+        if on != self.map.show_wars:            # turned on or off on the Wardrive map
+            self.map.show_wars = on
+            self.b_wars.setChecked(on)
+            self._wars_changed()
+        if on:
+            self.wars.poll(self.map.center)
         fix = self.ctl.gps_fix()
         if fix.get("valid"):
             self.map.set_position(fix["latitude"], fix["longitude"], self.ctl.heading(), center=False)

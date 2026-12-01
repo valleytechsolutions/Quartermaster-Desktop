@@ -130,8 +130,13 @@ class Touch(QObject):
         self.timer.start()
 
     def sweep(self):
+        # Only windows on the screen: a closed or hidden one is set up again when it shows (the next sweep).
         app = QApplication.instance()
-        return sweep(app.topLevelWidgets() if app is not None else (), self.mouse)
+        roots = [w for w in app.topLevelWidgets() if w.isVisible()] if app is not None else ()
+        return sweep(roots, self.mouse)
+
+    def stop(self):
+        self.timer.stop()
 
     def redo(self):
         """After the mouse choice changes: every area set up again."""

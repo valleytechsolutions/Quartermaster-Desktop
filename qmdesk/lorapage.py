@@ -7,6 +7,7 @@ coloured by signal, so its reach shows at a glance. The page lays itself out sid
 stacked on a tall one, so it works at 960x600 and turned to portrait.
 """
 
+import functools
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -99,8 +100,10 @@ def place_of(row):
     return None
 
 
+@functools.lru_cache(maxsize=64)
 def shape(role, size):
-    """A relay is a diamond, a tracker a triangle, a sensor a square, anything else a circle."""
+    """A relay is a diamond, a tracker a triangle, a sensor a square, anything else a circle. Made once for each
+    role and size: the maps draw these many times a second, and only ever draw them (never change them)."""
     path = QPainterPath()
     if role in RELAYS:
         path.moveTo(0, -size)

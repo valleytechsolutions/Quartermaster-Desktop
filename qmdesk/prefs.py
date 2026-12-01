@@ -25,7 +25,8 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto", "map_files": [
             "sky_filter": "all",        # the Aircraft list: "all", "military" or "civil"
             # Listen (rtl_fm): what was tuned last
             "listen_preset": "air_guard", "listen_freq": "", "listen_mode": "am", "listen_squelch": 0,
-            "listen_gain": "auto", "listen_volume": 70}
+            "listen_gain": "auto", "listen_volume": 70,
+            "wars_layer": False}
 
 
 class Prefs(dict):

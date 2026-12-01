@@ -12,7 +12,7 @@ from pathlib import Path
 import time
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
-from PySide6.QtGui import (QBrush, QColor, QEventPoint, QImage, QInputDevice, QPainter, QPainterPath, QPen,
+from PySide6.QtGui import (QBrush, QColor, QEventPoint, QFont, QImage, QInputDevice, QPainter, QPainterPath, QPen,
                            QRadialGradient)
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxyFactory, QNetworkReply, QNetworkRequest
 import numpy as np
@@ -48,6 +48,7 @@ def set_source(mode):
     SOURCE["mode"] = mode if mode in ("auto", "offline", "online") else "auto"
 HEAT_CELL = 22          # pixels per heat map cell
 TAP_SLOP = 12           # a finger may wander this far (pixels) and still be a tap, not a drag
+ABSENT_S = 4.0          # how long a tile missing from the disk is taken to be still missing
 SNAP_MS = 170           # after a pinch, the glide to the nearest whole zoom level, where tiles are sharp
 DRAG_SLOP = 6           # pixels a mouse press may move and still be a click (touch screens seen as a mouse jitter)
 GLIDE_FAR = 400.0       # metres: a fix further than this from the last one jumps there instead of gliding
@@ -137,10 +138,13 @@ class TileMap(QWidget):
         self.lead = 0.0
         self.resume_after = 0
         self.show_heat = True
+        self.wars = None          # a wars.Wars: WDGWars territory and targets, drawn while show_wars is on
+        self.show_wars = False
         self.show_route = True
         self._tiles = OrderedDict()
         self._pending = set()
         self._failed = set()
+        self._absent = {}           # tile: when it was last found missing on disk
         self._drag = None
         self._wheel = 0             # wheel turn not yet worth a zoom step (touchpads send it in small pieces)
         self._touch = None          # the fingers on a touch screen, while any are down
@@ -394,12 +398,9 @@ class TileMap(QWidget):
         if image is not None:
             self._tiles.move_to_end(key)
             return image
-        path = self._tile_path(z, x, y)
-        if path.exists():
-            image = QImage(str(path))
-            if not image.isNull():
-                self._keep(key, image)
-                return image
+        image = self._disk_tile(key)
+        if image is not None:
+            return image
         if self._net is not None and mode != "offline" and key not in self._pending and key not in self._failed:
             self._pending.add(key)
             url = self.server.format(z=z, x=x, y=y, s="abc"[(x + y) % 3])
@@ -408,6 +409,25 @@ class TileMap(QWidget):
             request.setAttribute(QNetworkRequest.Attribute.User, key)
             self._net.get(request)
         return None
+
+    def _disk_tile(self, key):
+        """A tile saved on disk, or None. A tile that is not there is looked for again only every ABSENT_S seconds,
+        not on every frame: a map with no tiles for where you are would otherwise ask the disk dozens of times a
+        frame while it glides."""
+        now = time.monotonic()
+        looked = self._absent.get(key)
+        if looked is not None and now - looked < ABSENT_S:
+            return None
+        path = self._tile_path(*key)
+        image = QImage(str(path)) if path.exists() else None
+        if image is None or image.isNull():
+            if len(self._absent) > 20000:
+                self._absent.clear()
+            self._absent[key] = now
+            return None
+        self._absent.pop(key, None)
+        self._keep(key, image)
+        return image
 
     def _scale(self):
         return 2.0 if self.devicePixelRatioF() > 1.2 else 1.0
@@ -448,6 +468,10 @@ class TileMap(QWidget):
         p.fillRect(self.rect(), QColor(theme.MAP_BG))
         self._vector_shown = False
         self._draw_tiles(p)
+        wars = self.wars if self.show_wars else None
+        if wars is not None and wars.tiles:
+            self._draw_layer(p, "wars", self._draw_wars_tiles, (id(wars.tiles), len(wars.tiles),
+                                                                 wars.me.get("team")))
         if self.show_heat and self.heat:
             self._draw_layer(p, "heat", self._draw_heat, (id(self.heat), len(self.heat), theme.HEAT_LEVEL))
         if self.show_route and len(self.route) >= 2:
@@ -460,6 +484,8 @@ class TileMap(QWidget):
         self._draw_overlays(p)
         self._draw_circle(p)
         self._draw_markers(p)
+        if wars is not None and wars.rabbits:
+            self._draw_rabbits(p, wars.rabbits)
         self._draw_position(p)
         self._draw_overlay(p)
         p.end()
@@ -595,13 +621,7 @@ class TileMap(QWidget):
             if image is None:
                 image = self._tiles.get(key)
             if image is None:
-                path = self._tile_path(*key)
-                if path.exists():
-                    image = QImage(str(path))
-                    if not image.isNull():
-                        self._keep(key, image)
-                    else:
-                        image = None
+                image = self._disk_tile(key)
             if image is not None:
                 size = TILE >> up
                 sx, sy = (x - ((x >> up) << up)) * size, (y - ((y >> up) << up)) * size
@@ -799,6 +819,61 @@ class TileMap(QWidget):
             p.setBrush(QColor(color))
             for lat, lon in points:
                 p.drawEllipse(self.to_screen(lat, lon), 5, 5)
+
+    def _draw_wars_tiles(self, p):
+        """WDGWars territory: each tile shaded in its team's colour, fainter as it wears off."""
+        from .wars import team_color
+        wars = self.wars
+        x0, y0, x1, y1 = self._view_bounds()
+        mine = wars.me.get("team")
+        for tile in wars.tiles:
+            if tile.get("ring"):
+                corners = [self.to_screen(lat, lon) for lat, lon in tile["ring"]]
+            else:
+                s, w, n, e = tile["box"]
+                corners = [self.to_screen(n, w), self.to_screen(n, e), self.to_screen(s, e), self.to_screen(s, w)]
+            xs, ys = [c.x() for c in corners], [c.y() for c in corners]
+            if max(xs) < x0 or min(xs) > x1 or max(ys) < y0 or min(ys) > y1:
+                continue
+            color = QColor(team_color(tile.get("team", ""), mine))
+            strength = tile.get("strength")
+            share = 1.0 if strength is None else 0.35 + 0.65 * strength
+            path = QPainterPath(corners[0])
+            for c in corners[1:]:
+                path.lineTo(c)
+            path.closeSubpath()
+            fill = QColor(color)
+            fill.setAlpha(int(70 * share))
+            edge = QColor(color)
+            edge.setAlpha(int(200 * share))
+            p.setBrush(fill)
+            p.setPen(QPen(edge, 1.5))
+            p.drawPath(path)
+
+    def _draw_rabbits(self, p, rabbits):
+        """WDGWars White Rabbit targets: a ring and a dot, named when the map is close in."""
+        ring = QColor(theme.TEXT)
+        shade = QColor(0, 0, 0, 170)
+        font = theme.ui_font(8, QFont.Weight.DemiBold)
+        w, h = self.width(), self.height()
+        for r in rabbits:
+            pt = self.to_screen(r["lat"], r["lon"])
+            if pt.x() < -20 or pt.y() < -20 or pt.x() > w + 20 or pt.y() > h + 20:
+                continue
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(shade, 4))
+            p.drawEllipse(pt, 9, 9)
+            p.setPen(QPen(ring, 2))
+            p.drawEllipse(pt, 9, 9)
+            p.setPen(QPen(shade, 1))
+            p.setBrush(ring)
+            p.drawEllipse(pt, 3, 3)
+            if self.zoom >= 14:
+                p.setFont(font)
+                p.setPen(shade)
+                p.drawText(pt + QPointF(13, 5), r.get("name", ""))
+                p.setPen(ring)
+                p.drawText(pt + QPointF(12, 4), r.get("name", ""))
 
     def _draw_markers(self, p):
         for lat, lon, color, _label in self.markers:

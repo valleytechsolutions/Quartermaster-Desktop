@@ -36,9 +36,12 @@ jobs:
       matrix:
         image: ['fedora:44', 'fedora:latest']
     container: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Tools the checkout needs
-        run: dnf install -y -q git sudo tar findutils which procps-ng
+        run: dnf install -y -q git sudo tar findutils which procps-ng util-linux shadow-utils
       - uses: actions/checkout@v4
       - name: Install as a user
         run: |

@@ -15,7 +15,7 @@ often it was heard and over how much of your route.
   takes it from the Aircraft, Radio or Spectrum tab, and a note says what stopped.
 - Along with a wardrive, sensors take a **second stick**, because the wardrive logs aircraft with the first while
   Aircraft are on or on Auto. With only one stick, turn **Aircraft** off in Settings and sensors use it.
-- `rtl_433`. The installer adds it (`sudo apt install rtl-433`, or `sudo dnf install rtl_433` on Fedora). The page says so when it is missing.
+- `rtl_433`. The installer adds it (`sudo apt install rtl-433`; on Fedora, which has no package, build it from https://github.com/merbanan/rtl_433). The page says so when it is missing.
 
 ## Listening
 

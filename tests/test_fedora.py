@@ -43,7 +43,8 @@ def test_family_from_os_release(tmp_path):
 
 def test_install_lines_use_fedora_names():
     F, D = distro.FEDORA, distro.DEBIAN
-    assert distro.install("rtl-sdr", "rtl-433", kind=F) == "sudo dnf install rtl-sdr rtl_433"
+    assert distro.install("rtl-sdr", "rtl-433", kind=F) == "sudo dnf install rtl-sdr"
+    assert distro.install("rtl-433", kind=F) == ""
     assert distro.install("rtl-sdr", "rtl-433", kind=D) == "sudo apt install rtl-sdr rtl-433"
     assert distro.install("alsa-utils", kind=F) == "sudo dnf install alsa-utils"
     assert distro.install("firmware-realtek", kind=F) == "sudo dnf install realtek-firmware"
@@ -108,7 +109,7 @@ def test_installers_have_a_dnf_path():
     for name in ("install.sh", "uninstall.sh", "qmdesk/assets/meshtasticd-setup.sh"):
         subprocess.run(["bash", "-n", str(ROOT / name)], check=True)
     install = (ROOT / "install.sh").read_text()
-    assert "PM=dnf" in install and "rtl_433" in install and "python3-pyside6" in install
+    assert "PM=dnf" in install and "merbanan/rtl_433" in install and "python3-pyside6" in install
     assert "restorecon" in install and "pkg_owns /usr/lib/quartermaster/radiod.py" in install
     assert "dpkg -S" not in install.split("pkg_owns() {", 1)[1].split("}", 1)[1]
     assert "rpm -qf" in (ROOT / "uninstall.sh").read_text()

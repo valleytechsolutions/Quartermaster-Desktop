@@ -117,7 +117,7 @@ else
     # Fedora: the same tools under Fedora's names. venv comes with python3 itself.
     pkg_install python3 python3-pip >/dev/null || command -v python3 >/dev/null || fail "could not install Python 3."
     wanted="python3-pyserial python3-cryptography python3-dbus python3-numpy python3-pillow iw iproute NetworkManager
-bluez alsa-utils rtl-sdr rtl_433 gpsd-clients usb_modeswitch ca-certificates xcb-util-cursor mesa-libEGL mesa-libGL
+bluez alsa-utils rtl-sdr gpsd-clients usb_modeswitch ca-certificates xcb-util-cursor mesa-libEGL mesa-libGL
 libxkbcommon-x11 fontconfig dbus-libs xcb-util-wm xcb-util-keysyms xcb-util-renderutil xcb-util-image nss
 rsms-inter-fonts dejavu-sans-fonts polkit"
     # shellcheck disable=SC2086
@@ -285,6 +285,8 @@ say "Quartermaster Desktop ${version} is installed"
 note "Open it from your apps menu (Internet or Utilities), or with the icon on your desktop."
 note "To update later, run this installer again. To remove it: $APP/uninstall.sh"
 [ -n "$missing" ] && warn "Not available on this system, so skipped:$missing"
+[ "$PM" = dnf ] && ! command -v rtl_433 >/dev/null && \
+    note "Fedora has no rtl_433 package. For the Sensors page, build it from https://github.com/merbanan/rtl_433"
 if [ "$relogin" = 1 ]; then
     printf '\n\033[1;33m    Log out and back in once\033[0m so it can use your radios, GPS and Bluetooth.\n'
 fi

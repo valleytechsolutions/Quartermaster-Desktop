@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from quartermaster import config, drive_watch
 
-from qmdesk import distro, enginefit, exports, sensors, wids
+from qmdesk import enginefit, exports, sensors, wids
 from qmdesk.core import Controller
 from qmdesk.deskwatch import NEW_TYPES, DeskWatch
 
@@ -312,7 +312,7 @@ def test_sensor_log_lines_are_thinned_and_placed(tmp_path):
 def test_listener_reads_rtl_433_and_names_a_missing_program(tmp_path):
     hub = sensors.SensorHub()
     missing = sensors.Listener(hub, None, 0, "433", which=lambda name: None)
-    assert not missing.start() and distro.install("rtl-433") in missing.error
+    assert not missing.start() and missing.error == sensors.INSTALL_HINT
     listener = sensors.Listener(hub, Fix(), 1, "315", launcher=sensors.demo_launcher(gap=0.01),
                                 which=lambda name: name)
     assert listener.start()

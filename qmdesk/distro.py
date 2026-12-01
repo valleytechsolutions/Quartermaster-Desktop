@@ -12,7 +12,7 @@ DEBIAN, FEDORA = "debian", "fedora"
 
 # Debian package -> Fedora package. A name missing here is the same on both. None: Fedora has no package for it.
 FEDORA_NAMES = {
-    "rtl-433": "rtl_433",
+    "rtl-433": None,                        # not in Fedora; built from source (see RTL433_SOURCE)
     "readsb": "rtl-sdr",                    # rtl_adsb, in rtl-sdr, is what the app starts when readsb is not there
     "dump1090-fa": None,
     "usb-modeswitch": "usb_modeswitch",
@@ -27,6 +27,8 @@ FEDORA_NAMES = {
     "python3-pyside6.qtwebenginewidgets": "python3-pyside6",
     "python3-pyside6.qtwebenginecore": "python3-pyside6",
 }
+
+RTL433_SOURCE = "https://github.com/merbanan/rtl_433"
 
 _CACHE = {}
 

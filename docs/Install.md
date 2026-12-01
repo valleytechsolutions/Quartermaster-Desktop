@@ -35,10 +35,12 @@ Run it as your own user, not with `sudo`: it asks for your password when it need
 
 The one line above works on Fedora Workstation, the KDE edition and the other spins. What is different:
 
-- Packages come from `dnf` under Fedora's names: `rtl_433`, `usb_modeswitch`, `python3-pyserial`, `python3-pyside6`,
+- Packages come from `dnf` under Fedora's names: `usb_modeswitch`, `python3-pyserial`, `python3-pyside6`,
   `realtek-firmware`, `mt7xxx-firmware` and so on. Every install hint in the app says the `dnf` line on Fedora.
 - **SELinux** stays on. The installer gives the radio helper and the udev rules their proper labels (`restorecon`),
   and the helper runs under systemd like any other service, so nothing needs to be switched to permissive.
+- **rtl_433** (the Sensors page) is not packaged for Fedora. Build it from
+  [its source](https://github.com/merbanan/rtl_433); the installer reminds you.
 - **ADS-B** uses `rtl_adsb`, which comes with `rtl-sdr`. Fedora has no `readsb` package, and none is needed.
 - **USB LoRa sticks** that need `meshtasticd` (MeshStick, MeshToad) get it from Meshtastic's COPR
   (`@meshtastic/beta`). The LoRa page's Radio tab, or the installer with the stick plugged in, sets it up.

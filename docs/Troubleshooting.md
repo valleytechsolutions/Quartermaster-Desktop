@@ -31,7 +31,7 @@ stick and the one before stops, and a wardrive keeps its sticks until it ends. A
 [ADS-B and the RTL-SDR toolkit](RTL-SDR.md#one-stick-does-one-thing-at-a-time).
 
 **No sensors.** While you wardrive with Aircraft on, sensors need their own RTL-SDR stick: plug in a second stick, or
-turn Aircraft off. Check `rtl_433` is installed (`sudo apt install rtl-433`, or `sudo dnf install rtl_433` on Fedora) and hears something on its own
+turn Aircraft off. Check `rtl_433` is installed (`sudo apt install rtl-433`; on Fedora build it from https://github.com/merbanan/rtl_433) and hears something on its own
 (`rtl_433 -d 0`). Tyre sensors send only while a car drives, about once a minute, and reach a few tens of metres; a
 315 or 433 MHz antenna helps more than the one for planes.
 

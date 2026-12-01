@@ -18,14 +18,12 @@ from . import theme
 from .boot import ASSETS, BootScreen
 from .hwpages import HardwarePage, NodesPage
 from .pages import AboutPage, LogsPage
-from .skypage import AircraftPage
+from .sdrpage import NAME as SDR, SdrPage
 from .lorapage import LoraPage
 from .analyzepage import AnalyzePage
 from .foxhunt import FoxhuntPage
 from .plans import PlanPage
 from .reconpage import ReconPage
-from .listenpage import ListenPage
-from .sensorspage import SensorsPage
 from .settingspage import SettingsPage
 from .sightingspage import SightingsPage
 from .statspage import StatsPage
@@ -33,8 +31,7 @@ from .wardrive import WardrivePage
 from .widgets import Banner, BatteryChip, Chip, ElideLabel, fmt_time, label, shape_of
 
 NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "✛", FoxhuntPage),
-       ("Aircraft", "✈", AircraftPage), ("LoRa", "⌇", LoraPage), ("Sensors", "≋", SensorsPage),
-       ("Listen", "♫", ListenPage), ("Plan", "⤳", PlanPage),
+       (SDR, "✈", SdrPage), ("LoRa", "⌇", LoraPage), ("Plan", "⤳", PlanPage),
        ("Analyze", "▦", AnalyzePage), ("Sightings", "⌖", SightingsPage), ("Logs", "≡", LogsPage),
        ("Stats", "▲", StatsPage),
        ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),
@@ -50,6 +47,31 @@ KEYS = (("Anywhere", (("F5", "Start or stop the wardrive"), ("Alt+1 … Alt+0", 
                            ("+  /  −", "Zoom the map"), ("Ctrl+F", "Filter the live list"),
                            ("Esc", "Leave the full-screen map, or clear the filter"),
                            ("Right-click", "A row: show on map, foxhunt, copy. The header: choose columns"))))
+
+
+class Pages(dict):
+    """The pages of the side bar, by name. A tab of the ADS-B page is found under its own name too (Aircraft,
+    Radio, Spectrum, Sensors, Stick, and Listen as Radio was called), so that what asked for one of them when each
+    was a page of its own still gets it. Going through the pages gives the side bar's only."""
+
+    def tab(self, name):
+        hub = dict.get(self, SDR)
+        return hub.page_named(name) if hub is not None and isinstance(name, str) else None
+
+    def __missing__(self, name):
+        page = self.tab(name)
+        if page is None:
+            raise KeyError(name)
+        return page
+
+    def __contains__(self, name):
+        return dict.__contains__(self, name) or self.tab(name) is not None
+
+    def get(self, name, default=None):
+        try:
+            return self[name]
+        except KeyError:
+            return default
 
 
 class MainWindow(QMainWindow):
@@ -121,7 +143,7 @@ class MainWindow(QMainWindow):
         self.nav_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.nav_area.setWidget(nav)
         self.stack = QStackedWidget()
-        self.pages, self.navs = {}, {}
+        self.pages, self.navs = Pages(), {}
         group = QButtonGroup(self)
         group.setExclusive(True)
         for i, (name, glyph, cls) in enumerate(NAV):
@@ -354,21 +376,22 @@ class MainWindow(QMainWindow):
         self.awake.stop(int(self.winId()))
         return 0
 
-    def _badges(self):
-        """A small dot on a page's button while something runs there, so it shows from any page."""
+    def _badges(self, up=None):
+        """A small dot on a page's button while something runs there, so it shows from any page. up: the upload
+        status when the caller has just read it, so the logs folder is listed once a second and not twice."""
         ctl = self.ctl
-        try:
-            up = ctl.upload_status()
-        except Exception:
-            up = {}
+        if up is None:
+            try:
+                up = ctl.upload_status()
+            except Exception:
+                up = {}
         alerts = 0
         if ctl.wardriving:
             alerts = ((ctl.status().get("watch") or {}).get("alerts", 0))
         marks = {"Wardrive": theme.RED if ctl.wardriving else None,
                  "Recon": theme.AMBER if ctl.recon_running else None,
                  "Settings": theme.GOLD if up.get("uploading") or (up.get("keys") and up.get("waiting")) else None,
-                 "Aircraft": theme.GREEN if getattr(ctl, "sky", None) is not None else None,
-                 "Listen": theme.GREEN if ctl.listening() else None}
+                 SDR: theme.GREEN if dict.get(self.pages, SDR).running() else None}
         if alerts:
             marks["Wardrive"] = theme.RED
         for name, b in self.navs.items():
@@ -384,19 +407,28 @@ class MainWindow(QMainWindow):
         """Tell every page the shape it has to fill: wide, narrow (portrait) or short."""
         shape = shape_of(self.stack.width(), self.stack.height())
         if shape == self.shape and not force:
+            # A wide window that grew or shrank is still wide, but the ADS-B page's tabs sit under a row of
+            # their own and turn short sooner than a page does: they follow the height by themselves.
+            hub = dict.get(self.pages, SDR)
+            if hub is not None and hub.shape_inside(shape) != hub.inner_shape:
+                self._shape_page(hub, shape)
             return shape
         self.shape = shape
         for page in self.pages.values():
-            page.set_shape(shape)
-            # A hidden tab keeps the sizes of its old shape until it is next shown, and its stale minimum would
-            # hold the whole page wider than the screen: forget them all.
-            for layout in page.findChildren(QLayout):
-                layout.invalidate()
-            for widget in page.findChildren(QWidget):
-                widget.updateGeometry()
-            page.updateGeometry()
+            self._shape_page(page, shape)
         self._fit_header()
         return shape
+
+    @staticmethod
+    def _shape_page(page, shape):
+        page.set_shape(shape)
+        # A hidden tab keeps the sizes of its old shape until it is next shown, and its stale minimum would
+        # hold the whole page wider than the screen: forget them all.
+        for layout in page.findChildren(QLayout):
+            layout.invalidate()
+        for widget in page.findChildren(QWidget):
+            widget.updateGeometry()
+        page.updateGeometry()
 
     @property
     def portrait(self):
@@ -550,6 +582,11 @@ class MainWindow(QMainWindow):
             self._side_text(self.b_window, name="Window" if self.isFullScreen() else "Full screen")
 
     def open_page(self, name):
+        if name not in self.navs and name in self.pages:
+            # A tab of the ADS-B page, asked for by its own name: that page, on that tab. The tab is set first, so
+            # only it wakes up when the page comes on screen.
+            dict.get(self.pages, SDR).open_tab(name)
+            name = SDR
         page = self.pages[name]
         self.stack.setCurrentWidget(page)
         self.navs[name].setChecked(True)
@@ -646,6 +683,8 @@ class MainWindow(QMainWindow):
 
     def refresh(self):
         ctl = self.ctl
+        for words in ctl.take_stick_notes():
+            self.toast(words, theme.AMBER, 6)       # an RTL-SDR stick changed hands: what stopped, and for what
         changes = ctl.hw.take_changes()
         added = [name for kind, name in changes if kind == "added"]
         gone = [name for kind, name in changes if kind == "removed"]
@@ -684,15 +723,19 @@ class MainWindow(QMainWindow):
             self._rec_text("")
         try:
             up = ctl.upload_status()
-            self.chip_up.set("Uploading" if up["uploading"] else ("%d to send" % up["waiting"] if up["waiting"]
-                                                                   else "Uploads done"),
-                             "warn" if up["uploading"] else ("" if up["waiting"] else "ok") if up["keys"] else "")
+            # Set once: a chip set to one text and then another is laid out and painted again every second.
             if not up["keys"]:
                 self.chip_up.set("No upload keys")
+            elif up["uploading"]:
+                self.chip_up.set("Uploading", "warn")
+            else:
+                self.chip_up.set("%d to send" % up["waiting"] if up["waiting"] else "Uploads done",
+                                 "" if up["waiting"] else "ok")
         except Exception:
+            up = {}
             self.chip_up.set("Uploads")
         self.chip_clock.set(time.strftime("%H:%M"))
-        self._badges()
+        self._badges(up)
         self.refresh_battery()
         self._fit_header()
         page = self.stack.currentWidget()

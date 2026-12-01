@@ -22,15 +22,20 @@ starting its own, so nothing is missed; the word only shows while it waits.
 
 **No sound.** Tones and Foxhunt clicks need `alsa-utils` (`sudo apt install alsa-utils`) and a working sound output.
 
-**No planes.** Check the stick is seen (`rtl_test`), that nothing else (such as `dump1090`) holds it, and that the
-antenna is for 1090 MHz.
+**No planes.** Press **Check** on the [Stick](RTL-SDR.md#stick) tab of the ADS-B page: it says whether the stick is
+seen, which tuner it has and whether another program (such as `dump1090`) holds it. Check that the antenna is for
+1090 MHz, and try **Gain for aircraft** on Maximum on the same tab.
 
-**No sensors.** Sensors need their own RTL-SDR stick while Aircraft are on: plug in a second stick, or turn Aircraft
-off. Check `rtl_433` is installed (`sudo apt install rtl-433`) and hears something on its own (`rtl_433 -d 0`). Tyre
-sensors send only while a car drives, about once a minute, and reach a few tens of metres; a 315 or 433 MHz antenna
-helps more than the one for planes.
+**A tool on the ADS-B page stopped by itself.** One stick does one thing at a time: the tool you start last gets the
+stick and the one before stops, and a wardrive keeps its sticks until it ends. A second stick lets two run. See
+[ADS-B and the RTL-SDR toolkit](RTL-SDR.md#one-stick-does-one-thing-at-a-time).
 
-**Car following you? for my own car.** Press **My car** on the [Sensors](Sensors.md) page while you drive, or mark
+**No sensors.** While you wardrive with Aircraft on, sensors need their own RTL-SDR stick: plug in a second stick, or
+turn Aircraft off. Check `rtl_433` is installed (`sudo apt install rtl-433`) and hears something on its own
+(`rtl_433 -d 0`). Tyre sensors send only while a car drives, about once a minute, and reach a few tens of metres; a
+315 or 433 MHz antenna helps more than the one for planes.
+
+**Car following you? for my own car.** Press **My car** on the [Sensors](Sensors.md) tab while you drive, or mark
 your car's tyre sensors with **Mine**.
 
 **The map is grey.** With no connection, online tiles cannot load. Download your area under

@@ -58,10 +58,11 @@ instead of scrolling, your touch screen reaches Linux as a mouse: pick **Finger 
 
 ## Appearance
 
-Seven themes, each shown as a small picture of the app in its colours. Click one to choose it: it is saved straight
-away, and **Reopen now** brings the app back in it, on the Settings page, in about two seconds. If a scan is running,
-the button says **Stop scan and reopen** (the log is saved first), or the theme simply comes on the next time you open
-the app. **Keep** goes back to the theme in use. See [Themes](Themes.md) for all seven.
+Eight themes (Dark, Light, BWM, WDGWars and four more), each shown as a small picture of the app in its colours.
+Click one to choose it: it is saved straight away, and **Reopen now** brings the app back in it, on the Settings page,
+in about two seconds. If a scan is running, the button says **Stop scan and reopen** (the log is saved first), or the
+theme simply comes on the next time you open the app. **Keep** goes back to the theme in use. See
+[Themes](Themes.md) for all eight.
 
 ## Network watch and sensors
 
@@ -70,7 +71,7 @@ the app. **Keep** goes back to the theme in use. See [Themes](Themes.md) for all
   An address may be cut short (`AA:BB:CC:DD`) to cover a mesh of one maker, and radios of the same router a few
   numbers apart count as yours.
 - **Sensors**: **Auto** listens for sub-GHz sensors with every wardrive when an RTL-SDR stick is free. **Only when I
-  press Listen** leaves it to the [Sensors](Sensors.md) page.
+  press Listen** leaves it to the [Sensors](Sensors.md) tab of the ADS-B page.
 - **Sensor frequencies**: Auto picks them from your country. See [Sensors](Sensors.md#listening).
 
 ## Offline maps

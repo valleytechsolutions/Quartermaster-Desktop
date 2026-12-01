@@ -31,15 +31,12 @@ CLOSENESS = (("Very close", -55), ("Close", -67), ("Nearby", -78), ("Far", -200)
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 try:
-    from quartermaster import recon
-    LABELS = dict(recon.CATEGORY_LABELS)
+    from quartermaster import drive_watch
+    # The engine's own table (it holds Recon's kinds too), not a copy: the desktop app adds kinds to it at start,
+    # and they must have their names here whichever was read first.
+    LABELS = drive_watch.LABELS
 except Exception:           # the tests of this module do not need the engine
     LABELS = {}
-try:
-    from quartermaster import drive_watch
-    LABELS.update(drive_watch.LABELS)
-except Exception:
-    pass
 
 
 def label_of(category):

@@ -8,7 +8,7 @@ import sys
 import threading
 
 
-DEFAULTS_VERSION = 5   # raised when the desktop defaults change, so an existing install takes the new ones once
+DEFAULTS_VERSION = 6   # raised when the desktop defaults change, so an existing install takes the new ones once
 
 
 def main(argv=None):
@@ -157,7 +157,7 @@ def check():
     from . import __version__
     for tool, need in (("iw", "Wi-Fi scanning"), ("nmcli", "Wi-Fi scanning through NetworkManager"),
                        ("aplay", "alert sounds"), ("bluetoothctl", "Bluetooth"),
-                       ("rtl_433", "the Sensors page (tyre sensors, weather stations, meters)")):
+                       ("rtl_433", "the Sensors tab (tyre sensors, weather stations, meters)")):
         if not shutil.which(tool):
             print("Warning: %s is missing, which %s needs." % (tool, need))
     print("Quartermaster Desktop %s and the Quartermaster %s engine load." % (__version__,

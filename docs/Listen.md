@@ -1,11 +1,14 @@
-# Listen
+# Radio
+
+**Radio** is a tab of the **ADS-B** page (it was the Listen page before). See
+[ADS-B and the RTL-SDR toolkit](RTL-SDR.md) for the other tabs.
 
 Hear the radio with an RTL-SDR stick: airband, weather radio, marine, family radios, the 2 m ham calling channel, FM
 radio or any frequency from 24 to 1766 MHz. It only receives: an RTL-SDR stick cannot transmit.
 
 ## Channels
 
-Tap a channel and it plays straight away:
+Tap a channel and it plays straight away, or press **Listen** at the top right:
 
 | Channel | What you hear |
 | --- | --- |
@@ -33,13 +36,24 @@ Tap a channel and it plays straight away:
 The meter shows how loud the radio is, amber while the squelch is open. **Record** saves what you hear as a WAV file in
 `~/quartermaster/listen`; **Open folder** shows them.
 
+## Finding something to hear
+
+The [Spectrum](RTL-SDR.md#spectrum) tab shows what is on the air across a band. Tap a signal there and press
+**Listen at ... MHz**: Radio opens tuned to it, in the mode that band uses.
+
 ## Which stick
 
-Listen takes a stick that nothing else is using, the last one first, so the first stays for aircraft:
+Radio takes a stick that nothing else is using, the last one first, so the first stays for aircraft:
 
-- With **two or more sticks**, Listen plays on one while the other logs aircraft or hears sensors.
-- With **one stick**, Listen takes it from the Aircraft page (which listens again when you come back to it), but not
-  from a wardrive: a wardrive logs aircraft with the first stick, so starting one stops Listen on that stick.
+- With **two or more sticks**, Radio plays on one while the other logs aircraft or hears sensors.
+- With **one stick**, Radio takes it from what was using it (the Aircraft tab, a Spectrum scan, Sensors you started
+  by hand, or a check of the stick), and a note says what stopped. The Aircraft tab listens again when you come back
+  to it and the stick is free.
+- **Not from a wardrive**: a wardrive logs aircraft with the first stick and keeps it until it ends, and starting one
+  stops Radio on that stick.
+
+The stick's frequency correction and bias tee are set on the [Stick](RTL-SDR.md#stick) tab; the gain is the one in
+**Tune** here.
 
 It uses `rtl_fm` from the `rtl-sdr` package the installer adds, and plays through PulseAudio, PipeWire or ALSA,
 whichever the computer has.

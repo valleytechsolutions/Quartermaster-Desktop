@@ -7,7 +7,7 @@ import time
 from PySide6.QtWidgets import QHBoxLayout
 
 from . import sensors, theme
-from .pages import cell, fit_columns, page_layout, table
+from .pages import cell, filling, fit_columns, page_layout, table
 from .widgets import EmptyHint, Chip, Page, Reflow, StatCard, button, label
 
 COLUMNS = ("Kind", "Model", "ID", "Reading", "Signal", "Heard", "Places", "Spread", "Last heard")
@@ -28,11 +28,12 @@ class SensorsPage(Page):
     def __init__(self, ctl, parent=None):
         super().__init__(ctl, parent)
         lay = page_layout(self)
-        lay.addWidget(label("Tyre pressure sensors, weather stations, utility meters, doorbells and remotes, heard "
-                            "with rtl_433 on an RTL-SDR stick. It only listens. A car whose tyre sensors keep "
-                            "turning up along your route, kilometres apart, raises a Car following you? alert "
-                            "while you wardrive. Mark your own car's sensors as yours so they never do.", "help",
-                            9.5, wrap=True))
+        self.help = label("Tyre pressure sensors, weather stations, utility meters, doorbells and remotes, heard "
+                          "with rtl_433 on an RTL-SDR stick. It only listens. A car whose tyre sensors keep "
+                          "turning up along your route, kilometres apart, raises a Car following you? alert "
+                          "while you wardrive. Mark your own car's sensors as yours so they never do.", "help",
+                          9.5, wrap=True)
+        lay.addWidget(self.help)
         stats = self.counters = Reflow(min_width=112)
         self.cards = {}
         for key, title, color in (("all", "Sensors", theme.GOLD), (sensors.TYRE, "Tyre sensors", theme.CYAN),
@@ -54,9 +55,10 @@ class SensorsPage(Page):
         # Too narrow for every column: the least useful step aside first, and come back when there is room.
         fit_columns(self.table, (0, 3, 2, 8, 4, 1, 5, 7, 6))
         lay.addWidget(self.table, 1)
-        lay.addWidget(label("Select your car's tyre sensors and press Mine (again to undo), or press My car while "
-                            "driving to mark the four strongest. Gold rows are yours; red rows seemed to follow you.",
-                            "muted", 8.5, wrap=True))
+        self.foot = label("Select your car's tyre sensors and press Mine (again to undo), or press My car while "
+                          "driving to mark the four strongest. Gold rows are yours; red rows seemed to follow you.",
+                          "muted", 8.5, wrap=True)
+        lay.addWidget(self.foot)
         self._keys = []
         self._sig = None
         self.b_listen = button("Listen", "primary", self.toggle)
@@ -65,16 +67,19 @@ class SensorsPage(Page):
         return [self.b_listen, button("Mine", None, self.mark_mine), button("My car", None, self.my_car_now)]
 
     def set_shape(self, shape):
-        """Portrait: a shorter name on the folder button, so the state and its note keep the room."""
+        """Portrait: a shorter name on the folder button, so the state and its note keep the room. A short
+        screen: the words above and under the list step aside, so the list has rows to show."""
         super().set_shape(shape)
         self.b_folder.setText("Folder" if shape == "narrow" else "Open folder")
+        self.help.setVisible(shape != "short")
+        self.foot.setVisible(shape != "short")
 
     def toggle(self):
         if self.ctl.sensors_running():
             self.ctl.stop_sensors()
             self.window().toast("Stopped listening for sensors")
         else:
-            why = self.ctl.start_sensors()
+            why = self.ctl.start_sensors(by_hand=True)     # pressed here: it gets a stick as any tool does
             if why:
                 self.window().toast(why, theme.AMBER, 6)
             else:
@@ -149,12 +154,13 @@ class SensorsPage(Page):
         self._sig = sig
         self._keys = [r["key"] for r in rows]
         self.table.setRowCount(len(rows))
-        for i, r in enumerate(rows):
-            color = theme.GOLD if r["mine"] else theme.RED if r["followed"] else None
-            values = (r["kind"] + ("  (mine)" if r["mine"] else "  (followed you?)" if r["followed"] else ""),
-                      r["model"], r["id"], r["reading"] or "—",
-                      "—" if r["level"] is None else "%.1f dB" % r["level"], r["count"], r["places"],
-                      "%.1f km" % (r["spread"] / 1000.0) if r["spread"] >= 100 else "—", ago(r["age"]))
-            for col, value in enumerate(values):
-                self.table.setItem(i, col, cell(value, color, mono=col == 2))
+        with filling(self.table):
+            for i, r in enumerate(rows):
+                color = theme.GOLD if r["mine"] else theme.RED if r["followed"] else None
+                values = (r["kind"] + ("  (mine)" if r["mine"] else "  (followed you?)" if r["followed"] else ""),
+                          r["model"], r["id"], r["reading"] or "—",
+                          "—" if r["level"] is None else "%.1f dB" % r["level"], r["count"], r["places"],
+                          "%.1f km" % (r["spread"] / 1000.0) if r["spread"] >= 100 else "—", ago(r["age"]))
+                for col, value in enumerate(values):
+                    self.table.setItem(i, col, cell(value, color, mono=col == 2))
         self.table._fitter.fit()        # readings change how wide the columns need to be

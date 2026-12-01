@@ -332,7 +332,8 @@ CATEGORY_COLORS = theme.Tokens({"flock": "RED", "axon": "RED", "alpr": "RED", "m
                                  "glasses": "PINK", "skimmer": "ORANGE", "raven": "AMBER", "airtag": "VIOLET",
                                  "samsung_tag": "VIOLET", "google_tag": "VIOLET", "tile": "VIOLET", "drone": "CYAN",
                                  "camera": "AMBER", "ring": "AMBER", "deauth": "RED", "eviltwin": "RED",
-                                 "hacker": "PINK", "lorawan": "BLUE", "ibeacon": "BLUE", "listener": "CYAN"})
+                                 "hacker": "PINK", "lorawan": "BLUE", "ibeacon": "BLUE", "listener": "CYAN",
+                                 "adult": "PINK"})
 
 
 def category_color(category):

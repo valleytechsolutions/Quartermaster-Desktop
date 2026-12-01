@@ -26,7 +26,15 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto", "map_files": [
             # Listen (rtl_fm): what was tuned last
             "listen_preset": "air_guard", "listen_freq": "", "listen_mode": "am", "listen_squelch": 0,
             "listen_gain": "auto", "listen_volume": 70,
-            "wars_layer": False}
+            "wars_layer": False,
+            # ADS-B and the RTL-SDR tools (sdrpage.py): the tab last open, the settings every tool shares, and
+            # what Spectrum looked at last.
+            "sdr_tab": "Aircraft",
+            "sdr_ppm": 0,               # the stick's frequency error, parts per million
+            "adsb_gain": "auto",        # for aircraft: "auto", "max" or a number of dB
+            "sdr_bias_tee": False,      # 4.5 V on the antenna lead, for an amplifier that needs it
+            "sdr_gains": [],            # the gains the stick offers, read by the Stick tab's check
+            "spectrum_band": "fm", "spectrum_start": "", "spectrum_end": "", "spectrum_gain": "auto"}
 
 
 class Prefs(dict):

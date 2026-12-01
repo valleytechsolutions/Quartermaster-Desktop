@@ -14,7 +14,7 @@ from quartermaster import accounts
 
 from . import __version__, logbook, sightings, theme
 from .logview import LogAnalyzer
-from .widgets import Chip, ElideLabel, EmptyHint, FitLabel, Page, button, card, fmt_size, label
+from .widgets import Chip, ElideLabel, EmptyHint, FitLabel, Page, button, card, filling, fmt_size, label
 
 
 def table(columns, stretch=0):
@@ -341,19 +341,21 @@ class LogsPage(Page):
         self._sig = sig
         self._paths = files
         self.table.setRowCount(len(files))
-        for i, f in enumerate(files):
-            self.table.setItem(i, 0, cell(f["name"] + ("  (recording)" if f["active"] else ""),
-                                          theme.GOLD if f["active"] else None, mono=True))
-            self.table.setItem(i, 1, cell(f["kind"], KIND_COLORS.get(f["kind"])))
-            self.table.setItem(i, 2, cell(fmt_size(f["size"])))
-            self.table.setItem(i, 3, cell(time.strftime("%Y-%m-%d %H:%M", time.localtime(f["mtime"]))))
-            for col, service in ((4, "wigle"), (5, "wdgwars"), (6, "wardrift")):
-                if f["kind"] == "LoRa packets" or (service == "wigle" and f["kind"] != "Wi-Fi + BT"):
-                    self.table.setItem(i, col, cell("—", theme.FAINT))
-                    continue
-                state = ledger.state(f["name"], service)
-                color = {"done": theme.GREEN, "duplicate": theme.GREEN, "rejected": theme.RED}.get(state, theme.MUTED)
-                self.table.setItem(i, col, cell(state or ("—" if f["active"] else "waiting"), color))
+        with filling(self.table):       # the log being written grows every second: see filling
+            for i, f in enumerate(files):
+                self.table.setItem(i, 0, cell(f["name"] + ("  (recording)" if f["active"] else ""),
+                                              theme.GOLD if f["active"] else None, mono=True))
+                self.table.setItem(i, 1, cell(f["kind"], KIND_COLORS.get(f["kind"])))
+                self.table.setItem(i, 2, cell(fmt_size(f["size"])))
+                self.table.setItem(i, 3, cell(time.strftime("%Y-%m-%d %H:%M", time.localtime(f["mtime"]))))
+                for col, service in ((4, "wigle"), (5, "wdgwars"), (6, "wardrift")):
+                    if f["kind"] == "LoRa packets" or (service == "wigle" and f["kind"] != "Wi-Fi + BT"):
+                        self.table.setItem(i, col, cell("—", theme.FAINT))
+                        continue
+                    state = ledger.state(f["name"], service)
+                    color = {"done": theme.GREEN, "duplicate": theme.GREEN,
+                             "rejected": theme.RED}.get(state, theme.MUTED)
+                    self.table.setItem(i, col, cell(state or ("—" if f["active"] else "waiting"), color))
         if picked:
             self.table.blockSignals(True)
             for i, f in enumerate(files):

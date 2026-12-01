@@ -96,6 +96,23 @@ def main():
     w.pages["Aircraft"]._picked(1, 0)
     shot("Aircraft")
     w.pages["Aircraft"].toggle()
+    # Two more tabs of the ADS-B page: the FM band scanned, with a signal marked, and a stick checked and measured.
+    page = w.pages["Spectrum"]
+    w.open_page("Spectrum")
+    page.start()
+    run(40)                       # long enough for the waterfall to show what comes and goes
+    if page._peaks:
+        page.mark(page._peaks[min(1, len(page._peaks) - 1)]["hz"])
+    shot("Spectrum")
+    page.stop()
+    page = w.pages["Stick"]
+    w.open_page("Stick")
+    page.check()
+    run(6)
+    page.toggle_measure()
+    run(8)
+    shot("Stick")
+    ctl.stop_stick_job()
 
     start = ctl.gps.t0
     for i in range(160):          # let the demo mesh be heard along the streets

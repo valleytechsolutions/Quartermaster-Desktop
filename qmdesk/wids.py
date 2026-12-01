@@ -142,6 +142,7 @@ class NetworkChecks:
         self.aps = OrderedDict()          # bssid -> {"ssid", "strong", "weak", "names"}
         self._spoofers = OrderedDict()
         self._named = set()
+        self._plain = set()         # names already judged harmless: nearly every name, every sweep
         self.set_networks(my_networks)
 
     def set_networks(self, entries):
@@ -180,8 +181,14 @@ class NetworkChecks:
                 spoof = self._spoof(bssid, ssid, rssi, now)
                 if spoof:
                     found.append(spoof)
+            if ssid in self._plain:
+                continue
             why = bad_name(ssid)
-            if why and (bssid, ssid) not in self._named:
+            if not why:
+                if len(self._plain) > 8192:
+                    self._plain.clear()
+                self._plain.add(ssid)
+            elif (bssid, ssid) not in self._named:
                 if len(self._named) > 4096:
                     self._named.clear()
                 self._named.add((bssid, ssid))

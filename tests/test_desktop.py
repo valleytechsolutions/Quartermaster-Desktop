@@ -385,6 +385,39 @@ def test_nodes_page_names_pairs_and_flashes(app, tmp_path):
     ctl.close()
 
 
+def test_the_hub_shows_its_radio_address_and_other_firmware_says_what_it_reports(app, tmp_path):
+    from qmdesk import hwpages
+    from qmdesk.window import MainWindow
+    assert hwpages.radio_address({"id": "a0b1c2d3e4f5"}) == "A0:B1:C2:D3:E4:F5"
+    assert hwpages.radio_address({"id": "c3e5b00d05"}) == "" and hwpages.radio_address({"id": "zzb1c2d3e4f5"}) == ""
+    assert hwpages.radio_address({}) == ""
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    w = MainWindow(ctl, splash=False)
+    try:
+        page = w.pages["Nodes"]
+        w.open_page("Nodes")
+        ctl.hw.refresh()
+        w.refresh()
+        hub = next(n for n in ctl.nodes.known() if n["hub"])
+        page._node = lambda: dict(hub, id="a0b1c2d3e4f5")
+        page._detail()
+        assert page.hub_address.text().endswith("A0:B1:C2:D3:E4:F5")
+        assert not page.hub_address.isHidden() and not page.b_copy.isHidden()
+        page._copy_address()
+        assert QApplication.clipboard().text() == "A0:B1:C2:D3:E4:F5"
+        # A C5 Wardriver node on the hub: no address to copy, and a plain word on what it cannot do.
+        page._node = lambda: dict(hub, id="a0b1c2d3e4f6", hub=False, wireless=True, port="", firmware="jcmk")
+        page._detail()
+        assert page.hub_address.isHidden() and page.b_copy.isHidden()
+        assert "C5 Wardriver" in page.d_facts.text() and "no Bluetooth alerts" in page.d_facts.text()
+        page._node = lambda: None
+        page._detail()
+        assert page.hub_address.isHidden() and page.b_copy.isHidden()
+    finally:
+        ctl.close()
+        w.close()
+
+
 def test_new_install_watches_for_everything():
     from quartermaster import drive_watch, recon
     from qmdesk.settingspage import everything, watching_everything

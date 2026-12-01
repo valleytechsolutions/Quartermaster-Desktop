@@ -122,11 +122,11 @@ class DeskWatch(drive_watch.DriveWatch):
 
 
 class ReconSound:
-    """Recon's alert sound: the siren for an Axon body camera and the crow for a Flock camera (or whatever tone
-    Settings gives those kinds in Drive Alerts), the usual beep for everything else."""
+    """Recon's alert sound: the siren for an Axon body camera, the crow for a Flock camera and the 18+ kind's own
+    tone (or whatever tone Settings gives those kinds in Drive Alerts), the usual beep for everything else."""
 
     # The kinds that sound as they do in a wardrive, with how long to wait before the same kind sounds again.
-    OWN_TONE = {AXON: AXON_GAP, FLOCK: 30.0}
+    OWN_TONE = {AXON: AXON_GAP, FLOCK: 30.0, "adult": 60.0}
 
     def __init__(self, player, recon=lambda: None, clock=None):
         import time
@@ -136,9 +136,12 @@ class ReconSound:
         self._at = {}
 
     def tone_for(self, kind, cfg):
-        chosen = (cfg.get("drive_alert_sounds") or {}).get(kind) if isinstance(cfg, dict) else None
-        if chosen == "silent":
-            return "beep"       # turned off for wardrive alerts: Recon still beeps, as it does for every kind
+        if not isinstance(cfg, dict):
+            cfg = {}
+        chosen = (cfg.get("drive_alert_sounds") or {}).get(kind)
+        if chosen == "silent" or kind in (cfg.get("drive_alert_mute") or ()) or cfg.get("drive_alert_tones") is False:
+            # Turned off for wardrive alerts, any of the three ways: Recon still beeps, as it does for every kind.
+            return "beep"
         if chosen in tones.TONES:
             return chosen
         return drive_watch.DEFAULT_TONES.get(kind, "beep")

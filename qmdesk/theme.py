@@ -1,7 +1,8 @@
-"""Colours, fonts and the Qt style sheet of the desktop app, in seven themes.
+"""Colours, fonts and the Qt style sheet of the desktop app, in eight themes.
 
 Every page reads its colours from this module (theme.BG, theme.GOLD and so on) when it draws, so a theme is a set of
-values for those names. GOLD is the accent of whichever theme is on: gold in Quartermaster, silver in Dark, and so on.
+values for those names. GOLD is the accent of whichever theme is on: gold in Dark (the standard look), red in BWM,
+blue in WDGWars, and so on.
 The theme is chosen in Settings, kept in desktop.json as "theme", and applied at start, before any page is built.
 """
 
@@ -20,7 +21,7 @@ MAP_KEYS = ("land", "green", "water", "waterline", "building", "path", "minor", 
 THEMES = {
     # The original look, unchanged: a dark console with one gold accent.
     "default": {
-        "name": "Quartermaster", "dark": True, "about": "The original: deep blue-black with a gold accent.",
+        "name": "Dark", "dark": True, "about": "The standard Quartermaster look: blue-black with a gold accent.",
         "BG": "#0b0d12", "PANEL": "#12151c", "RAISED": "#181c25", "LINE": "#232836", "TEXT": "#e6e8ee",
         "MUTED": "#8a91a3", "FAINT": "#555c6e", "GOLD": "#f5b301", "GOLD_DIM": "#8a6500", "ON_ACCENT": "#1a1300",
         "ACCENT_HOVER": "#ffc626", "ACCENT_TINT": "#2a2208", "ALT": "#141821",
@@ -57,7 +58,7 @@ THEMES = {
     },
     # Night work: neutral graphite with a silver accent, nothing tinted.
     "dark": {
-        "name": "Dark", "dark": True, "about": "Neutral graphite with a silver accent. Calm and plain.",
+        "name": "Graphite", "dark": True, "about": "Neutral graphite with a silver accent. Calm and plain.",
         "BG": "#101113", "PANEL": "#17181b", "RAISED": "#1f2125", "LINE": "#2b2e34", "TEXT": "#ececee",
         "MUTED": "#9b9fa8", "FAINT": "#60646d", "GOLD": "#e6e8ec", "GOLD_DIM": "#6b6f78", "ON_ACCENT": "#111214",
         "ACCENT_HOVER": "#ffffff", "ACCENT_TINT": "#2a2c31", "ALT": "#1a1b1f",
@@ -70,22 +71,39 @@ THEMES = {
                 "highway": "#7d6b3a", "rail": "#3d3e44", "boundary": "#5a5266", "label": "#a3a6ad",
                 "place": "#e2e3e6", "halo": "#111214"},
     },
-    # The WDGWars look, from the colours its maker uses in WDGoNG: blue-black glass, a teal accent, magenta and
-    # purple for the second voice, neon green for good news. Our own layout; only the colours are borrowed.
+    # Black and red, and nothing else: black glass, one hot red accent, red main roads on the map. Alerts are a
+    # warmer vermilion, so an alert never looks like a plain button.
+    "bwm": {
+        "name": "BWM", "dark": True, "about": "Black and red. Black glass with a hot red accent.",
+        "BG": "#070707", "PANEL": "#0f0f10", "RAISED": "#18181a", "LINE": "#33191d", "TEXT": "#f2f2f2",
+        "MUTED": "#aaa4a5", "FAINT": "#6b6566", "GOLD": "#ff1f3d", "GOLD_DIM": "#7d0f1e", "ON_ACCENT": "#0a0000",
+        "ACCENT_HOVER": "#ff5269", "ACCENT_TINT": "#2a0a0f", "ALT": "#131314",
+        "GREEN": "#2fd27a", "AMBER": "#ffb020", "RED": "#ff6a3d", "BLUE": "#4da3ff", "VIOLET": "#b388ff",
+        "CYAN": "#33d6e0", "PINK": "#ff5ad1", "ORANGE": "#ff9a52", "LIME": "#9bd35a", "YELLOW": "#f5d000",
+        "TOP_LINE": "#a3152a", "SIG_MID": "#f5d000", "MARK_EDGE": "#0a0000", "PLAN": "#c38bff",
+        "RADAR_IN": "#190a0d", "RADAR_OUT": "#070707", "TILE_SHADE": 150,
+        "MAP": {"land": "#0e0e0f", "green": "#101511", "water": "#0a1017", "waterline": "#16222e",
+                "building": "#1a1a1c", "path": "#262628", "minor": "#343437", "major": "#56565b",
+                "highway": "#a3152a", "rail": "#2e2e31", "boundary": "#5e2a31", "label": "#aaa4a5",
+                "place": "#f0f0f0", "halo": "#070707"},
+    },
+    # WDGWars as a cyberpunk night: black with electric blue for everything you press and neon purple for the
+    # second voice (the rule under the top bar, Bluetooth, main roads), magenta and neon green for the rest. Our
+    # own layout; only the colours are borrowed.
     "wdgwars": {
-        "name": "WDGWars", "dark": True, "about": "Blue-black with teal and magenta, the WDGWars colours.",
-        "BG": "#05070a", "PANEL": "#0d131d", "RAISED": "#141c29", "LINE": "#1c2a3e", "TEXT": "#e8f0f8",
-        "MUTED": "#9fb0c3", "FAINT": "#5c6b7d", "GOLD": "#22d3db", "GOLD_DIM": "#13757a", "ON_ACCENT": "#021417",
-        "ACCENT_HOVER": "#5fe6ec", "ACCENT_TINT": "#0b2a33", "ALT": "#0a1018",
-        "GREEN": "#39ff88", "AMBER": "#ffb020", "RED": "#ff3b30", "BLUE": "#3c78ff", "VIOLET": "#b23bd6",
-        "CYAN": "#82dcff", "PINK": "#ff2e88", "ORANGE": "#ff7a45", "LIME": "#9dff5a", "YELLOW": "#ffe650",
-        "TOP_LINE": "#b23bd6", "SIG_MID": "#ffe650", "MARK_EDGE": "#05070a", "PLAN": "#ff3df0",
-        "RADAR_IN": "#0b1a24", "RADAR_OUT": "#05070a", "TILE_SHADE": 140,
+        "name": "WDGWars", "dark": True, "about": "Cyberpunk black with electric blue and neon purple.",
+        "BG": "#04040a", "PANEL": "#0a0b17", "RAISED": "#121427", "LINE": "#25214d", "TEXT": "#e9ecff",
+        "MUTED": "#a4a9d1", "FAINT": "#5e6292", "GOLD": "#2aa9ff", "GOLD_DIM": "#17508a", "ON_ACCENT": "#020814",
+        "ACCENT_HOVER": "#6cc4ff", "ACCENT_TINT": "#17103d", "ALT": "#0d0e1d",
+        "GREEN": "#39ff88", "AMBER": "#ffb020", "RED": "#ff3b5c", "BLUE": "#6a7dff", "VIOLET": "#b65cff",
+        "CYAN": "#38e8ff", "PINK": "#ff2e88", "ORANGE": "#ff7a45", "LIME": "#9dff5a", "YELLOW": "#ffe650",
+        "TOTAL": "#e9ecff", "TOP_LINE": "#9b4dff", "SIG_MID": "#ffe650", "MARK_EDGE": "#04040a", "PLAN": "#ff3df0",
+        "RADAR_IN": "#0d0f28", "RADAR_OUT": "#04040a", "TILE_SHADE": 145,
         "MESHTASTIC": "#39ff88", "MESHCORE": "#ffb020",
-        "MAP": {"land": "#0a1018", "green": "#0c1c1d", "water": "#06182a", "waterline": "#103452",
-                "building": "#121b28", "path": "#1b2738", "minor": "#24344a", "major": "#2f4a66",
-                "highway": "#1f8f99", "rail": "#232f40", "boundary": "#6b2a6e", "label": "#7f9bb3",
-                "place": "#e8f0f8", "halo": "#05070a"},
+        "MAP": {"land": "#090a15", "green": "#0b1820", "water": "#07132e", "waterline": "#143070",
+                "building": "#12142a", "path": "#1c1f3d", "minor": "#272b55", "major": "#3b4080",
+                "highway": "#8a45e0", "rail": "#232546", "boundary": "#7a2fb3", "label": "#8f97c9",
+                "place": "#e9ecff", "halo": "#04040a"},
     },
     # Field kit: olive drab and sand, the colours of a recon case.
     "tactical": {
@@ -135,7 +153,7 @@ THEMES = {
                 "place": "#d9978c", "halo": "#070404"},
     },
 }
-ORDER = ("default", "light", "dark", "wdgwars", "tactical", "arctic", "night")
+ORDER = ("default", "light", "bwm", "wdgwars", "dark", "tactical", "arctic", "night")
 DEFAULT = "default"
 
 
@@ -306,6 +324,11 @@ QToolButton#rotTile { background: %(RAISED)s; border: 1px solid %(LINE)s; border
 QToolButton#rotTile:hover { border-color: %(FAINT)s; color: %(TEXT)s; }
 QToolButton#rotTile:checked { background: %(ACCENT_TINT)s; border-color: %(GOLD_DIM)s; color: %(GOLD)s; }
 QToolButton#rotTile:disabled { color: %(FAINT)s; }
+QPushButton#tab { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+                  padding: 8px 2px; color: %(MUTED)s; font-weight: 600; }
+QPushButton#tab:hover { color: %(TEXT)s; }
+QPushButton#tab:checked { color: %(GOLD)s; border-bottom: 2px solid %(GOLD)s; }
+#tabRow { border: none; border-bottom: 1px solid %(LINE)s; }
 QPushButton#filter { border-radius: 14px; padding: 4px 12px; color: %(MUTED)s; }
 QPushButton#filter:checked { background: %(ACCENT_TINT)s; color: %(GOLD)s; border-color: %(GOLD_DIM)s; }
 QPushButton#mapTool { background: rgba(%(BG_RGB)s,205); border: 1px solid %(LINE)s; border-radius: 13px;

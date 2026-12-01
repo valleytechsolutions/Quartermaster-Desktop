@@ -372,8 +372,15 @@ class TileMap(QWidget):
         self.zoom = zoom
         self.update()
 
+    _centre_at, _centre_px = None, (0.0, 0.0)
+
     def to_screen(self, lat, lon):
-        cx, cy = world_px(*self.center, self.zoom)
+        # A frame asks this once for every node, plane and point of a trail: where the centre lies is worked out
+        # once for a centre and a zoom, not each time.
+        at = (self.center[0], self.center[1], self.zoom)
+        if at != self._centre_at:
+            self._centre_at, self._centre_px = at, world_px(at[0], at[1], at[2])
+        cx, cy = self._centre_px
         x, y = world_px(lat, lon, self.zoom)
         return QPointF(x - cx + self.width() / 2, y - cy + self.height() / 2)
 

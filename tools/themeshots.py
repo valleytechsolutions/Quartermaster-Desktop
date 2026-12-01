@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Every page in every theme, from the demo with no radios and no network, to check the themes and for the wiki.
+"""Every page, and every tab of the ADS-B page, in every theme, from the demo with no radios and no network, to check
+the themes and for the wiki.
 
     QT_QPA_PLATFORM=offscreen python3 tools/themeshots.py [folder] [theme ...] [--size 960x600 ...]
 
@@ -98,11 +99,17 @@ def one(out, sizes):
     if w.summary is not None:
         w.summary.close()
     w.pages["Analyze"].load_now()
+    w.pages["Stick"].check()            # the ADS-B page's own tabs, with something on each
+    run(5)
+    w.pages["Spectrum"].start()
+    run(4)
+    from qmdesk import sdrpage
+    names = [p for p in w.pages if p != sdrpage.NAME] + [tab for tab, _cls in sdrpage.TABS]
     total = 0
     for size in sizes:
         w.resize(*size)
         run(0.8)
-        for page in w.pages:              # every page in the side bar, new ones included
+        for page in names:                # every page in the side bar, new ones included, and every ADS-B tab
             w.open_page(page)
             run(0.8)
             image = w.grab().toImage()

@@ -11,8 +11,8 @@ from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QScrollArea, QSplitter, QVBoxLayout
 
-from . import theme, units
-from .pages import cell, fit_columns, table
+from . import sdrtools, theme, units
+from .pages import cell, filling, fit_columns, table
 from .tilemap import TileMap
 from .widgets import EmptyHint, Chip, ElideLabel, Page, button, card, label
 
@@ -55,7 +55,7 @@ class SkyMap(TileMap):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.zoom = 9
-        self.planes = []          # [(code, lat, lon, heading, feet, name, trail [(lat, lon)], military)]
+        self.planes = []          # [(code, lat, lon, heading, feet, name, trail [(lat, lon)], military, ground)]
         self.selected = None
         self.icon = plane_path(26)
 
@@ -92,24 +92,27 @@ class SkyMap(TileMap):
                 p.setPen(QPen(QColor(theme.TEXT), 2))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawEllipse(pt, 20, 20)
-            labels.append((code == self.selected, pt, name, feet, color))
+            labels.append((code == self.selected, pt, name, feet, color, len(rest) > 1 and bool(rest[1])))
         # Labels last, the chosen plane's first, and never one over another.
         drawn = []
-        for chosen, pt, name, feet, color in sorted(labels, key=lambda item: not item[0]):
+        for chosen, pt, name, feet, color, ground in sorted(labels, key=lambda item: not item[0]):
             p.setFont(theme.ui_font(8.5, QFont.Weight.Bold))
-            box = p.fontMetrics().boundingRect(name).translated(int(pt.x() + 14), int(pt.y() - 8))
+            wide = p.fontMetrics().horizontalAdvance(name)
+            # To the right of the plane, or to its left when that would run off the map.
+            x = pt.x() + 14 if pt.x() + 16 + wide <= self.width() or pt.x() - 14 - wide < 0 else pt.x() - 14 - wide
+            box = p.fontMetrics().boundingRect(name).translated(int(x), int(pt.y() - 8))
             box = box.adjusted(-2, -1, 2, 15)
             if not chosen and any(box.intersects(other) for other in drawn):
                 continue
             drawn.append(box)
             p.setPen(theme.qcolor(theme.MAP["halo"], 220))
-            p.drawText(QPointF(pt.x() + 15, pt.y() - 7), name)
+            p.drawText(QPointF(x + 1, pt.y() - 7), name)
             p.setPen(QColor(theme.TEXT))
-            p.drawText(QPointF(pt.x() + 14, pt.y() - 8), name)
+            p.drawText(QPointF(x, pt.y() - 8), name)
             if feet is not None:
                 p.setFont(theme.ui_font(7.5))
                 p.setPen(color)
-                p.drawText(QPointF(pt.x() + 14, pt.y() + 5), "%s ft" % "{:,}".format(int(feet)))
+                p.drawText(QPointF(x, pt.y() + 5), "on the ground" if ground else "%s ft" % "{:,}".format(int(feet)))
         p.end()
 
 
@@ -187,8 +190,12 @@ def plane_facts(r, miles, now=None):
     where = []
     if r["lat"] is not None:
         where.append(("Position", "%.5f, %.5f" % (r["lat"], r["lon"]), None))
+    elif r.get("at") is not None:
+        # It was on the map, and has not said where it is for a while (the next line says how long).
+        where.append(("Position", "not known now: its last one is too old to show", None))
     else:
-        where.append(("Position", "not heard yet (it needs two position messages)", None))
+        # It may have sent one that could not be placed yet: no word here says it never did.
+        where.append(("Position", "not known yet. Many military and older aircraft never send one", None))
     if r["km"] is not None:
         where.append(("Distance", units.distance(r["km"] * 1000.0, miles), None))
     if r.get("bearing") is not None:
@@ -339,12 +346,25 @@ class AircraftPage(Page):
         total = max(400, (self.split.height() if narrow else self.split.width()))
         self.split.setSizes([total * 3 // 5, total * 2 // 5])
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # A very short page (the tab on an 800 x 480 screen): the colour key and the room kept for a plane's
+        # details go to the list of planes.
+        tight = event.size().height() < 400
+        self.legend.setVisible(not tight)
+        self.detail_box.setMinimumHeight(44 if tight else 70)
+
     def actions(self):
         self.b_listen = button("Listen", "primary", self.toggle)
         return [self.b_listen]
 
     def toggle(self):
         if self.ctl.sky is None:
+            # Aircraft are heard with the first stick: what has it now stops for them, unless a wardrive does.
+            why = sdrtools.free_for_aircraft(self.ctl)
+            if why:
+                self.window().toast(why, theme.AMBER, 7)
+                return
             self.stopped = False
             self.ctl.sky_open()
         else:
@@ -366,13 +386,9 @@ class AircraftPage(Page):
         # Aircraft turned Off in Settings stays off (the demo turns it off for its drives, but has its own sky).
         if ctl.sky is not None or self.stopped or (ctl.cfg.get("adsb", "auto") is False and not ctl.demo):
             return False
-        try:
-            sticks = len(ctl.sensor_dongles())
-        except OSError:
-            sticks = 0
-        # A stick taken by Sensors or Listen is not free for aircraft.
-        busy = (1 if ctl.sensors_running() else 0) + (1 if getattr(ctl, "listening", lambda: False)() else 0)
-        if sticks > busy or ctl.wardriving and ctl.drive is not None and \
+        # Only when nothing else has the first stick: Radio, Spectrum, Sensors and the stick's check keep it until
+        # they are stopped, or until Listen is pressed here.
+        if sdrtools.first_stick_free(ctl) or ctl.wardriving and ctl.drive is not None and \
                 getattr(ctl.drive, "aircraft", None) is not None:
             ctl.sky_open()
             self.refresh()
@@ -436,6 +452,10 @@ class AircraftPage(Page):
             self.state.set("Not listening")
             self.count.setText("Plug in an RTL-SDR stick and press Listen.")
             self.table.setRowCount(0)
+            if self.map.planes:
+                # It stopped without Stop being pressed here (another tool took the stick): no planes left behind.
+                self.map.planes = []
+                self.map.update()
             return
         st = sky.status()
         self.state.set(st.get("detail") or st.get("state", ""), "ok" if st.get("listening") else "warn")
@@ -449,6 +469,8 @@ class AircraftPage(Page):
         rows = [r for r in every if shown == "all" or (shown == "military") == bool(r["info"]["military"])]
         placed = sum(1 for r in rows if r["lat"] is not None)
         words = "%d aircraft  ·  %d on the map" % (len(every), placed)
+        if len(rows) > placed:
+            words += "  ·  %d with no position yet" % (len(rows) - placed)
         if military:
             words += "  ·  %d military" % military
         if shown != "all":
@@ -462,7 +484,7 @@ class AircraftPage(Page):
             if r["info"]["what"]:
                 name += "  " + r["info"]["what"]
             planes.append((r["code"], r["lat"], r["lon"], r["heading"], r["feet"] if r["feet"] != "ground" else 0,
-                           name, r["trail"][-200:], bool(r["info"]["military"])))
+                           name, r["trail"][-200:], bool(r["info"]["military"]), r["feet"] == "ground"))
         self.map.planes = planes
         self.map.update()
         self.codes = [r["code"] for r in rows]
@@ -471,27 +493,28 @@ class AircraftPage(Page):
         if mono_now is None:
             import time
             mono_now = time.monotonic()
-        for i, r in enumerate(rows):
-            info, feet = r["info"], r["feet"]
-            name_color = theme.RED if info["emergency"] else theme.MILITARY if info["military"] else \
-                theme.GOLD if r["code"] == self.map.selected else None
-            values = (
-                cell(("★ " if info["military"] else "") + info["name"], name_color, mono=True),
-                cell(info["model"] or info["type_code"] or info["kind"] or "—"),
-                cell(info["military"] or info["operator"] or info["owner"] or "—",
-                     theme.MILITARY if info["military"] else None),
-                cell(feet_words(feet) or "—", altitude_color(feet if feet != "ground" else 0)),
-                cell("%d kt" % r["gs"] if r["gs"] is not None else "—"),
-                cell(("+%d" % r["rate"] if r["rate"] > 0 else "%d" % r["rate"]) if r["rate"] is not None else "—"),
-                cell(units.distance(r["km"] * 1000.0, miles) if r["km"] is not None else "—"),
-                cell("%03d°" % r["heading"] if r["heading"] is not None else "—"),
-                cell(r["squawk"] or "—", theme.RED if info["emergency"] else None, mono=True),
-                cell(info["registration"] or "—", None, mono=True),
-                cell(_ago(mono_now - r["last"]) if r.get("last") is not None else "—"))
-            tip = plane_detail(r, miles)
-            for col, item in enumerate(values):
-                item.setToolTip(tip)
-                self.table.setItem(i, col, item)
+        with filling(self.table):       # every second, with every plane in the sky: see pages.filling
+            for i, r in enumerate(rows):
+                info, feet = r["info"], r["feet"]
+                name_color = theme.RED if info["emergency"] else theme.MILITARY if info["military"] else \
+                    theme.GOLD if r["code"] == self.map.selected else None
+                values = (
+                    cell(("★ " if info["military"] else "") + info["name"], name_color, mono=True),
+                    cell(info["model"] or info["type_code"] or info["kind"] or "—"),
+                    cell(info["military"] or info["operator"] or info["owner"] or "—",
+                         theme.MILITARY if info["military"] else None),
+                    cell(feet_words(feet) or "—", altitude_color(feet if feet != "ground" else 0)),
+                    cell("%d kt" % r["gs"] if r["gs"] is not None else "—"),
+                    cell(("+%d" % r["rate"] if r["rate"] > 0 else "%d" % r["rate"]) if r["rate"] is not None else "—"),
+                    cell(units.distance(r["km"] * 1000.0, miles) if r["km"] is not None else "—"),
+                    cell("%03d°" % r["heading"] if r["heading"] is not None else "—"),
+                    cell(r["squawk"] or "—", theme.RED if info["emergency"] else None, mono=True),
+                    cell(info["registration"] or "—", None, mono=True),
+                    cell(_ago(mono_now - r["last"]) if r.get("last") is not None else "—"))
+                tip = plane_detail(r, miles)
+                for col, item in enumerate(values):
+                    item.setToolTip(tip)
+                    self.table.setItem(i, col, item)
         if hasattr(self.table, "_fitter"):
             self.table._fitter.fit()
         chosen = next((r for r in every if r["code"] == self.map.selected), None)
@@ -508,6 +531,7 @@ class AircraftPage(Page):
                                 "registration, both altitudes, speeds, climb, squawk, where it is from you and how "
                                 "well it is heard.")
         if here is None and planes and self.map.following:
-            self.map.fit([(p[1], p[2]) for p in planes])
+            # Never closer than a town: one plane alone would otherwise fill the map with nothing around it.
+            self.map.fit([(p[1], p[2]) for p in planes], max_zoom=10)
         elif here is not None and planes and self.map.selected is None and self.map.following:
             self.map.fit([here] + [(p[1], p[2]) for p in planes], max_zoom=11)

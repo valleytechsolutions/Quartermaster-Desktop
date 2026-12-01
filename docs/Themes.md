@@ -1,6 +1,6 @@
 # Themes
 
-![All seven themes](screenshots/themes.png)
+![All eight themes](screenshots/themes.png)
 
 ![Settings > Appearance](screenshots/appearance.png)
 
@@ -10,10 +10,11 @@ always looks the same.
 
 | Theme | What it is for |
 |---|---|
-| **Quartermaster** | The original look and the default: deep blue-black with a gold accent. |
+| **Dark** | The standard Quartermaster look and the default: deep blue-black with a gold accent. |
 | **Light** | Daylight. White cards on soft grey, a deep gold accent and darker signal colours so everything reads in the sun. Online map tiles are shown as they are, not darkened. |
-| **Dark** | Neutral graphite with a silver accent. Nothing tinted, calm and plain. |
-| **WDGWars** | The WDGWars colours: blue-black with a teal accent, magenta and purple, and neon green for good news. |
+| **BWM** | Black and red: black glass, one hot red accent, red main roads on the map. Alerts are a warmer vermilion, so an alert never looks like a plain button. |
+| **WDGWars** | A cyberpunk night in the WDGWars colours: black with electric blue for everything you press, neon purple for the second voice, magenta and neon green for the rest. |
+| **Graphite** | Neutral graphite with a silver accent. Nothing tinted, calm and plain. (Called Dark before 0.2.29.) |
 | **Tactical** | Olive drab and sand, the colours of a field kit. Soft on the eyes over a long session. |
 | **Arctic** | Blue slate with an ice accent. The Wi-Fi total is white there, so it never looks like the 5 GHz blue. |
 | **Night Drive** | For driving after dark: dim, and red wherever it can be, so the screen keeps your night vision and lights the car as little as possible. Band and alert colours are dimmed but kept, so they still mean the same. |
@@ -30,12 +31,13 @@ Click a theme. It is saved at once. **Reopen now** closes the app properly and o
 the same page and at the same size, in about two seconds. While a wardrive or Recon runs, the button says **Stop
 scan and reopen** and saves the log first; or leave it, and the theme comes on the next time you open the app.
 
-The choice is kept as `"theme"` in `~/.config/quartermaster-desktop/desktop.json` (`default`, `light`, `dark`,
-`wdgwars`, `tactical`, `arctic` or `night`).
+The choice is kept as `"theme"` in `~/.config/quartermaster-desktop/desktop.json` (`default`, `light`, `bwm`,
+`wdgwars`, `dark`, `tactical`, `arctic` or `night`).
 
 ## Pictures of every page
 
-`tools/themeshots.py` takes a picture of every page in every theme, at 960x600 and in portrait, from the demo:
+`tools/themeshots.py` takes a picture of every page, and of every tab of the ADS-B page, in every theme, at 960x600 and
+in portrait, from the demo:
 
     QT_QPA_PLATFORM=offscreen python3 tools/themeshots.py /tmp/themes
 

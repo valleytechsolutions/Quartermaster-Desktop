@@ -59,7 +59,8 @@ class ListenPage(Page):
         lay.setSpacing(12)
         lay.addWidget(label("Hear the radio with an RTL-SDR stick: airband, weather radio, marine, family radios, "
                             "ham calling and FM. It only receives. A stick that is free is used, so a second stick "
-                            "lets you listen while the first one logs aircraft.", "help", 9.5, wrap=True))
+                            "lets you listen while the first one logs aircraft; with one stick, what was using it "
+                            "stops while you listen.", "help", 9.5, wrap=True))
 
         # What is on now: the frequency, the state, the signal.
         now, nl = card()
@@ -196,6 +197,15 @@ class ListenPage(Page):
             self.freq.selectAll()
         if start:
             self.start()
+
+    def tune(self, freq, mode):
+        """Tuned from outside (Spectrum's Listen here): this frequency in this mode, heard at once."""
+        self.preset = "custom"
+        self.freq.setText(freq)
+        self.mode.setCurrentIndex(max(0, self.mode.findData(mode)))
+        self.squelch.setValue(0)
+        self._mark_tile()
+        self.start()
 
     def _mark_tile(self):
         for key, b in self.tile_buttons.items():

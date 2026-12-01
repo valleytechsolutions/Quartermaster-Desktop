@@ -108,7 +108,19 @@ def upgrade(cfg, applied):
             changes.update({key: MAXIMUM[key] for key in CONTINUOUS})
     if applied < 5:
         changes.update(flock_everywhere(dict(cfg, **changes)))
+    if applied < 6:
+        changes.update(with_18_plus(dict(cfg, **changes)))
     return changes
+
+
+def with_18_plus(cfg):
+    """Version 6: the 18+ kind (adult toys) is watched for like every other kind, in a wardrive and in Recon. The
+    kinds you chose stay as they are, and it can be turned off again like any of them."""
+    from .adult import CATEGORY
+    types = list(cfg.get("drive_alert_types") or ())
+    categories = list(cfg.get("recon_categories") or ())
+    return {"drive_alert_types": [k for k in drive_watch.TYPES if k in types or k == CATEGORY],
+            "recon_categories": [c for c in recon.CATEGORIES if c in categories or c == CATEGORY]}
 
 
 def flock_everywhere(cfg):
@@ -246,11 +258,18 @@ class CheckEditor(QDialog):
                 self.tone_on[kind] = on
                 grid.addWidget(on, i, 1)
                 combo = QComboBox()
-                combo.addItems(list(tones.ORDER))
-                combo.setCurrentText(sounds.get(kind, drive_watch.DEFAULT_TONES.get(kind, "blip")))
+                for tone in tones.ORDER:        # shown by name ("Crow caw", "AAAAAAAA"), kept by key
+                    combo.addItem(tones.name(tone), tone)
+                now = sounds.get(kind, drive_watch.DEFAULT_TONES.get(kind, "blip"))
+                if now in tones.TONES and combo.findData(now) < 0:
+                    combo.addItem(tones.name(now), now)     # a tone set by hand in the config file is kept
+                combo.setCurrentIndex(max(0, combo.findData(now if now in tones.TONES else "blip")))
+                combo.setMaxVisibleItems(len(tones.ORDER))
                 self.tones[kind] = combo
                 grid.addWidget(combo, i, 2)
-                grid.addWidget(button("▶", None, lambda _=False, c=combo: self._preview(c.currentText())), i, 3)
+                play = button("▶", None, lambda _=False, c=combo: self._preview(c.currentData()))
+                play.setToolTip("Hear this tone")
+                grid.addWidget(play, i, 3)
         scroll.setWidget(inner)
         lay.addWidget(scroll, 1)
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -306,8 +325,8 @@ class SettingsPage(Page):
         pl.addWidget(label("Watch for everything", None, 10.5, QFont.Weight.DemiBold), 3, 0)
         pl.addWidget(label("Recon and Drive Alerts look for every kind they know: Flock and other ALPR cameras, Axon "
                            "body cameras, Raven sensors, Ring cameras, drones, Meta glasses, card skimmers, AirTags, "
-                           "Samsung, Google and Tile trackers, beacons, smart speakers, and hacker hardware (WiFi "
-                           "Pineapple, Flipper Zero, Pwnagotchi, Biscuit and more), with deauth floods and evil "
+                           "Samsung, Google and Tile trackers, beacons, smart speakers, 18+ devices, and hacker hardware "
+                           "(WiFi Pineapple, Flipper Zero, Pwnagotchi, Biscuit and more), with deauth floods and evil "
                            "twins when Deep scan listens, networks that drop their security, spoofed copies of "
                            "your own networks, Karma access points, malformed network names and cars that follow "
                            "you.", "help", 9, wrap=True), 3, 1)
@@ -669,7 +688,7 @@ class SettingsPage(Page):
                               volume=cfg.get("drive_alert_volume", "medium"))
             if dlg.exec():
                 self.ctl.change(key, dlg.chosen())
-                self.ctl.change("drive_alert_sounds", {k: c.currentText() for k, c in dlg.tones.items()})
+                self.ctl.change("drive_alert_sounds", {k: c.currentData() for k, c in dlg.tones.items()})
                 self.ctl.change("drive_alert_mute", [k for k, c in dlg.tone_on.items() if not c.isChecked()])
         elif key == "check_updates":
             self.window().toast("Quartermaster Desktop %s. Release checks arrive with the first GitHub release."

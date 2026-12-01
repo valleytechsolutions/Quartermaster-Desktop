@@ -2,12 +2,20 @@
 
 ![Aircraft](screenshots/aircraft.png)
 
+Aircraft is the first tab of the **ADS-B** page, which holds everything an RTL-SDR stick does: see
+[ADS-B and the RTL-SDR toolkit](RTL-SDR.md) for the other tabs (Radio, Spectrum, Sensors and Stick).
+
 Plug in an RTL-SDR stick with a 1090 MHz antenna and press **Listen**. Every plane that sends ADS-B appears on the
 map as a plane shape pointing where it flies, coloured by altitude, with its trail. The list beside it gives the
 flight, altitude, speed, distance from you, heading and squawk. Emergency squawks (7500, 7600, 7700) are red.
 
-Opening the page with an RTL-SDR stick plugged in starts listening by itself; **Stop listening** stops it until you
-press **Listen** again.
+Opening the tab with an RTL-SDR stick plugged in starts listening by itself; **Stop listening** stops it until you
+press **Listen** again. Aircraft are heard with the first stick. If Radio, Spectrum or Sensors is using it, the tab
+waits and does not take it; pressing **Listen** takes it, and what was using it stops. See
+[one stick does one thing at a time](RTL-SDR.md#one-stick-does-one-thing-at-a-time).
+
+The gain the stick listens for aircraft with, its frequency correction and the bias tee are set on the
+[Stick](RTL-SDR.md#stick) tab.
 
 The list gives each plane's flight, exact type, operator, altitude, speed, climb rate, distance, heading, squawk,
 registration and when it was last heard. Tap a flight to follow it: the map centres on it and the box below lists
@@ -20,6 +28,16 @@ everything it says, in four groups:
 - **Where**: its position, distance and bearing from you, how high above the horizon it is, and when its position was
   last heard.
 - **Heard**: signal strength, how many messages, first and last heard.
+
+### Listed but not on the map
+
+A plane is drawn once its position is known, and it sends that in two halves. With a GPS fix of your own, one half is
+enough for a plane within 150 km, where it can only be in one place; further out, or with no GPS fix, both halves have
+to be heard within ten seconds of each other. Either way a second message has to agree before the plane is drawn. A
+plane on the ground is drawn once both of its halves give the same place.
+
+The line above the list counts the rest as "with no position yet". Many military and older aircraft never send a
+position: they are listed with their altitude and speed, and never reach the map.
 
 ### Military aircraft
 
@@ -51,4 +69,5 @@ speed and kind, with a bar of how many are around now and how many the drive has
 the Wardrive map until the next drive; the drive still logs them.
 
 When a wardrive is running and the ADS-B setting is on, Aircraft shares the wardrive's receiver, as on the
-CardputerZero.
+CardputerZero. The wardrive keeps that stick until it ends, so Radio, Spectrum and Sensors need a second stick while
+you drive.

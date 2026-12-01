@@ -141,7 +141,7 @@ def test_sensors_never_take_the_stick_listen_has(tmp_path):
     try:
         assert ctl.start_listen(["121500000"]) == ""
         assert ctl.listener.index == 1
-        assert "Listen" in ctl.start_sensors()
+        assert "Radio" in ctl.start_sensors()          # the Radio tab, which was the Listen page
         ctl.stop_listen()
         assert ctl.start_sensors() == ""
         assert ctl.start_listen(["121500000"]) == "" and ctl.listener.index == 0
@@ -155,11 +155,15 @@ def test_sensors_never_take_the_stick_listen_has(tmp_path):
 def test_every_scrolling_area_follows_a_finger(app, tmp_path):
     w = window_with(tmp_path, app)
     try:
+        from qmdesk.sdrpage import TABS
         from qmdesk.window import NAV
-        for name, *_ in NAV:
+        for name in [name for name, *_ in NAV] + [tab for tab, _cls in TABS]:      # each tab of the ADS-B page too
             w.open_page(name)
             app.processEvents()
         w.touch.sweep()
+        for tab in ("Radio", "Spectrum", "Sensors", "Stick"):
+            inside = w.pages[tab].findChildren(QAbstractScrollArea)
+            assert inside and all(QScroller.hasScroller(a.viewport()) for a in inside), tab
         areas = [a for a in w.findChildren(QAbstractScrollArea) if a.viewport() is not None]
         assert len(areas) > 20
         missing = [type(a).__name__ for a in areas if not QScroller.hasScroller(a.viewport())]
@@ -225,7 +229,7 @@ def test_the_aircraft_page_marks_and_filters_military(app, tmp_path):
         names = [page.table.item(r, 0).text() for r in range(page.table.rowCount())]
         assert len(names) == 7 and sum(n.startswith("★") for n in names) == 1
         assert "1 military" in page.count.text()
-        assert any(p[-1] for p in page.map.planes)
+        assert any(p[7] for p in page.map.planes)       # the military flag; the last one says "on the ground"
         page.filter.setCurrentIndex(page.filter.findData("military"))
         page._filtered(0)
         assert page.table.rowCount() == 1 and page.table.item(0, 0).text() == "★ RCH871"

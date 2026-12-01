@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QHeaderView, QLineEdit, Q
 
 from . import theme, units
 from .locate import bearing_distance
-from .pages import cell, fit_columns, table
+from .pages import cell, filling, fit_columns, table
 from .tilemap import TileMap
 from .loratabs import MessagesTab, RadioTab
 from .widgets import EmptyHint, Chip, Page, button, card, label
@@ -572,22 +572,23 @@ class LoraPage(Page):
         self._sig = sig
         self.keys = [r["key"] for r in rows]
         self.table.setRowCount(len(rows))
-        for i, r in enumerate(rows):
-            chosen = r["key"] == self.map.selected
-            name = cell(display_name(r), theme.GOLD if chosen else (theme.TEXT if r["live"] else theme.MUTED))
-            if r["position"] is None:
-                name.setToolTip("This node has not said where it is")
-            self.table.setItem(i, 0, name)
-            self.table.setItem(i, 1, cell(NETWORK_SHORT[r["network"]], NETWORK_COLORS[r["network"]]))
-            self.table.setItem(i, 2, cell(ROLE_WORDS.get(r["role"], r["role"].title() or "—")))
-            self.table.setItem(i, 3, cell("%d dBm" % r["rssi"] if r["rssi"] is not None else "—",
-                                          signal_color(r["rssi"]) if r["rssi"] is not None else None))
-            self.table.setItem(i, 4, cell("%.1f" % r["snr"] if r["snr"] is not None else "—"))
-            hops = r["min_hops"] if r["min_hops"] is not None else r["hops"]
-            self.table.setItem(i, 5, cell("direct" if hops == 0 else (str(hops) if hops is not None else "—")))
-            when = r["last"] or r["known"]
-            self.table.setItem(i, 6, cell(ago(now - when) if when else "—", None if r["live"] else theme.FAINT))
-            self.table.setItem(i, 7, cell(distance_words(away(r), units)))
+        with filling(self.table):
+            for i, r in enumerate(rows):
+                chosen = r["key"] == self.map.selected
+                name = cell(display_name(r), theme.GOLD if chosen else (theme.TEXT if r["live"] else theme.MUTED))
+                if r["position"] is None:
+                    name.setToolTip("This node has not said where it is")
+                self.table.setItem(i, 0, name)
+                self.table.setItem(i, 1, cell(NETWORK_SHORT[r["network"]], NETWORK_COLORS[r["network"]]))
+                self.table.setItem(i, 2, cell(ROLE_WORDS.get(r["role"], r["role"].title() or "—")))
+                self.table.setItem(i, 3, cell("%d dBm" % r["rssi"] if r["rssi"] is not None else "—",
+                                              signal_color(r["rssi"]) if r["rssi"] is not None else None))
+                self.table.setItem(i, 4, cell("%.1f" % r["snr"] if r["snr"] is not None else "—"))
+                hops = r["min_hops"] if r["min_hops"] is not None else r["hops"]
+                self.table.setItem(i, 5, cell("direct" if hops == 0 else (str(hops) if hops is not None else "—")))
+                when = r["last"] or r["known"]
+                self.table.setItem(i, 6, cell(ago(now - when) if when else "—", None if r["live"] else theme.FAINT))
+                self.table.setItem(i, 7, cell(distance_words(away(r), units)))
 
     def _fill_packets(self, packets, now, st):
         # Only when something new was heard: 300 rows built again every second would make the page drag.
@@ -597,23 +598,24 @@ class LoraPage(Page):
         self._packet_sig = sig
         self.packet_keys = []
         self.packets.setRowCount(len(packets))
-        for i, pk in enumerate(packets):
-            node = pk.get("node") or ""
-            key = (pk["network"], node) if node else None
-            self.packet_keys.append(key)
-            who = pk.get("name") or pk.get("short") or (node and ("!" + node if pk["network"] == "meshtastic"
-                                                                  else node[:8])) or "(unnamed)"
-            self.packets.setItem(i, 0, cell(time.strftime("%H:%M:%S", time.localtime(pk["t"])), theme.MUTED,
-                                            mono=True))
-            self.packets.setItem(i, 1, cell(who, NETWORK_COLORS.get(pk["network"])))
-            kind = KIND_WORDS.get(pk.get("kind"), pk.get("kind") or "")
-            if pk.get("to") not in ("broadcast", "", None):
-                kind += " → !%s" % pk["to"] if pk["network"] == "meshtastic" else ""
-            self.packets.setItem(i, 2, cell(kind))
-            self.packets.setItem(i, 3, cell("%d dBm" % pk["rssi"], signal_color(pk["rssi"])))
-            self.packets.setItem(i, 4, cell("%.1f" % pk["snr"] if pk.get("snr") is not None else "—"))
-            hops = pk.get("hops")
-            self.packets.setItem(i, 5, cell("direct" if hops == 0 else (str(hops) if hops is not None else "—")))
+        with filling(self.packets):
+            for i, pk in enumerate(packets):
+                node = pk.get("node") or ""
+                key = (pk["network"], node) if node else None
+                self.packet_keys.append(key)
+                who = pk.get("name") or pk.get("short") or (node and ("!" + node if pk["network"] == "meshtastic"
+                                                                      else node[:8])) or "(unnamed)"
+                self.packets.setItem(i, 0, cell(time.strftime("%H:%M:%S", time.localtime(pk["t"])), theme.MUTED,
+                                                mono=True))
+                self.packets.setItem(i, 1, cell(who, NETWORK_COLORS.get(pk["network"])))
+                kind = KIND_WORDS.get(pk.get("kind"), pk.get("kind") or "")
+                if pk.get("to") not in ("broadcast", "", None):
+                    kind += " → !%s" % pk["to"] if pk["network"] == "meshtastic" else ""
+                self.packets.setItem(i, 2, cell(kind))
+                self.packets.setItem(i, 3, cell("%d dBm" % pk["rssi"], signal_color(pk["rssi"])))
+                self.packets.setItem(i, 4, cell("%.1f" % pk["snr"] if pk.get("snr") is not None else "—"))
+                hops = pk.get("hops")
+                self.packets.setItem(i, 5, cell("direct" if hops == 0 else (str(hops) if hops is not None else "—")))
         self.log_note.setText("Every packet is logged to %s.lora.jsonl in the logs folder, without message text "
                               "(the logs can be uploaded)." % st["logging"] if st["logging"] else
                               "Packets are logged once one is heard, without message text.")

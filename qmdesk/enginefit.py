@@ -4,7 +4,7 @@ Kept in one file so an engine sync (tools/sync-engine.sh) never has to be edited
 
 from pathlib import Path
 
-from quartermaster import wigle
+from quartermaster import adsb, wigle
 from quartermaster.names import one_line
 
 from . import __version__
@@ -41,9 +41,21 @@ def pre_header(os_version="", *, display_profile="cardputer", _original=wigle.pr
             "board=%s" % model, "brand=Valleytech Solutions", "star=Sol", "body=3", "subBody=0"]
 
 
+def rtl_command(binary, prefix=(), _original=adsb.rtl_command):
+    """The engine's rtl_adsb command line, with what the Stick tab sets added: the gain, the correction of the
+    stick's frequency error, and the bias tee when it is on and this rtl_adsb has the option (sdrset.py). A
+    wardrive's receiver and the Aircraft tab's own both start rtl_adsb through here."""
+    from . import sdrset
+    return _original(binary, prefix) + sdrset.adsb_args(binary)
+
+
 def apply():
-    from . import deskwatch
+    from . import deskwatch, detectfit, skyfit
     deskwatch.register()
+    detectfit.apply()       # after the tones are registered: the 18+ kind takes one of them
+    skyfit.apply()
+    if adsb.rtl_command is not rtl_command:
+        adsb.rtl_command = rtl_command
     wigle.DISPLAY_SIZES.setdefault(PROFILE, "desktop")
     if wigle.pre_header is not pre_header:
         wigle.pre_header = pre_header

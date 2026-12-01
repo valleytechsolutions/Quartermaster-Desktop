@@ -68,15 +68,20 @@ def sky_planes(sky, here, now=None, lookup=None):
                 trail = [(pt[1], pt[2]) for pt in sky.track(seen.hex) if now - pt[0] <= TRAIL_SECONDS]
             except Exception:
                 trail = []
+        # On the ground (skyfit.py), what it said in the air is not what it does now.
+        flying = seen.altitude != "ground"
+
+        def air(name):
+            return getattr(seen, name, None) if flying else None
         out.append({"code": seen.hex, "lat": seen.lat if placed else None, "lon": seen.lon if placed else None,
                     "at": at, "heading": seen.heading, "feet": seen.altitude, "gs": getattr(seen, "gs", None),
-                    "rate": getattr(seen, "rate", None), "km": km, "squawk": getattr(seen, "squawk", "") or "",
+                    "rate": air("rate"), "km": km, "squawk": getattr(seen, "squawk", "") or "",
                     "info": info, "trail": trail, "last": last, "first": getattr(seen, "first", None),
                     "rssi": getattr(seen, "rssi", None), "messages": getattr(seen, "messages", None),
-                    "category": getattr(seen, "category", "") or "", "ias": getattr(seen, "ias", None),
-                    "tas": getattr(seen, "tas", None), "geo_feet": getattr(seen, "alt_geom", None),
-                    "track": getattr(seen, "track", None), "mag_heading": getattr(seen, "mag_heading", None),
-                    "baro_rate": getattr(seen, "baro_rate", None), "geom_rate": getattr(seen, "geom_rate", None),
+                    "category": getattr(seen, "category", "") or "", "ias": air("ias"),
+                    "tas": air("tas"), "geo_feet": air("alt_geom"),
+                    "track": getattr(seen, "track", None), "mag_heading": air("mag_heading"),
+                    "baro_rate": air("baro_rate"), "geom_rate": air("geom_rate"),
                     "baro_feet": getattr(seen, "alt_baro", None), "bearing": angle, "placed": placed})
     return out
 
@@ -156,6 +161,16 @@ def plane_lines(plane):
 
 
 # The bar
+_bar_plane = []
+
+
+def bar_plane():
+    """The small plane on the aircraft bar, made once."""
+    if not _bar_plane:
+        _bar_plane.append(plane_path(15))
+    return _bar_plane[0]
+
+
 class FeedBar(QWidget):
     """One radio's bar on the map: an icon, the big counts, and a line of what is newest. Elides, never cuts."""
 
@@ -180,6 +195,11 @@ class FeedBar(QWidget):
         self.f_value = theme.ui_font(12, QFont.Weight.Bold)
         self.f_word = theme.ui_font(8.5, QFont.Weight.DemiBold)
         self.f_detail = theme.ui_font(8.5)
+        # The bar is painted with every frame of the map under it: what it measures is kept until its words change.
+        self.m_title, self.m_value = QFontMetrics(self.f_title), QFontMetrics(self.f_value)
+        self.m_word, self.m_detail = QFontMetrics(self.f_word), QFontMetrics(self.f_detail)
+        self._measured_for, self._measured = None, None
+        self._elided_for, self._elided = None, ""
 
     def set(self, values, detail="", color=None, alarm=False):
         values = [(str(v), w) for v, w in values]
@@ -205,10 +225,17 @@ class FeedBar(QWidget):
             tip += "\n" + self.detail
         return tip + "\nTap for what the map shows"
 
+    def _measure(self):
+        """(the title's width, each count's width with its word, each number's width alone)."""
+        words = (self.title, tuple(self.values))
+        if words != self._measured_for:
+            numbers = [self.m_value.horizontalAdvance(v) for v, _ in self.values]
+            parts = [n + 4 + self.m_word.horizontalAdvance(w) for n, (_, w) in zip(numbers, self.values)]
+            self._measured_for, self._measured = words, (self.m_title.horizontalAdvance(self.title), parts, numbers)
+        return self._measured
+
     def _widths(self):
-        title = QFontMetrics(self.f_title).horizontalAdvance(self.title)
-        parts = [QFontMetrics(self.f_value).horizontalAdvance(v) + 4 + QFontMetrics(self.f_word).horizontalAdvance(w)
-                 for v, w in self.values]
+        title, parts, _ = self._measure()
         return title, parts
 
     def _fixed_width(self):
@@ -218,7 +245,7 @@ class FeedBar(QWidget):
     def sizeHint(self):
         width = self._fixed_width()
         if self.detail:
-            width += 14 + QFontMetrics(self.f_detail).horizontalAdvance(self.detail)
+            width += 14 + self.m_detail.horizontalAdvance(self.detail)
         return QSize(width, self.HEIGHT)
 
     def minimumSizeHint(self):
@@ -252,7 +279,7 @@ class FeedBar(QWidget):
         p.setPen(QPen(color, 1.2) if self.dimmed else Qt.PenStyle.NoPen)
         if self.kind == SKY:
             p.rotate(45)
-            p.drawPath(plane_path(15))
+            p.drawPath(bar_plane())
         else:
             p.drawPath(shape("ROUTER", 6.5))
             p.setPen(QPen(color, 1.3))
@@ -262,18 +289,17 @@ class FeedBar(QWidget):
         p.restore()
         x = 10 + 22 + 8
         right = self.width() - 12
-        title_w, parts = self._widths()
+        title_w, parts, numbers = self._measure()
         p.setFont(self.f_title)
         p.setPen(color)
         p.drawText(QRectF(x, 0, title_w + 1, self.height()), int(Qt.AlignmentFlag.AlignVCenter), self.title)
         x += title_w + 10
-        for i, ((value, word), width) in enumerate(zip(self.values, parts)):
+        for i, ((value, word), width, vw) in enumerate(zip(self.values, parts, numbers)):
             if i:
                 p.setPen(QPen(QColor(theme.LINE), 1))
                 p.drawLine(QPointF(x - 9, box.top() + 9), QPointF(x - 9, box.bottom() - 9))
             p.setFont(self.f_value)
             p.setPen(QColor(theme.TEXT) if not self.dimmed else QColor(theme.MUTED))
-            vw = QFontMetrics(self.f_value).horizontalAdvance(value)
             p.drawText(QRectF(x, 0, vw + 1, self.height()), int(Qt.AlignmentFlag.AlignVCenter), value)
             p.setFont(self.f_word)
             p.setPen(QColor(theme.MUTED))
@@ -286,7 +312,10 @@ class FeedBar(QWidget):
             if room > 24:
                 p.setFont(self.f_detail)
                 p.setPen(QColor(theme.RED) if self.alarm else QColor(theme.MUTED))
-                text = QFontMetrics(self.f_detail).elidedText(self.detail, Qt.TextElideMode.ElideRight, int(room))
+                if (self.detail, int(room)) != self._elided_for:
+                    self._elided_for = (self.detail, int(room))
+                    self._elided = self.m_detail.elidedText(self.detail, Qt.TextElideMode.ElideRight, int(room))
+                text = self._elided
                 p.drawText(QRectF(x, 0, room, self.height()), int(Qt.AlignmentFlag.AlignVCenter), text)
         p.end()
 
@@ -408,12 +437,26 @@ class WardriveMap(TileMap):
         if self.selected and self.selected[0] == "plane" and not any(p["code"] == self.selected[1] for p in planes):
             self.selected = None
             self.picked.emit(None)
-        moving = self.show_planes and any(p["lat"] is not None and p["gs"] for p in planes)
+        self._fly_or_rest()
+        self.update()
+
+    def _fly_or_rest(self):
+        """Frames for the planes only while one of them moves and the map is on screen: on any other page the timer
+        would wake the app ten times a second to draw nothing."""
+        moving = self.isVisible() and self.show_planes and \
+            any(p["lat"] is not None and p["gs"] for p in self.planes)
         if moving and not self._flying.isActive():
             self._flying.start()
         elif not moving:
             self._flying.stop()
-        self.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._fly_or_rest()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._flying.stop()
 
     def set_nodes(self, nodes):
         self.nodes = nodes

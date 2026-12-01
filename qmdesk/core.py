@@ -18,7 +18,7 @@ from quartermaster.engine import DEFAULT_ROOT, Wardrive
 from quartermaster.recon_engine import Recon
 from quartermaster.tracker import BLE, BT, WIFI
 
-from . import enginefit, sensors
+from . import enginefit, sdrset, sdrtools, sensors
 from .bluetooth import AllBle
 from .deskwatch import ReconSound, factory as alerts_factory, tone_folder
 from .devices import FlashJob, HardwareWatch, flash_targets
@@ -162,6 +162,10 @@ class Controller:
         # Listen: rtl_fm on a free RTL-SDR stick, receive only (listen.py).
         self.listener = None
         self.listen_note = ""
+        # The other tools of the ADS-B tab (sdrtools.py): the spectrum scan, the stick's own check, and lines about
+        # a stick that changed hands. What the Stick tab sets is used by every tool, the engine's rtl_adsb too.
+        self.spectrum, self.spectrum_note, self.stick_job, self.stick_notes = None, "", None, []
+        sdrset.load(self.prefs)
 
     # Life
     def start(self):
@@ -194,6 +198,7 @@ class Controller:
 
     def close(self):
         self.stop_listen()
+        sdrtools.close(self)
         self.stop_sensors()
         if self.sky is not None:
             self.sky.stop()
@@ -299,12 +304,7 @@ class Controller:
     def _free_first_stick(self):
         """The wardrive logs aircraft with the first stick: what holds it now lets go before the drive starts, so the
         drive's receiver gets it at once instead of retrying half a minute later. Done here and now, not on a thread.
-        With a second stick plugged in, Listen uses that one and both run."""
-        if self.listening() and self.listener.index == 0:
-            listener, self.listener = self.listener, None
-            listener.stop()
-            self.listen_note = "Listen stopped: the wardrive logs aircraft with this stick. Plug in a second " \
-                               "stick to do both."
+        With a second stick plugged in, Radio uses that one and both run."""
         sky = self.sky
         if sky is not None and not self.demo:
             try:
@@ -318,6 +318,7 @@ class Controller:
                     sky.stop()
                 except Exception:
                     pass
+        sdrtools.clear_first_stick(self)    # Radio, a spectrum scan, the stick's check and Sensors started by hand
 
     def stop_wardrive(self, upload=True, save=True):
         """End the wardrive. save=False throws it away: its log, summary, aircraft, mesh and alert files are removed,
@@ -631,35 +632,27 @@ class Controller:
 
     def start_listen(self, freqs, mode="am", squelch=0, gain="auto", volume=70):
         """Listen on freqs (rtl_fm -f values, from listen.parse_freqs). Returns "" when it started, or words saying
-        why not. Listening again while listening retunes: the stick is handed straight over."""
+        why not. Listening again while listening retunes: the stick is handed straight over. With every stick
+        busy, what gives way first stops for it (sdrtools.claim); a wardrive's sticks are never taken."""
         from . import listen
         old, self.listener = self.listener, None
         if old is not None:
             old.stop()          # here and now: the stick must be free before rtl_fm opens it again
-        try:
-            count = len(self.sensor_dongles())
-        except OSError:
-            count = 0
-        sensor_index = self.sensor_listener.index if self.sensors_running() else None
-        aircraft = self.aircraft_on_stick()
-        index, why = listen.pick_stick(count, aircraft, sensor_index)
-        if index is None and aircraft and count == 1 and sensor_index is None and not self.wardriving and \
-                self.sky is not None:
-            # Only the Aircraft page holds the one stick: it steps aside for Listen, and comes back after.
-            self.sky_close()
-            self.listen_note = "Aircraft stopped listening so Listen could have the stick"
-            index, why = 0, ""
+        sdrset.load(self.prefs)
+        notes = len(self.stick_notes)
+        kwargs = sdrtools.hooks(self, demo_launcher=listen.demo_launcher())
+        index, why = sdrtools.claim(self, sdrtools.RADIO, ready=sdrtools.ready(listen, kwargs))
         if index is None:
             self.listen_note = why
             return why
-        launcher, which = (listen.demo_launcher(), lambda name: name) if self.demo else (None, None)
-        kwargs = {"launcher": launcher, "which": which} if self.demo else {}
-        listener = listen.Listener(index, freqs, mode, squelch, gain, volume, **kwargs)
+        # What stopped for it is said under the frequency too, not only in the toast.
+        self.listen_note = self.stick_notes[-1] if len(self.stick_notes) > notes else ""
+        listener = listen.Listener(index, freqs, mode, squelch, gain, volume, ppm=sdrset.ppm(),
+                                   bias=sdrtools.bias_on(self, listen.BINARY), **kwargs)
         if not listener.start():
             self.listen_note = listener.error
             return listener.error
         self.listener = listener
-        self.listen_note = ""
         return ""
 
     def stop_listen(self):
@@ -669,6 +662,39 @@ class Controller:
             return True
         return False
 
+    # Spectrum, the stick's own check and the settings every RTL-SDR tool shares. The rules of who gets a stick
+    # live in sdrtools.py; these only open the door.
+    def scanning_spectrum(self):
+        return self.spectrum is not None and self.spectrum.state == "running"
+
+    def start_spectrum(self, lo_hz, hi_hz, gain="auto", band="custom", **hooks):
+        """Scan a band with rtl_power. Returns "" when it started, or words saying why not."""
+        return sdrtools.start_spectrum(self, lo_hz, hi_hz, gain, band, **hooks)
+
+    def stop_spectrum(self):
+        return sdrtools.stop_spectrum(self)
+
+    def check_stick(self, index=0, measure=False, **hooks):
+        """Check a stick with rtl_test, or measure its frequency error. Returns "" when it started, or why not."""
+        return sdrtools.start_job(self, index, measure, **hooks)
+
+    def stop_stick_job(self):
+        return sdrtools.stop_job(self)
+
+    def set_sdr(self, key, value):
+        """A setting of the Stick tab (sdr_ppm, adsb_gain, sdr_bias_tee): saved, and used by every tool from the
+        next time it starts."""
+        saved = self.prefs.set(key, value)
+        sdrset.load(self.prefs)
+        return saved
+
+    def take_stick_notes(self):
+        """Lines about sticks that changed hands since the last look, for the window to show. A scan whose stick
+        was pulled is ended first, and is one of them."""
+        sdrtools.watch(self)
+        notes, self.stick_notes = self.stick_notes, []
+        return notes
+
     def flock_ways(self):
         """Every way a Flock camera can be heard, and whether it can be now: [(way, on, words)]. They all run side
         by side from the same scans, so when one cannot (no Bluetooth, no spare adapter for Deep scan) the others
@@ -677,15 +703,17 @@ class Controller:
         cfg, hw = self.cfg, self.hw
         adapters, bluetooth = list(hw.adapters or ()), list(hw.bluetooth or ())
         ways = []
-        ways.append(("Wi-Fi", bool(adapters), "Flock network names and makers' addresses, in every scan"
-                     if adapters else "No Wi-Fi adapter found"))
+        ways.append(("Wi-Fi", bool(adapters), "Camera setup networks (Flock-XXXXXX, named after their own "
+                     "address) and Flock's own address block, in every scan" if adapters else
+                     "No Wi-Fi adapter found"))
         if cfg.get("ble", True) is False:
             ways.append(("Bluetooth", False, "Bluetooth scan is off in Settings"))
         else:
-            ways.append(("Bluetooth", bool(bluetooth), "Flock's Bluetooth batteries and their service" if bluetooth
-                         else "No Bluetooth adapter found"))
+            ways.append(("Bluetooth", bool(bluetooth), "Flock's batteries, by name, serial and service"
+                         if bluetooth else "No Bluetooth adapter found"))
         if not cfg.get("deep_scan"):
-            ways.append(("Deep scan", False, "Off in Settings: turn it on to hear Flock probes"))
+            ways.append(("Deep scan", False, "Off in Settings: turn it on to hear the probes a camera sends, which "
+                                             "an ordinary scan cannot hear. Newer cameras send little else"))
         else:
             try:
                 roles = deepscan.assign([a for a in adapters if isinstance(a, dict) and a.get("interface")],
@@ -697,6 +725,9 @@ class Controller:
                          "%s listens for Flock probes on channels 1, 6 and 11" % (spare.get("label") or
                                                                                  spare.get("interface"))
                          if spare is not None else roles.get("unavailable") or "No spare adapter"))
+        if getattr(self.nodes, "dragons", None):
+            # A Dragon Detector on USB listens on a radio of its own: it hears probes with no spare adapter.
+            ways.append(("Dragon Detector", True, "On USB: hears Flock probes on its own radio during a wardrive"))
         return ways
 
     def sensor_dongles(self):
@@ -708,26 +739,30 @@ class Controller:
     def sensors_running(self):
         return self.sensor_listener is not None and self.sensor_listener.state == "running"
 
-    def start_sensors(self):
-        """Start listening for sensors. Returns "" when it started, or words saying why not."""
+    def start_sensors(self, by_hand=False):
+        """Start listening for sensors. Returns "" when it started, or words saying why not. by_hand: Listen was
+        pressed on the Sensors tab, so it gets a stick as any tool you start does (sdrtools.claim). Started by a
+        wardrive it only takes the stick that is its own, and never one another tool has."""
         if self.sensors_running():
             return ""
         if self.sensor_listener is not None:
             self.stop_sensors()         # one that stopped by itself: close its log before a new one starts
-        index, why = sensors.sdr_index(self.sensor_dongles(), self.cfg.get("adsb", "auto"))
-        if index is not None and self.listening() and self.listener.index == index:
-            index, why = None, "Listen is using that RTL-SDR stick. Stop Listen first, or plug in another stick."
+        sdrset.load(self.prefs)
+        found = sdrtools.hooks(self, demo_launcher=sensors.demo_launcher(self.gps))
+        if by_hand:
+            index, why = sdrtools.claim(self, sdrtools.SENSORS, ready=sdrtools.ready(sensors, found))
+        else:
+            index, why = sensors.sdr_index(self.sensor_dongles(), self.cfg.get("adsb", "auto"))
+            if index is not None and sdrtools.in_the_way(self, index):
+                index, why = None, sdrtools.in_the_way(self, index)
         if index is None:
             self.sensor_note = why
             return why
         plan = sensors.plan_for(self.prefs.get("sensor_plan", "auto"), self.cfg.get("country"))
         stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
         self.sensor_hub.log_path = self.root / "sensors" / ("sensors_%s.jsonl" % stamp)
-        if self.demo:
-            listener = sensors.Listener(self.sensor_hub, self.gps, index, plan,
-                                        launcher=sensors.demo_launcher(self.gps), which=lambda name: name)
-        else:
-            listener = sensors.Listener(self.sensor_hub, self.gps, index, plan)
+        listener = sensors.Listener(self.sensor_hub, self.gps, index, plan, ppm=sdrset.ppm(),
+                                    bias=sdrtools.bias_on(self, sensors.BINARY), **found)
         if not listener.start():
             self.sensor_note = listener.error
             self.sensor_hub.close()

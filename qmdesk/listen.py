@@ -64,6 +64,9 @@ PRESET_ORDER = ("air_guard", "airband", "air_custom", "noaa", "marine16", "marin
 GAINS = ("auto", "0", "10", "20", "30", "40", "49.6")
 LOW_MHZ, HIGH_MHZ = 24.0, 1766.0
 
+# The TV driver of the system is asked about first: librtlsdr says that it holds the stick and then, as with a
+# stick another program has, that it could not claim it.
+DRIVER_WORDS = ("kernel driver is active",)
 BUSY_WORDS = ("usb_claim_interface", "resource busy", "error -6")
 GONE_WORDS = ("no supported devices", "device not found", "failed to open")
 DENIED_WORDS = ("usb_open error -3", "access denied", "insufficient permissions")
@@ -132,8 +135,9 @@ def scanning(freqs):
     return len(freqs) > 1 or any(":" in f for f in freqs)
 
 
-def command(index, freqs, mode="am", squelch=0, gain="auto", binary=BINARY, ppm=0):
-    """The rtl_fm command line. A scan needs a squelch, or it would never leave the first channel."""
+def command(index, freqs, mode="am", squelch=0, gain="auto", binary=BINARY, ppm=0, bias=False):
+    """The rtl_fm command line. A scan needs a squelch, or it would never leave the first channel.
+    ppm: the stick's frequency error; bias: switch the bias tee on (only for an rtl_fm that has the option)."""
     words, demod, rate, extra = MODES.get(mode, MODES["am"])
     args = [binary, "-d", str(index), "-M", demod]
     for freq in freqs:
@@ -149,6 +153,8 @@ def command(index, freqs, mode="am", squelch=0, gain="auto", binary=BINARY, ppm=
         args += ["-g", str(gain)]
     if ppm:
         args += ["-p", str(int(ppm))]
+    if bias:
+        args += ["-T"]
     args += list(extra) + ["-"]
     return args
 
@@ -168,6 +174,13 @@ def find_player(which=shutil.which):
     if which("aplay"):
         return lambda rate: [which("aplay"), "-q", "-t", "raw", "-f", "S16_LE", "-r", str(rate), "-c", "1"]
     return None
+
+
+def lacks(which=shutil.which):
+    """What is missing before this can start, in words that say how to install it, or ""."""
+    if not which(BINARY):
+        return INSTALL_HINT
+    return "" if find_player(which) is not None else NO_SPEAKER
 
 
 def pick_stick(count, aircraft=False, sensors=None):
@@ -218,9 +231,10 @@ class Listener:
     """One rtl_fm, its sound pumped to a player. state: idle, running, stopped, failed or missing."""
 
     def __init__(self, index, freqs, mode="am", squelch=0, gain="auto", volume=70, launcher=subprocess.Popen,
-                 which=shutil.which, ppm=0):
+                 which=shutil.which, ppm=0, bias=False):
         self.index, self.freqs, self.mode, self.squelch, self.gain, self.ppm = index, list(freqs), mode, squelch, \
             gain, ppm
+        self.bias = bias
         self.launcher, self.which = launcher, which
         self.volume = volume
         self.state, self.error = "idle", ""
@@ -241,18 +255,15 @@ class Listener:
         return "%s %s" % (words_for(self.freqs), MODES.get(self.mode, MODES["am"])[0])
 
     def start(self):
-        binary = self.which(BINARY)
-        if not binary:
-            self.state, self.error = "missing", INSTALL_HINT
+        why = lacks(self.which)
+        if why:
+            self.state, self.error = "missing", why
             return False
-        player = find_player(self.which)
-        if player is None:
-            self.state, self.error = "missing", NO_SPEAKER
-            return False
+        binary, player = self.which(BINARY), find_player(self.which)
         rate = rate_of(self.mode)
         try:
             self._radio = self.launcher(command(self.index, self.freqs, self.mode, self.squelch, self.gain, binary,
-                                                self.ppm),
+                                                self.ppm, self.bias),
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
         except OSError as exc:
             self.state, self.error = "failed", "Could not start rtl_fm: %s" % (exc.strerror or exc)
@@ -356,14 +367,14 @@ class Listener:
 
     def _explain(self):
         text = " ".join(self._tail).lower()
+        if any(w in text for w in DRIVER_WORDS):
+            return "The TV driver holds the stick. Run ./install.sh again to keep it off"
         if any(w in text for w in BUSY_WORDS):
             return "The RTL-SDR stick is busy with another program"
         if any(w in text for w in DENIED_WORDS):
             return "No permission to use the RTL-SDR stick. Unplug it and plug it in again, or log in again"
         if any(w in text for w in GONE_WORDS):
             return "The RTL-SDR stick was not found. Is it plugged in?"
-        if "kernel driver is active" in text:
-            return "The TV driver holds the stick. Run ./install.sh again to keep it off"
         return self._tail[-1] if self._tail else ""
 
     def status(self):

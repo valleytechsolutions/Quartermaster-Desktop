@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs Quartermaster Desktop for you, adds it to your apps menu and your desktop, and installs or updates it in
-# place when run again. Works on Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS and Armbian.
+# place when run again. Works on Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS, Armbian and Fedora.
 #
 #   From a copy of the repository:   ./install.sh
 #   Or straight from GitHub:         curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/install.sh | bash
@@ -36,8 +36,37 @@ fail() { printf '\n\033[1;31mInstall stopped:\033[0m %s\n' "$*" >&2; exit 1; }
 if [ "$(id -u)" = "0" ]; then
     fail "run it as your own user, without sudo: ./install.sh  (it asks for your password when it needs it)"
 fi
-command -v apt-get >/dev/null || fail "this installer needs a Debian based system (Parrot, Kali, Debian, Ubuntu, Raspberry Pi OS, Armbian)."
+# Which package manager: apt on Debian and its kin, dnf on Fedora and its kin.
+if command -v apt-get >/dev/null; then
+    PM=apt
+elif command -v dnf >/dev/null; then
+    PM=dnf
+else
+    fail "this installer needs a Debian based system (Parrot, Kali, Debian, Ubuntu, Raspberry Pi OS, Armbian) or Fedora."
+fi
 sudo -v || fail "sudo is needed to install the system packages."
+
+# Installs packages, quietly. A package this system does not have is skipped, never a stop.
+pkg_install() {
+    if [ "$PM" = apt ]; then
+        sudo apt-get install -y -q "$@"
+    else
+        # dnf 5 (Fedora 41 and newer) skips what it cannot find when asked to; dnf 4 does with strict off.
+        sudo dnf install -y -q --skip-unavailable "$@" 2>/dev/null || sudo dnf install -y -q --setopt=strict=0 "$@"
+    fi
+}
+# Whether a package is installed.
+pkg_have() {
+    if [ "$PM" = apt ]; then
+        dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "ok installed"
+    else
+        rpm -q --quiet "$1" 2>/dev/null || rpm -q --quiet --whatprovides "$1" 2>/dev/null
+    fi
+}
+# Whether a file belongs to an installed package (a Quartermaster package that keeps it up to date itself).
+pkg_owns() {
+    if [ "$PM" = apt ]; then dpkg -S "$1" >/dev/null 2>&1; else rpm -qf "$1" >/dev/null 2>&1; fi
+}
 
 # 1. Where the app comes from: this folder when it holds the app, or a fresh copy from GitHub.
 here=""
@@ -51,7 +80,7 @@ if [ -n "$here" ] && [ -d "$here/qmdesk" ] && [ -d "$here/engine/quartermaster" 
     src="$here"
 else
     say "Downloading Quartermaster Desktop"
-    command -v git >/dev/null || sudo apt-get install -y -q git || fail "could not install git."
+    command -v git >/dev/null || pkg_install git >/dev/null || command -v git >/dev/null || fail "could not install git."
     work="$(mktemp -d)"
     git clone -q --depth 1 --branch "$BRANCH" "$REPO" "$work/src" || fail "could not download it from GitHub. Check your connection."
     src="$work/src"
@@ -61,27 +90,47 @@ say "Installing Quartermaster Desktop ${version}"
 
 # 2. System packages. A package missing from one distribution never stops the install: it is named at the end.
 say "Installing the system packages (radios, Bluetooth, GPS, sound, Qt)"
-sudo apt-get update -q || warn "Some package lists could not be refreshed. Carrying on with the ones there are."
-sudo apt-get install -y -q python3 python3-venv python3-pip || fail "could not install Python 3 (python3, python3-venv)."
-wanted="python3-serial python3-cryptography python3-dbus python3-numpy python3-pil iw iproute2 network-manager bluez
+missing=""
+system_qt=0
+if [ "$PM" = apt ]; then
+    sudo apt-get update -q || warn "Some package lists could not be refreshed. Carrying on with the ones there are."
+    sudo apt-get install -y -q python3 python3-venv python3-pip || fail "could not install Python 3 (python3, python3-venv)."
+    wanted="python3-serial python3-cryptography python3-dbus python3-numpy python3-pil iw iproute2 network-manager bluez
 alsa-utils rtl-sdr rtl-433 gpsd-clients usb-modeswitch ca-certificates libxcb-cursor0 libegl1 libgl1 libxkbcommon-x11-0 libfontconfig1
 libdbus-1-3 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0
 libxcb-image0 libnss3 fonts-inter fonts-dejavu-core"
-missing=""
-# shellcheck disable=SC2086
-if ! sudo apt-get install -y -q $wanted; then
-    for pkg in $wanted; do
-        sudo apt-get install -y -q "$pkg" >/dev/null 2>&1 || missing="$missing $pkg"
-    done
-fi
+    # shellcheck disable=SC2086
+    if ! sudo apt-get install -y -q $wanted; then
+        for pkg in $wanted; do
+            sudo apt-get install -y -q "$pkg" >/dev/null 2>&1 || missing="$missing $pkg"
+        done
+    fi
 
-# 3. Qt for Python: from the system where it is packaged (Debian 13, Parrot 7, Kali, Ubuntu 24.04), else from PyPI.
-say "Setting up the window toolkit (Qt for Python)"
-system_qt=0
-if sudo apt-get install -y -q python3-pyside6.qtwidgets python3-pyside6.qtnetwork python3-pyside6.qtdbus \
-        >/dev/null 2>&1 || sudo apt-get install -y -q python3-pyside6.qtwidgets python3-pyside6.qtnetwork \
-        >/dev/null 2>&1; then
-    system_qt=1
+    # 3. Qt for Python: from the system where it is packaged (Debian 13, Parrot 7, Kali, Ubuntu 24.04), else from PyPI.
+    say "Setting up the window toolkit (Qt for Python)"
+    if sudo apt-get install -y -q python3-pyside6.qtwidgets python3-pyside6.qtnetwork python3-pyside6.qtdbus \
+            >/dev/null 2>&1 || sudo apt-get install -y -q python3-pyside6.qtwidgets python3-pyside6.qtnetwork \
+            >/dev/null 2>&1; then
+        system_qt=1
+    fi
+else
+    # Fedora: the same tools under Fedora's names. venv comes with python3 itself.
+    pkg_install python3 python3-pip >/dev/null || command -v python3 >/dev/null || fail "could not install Python 3."
+    wanted="python3-pyserial python3-cryptography python3-dbus python3-numpy python3-pillow iw iproute NetworkManager
+bluez alsa-utils rtl-sdr rtl_433 gpsd-clients usb_modeswitch ca-certificates xcb-util-cursor mesa-libEGL mesa-libGL
+libxkbcommon-x11 fontconfig dbus-libs xcb-util-wm xcb-util-keysyms xcb-util-renderutil xcb-util-image nss
+rsms-inter-fonts dejavu-sans-fonts polkit"
+    # shellcheck disable=SC2086
+    pkg_install $wanted
+    for pkg in $wanted; do
+        pkg_have "$pkg" || missing="$missing $pkg"
+    done
+
+    # 3. Qt for Python: Fedora packages it (python3-pyside6); PyPI is the fallback.
+    say "Setting up the window toolkit (Qt for Python)"
+    if pkg_install python3-pyside6 >/dev/null 2>&1 && pkg_have python3-pyside6; then
+        system_qt=1
+    fi
 fi
 mkdir -p "$HOME_DIR"
 if [ -x "$VENV/bin/python3" ] && ! "$VENV/bin/python3" -c "import sys" >/dev/null 2>&1; then
@@ -163,12 +212,16 @@ if [ "${QMDESK_NO_HELPER:-0}" != "1" ]; then
     say "Installing the radio helper (for Deep scan and Maximum coverage)"
     getent group quartermaster-radio >/dev/null || sudo groupadd --system quartermaster-radio
     getent group quartermaster-usbreset >/dev/null || sudo groupadd --system quartermaster-usbreset
-    if [ ! -e /usr/lib/quartermaster/radiod.py ] || ! dpkg -S /usr/lib/quartermaster/radiod.py >/dev/null 2>&1; then
+    if [ ! -e /usr/lib/quartermaster/radiod.py ] || ! pkg_owns /usr/lib/quartermaster/radiod.py; then
         # Not owned by a Quartermaster package on this computer, so ours is the one to keep up to date.
         sudo install -D -m 0644 "$APP/engine/packaging/radiod.py" /usr/lib/quartermaster/radiod.py
         sudo install -m 0644 "$APP/engine/packaging/quartermaster-radio.socket" /etc/systemd/system/
         sudo install -m 0644 "$APP/engine/packaging/quartermaster-radio.service" /etc/systemd/system/
         sudo install -m 0644 "$APP/engine/packaging/70-quartermaster.rules" /etc/udev/rules.d/
+        # Fedora (SELinux): files copied in from a home folder get the labels of where they now live.
+        command -v restorecon >/dev/null && sudo restorecon -R /usr/lib/quartermaster \
+            /etc/systemd/system/quartermaster-radio.socket /etc/systemd/system/quartermaster-radio.service \
+            /etc/udev/rules.d/70-quartermaster.rules >/dev/null 2>&1
         sudo udevadm control --reload-rules >/dev/null 2>&1
         sudo udevadm trigger >/dev/null 2>&1
         sudo systemctl daemon-reload
@@ -208,6 +261,7 @@ if [ "${QMDESK_NO_MESHTASTICD:-0}" != "1" ] && command -v meshtasticd >/dev/null
         && ! cmp -s "$APP/qmdesk/assets/99-quartermaster-meshtasticd.rules" /etc/udev/rules.d/99-quartermaster-meshtasticd.rules; then
     sudo install -m 0644 "$APP/qmdesk/assets/99-quartermaster-meshtasticd.rules" /etc/udev/rules.d/ \
         && sudo udevadm control --reload-rules >/dev/null 2>&1
+    command -v restorecon >/dev/null && sudo restorecon /etc/udev/rules.d/99-quartermaster-meshtasticd.rules >/dev/null 2>&1
 fi
 
 # 6c. Keep ModemManager off USB LoRa radios, so a radio is found as soon as it is plugged in.
@@ -215,11 +269,13 @@ rules=/etc/udev/rules.d/71-quartermaster-lora.rules
 if [ "${QMDESK_NO_HELPER:-0}" != "1" ] && ! cmp -s "$APP/qmdesk/assets/71-quartermaster-lora.rules" "$rules"; then
     sudo install -m 0644 "$APP/qmdesk/assets/71-quartermaster-lora.rules" "$rules" \
         && sudo udevadm control --reload-rules >/dev/null 2>&1
+    command -v restorecon >/dev/null && sudo restorecon "$rules" >/dev/null 2>&1
 fi
 
-# 7. Permission for radios, GPS and Bluetooth.
+# 7. Permission for radios, GPS and Bluetooth. Debian uses all of these groups; Fedora has dialout (serial GPS and LoRa
+# radios) and gives the rest to whoever is at the screen. A group this system does not have is skipped.
 me="$(id -un)"
-for grp in quartermaster-radio dialout netdev plugdev bluetooth; do
+for grp in quartermaster-radio dialout netdev plugdev bluetooth rtlsdr; do
     if getent group "$grp" >/dev/null 2>&1 && ! id -nG "$me" | tr ' ' '\n' | grep -qx "$grp"; then
         sudo usermod -aG "$grp" "$me" && relogin=1
     fi

@@ -13,11 +13,11 @@ import subprocess
 import threading
 import time
 
-from . import listen, sdrset
+from . import distro, listen, sdrset
 
 BINARY = "rtl_test"
-INSTALL_LINE = "sudo apt install rtl-sdr rtl-433"
-INSTALL_HINT = "rtl_test is missing. Install it with: sudo apt install rtl-sdr"
+INSTALL_LINE = distro.install("rtl-sdr", "rtl-433")
+INSTALL_HINT = "rtl_test is missing. Install it with: " + distro.install("rtl-sdr")
 CHECK_SECONDS = 4.0         # long enough to see whether samples get lost
 MEASURE_SECONDS = 120.0     # the frequency error has settled by then
 STOP_WAIT = 2.0

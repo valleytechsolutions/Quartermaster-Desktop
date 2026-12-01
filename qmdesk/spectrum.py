@@ -16,10 +16,10 @@ import time
 
 import numpy as np
 
-from . import listen
+from . import distro, listen
 
 BINARY = "rtl_power"
-INSTALL_HINT = "rtl_power is missing. Install it with: sudo apt install rtl-sdr"
+INSTALL_HINT = "rtl_power is missing. Install it with: " + distro.install("rtl-sdr")
 LOW_HZ, HIGH_HZ = int(listen.LOW_MHZ * 1e6), int(listen.HIGH_MHZ * 1e6)
 MAX_SPAN_HZ = 500_000_000    # wider than this, one sweep takes too long to be of use
 MIN_SPAN_HZ = 20_000

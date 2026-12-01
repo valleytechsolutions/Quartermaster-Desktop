@@ -33,7 +33,8 @@ When such a stick is plugged in, a note pops up and the **Radio** tab shows it. 
 press **Set up meshtasticd**. It asks for your password, then:
 
 1. installs meshtasticd from Meshtastic's own package repository if it is missing (openSUSE's build service for
-   Debian 12 and 13, Parrot, Kali and Raspberry Pi OS; the `ppa:meshtastic/beta` archive on Ubuntu),
+   Debian 12 and 13, Parrot, Kali and Raspberry Pi OS; the `ppa:meshtastic/beta` archive on Ubuntu; the
+   `@meshtastic/beta` COPR on Fedora),
 2. turns on the stick's settings (`/etc/meshtasticd/config.d/`), keeping any radio settings already there,
 3. reloads the USB permissions and starts the service,
 4. adds a rule that starts meshtasticd again whenever the stick is plugged in. meshtasticd stops when no stick is

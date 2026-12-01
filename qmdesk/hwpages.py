@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, 
 
 from quartermaster import config, hardware
 
-from . import theme
+from . import distro, theme
 import os
 
 from .devices import (BOOT_HELP, CHIP_LABELS, FLASH_BOARDS, board_choices_for, board_name, bundled_firmware,
@@ -55,7 +55,7 @@ def scroll_body(page):
 def fix_command(item):
     """A command that fixes a dongle that cannot start, or ""."""
     if item.get("package"):
-        return "sudo apt install %s" % item["package"]
+        return distro.install(item["package"])
     if item.get("why") == hardware.SETUP:
         return "sudo usb_modeswitch -KW -v %s -p %s" % tuple(item["usb_id"].split(":"))
     return ""
@@ -217,8 +217,8 @@ class HardwarePage(Page):
         if sdr and hw.decoder:
             words = "%s, heard with %s. Planes show on Aircraft." % (", ".join(s["label"] for s in sdr), hw.decoder)
         elif sdr:
-            words = "%s plugged in, but no ADS-B decoder is installed: sudo apt install readsb (or dump1090-fa)." % (
-                ", ".join(s["label"] for s in sdr))
+            words = "%s plugged in, but no ADS-B decoder is installed: %s." % (
+                ", ".join(s["label"] for s in sdr), distro.install("readsb"))
         else:
             words = "No RTL-SDR stick. Plug one in for the ADS-B page."
         self.sdr.setText("Aircraft radio: " + words)

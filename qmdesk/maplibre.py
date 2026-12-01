@@ -24,7 +24,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, unquote, urlsplit
 
-from . import theme
+from . import distro, theme
 
 ASSETS = Path(__file__).resolve().parent / "assets" / "maplibre"
 FONTS_URL = "https://tiles.openfreemap.org/fonts/%s/%s.pbf"
@@ -66,8 +66,8 @@ def install_command():
             metadata.version("PySide6")
         except metadata.PackageNotFoundError:
             # The distribution's own Qt for Python: its web engine comes the same way.
-            return None, ("This computer uses the system's Qt for Python. Add its web engine in a terminal with:\n"
-                          "sudo apt install python3-pyside6.qtwebenginewidgets python3-pyside6.qtwebenginecore")
+            return None, ("This computer uses the system's Qt for Python. Add its web engine in a terminal with:\n" +
+                          distro.install("python3-pyside6.qtwebenginewidgets", "python3-pyside6.qtwebenginecore"))
     return [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "PySide6-Addons==%s" % version], None
 
 

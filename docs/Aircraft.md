@@ -18,8 +18,8 @@ The gain the stick listens for aircraft with, its frequency correction and the b
 [Stick](RTL-SDR.md#stick) tab.
 
 The list gives each plane's flight, exact type, operator, altitude, speed, climb rate, distance, heading, squawk,
-registration and when it was last heard. Tap a flight to follow it: the map centres on it and the box below lists
-everything it says, in four groups:
+registration and when it was last heard. Tap a flight in the list, or a plane on the map, to follow it: the map
+centres on it and the box below lists everything it says, in four groups:
 
 - **Who**: callsign, ICAO address, registration, country of registration, military or state (and how that is known),
   exact type and type code, the class it sends (Airliner, Helicopter, Drone...), operator, owner and year built.
@@ -28,6 +28,13 @@ everything it says, in four groups:
 - **Where**: its position, distance and bearing from you, how high above the horizon it is, and when its position was
   last heard.
 - **Heard**: signal strength, how many messages, first and last heard.
+
+### The map
+
+The map fits every plane in view by itself, with you in it when there is a GPS fix. Drag, pinch or zoom it and it
+stays where you put it; 15 seconds after your last touch it shows every plane again. A plane beyond the edge of the
+map is marked at the edge, pointing the way it flies, with its name, so none is out of sight. A plane you follow
+that is no longer heard lets go of the map by itself.
 
 ### Listed but not on the map
 

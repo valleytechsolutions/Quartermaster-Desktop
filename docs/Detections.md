@@ -50,6 +50,11 @@ another tone for any kind in **Settings > Drive Alerts**; Recon uses the same ch
 whose tone is turned off there (unticked, set to Silent, or all alert tones off) makes no sound in a wardrive, and
 in Recon gets the ordinary beep every other kind gets.
 
+The crow and the siren are never held back: they sound from the very first second of a drive, right after any other
+kind's tone, and with no limit an hour. One caw covers 30 seconds (cameras stand in pairs and rows at one crossing)
+and one siren 20 seconds. Most other kinds wait out the first minute of a drive and share an hourly limit, so a busy
+street of trackers stays quiet.
+
 The tones to pick from, each with a ▶ button beside it to hear it: Siren, Yelp, Chirp, Shutter, Ping, Blip and Beep from
 Quartermaster, the **Crow caw**, and seven more made for the desktop app:
 

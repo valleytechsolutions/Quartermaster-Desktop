@@ -6,7 +6,7 @@ readings best is the estimate. Its radius says how sure it is: it shrinks as rea
 in, and stays large while you have only driven past in a straight line or stood still.
 """
 
-from collections import deque
+from collections import OrderedDict, deque
 import math
 import time
 
@@ -68,7 +68,9 @@ class Track:
 
 class Locator:
     def __init__(self, limit=20000, clock=time.monotonic):
-        self.tracks = {}
+        # Oldest heard first: past the limit the device unheard for longest makes room. A long drive hears far more
+        # than the limit, and a new device (the one being hunted, an access point to place) must still be placed.
+        self.tracks = OrderedDict()
         self.limit = limit
         self.clock = clock
         self._window, self._spent = 0.0, 0.0
@@ -78,9 +80,11 @@ class Locator:
             return
         track = self.tracks.get(key)
         if track is None:
-            if len(self.tracks) >= self.limit:
-                return
+            while len(self.tracks) >= self.limit:
+                self.tracks.popitem(last=False)
             track = self.tracks[key] = Track(kind)
+        else:
+            self.tracks.move_to_end(key)
         track.recent.append(rssi)
         track.added += 1
         track.dirty = True

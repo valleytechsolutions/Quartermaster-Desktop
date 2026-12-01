@@ -32,6 +32,11 @@ HEARD_BY_SENSOR = "Sub-GHz sensor"
 AXON = "axon"
 FLOCK = "flock"
 AXON_GAP = 20.0             # seconds between two sirens: a patrol car going by is one siren, not a minute of them
+# A Flock camera always caws too: also in the first minute of a drive, also right after another kind's tone, and
+# with no hourly limit. Cameras stand in pairs and rows at one crossing, so one caw covers this many seconds.
+FLOCK_GAP = 30.0
+# The kinds that sound every time they are alerted, with the seconds between two of their tones.
+ALWAYS = {AXON: AXON_GAP, FLOCK: FLOCK_GAP}
 _UP, _DOWN = (620, 1500, 650, "tri", 1.0, "exp"), (1500, 620, 650, "tri", 1.0, "exp")
 _YELP = [(700, 1700, 160, "tri", 1.0, "lin"), (1700, 700, 160, "tri", 1.0, "lin")]
 # Two slow wails and a quick yelp, like a patrol car: about three and a half seconds.
@@ -102,22 +107,26 @@ class DeskWatch(drive_watch.DriveWatch):
 
 
     def _sound(self, category, now):
-        """Axon body cameras: the siren every time one is alerted, from the very start of the drive, with only a
-        short gap between two. Everything else sounds as the engine decides."""
-        if category != AXON:
+        """Axon body cameras (the siren) and Flock cameras (the crow): a tone every time one is alerted, from the very
+        start of the drive, with only a short gap between two of the same kind and no hourly limit. The engine
+        would hold a Flock caw back in a drive's first minute, within 8 s of any other tone, and after 30 tones in
+        an hour. Everything else sounds as the engine decides."""
+        gap = ALWAYS.get(category)
+        if gap is None:
             return super()._sound(category, now)
         s = self.settings
-        tone = s["sounds"].get(AXON) or "siren"
-        if not s["tones"] or AXON in s["mute"] or tone == "silent" or tone not in tones.TONES:
+        tone = s["sounds"].get(category) or drive_watch.DEFAULT_TONES.get(category, "blip")
+        if not s["tones"] or category in s["mute"] or tone == "silent" or tone not in tones.TONES:
             return False
-        if now - self._tone_at.get(AXON, -1e9) < AXON_GAP:
+        if now - self._tone_at.get(category, -1e9) < gap:
             return False
-        if not self.player.play(tone, s["volume"], kind=AXON, priority=drive_watch.TONE_PRIORITY.get(AXON, 99)):
+        priority = drive_watch.TONE_PRIORITY.get(category, 99 if category == AXON else 97)
+        if not self.player.play(tone, s["volume"], kind=category, priority=priority):
             self.no_speaker = self.no_speaker or not self.player.available()
             return False
-        self._tone_at[AXON] = now
+        self._tone_at[category] = now
         self._tones.append((now, False))
-        self._kind_tones.setdefault(AXON, deque()).append(now)
+        self._kind_tones.setdefault(category, deque()).append(now)
         return True
 
 
@@ -126,7 +135,7 @@ class ReconSound:
     tone (or whatever tone Settings gives those kinds in Drive Alerts), the usual beep for everything else."""
 
     # The kinds that sound as they do in a wardrive, with how long to wait before the same kind sounds again.
-    OWN_TONE = {AXON: AXON_GAP, FLOCK: 30.0, "adult": 60.0}
+    OWN_TONE = {AXON: AXON_GAP, FLOCK: FLOCK_GAP, "adult": 60.0}
 
     def __init__(self, player, recon=lambda: None, clock=None):
         import time

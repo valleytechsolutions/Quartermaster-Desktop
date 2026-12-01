@@ -1,8 +1,15 @@
 # Troubleshooting
 
-**The GPS chip stays red.** Check the Hardware page. A USB GPS needs your user in the `dialout` group: log out and
-back in after installing. If you use `gpsd`, set **GPS source** to gpsd in Settings. Indoors a GPS can take minutes to
-get a fix.
+**The GPS chip stays red.** Check the GPS card on the Hardware page: while there is no fix, it says next to each
+receiver why it is not being read, and what gpsd said.
+
+- *permission denied*: your user is not in the `dialout` group yet. Log out and back in once after installing.
+- *held by another program*: gpsd, ModemManager or a serial terminal has the port. If gpsd runs, set **GPS source**
+  to gpsd in Settings, or stop it: `sudo systemctl disable --now gpsd.socket gpsd`.
+- *busy: the LoRa radio search / node finder is using it*: it lets go within seconds.
+- *no GPS data at any speed*: the port is not a GPS, or the receiver is not sending.
+
+With the receiver being read, indoors a GPS can take minutes to get a fix.
 
 **No Wi-Fi networks.** Make sure Wi-Fi is not switched off (`nmcli radio wifi on`) and that no other tool has the
 adapter in monitor mode. The Hardware page lists every adapter and its bands.

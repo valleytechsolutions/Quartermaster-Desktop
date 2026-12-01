@@ -694,7 +694,9 @@ class Controller:
         return saved
 
     def take_stick_notes(self):
-        """Lines about sticks that changed hands since the last look, for the window to show."""
+        """Lines about sticks that changed hands since the last look, for the window to show. A scan whose stick
+        was pulled is ended first, and is one of them."""
+        sdrtools.watch(self)
         notes, self.stick_notes = self.stick_notes, []
         return notes
 

@@ -330,6 +330,144 @@ def test_a_peak_is_tuned_on_its_channel():
     assert spectrum.mhz_text(100_000_000) == "100.0"
 
 
+# Spectrum: as rtl_power itself prints
+
+def rtl_power_lines(lower, upper, asked, level, crop=0.2):
+    """The lines rtl_power prints for one pass of -f lower:upper:asked -c 20%, worked out as its own source does
+    (frequency_range and csv_dbm in rtl_power.c): the steps across the band, the FFT size, and for each step
+    "Hz low, Hz high, Hz step, samples" and then the FFT bins around the frequency it tuned, the last said twice.
+    level(frequencies) gives the dB at each."""
+    most, least = 2_800_000, 1_000_000
+    for count in range(1, 1500):
+        seen = (upper - lower) // count
+        used = int(seen / (1.0 - crop))
+        if used <= most:
+            break
+    down = 1
+    if used < least:
+        count, down = 1, most // used
+        used *= down
+    for power in range(1, 22):
+        if used / ((1 << power) * down) <= asked:
+            break
+    if asked >= least:
+        seen = used = asked
+        count, power, crop = (upper - lower) // seen, 0, 0.0
+    size = 1 << power
+    lines = []
+    for hop in range(count):
+        tuned = lower + hop * seen + seen // 2
+        half = int(used * int(size * (1.0 - crop)) / (size * 2 * down))
+        step = used / float(size * down)
+        first = int(size * crop * 0.5)
+        last = size - 1 - first
+        at = tuned + (np.arange(first, last + 1) - size / 2.0) * step if power else np.full(1, float(tuned))
+        values = list(level(at))
+        lines.append(line(tuned - half, tuned + half, step, values + values[-1:]))
+    return lines
+
+
+def carriers(at, floor=-50.0, over=30.0, width=900.0):
+    """A level for rtl_power_lines: a flat floor with a narrow signal on each frequency of `at`."""
+    def level(freqs):
+        out = np.full(len(freqs), floor)
+        for hz in at:
+            # What an FFT bin shows of a carrier: all of it in the bin it falls in, a little in the next.
+            step = freqs[1] - freqs[0] if len(freqs) > 1 else 1e6
+            out = np.maximum(out, floor + over * np.exp(-0.5 * ((freqs - hz) / max(width, step * 0.55)) ** 2))
+        return out
+    return level
+
+
+def test_listen_at_names_the_channel_a_signal_is_on_for_every_band():
+    """A signal on a channel of each band, scanned as rtl_power would print it: the list and "Listen at" name that
+    very channel. The values of a line lie around the frequency rtl_power tuned, not from "Hz low" up, and a band
+    with channels is scanned finely enough to tell one channel from the next."""
+    rand = np.random.default_rng(11)
+    for key, _name, lo, hi, mode, raster in spectrum.BANDS:
+        if mode is None:
+            continue
+        lo_hz, hi_hz = spectrum.band_range(key)
+        scan = spectrum.Scan(0, lo_hz, hi_hz, band=key)
+        assert scan.asked_bin() <= raster // 2 and scan.asked_bin() <= scan.data.bin, key
+        first, last = -(-lo_hz // raster) + 2, hi_hz // raster - 2
+        for _round in range(4):
+            # Six channels well apart, anywhere on the band's raster, and the two at its ends.
+            picked = sorted({int(n) for n in rand.integers(first, last, 6)} | {first, last})
+            channels = [n * raster for n in picked if all(abs(n - m) * raster > (hi_hz - lo_hz) / 40
+                                                          for m in picked if m < n)]
+            sweeps = spectrum.Sweeps(lo_hz, hi_hz)
+            done = [sweeps.feed(text) for text in rtl_power_lines(lo_hz, hi_hz, scan.asked_bin(), carriers(channels))]
+            assert done[-1] is True and sweeps.sweeps == 1, key      # the last line completes the sweep
+            found = spectrum.find_peaks(sweeps.current, sweeps.where, limit=20)
+            named = {spectrum.tune_for(p["hz"], key)[0] for p in found}
+            assert {spectrum.mhz_text(hz) for hz in channels} <= named, (key, channels, sorted(named))
+            for p in found:
+                nearest = min(channels, key=lambda hz: abs(hz - p["hz"]))
+                assert abs(p["hz"] - nearest) < raster / 2.0, (key, p["hz"], nearest)
+
+
+def test_a_line_as_rtl_power_prints_it_is_read_around_its_middle():
+    # 64 bins of 40 kHz around 100 MHz: 52 are printed, from 26 bins under the middle, and "Hz low" is 25.5 under.
+    at = 100_000_000 + (np.arange(6, 58) - 32) * 40_000.0
+    values = [-50.0] * 52
+    values[31] = -20.0                                              # the bin 5 steps above the middle: 100.2 MHz
+    assert at[31] == 100_200_000
+    text = line(100_000_000 - 1_020_000, 100_000_000 + 1_020_000, 40_000, values + values[-1:])
+    sweeps = spectrum.Sweeps(98_960_000, 101_040_000, 40_000)
+    assert sweeps.count == 52 and sweeps.feed(text) is True
+    peak = sweeps.peaks()[0]
+    assert peak["hz"] == 100_200_000 and peak["db"] == -20.0
+    assert list(sweeps.where) == list(at)                           # every value at its own bin
+
+
+def test_a_very_wide_look_ends_on_a_whole_slice():
+    """Over 300 MHz rtl_power measures whole 1 MHz slices and stops at the last whole one. The band ends there
+    too, so the first sweep is shown when it is made and not one sweep late."""
+    lo_hz, hi_hz = spectrum.custom_range("100", "500.6")
+    scan = spectrum.Scan(0, lo_hz, hi_hz)
+    assert scan.data.bin == 1_000_000 and scan.hi == 500_000_000 and scan.data.count == 400
+    assert scan.status()["hi"] == 500_000_000 and scan.asked_bin() == 1_000_000
+    lines = rtl_power_lines(lo_hz, hi_hz, scan.asked_bin(), carriers([433_500_000], width=10.0))
+    assert len(lines) == 400 and len(spectrum.parse_line(lines[0])[3]) == 2
+    done = [scan.data.feed(text) for text in lines]
+    assert done.count(True) == 1 and done[-1] is True and scan.data.sweeps == 1
+    peak = scan.data.peaks()[0]
+    assert peak["hz"] == 433_500_000 and peak["cell"] == 333          # the middle of its slice
+    assert spectrum.Sweeps(433_200_000, 868_900_000).hi == 868_200_000
+    assert spectrum.Sweeps(100_000_000, 400_000_000).hi == 400_000_000     # 300 MHz and under: as typed
+    # The stand-in does the same.
+    fake = spectrum.DemoProcess(spectrum.command(0, lo_hz, scan.hi, scan.asked_bin()), sweeps=1, gap=0)
+    whole = spectrum.Sweeps(lo_hz, hi_hz)
+    assert [whole.feed(text) for text in fake.sweep_lines()].count(True) == 1 and whole.sweeps == 1
+
+
+def test_stopping_a_scan_does_not_wait_for_the_pass_to_end():
+    """Told to stop once, rtl_power finishes its pass across the band, which takes seconds on a wide one; told
+    twice it lets go at the next step. The scan tells it twice, and waits until it has gone."""
+    class Passing(spectrum.DemoProcess):
+        told = 0
+
+        def terminate(self):
+            self.told += 1
+            if self.told == 1:
+                threading.Timer(3.0, self.stopped.set).start()      # the pass it would finish first
+            else:
+                self.stopped.set()
+
+        def kill(self):
+            raise AssertionError("it was killed, and so never closed the stick")
+
+    made = []
+    scan = spectrum.Scan(0, 100_000_000, 500_000_000, which=NAMES,
+                         launcher=lambda args, **kw: made.append(Passing(args, gap=0.05)) or made[-1])
+    assert scan.start() and until(lambda: scan.data.sweeps >= 1)
+    started = time.monotonic()
+    scan.stop()
+    assert time.monotonic() - started < 1.5 and made[0].told == 2 and made[0].stopped.is_set()
+    assert scan.state == "stopped" and scan.process is None
+
+
 # Spectrum: the scan
 
 def test_a_scan_through_a_stand_in_for_rtl_power(tmp_path):
@@ -345,9 +483,13 @@ def test_a_scan_through_a_stand_in_for_rtl_power(tmp_path):
     assert len(current) == 400 and len(history) == 4 and (peak >= current).all()
     assert abs(spectrum.noise_floor(current) - spectrum.DemoProcess.FLOOR) < 2
     found = scan.data.peaks()
-    # The five steady carriers of the stand-in, each on a round frequency.
+    # The five steady carriers of the stand-in, each on a station's frequency: every one is named as its channel.
     steady = {spectrum.snap(FM[0] + at * (FM[1] - FM[0]), 25_000) for at, _db in spectrum.DemoProcess.STEADY}
-    assert steady <= {int(p["hz"]) for p in found} and found[0]["over"] > 25
+    named = {spectrum.tune_for(p["hz"], "fm")[0] for p in found}
+    assert {spectrum.mhz_text(hz) for hz in steady} <= named and found[0]["over"] > 25
+    # The stand-in lays its lines out as rtl_power does: the first value lies under "Hz low".
+    low, high, step, values = spectrum.parse_line(scan.process.sweep_lines()[0])
+    assert (high + low) / 2 - (len(values) - 1) / 2 * step < low and len(values) - 1 > (high - low) / step
     path = scan.save(tmp_path / "spectrum", now=1_800_000_000)
     assert path.name == "spectrum_20270115-080000.csv" and path.parent == tmp_path / "spectrum"
     rows = path.read_text().splitlines()
@@ -913,6 +1055,36 @@ def test_with_one_stick_radio_and_spectrum_stop_for_each_other(ctl):
                 ctl.check_stick(0)):
         assert why == "Plug in an RTL-SDR stick first."
     assert ctl.spectrum_note == "Plug in an RTL-SDR stick first."
+
+
+def test_a_scan_whose_stick_is_pulled_is_ended(ctl):
+    """rtl_power does not end when its stick is pulled: it goes on printing the last thing it measured. The scan is
+    ended for it, says why, and no longer counts as holding a stick."""
+    first, second = dict(STICK, port="1-2"), dict(STICK, port="1-4")
+    ctl.sensor_dongles = lambda: [first, second]
+    ctl.demo = False
+    assert sdrtools.start_spectrum(ctl, *FM, launcher=spectrum.demo_launcher(gap=0.05), which=NAMES) == ""
+    scan = ctl.spectrum
+    assert scan.index == 1 and scan.port == "1-4" and until(lambda: scan.data.sweeps >= 1)
+    assert ctl.take_stick_notes() == [] and scan.state == "running"          # looked at, and still there
+    ctl.sensor_dongles = lambda: [first]                                     # the second stick is pulled
+    assert ctl.take_stick_notes() == ["Spectrum stopped: its RTL-SDR stick was unplugged."]
+    assert scan.state == "failed" and scan.error == "The RTL-SDR stick was unplugged" and scan.process is None
+    assert not ctl.scanning_spectrum() and sdrtools.uses(ctl) == {}
+    assert scan.data.sweeps >= 1                                             # what it measured stays to look at
+    assert ctl.take_stick_notes() == []                                      # said once
+    # Plugged into another port while it scans, the other stick still there: the same.
+    ctl.sensor_dongles = lambda: [first, second]
+    assert sdrtools.start_spectrum(ctl, *FM, launcher=spectrum.demo_launcher(gap=0.05), which=NAMES) == ""
+    ctl.sensor_dongles = lambda: [first, dict(STICK, port="1-7")]
+    assert sdrtools.watch(ctl) is True and ctl.spectrum.state == "failed"
+    ctl.take_stick_notes()
+    # The demo has no ports, and a scan there is never ended this way.
+    ctl.demo = True
+    assert ctl.start_spectrum(*FM) == "" and ctl.spectrum.port is None
+    ctl.sensor_dongles = lambda: []
+    assert sdrtools.watch(ctl) is False and ctl.scanning_spectrum()
+    ctl.stop_spectrum()
 
 
 def test_the_aircraft_tabs_own_listening_steps_aside_and_comes_back(app, ctl):

@@ -266,8 +266,38 @@ def start_spectrum(ctl, lo_hz, hi_hz, gain="auto", band=spectrum.CUSTOM, launche
     if not scan.start():
         ctl.spectrum_note = scan.error
         return scan.error
+    scan.port = stick_port(ctl, index)
     ctl.spectrum, ctl.spectrum_note = scan, ""
     return ""
+
+
+def stick_port(ctl, index):
+    """The USB port a stick is on, or None when that cannot be told (the demo has no ports)."""
+    if ctl.demo:
+        return None
+    try:
+        sticks = ctl.sensor_dongles()
+    except OSError:
+        return None
+    return sticks[index].get("port") if 0 <= index < len(sticks) else None
+
+
+def watch(ctl):
+    """Looked at about once a second. rtl_power does not end when its stick is pulled: it goes on printing the
+    last thing it measured, so the scan would say "Scanning" over a still picture and keep the stick's place.
+    A scan whose stick has gone from its USB port is ended here, with a line that says why."""
+    scan = ctl.spectrum
+    if scan is None or scan.state != "running" or getattr(scan, "port", None) is None:
+        return False
+    try:
+        ports = {stick.get("port") for stick in ctl.sensor_dongles()}
+    except OSError:
+        return False
+    if scan.port in ports:
+        return False
+    scan.fail(spectrum.UNPLUGGED)
+    note(ctl, "Spectrum stopped: its RTL-SDR stick was unplugged.")
+    return True
 
 
 def stop_spectrum(ctl):

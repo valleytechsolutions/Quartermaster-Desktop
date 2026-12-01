@@ -56,7 +56,13 @@ narrow band and slower for a wide one.
 The bands: FM radio, Airband, 2 m ham, Marine VHF, Weather, 70 cm ham, 433 MHz ISM, FRS / GMRS, 868 MHz ISM, 915 MHz
 ISM and ADS-B 1090. **Custom** takes any start and end from 24 to 1766 MHz, at most 500 MHz apart. A band is cut into
 at most 600 slices, so a wide band shows less detail than a narrow one; scan wide to find where something is, then
-narrow to look at it.
+narrow to look at it. A look wider than 300 MHz is measured in whole 1 MHz slices and ends on a whole one.
+
+A band of the list is measured more finely than it is drawn, at half its channel spacing or better, so that
+**Listen at** names the channel a signal is on and not the one beside it. In your own range the frequency is good to
+about one slice.
+
+If the stick is pulled out while it scans, the scan stops and says so.
 
 **Gain** is Automatic unless you pick a value. Less gain helps beside a strong transmitter, which otherwise shows up
 as false signals all over the chart.

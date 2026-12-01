@@ -25,12 +25,15 @@ MAX_SPAN_HZ = 500_000_000    # wider than this, one sweep takes too long to be o
 MIN_SPAN_HZ = 20_000
 MAX_BINS = 600               # slices across the chart: as many as a small screen can show
 MIN_BIN_HZ = 1000
+WHOLE_BIN_HZ = 1_000_000     # asked for slices this wide, rtl_power measures whole slices and no finer
 HISTORY = 120                # sweeps kept for the waterfall
 PEAK_OVER_DB = 6.0           # a peak stands this far above the noise floor
 PEAK_REACH = 3               # ... and is the strongest slice among this many on each side
 PEAKS = 8
 CROP = "20%"                 # the edges of each step are thrown away, where the stick's filter rolls off
 STOP_WAIT = 2.0
+PASS_WAIT = 0.25             # told to stop once, rtl_power first finishes its pass across the band
+UNPLUGGED = "The RTL-SDR stick was unplugged"
 
 # key, name, start MHz, end MHz, the mode Listen hears it in (None: nothing to hear), channel spacing in Hz
 BANDS = (("fm", "FM radio", 88.0, 108.0, "wbfm", 100_000),
@@ -123,8 +126,12 @@ class Sweeps:
     of slices. A new sweep begins when a line reaches the end of the band, or when the frequency goes back down."""
 
     def __init__(self, lo_hz, hi_hz, bin_hz=None):
-        self.lo, self.hi = float(lo_hz), float(hi_hz)
         self.bin = bin_hz or bin_for(lo_hz, hi_hz)
+        if self.bin >= WHOLE_BIN_HZ:
+            # rtl_power then steps whole slices and stops at the last whole one: the band ends there, so that the
+            # line that reaches it completes the sweep.
+            hi_hz = lo_hz + max(1, int(hi_hz - lo_hz) // self.bin) * self.bin
+        self.lo, self.hi = float(lo_hz), float(hi_hz)
         self.count = cells_for(lo_hz, hi_hz, self.bin)
         self.width = (self.hi - self.lo) / self.count
         self.freqs = self.lo + (np.arange(self.count) + 0.5) * self.width      # the middle of each slice, Hz
@@ -154,10 +161,14 @@ class Sweeps:
         if self._filled and self._last_low is not None and low <= self._last_low:
             done = self._finish()       # the frequency went back down: what was gathered is a whole sweep
         self._last_low = low
-        # Each value is the level at low + step * its place. rtl_power repeats the last one of a line: that one
-        # lies at the line's end, where the next line begins, and is left out here.
-        freqs = low + np.arange(values.size) * step
-        keep = np.isfinite(values) & (freqs < high - step * 0.5) & (freqs >= self.lo) & (freqs < self.hi)
+        # The values are the FFT bins around the frequency rtl_power tuned, which is the middle of the line: value
+        # k of n lies at middle + (k - n / 2) steps. Counted from "Hz low" instead, every signal would read half
+        # a step or a whole one too high. The last number of a line is the one before it said again: left out.
+        count = values.size - 1 if values.size > 1 else 1
+        middle = (low + high) / 2.0
+        freqs = middle + (np.arange(count) - count / 2.0) * step if count > 1 else np.full(1, middle)
+        values = values[:count]
+        keep = np.isfinite(values) & (freqs >= self.lo) & (freqs < self.hi)
         if keep.any():
             freqs, values = freqs[keep], values[keep]
             cells = np.minimum(((freqs - self.lo) / self.width).astype(int), self.count - 1)
@@ -260,9 +271,11 @@ class Scan:
             gain, ppm, bias, band
         self.launcher, self.which = launcher, which
         self.data = Sweeps(self.lo, self.hi)
+        self.hi = int(self.data.hi)         # a very wide look ends on a whole slice
         self.state, self.error = "idle", ""
         self.started = None
         self.process = None
+        self.port = None                    # the USB port its stick is on, when the one who started it knows
         self._tail = deque(maxlen=12)
         self._threads = []
         self._stop = threading.Event()
@@ -272,7 +285,7 @@ class Scan:
         if not binary:
             self.state, self.error = "missing", INSTALL_HINT
             return False
-        args = command(self.index, self.lo, self.hi, self.data.bin, self.gain, self.ppm, self.bias, binary)
+        args = command(self.index, self.lo, self.hi, self.asked_bin(), self.gain, self.ppm, self.bias, binary)
         try:
             self.process = self.launcher(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                          stdin=subprocess.DEVNULL, text=True, bufsize=1)
@@ -285,6 +298,13 @@ class Scan:
         for thread in reversed(self._threads):      # what it says of trouble is listened for first
             thread.start()
         return True
+
+    def asked_bin(self):
+        """The slice rtl_power is asked for. The chart's own, or finer on a band that has channels: half the
+        channel spacing at most, so that a signal is told from the channel beside it and "Listen at" names the
+        right one. The chart keeps its slices and the strongest value's own frequency in each."""
+        raster = BAND[self.band][4] if self.band in BAND else 0
+        return max(MIN_BIN_HZ, min(self.data.bin, raster // 2)) if raster else self.data.bin
 
     def _read(self, process):
         try:
@@ -334,11 +354,18 @@ class Scan:
         if process is not None:
             try:
                 process.terminate()
-                process.wait(timeout=STOP_WAIT)
+                try:
+                    process.wait(timeout=PASS_WAIT)
+                except subprocess.TimeoutExpired:
+                    # Told once, rtl_power finishes its pass across the band first, which takes seconds on a wide
+                    # one. Told twice, it lets go at the next step.
+                    process.terminate()
+                    process.wait(timeout=STOP_WAIT)
             except subprocess.TimeoutExpired:
                 try:
                     process.kill()
-                except OSError:
+                    process.wait(timeout=STOP_WAIT)
+                except (OSError, subprocess.TimeoutExpired):
                     pass
             except OSError:
                 pass
@@ -346,6 +373,12 @@ class Scan:
             if thread is not threading.current_thread():
                 thread.join(timeout=STOP_WAIT)
         self._threads = []
+
+    def fail(self, words):
+        """Ended from outside, for a reason to tell: its stick was pulled, and rtl_power does not end by itself
+        then (it goes on printing the last thing it measured)."""
+        self.stop()
+        self.state, self.error = "failed", words
 
     def status(self):
         data = self.data
@@ -409,7 +442,14 @@ class DemoProcess:
         span = self.args[self.args.index("-f") + 1].split(":") if "-f" in self.args else ("88000000", "108000000",
                                                                                          "50000")
         self.lo, self.hi, self.bin = float(span[0]), float(span[1]), float(span[2])
-        self.step = self.bin / 2.0          # as the real one: finer than what was asked for
+        # As the real one: each step takes in a fifth more than it shows, and is cut into a power of two of bins
+        # no wider than what was asked for. Slices of 1 MHz and up are measured whole, one value each.
+        self.whole = self.bin >= WHOLE_BIN_HZ
+        self.rate = (self.hi - self.lo) / self.HOPS / 0.8
+        self.size = 2
+        while self.rate / self.size > self.bin:
+            self.size *= 2
+        self.step = self.bin if self.whole else self.rate / self.size
         self.stopped = threading.Event()
         self.returncode = None
         self.on = [False] * len(self.FLICKER)
@@ -425,23 +465,39 @@ class DemoProcess:
         both = list(self.STEADY) + [c for c, on in zip(self.FLICKER, self.on) if on]
         return [(snap(self.lo + at * span, 25_000 if span > 500_000 else 1000), db, width) for at, db in both]
 
-    def sweep_lines(self):
-        self.made += 1
-        count = max(4, int(round((self.hi - self.lo) / self.step)))
-        freqs = self.lo + np.arange(count) * self.step
-        level = self.FLOOR + 1.2 * np.sin(np.linspace(0, 5.0, count) + self.made * 0.15) \
-            + self.rand.normal(0.0, 0.7, count)
-        for hz, db, width in self.carriers():
+    def _level(self, freqs, carriers):
+        level = self.FLOOR + 1.2 * np.sin(5.0 * (freqs - self.lo) / (self.hi - self.lo) + self.made * 0.15) \
+            + self.rand.normal(0.0, 0.7, freqs.size)
+        for hz, db, width in carriers:
             level = np.maximum(level, self.FLOOR + (db + self.rand.normal(0.0, 0.6)) *
                                np.exp(-0.5 * ((freqs - hz) / width) ** 2))
+        return level
+
+    def sweep_lines(self):
+        """One line for each step across the band, laid out as rtl_power lays its own out: "Hz low" and "Hz high"
+        lie evenly around the frequency it tuned, the values are the FFT bins around that frequency (so the first
+        lies half a bin or a whole one under "Hz low"), and the last value is said twice."""
+        self.made += 1
+        carriers = self.carriers()
         stamp = time.strftime("%Y-%m-%d, %H:%M:%S", time.gmtime())
-        lines, hops = [], min(self.HOPS, count // 2)
-        edges = np.linspace(0, count, hops + 1).astype(int)
-        for a, b in zip(edges[:-1], edges[1:]):
-            part = level[a:b]
-            values = ", ".join("%.2f" % v for v in part) + ", %.2f" % part[-1]      # the last one twice, as it does
-            lines.append("%s, %d, %d, %.2f, %d, %s\n" % (stamp, round(self.lo + a * self.step),
-                                                        round(self.lo + b * self.step), self.step, 8, values))
+        row = "%s, %d, %d, %.2f, %d, %s\n"
+        if self.whole:
+            lines = []
+            for hop in range(int((self.hi - self.lo) // self.bin)):
+                middle = self.lo + (hop + 0.5) * self.bin
+                value = self._level(np.full(1, middle), carriers)[0]
+                lines.append(row % (stamp, round(middle - self.bin / 2), round(middle + self.bin / 2), self.bin, 8,
+                                    "%.2f, %.2f" % (value, value)))
+            return lines
+        size, first = self.size, int(self.size * 0.1)
+        bins = np.arange(first, size - first) - size / 2.0
+        half = int(self.rate * int(size * 0.8) / (size * 2))
+        lines = []
+        for hop in range(self.HOPS):
+            middle = self.lo + (hop + 0.5) * (self.hi - self.lo) / self.HOPS
+            part = self._level(middle + bins * self.step, carriers)
+            values = ", ".join("%.2f" % v for v in part) + ", %.2f" % part[-1]
+            lines.append(row % (stamp, round(middle - half), round(middle + half), self.step, 8, values))
         return lines
 
     def poll(self):

@@ -501,12 +501,24 @@ class WardriveMap(TileMap):
                 d = (pt.x() - at.x()) ** 2 + (pt.y() - at.y()) ** 2
                 if d <= best:
                     best, found = d, ("node", node["key"])
+        if found is None and self.pins:
+            for pin in self.pins:
+                pt = self.to_screen(pin["lat"], pin["lon"])
+                pt.setY(pt.y() - 12)            # the pin's head, where a finger lands
+                d = (pt.x() - at.x()) ** 2 + (pt.y() - at.y()) ** 2
+                if d <= best:
+                    best, found = d, ("pin", pin["when"])
+        wars = self.wars if self.show_wars else None
+        if found is None and wars is not None and wars.tile_at(lat, lon) is not None:
+            found = ("wars", (round(lat, 6), round(lon, 6)))
         return found
 
     def _clicked(self, lat, lon):
         found = self.pick(lat, lon)
         if found != self.selected:
             self.selected = found
+            self.wars_pick = self.chosen() if found and found[0] == "wars" else None
+            self.pin_pick = found[1] if found and found[0] == "pin" else None
             self.picked.emit(found)
             self.update()
 
@@ -514,6 +526,10 @@ class WardriveMap(TileMap):
         if self.selected is None:
             return None
         kind, key = self.selected
+        if kind == "wars":
+            return self.wars.tile_at(*key) if self.wars is not None else None
+        if kind == "pin":
+            return next((pin for pin in self.pins if pin["when"] == key), None)
         items = self.planes if kind == "plane" else self.nodes
         field = "code" if kind == "plane" else "key"
         return next((item for item in items if item[field] == key), None)

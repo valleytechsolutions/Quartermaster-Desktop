@@ -1,7 +1,12 @@
-"""WDGWars on the map: the White Rabbit targets and the territory near you, drawn over the Wardrive and Plan maps.
+"""WDGWars on the map: who holds which ground, the White Rabbit targets, and your own ground that is wearing off.
 
-WDGWars answers two questions with the player's own API key: /api/rabbits (the targets to chase) and
-/api/game-state?lat=&lng= (the player's team and rank, and the territory tiles near that place that are wearing off).
+WDGWars answers three questions with the player's own API key: /api/member-territories?bbox= (every team's cells in
+the part of the world the map shows, each tagged with the team that holds it, as the portal's own map draws them),
+/api/rabbits (the targets to chase) and /api/game-state?lat=&lng= (the player's team and rank, and their own cells
+near that place that are wearing off). Territory is a grid: a cell is given by its south-west corner (lat, lng) and
+the answer's grid_lat x grid_lng size (0.02 x 0.02 degrees in late 2026). Zoomed far out (below 6) the site sends
+each team's outline instead of cells. The site keeps a snapshot refreshed every 5 minutes, so asking more often than
+that only when the map moves is plenty.
 The site asks a separate tool to name itself in its User-Agent, to tell the truth about the machine, to ask the
 targets no more than once a minute and the game state every 30 to 60 seconds, and to wait as long as a 429 says.
 
@@ -29,9 +34,16 @@ from . import __version__, stats
 BASE = stats.ENDPOINTS["wdgwars"]
 RABBITS_EVERY = 60          # seconds between two questions about the targets
 STATE_EVERY = 45            # and about the game state
+TERRITORY_EVERY = 300       # and about who holds the ground on the map (the site's snapshot is 5 minutes old at most)
+TERRITORY_PATH = "/api/member-territories"
+GRID = 0.02                 # the portal's territory cell, in degrees, when an answer does not say
+MAX_SPAN = 30.0             # degrees: a map showing more than this asks only around its centre
+SOLO = "Solo players"       # cells held by players with no team
 MOVED_KM = 1.5              # a new place this far away asks the game state again sooner
 FILE = "map.json"
-MAX_TILES = 5000
+CELLS = "territory.json"    # every team's cells, kept apart: large, and written only when they change
+MAX_TILES = 20000           # cells read from one answer
+MAX_KEPT = 50000            # cells kept on disk from every area seen, so the territory is there with no internet
 MAX_RABBITS = 500
 
 
@@ -78,7 +90,7 @@ def _point(item):
 
 
 def _team(item):
-    for key in ("team", "gang", "owner", "faction", "crew", "owner_team", "team_name"):
+    for key in ("team", "gang", "team_name", "owner_team", "faction", "crew", "clan", "owner"):
         value = item.get(key)
         if isinstance(value, dict):
             value = value.get("name") or value.get("tag")
@@ -86,6 +98,62 @@ def _team(item):
             if isinstance(value, int) and value in stats.FACTIONS:
                 return stats.FACTIONS[value]
             return str(value)[:40]
+    return ""
+
+
+def _color(item):
+    """The team's own colour on the portal ("#rrggbb"), when the answer carries it."""
+    for key in ("color", "colour", "team_color", "team_colour", "gang_color", "fill"):
+        value = item.get(key)
+        if isinstance(value, str) and len(value) in (7, 9) and value.startswith("#"):
+            try:
+                int(value[1:], 16)
+            except ValueError:
+                continue
+            return value[:7].lower()
+    for key in ("team", "gang", "owner_team"):
+        value = item.get(key)
+        if isinstance(value, dict):
+            found = _color(value)
+            if found:
+                return found
+    return ""
+
+
+def _owner(item):
+    """Who took the cell (a player), when the answer says and it is not just the team again."""
+    for key in ("owner", "player", "username", "user", "captured_by", "holder", "nick", "last_scanner"):
+        value = item.get(key)
+        if isinstance(value, dict):
+            value = value.get("username") or value.get("name") or value.get("nick")
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:40]
+    return ""
+
+
+def _count(item):
+    for key in ("aps", "ap_count", "ap", "networks", "count", "nets", "points"):
+        value = _num(item.get(key))
+        if value is not None and value >= 0:
+            return int(value)
+    return None
+
+
+STATES = ("fresh", "decaying", "critical", "vulnerable")
+
+
+def _state(item):
+    """fresh / decaying / critical / vulnerable, from the portal's flags or words; "" when it does not say."""
+    if item.get("vulnerable") is True:
+        return "vulnerable"
+    if item.get("critical") is True:
+        return "critical"
+    if item.get("decaying") is True:
+        return "decaying"
+    for key in ("state", "status", "phase", "decay_state"):
+        value = item.get(key)
+        if isinstance(value, str) and value.lower() in STATES:
+            return value.lower()
     return ""
 
 
@@ -157,7 +225,8 @@ def _box(item):
         deg = _num(item.get("size_deg", item.get("cell_deg")))
         if deg and deg > 0:
             return lat - deg / 2, lon - deg / 2, lat + deg / 2, lon + deg / 2
-        return None
+        # The portal's own grid: a bare corner is the 0.01 degree cell north-east of it.
+        return lat, lon, min(90.0, lat + GRID), min(180.0, lon + GRID)
     dlat = half_m / 111320.0
     dlon = half_m / (111320.0 * max(0.01, math.cos(math.radians(lat))))
     return lat - dlat, lon - dlon, lat + dlat, lon + dlon
@@ -186,10 +255,57 @@ def _ring(item):
     return points
 
 
-def read_tiles(items):
-    """[{"box": (s, w, n, e)} or {"ring": [...]}, "team", "strength"], and how many could not be read."""
+def _cell_key(key):
+    """A cell named by its corner, as a dict key: "52.23,21.01", "52.23:21.01", "52.23_21.01" or "5223:2101"."""
+    if not isinstance(key, str):
+        return None
+    for sep in (",", ":", "_", "|", ";", " "):
+        if sep in key:
+            a, b = key.split(sep, 1)
+            lat, lon = _num(a), _num(b)
+            if lat is None or lon is None:
+                return None
+            if "." not in key and (abs(lat) > 90 or abs(lon) > 180):
+                lat, lon = lat * GRID, lon * GRID       # grid indices rather than degrees
+            return _point((lat, lon))
+    return None
+
+
+def _items(value):
+    """The cells in an answer, whichever way it lists them: a list, GeoJSON features, or a dict keyed by cell."""
+    if isinstance(value, dict):
+        if isinstance(value.get("features"), list):
+            value = value["features"]
+        else:
+            items = []
+            for key, item in value.items():
+                corner = _cell_key(key)
+                if corner is None:
+                    continue
+                item = dict(item) if isinstance(item, dict) else {"team": item}
+                item.setdefault("lat", corner[0])
+                item.setdefault("lng", corner[1])
+                items.append(item)
+            return items
+    if not isinstance(value, list):
+        return []
+    items = []
+    for item in value:
+        if isinstance(item, dict) and isinstance(item.get("properties"), dict):
+            merged = dict(item["properties"])
+            merged["geometry"] = item.get("geometry")
+            item = merged
+        elif isinstance(item, (list, tuple)) and len(item) >= 2 and _point(item) is not None:
+            item = {"lat": item[0], "lng": item[1], "team": item[2] if len(item) > 2 else ""}
+        items.append(item)
+    return items
+
+
+def read_tiles(items, team="", color=""):
+    """[{"box": (s, w, n, e)} or {"ring": [...]}, "team", "strength", "owner", "aps", "state", "color"], and
+    how many could not be read. team/color fill in for cells that do not say whose they are (your own cells)."""
     tiles, unread = [], 0
-    for item in items if isinstance(items, list) else []:
+    for item in _items(items):
         if not isinstance(item, dict):
             unread += 1
             continue
@@ -198,10 +314,95 @@ def read_tiles(items):
         if ring is None and box is None:
             unread += 1
             continue
-        tiles.append({"box": box, "ring": ring, "team": _team(item), "strength": _strength(item)})
+        tiles.append({"box": box, "ring": ring, "team": _team(item) or team, "strength": _strength(item),
+                      "owner": _owner(item), "aps": _count(item), "state": _state(item),
+                      "color": _color(item) or (color if not _team(item) else "")})
         if len(tiles) >= MAX_TILES:
             break
     return tiles, unread
+
+
+def read_member_territories(data):
+    """The portal's own territory answer: {grid_lat, grid_lng, gangs: {id: {name, color}}, cells: [{lat, lng,
+    gang_id, count, users, ...}], solo_cells: [[lat, lng]], gang_hulls: [{gang_id, hull: [[lat, lng]]}]}."""
+    glat = _num(data.get("grid_lat")) or GRID
+    glng = _num(data.get("grid_lng")) or GRID
+    if not (0 < glat <= 5 and 0 < glng <= 5):
+        glat = glng = GRID
+    gangs = {}
+    raw = data.get("gangs")
+    for gid, gang in (raw.items() if isinstance(raw, dict) else []):
+        if isinstance(gang, dict):
+            gangs[str(gid)] = (str(gang.get("name") or "Team #%s" % gid)[:40], _color(gang))
+    tiles, unread = [], 0
+
+    def team_of(item):
+        gid = item.get("gang_id")
+        name, color = gangs.get(str(gid), ("", ""))
+        name = name or (str(item.get("gang"))[:40] if item.get("gang") else "") or (
+            "Team #%s" % gid if gid not in (None, 0, "0", "") else "")
+        return name, _color(item) or color
+
+    for item in data.get("cells") if isinstance(data.get("cells"), list) else []:
+        corner = _point(item) if isinstance(item, dict) else None
+        if corner is None:
+            unread += 1
+            continue
+        name, color = team_of(item)
+        lat, lon = corner
+        users = _num(item.get("users"))
+        tiles.append({"box": (lat, lon, lat + glat, lon + glng), "ring": None, "team": name or SOLO,
+                      "strength": None, "owner": "", "aps": _count(item), "state": "", "color": color,
+                      "users": int(users) if users is not None else None,
+                      "towers": int(_num(item.get("towers")) or 0)})
+        if len(tiles) >= MAX_TILES:
+            break
+    for item in data.get("solo_cells") if isinstance(data.get("solo_cells"), list) else []:
+        corner = _point(item)
+        if corner is None or len(tiles) >= MAX_TILES:
+            continue
+        lat, lon = corner
+        tiles.append({"box": (lat, lon, lat + glat, lon + glng), "ring": None, "team": SOLO, "strength": None,
+                      "owner": "", "aps": None, "state": "", "color": ""})
+    for item in data.get("gang_hulls") if isinstance(data.get("gang_hulls"), list) else []:
+        if not isinstance(item, dict):
+            continue
+        ring = _ring({"polygon": item.get("hull")})
+        if ring is None:
+            unread += 1
+            continue
+        name, color = team_of(item)
+        tiles.append({"box": None, "ring": ring, "team": name or SOLO, "strength": None, "owner": "",
+                      "aps": None, "state": "", "color": color, "hull": True})
+    return tiles, unread
+
+
+def read_territory(data):
+    """Every team's cells from /api/member-territories (or another territory answer), and how many could not be
+    read."""
+    if isinstance(data, dict) and ("grid_lat" in data or "gangs" in data or "solo_cells" in data
+                                   or "gang_hulls" in data):
+        return read_member_territories(data)
+    if isinstance(data, list):
+        # /api/territories: one outline per team, [{name, color, hull: [[lat, lng], ...]}].
+        if data and isinstance(data[0], dict) and "hull" in data[0]:
+            data = [dict(item, polygon=item.get("hull"), team=item.get("name") or item.get("gang"))
+                    for item in data if isinstance(item, dict)]
+        return read_tiles(data)
+    if not isinstance(data, dict):
+        return [], 0
+    for key in ("territories", "territory", "cells", "tiles", "zones", "areas", "features", "data", "items",
+                "results", "map"):
+        value = data.get(key)
+        if isinstance(value, dict) and key in ("data", "map", "results"):
+            return read_territory(value)
+        if isinstance(value, (list, dict)) and value:
+            if key == "features" or isinstance(value, list):
+                return read_tiles(data if key == "features" else value)
+            return read_tiles(value)
+    if data.get("type") == "FeatureCollection":
+        return read_tiles(data)
+    return read_tiles(data)          # a dict keyed by cell
 
 
 def read_rabbits(items):
@@ -224,12 +425,17 @@ def read_state(data):
     me = data.get("me") if isinstance(data.get("me"), dict) else {}
     rank = data.get("uconsole_rank") if isinstance(data.get("uconsole_rank"), dict) else {}
     team = _team(me)
+    color = _color(me)
     found = None
-    for key in ("territory", "territories", "tiles", "decay_nearby"):
-        if isinstance(data.get(key), list):
+    for key in ("decay_nearby", "territory", "territories", "tiles"):
+        if isinstance(data.get(key), (list, dict)):
             found = key if found is None else found
-    tiles, unread = read_tiles(data.get(found)) if found else ([], 0)
-    return {"player": str(me.get("username") or "")[:40], "team": team, "level": me.get("level"),
+    # Cells in decay_nearby are the player's own team's (the site only warns you about your own ground).
+    tiles, unread = read_tiles(data.get(found), team, color) if found else ([], 0)
+    for tile in tiles:
+        if not tile["state"]:
+            tile["state"] = "decaying"
+    return {"player": str(me.get("username") or "")[:40], "team": team, "color": color, "level": me.get("level"),
             "rank": rank.get("position"), "of": rank.get("of"), "tiles": tiles, "unread": unread,
             "tiles_known": found is not None and data.get(found) is not None}
 
@@ -275,6 +481,39 @@ def fetch_state(key, lat=None, lon=None, ask=None):
     return status, None, None
 
 
+def area(bounds, centre=None):
+    """The part of the world to ask about: the map's bounds, rounded out to whole cells, at most MAX_SPAN wide."""
+    if bounds is None:
+        if centre is None:
+            return None
+        bounds = (centre[0] - 0.05, centre[1] - 0.07, centre[0] + 0.05, centre[1] + 0.07)
+    s, w, n, e = bounds
+    if n - s > MAX_SPAN or e - w > MAX_SPAN:
+        lat, lon = centre if centre is not None else ((s + n) / 2, (w + e) / 2)
+        half = MAX_SPAN / 2
+        s, w, n, e = lat - half, lon - half, lat + half, lon + half
+    snap = lambda v, up: round((math.ceil(v / GRID) if up else math.floor(v / GRID)) * GRID, 2)
+    return (max(-90.0, snap(s, False)), max(-180.0, snap(w, False)),
+            min(90.0, snap(n, True)), min(180.0, snap(e, True)))
+
+
+def covers(outer, inner):
+    return (outer is not None and inner is not None and outer[0] <= inner[0] and outer[1] <= inner[1]
+            and outer[2] >= inner[2] and outer[3] >= inner[3])
+
+
+def fetch_territories(key, bounds, ask=None, zoom=12):
+    """Every team's cells inside bounds (south, west, north, east), as the portal's map asks for them: compact,
+    for this zoom (the site sends outlines instead of cells below 6), bbox as west,south,east,north."""
+    s, w, n, e = bounds
+    query = "?compact=1&slim=1&zoom=%d&bbox=%.4f,%.4f,%.4f,%.4f" % (max(0, min(22, int(zoom))), w, s, e, n)
+    status, data = _ask(TERRITORY_PATH + query, key, ask)
+    if status == 200 and data is not None and not (isinstance(data, dict) and data.get("ok") is False):
+        tiles, unread = read_territory(data)
+        return status, {"tiles": tiles, "unread": unread}, shape(data)
+    return status, None, None
+
+
 def km(a, b):
     if a is None or b is None:
         return float("inf")
@@ -295,6 +534,15 @@ class Wars(QObject):
         self._ask = ask
         self.clock = clock
         self.rabbits, self.tiles, self.me = [], [], {}
+        self.territory = []             # every team's cells in the area last asked about
+        self.territory_area = None      # (s, w, n, e) that answer covers
+        self.territory_note = ""        # "" when it worked; else why there is no territory (no route, refused...)
+        self.territory_unread = 0
+        self._next_territory = 0.0
+        self._zoom = 12
+        self._cells_zoom = None         # True when the territory on hand is cells (zoom 6+), False for outlines
+        self.territory_when = 0.0       # when the territory was last asked about
+        self._region = None             # a region to keep for offline use, asked after the question in flight
         self.note = ""
         self.when = 0.0
         self.unread = 0
@@ -318,28 +566,63 @@ class Wars(QObject):
         if not isinstance(data, dict):
             return
         self.rabbits = [r for r in data.get("rabbits", []) if isinstance(r, dict) and "lat" in r and "lon" in r]
-        self.tiles = []
-        for t in data.get("tiles", []):
-            if isinstance(t, dict) and (t.get("box") or t.get("ring")):
-                self.tiles.append({"box": tuple(t["box"]) if t.get("box") else None,
-                                   "ring": [tuple(c) for c in t["ring"]] if t.get("ring") else None,
-                                   "team": t.get("team", ""), "strength": t.get("strength")})
+        self.tiles = self._read_saved(data.get("tiles"))
+        try:
+            kept = json.loads((self.path.parent / CELLS).read_text())
+        except (OSError, ValueError):
+            kept = {}
+        if not isinstance(kept, dict):
+            kept = {}
+        # Cells kept before territory.json existed lived in map.json.
+        self.territory = self._read_saved(kept.get("cells", data.get("territory")))
+        area_ = data.get("territory_area")
+        self.territory_area = tuple(area_) if isinstance(area_, list) and len(area_) == 4 else None
+        self.territory_when = float(data.get("territory_when") or 0)
         self.me = data.get("me") if isinstance(data.get("me"), dict) else {}
         self.when = float(data.get("when") or 0)
         self.tiles_known = bool(data.get("tiles_known"))
 
-    def _save(self, state_shape):
+    @staticmethod
+    def _read_saved(items):
+        tiles = []
+        for t in items if isinstance(items, list) else []:
+            if isinstance(t, dict) and (t.get("box") or t.get("ring")):
+                tiles.append({"box": tuple(t["box"]) if t.get("box") else None,
+                              "ring": [tuple(c) for c in t["ring"]] if t.get("ring") else None,
+                              "team": t.get("team", ""), "strength": t.get("strength"),
+                              "owner": t.get("owner", ""), "aps": t.get("aps"), "state": t.get("state", ""),
+                              "color": t.get("color", ""), "users": t.get("users"), "towers": t.get("towers"),
+                              "seen": t.get("seen", 0)})
+        return tiles
+
+    def _save(self, state_shape, territory_shape=None, cells=False):
         data = {"when": self.when, "rabbits": self.rabbits, "tiles": self.tiles, "me": self.me,
-                "tiles_known": self.tiles_known}
+                "tiles_known": self.tiles_known,
+                "territory_area": list(self.territory_area) if self.territory_area else None,
+                "territory_when": self.territory_when}
+        try:
+            old = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            old = {}
+        for name in ("game_state_shape", "territory_shape"):
+            if isinstance(old, dict) and name in old:
+                data[name] = old[name]
         if state_shape is not None:
             data["game_state_shape"] = state_shape
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".part")
-            tmp.write_text(json.dumps(data))
-            os.replace(tmp, self.path)
-        except OSError:
-            pass
+        if territory_shape is not None:
+            data["territory_shape"] = territory_shape
+        files = [(self.path, data)]
+        if cells:
+            files.append((self.path.parent / CELLS, {"cells": [dict(t, box=list(t["box"]) if t.get("box") else None)
+                                                               for t in self.territory]}))
+        for path, value in files:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_suffix(".part")
+                tmp.write_text(json.dumps(value, separators=(",", ":")))
+                os.replace(tmp, path)
+            except OSError:
+                pass
 
     # Asking
     def has_key(self):
@@ -348,15 +631,22 @@ class Wars(QObject):
         except Exception:
             return False
 
-    def poll(self, place=None):
-        """Called often by whichever map shows the layer: asks the site only when it is due."""
+    def poll(self, place=None, bounds=None, zoom=12):
+        """Called often by whichever map shows the layer: asks the site only when it is due.
+        bounds (south, west, north, east) is what the map shows, so the territory asked about is what you see."""
         if self._busy:
             return False
         now = self.clock()
         moved = place is not None and km(place, self.place) > MOVED_KM
         want_rabbits = now >= self._next_rabbits
         want_state = now >= self._next_state or (moved and now >= self._next_state - STATE_EVERY + 15)
-        if not (want_rabbits or want_state):
+        wanted = area(bounds, place)
+        # Crossing zoom 6 changes what the site sends (outlines or cells), as does leaving the area asked about.
+        stale = (not covers(self.territory_area, wanted) or
+                 (self._cells_zoom is not None and (int(zoom) >= 6) != self._cells_zoom))
+        want_territory = wanted is not None and self.territory_note != "no route" and (
+            now >= self._next_territory or (stale and now >= self._next_territory - TERRITORY_EVERY + 3))
+        if not (want_rabbits or want_state or want_territory):
             return False
         try:
             accounts = self._accounts()
@@ -374,14 +664,24 @@ class Wars(QObject):
             self._next_rabbits = now + RABBITS_EVERY
         if want_state:
             self._next_state = now + STATE_EVERY
-        threading.Thread(target=self._work, args=(key, want_rabbits, want_state, place), daemon=True,
-                         name="wdgwars-map").start()
+        if want_territory:
+            self._next_territory = now + TERRITORY_EVERY
+            # Ask a little more than the screen, so a small pan or a turn of the screen needs no new question.
+            s, w, n, e = wanted
+            dy, dx = (n - s) * 0.25, (e - w) * 0.25
+            wanted = area((s - dy, w - dx, n + dy, e + dx), place)
+            self._zoom = zoom
+        threading.Thread(target=self._work, args=(key, want_rabbits, want_state, place,
+                                                  wanted if want_territory else None),
+                         daemon=True, name="wdgwars-map").start()
         self.timer.start()
         return True
 
-    def _work(self, key, want_rabbits, want_state, place):
+    def _work(self, key, want_rabbits, want_state, place, territory=None):
         result = {"place": place}
         try:
+            if territory is not None:
+                result["territory"] = (territory,) + fetch_territories(key, territory, self._ask, self._zoom)
             if want_rabbits:
                 result["rabbits"] = fetch_rabbits(key, self._ask)
             if want_state:
@@ -405,7 +705,29 @@ class Wars(QObject):
             self.changed.emit()
             return
         statuses = []
-        state_shape = None
+        state_shape = territory_shape = None
+        cells = False
+        if "territory" in result:
+            asked, status, found, territory_shape = result["territory"]
+            if status == 200 and found is not None:
+                self._merge(found["tiles"], asked, int(self._zoom) >= 6, now)
+                cells = True
+                self.territory_area = asked
+                self.territory_when = now
+                self._cells_zoom = int(self._zoom) >= 6
+                self.territory_unread = found["unread"]
+                self.territory_note = ""
+            elif status == 404:
+                # This account or server has no territory feed: stop asking, say so, keep the rest working.
+                self.territory_note = "no route"
+                self.territory, self.territory_area = [], None
+                cells = True
+            elif status in (401, 403):
+                self.territory_note = "refused"
+            elif status == 429:
+                self._next_territory = max(self._next_territory, now + 15 * 60)
+            if status not in (200, 404):
+                statuses.append(status)
         if "rabbits" in result:
             status, rabbits = result["rabbits"]
             statuses.append(status)
@@ -416,11 +738,13 @@ class Wars(QObject):
             statuses.append(status)
             if state is not None:
                 self.place = result["place"]
-                self.me = {k: state[k] for k in ("player", "team", "level", "rank", "of")}
+                self.me = {k: state[k] for k in ("player", "team", "color", "level", "rank", "of")}
                 self.unread = state["unread"]
                 if state["tiles_known"]:
                     self.tiles_known = True
                     self.tiles = state["tiles"]
+        if not statuses:
+            statuses = [200]
         if 429 in statuses:
             self._next_rabbits = max(self._next_rabbits, now + 15 * 60)
             self._next_state = max(self._next_state, now + 15 * 60)
@@ -430,10 +754,12 @@ class Wars(QObject):
         elif all(s == 200 for s in statuses):
             self.note = ""
             self.when = now
-            self._save(state_shape)
+            self._save(state_shape, territory_shape, cells)
         else:
             self.note = "error %s" % ",".join(str(s) for s in statuses if s != 200)
         self.changed.emit()
+        if self._region is not None:
+            self.fetch_region(self._region)
 
     def words(self):
         """One line for the map: what the layer shows, or why it cannot."""
@@ -446,9 +772,17 @@ class Wars(QObject):
             bits.append(self.me["team"])
         if self.me.get("rank"):
             bits.append("#%s%s" % (self.me["rank"], " of %s" % self.me["of"] if self.me.get("of") else ""))
+        if self.territory:
+            teams = len({t["team"] for t in self.territory if t.get("team")})
+            bits.append("%d cell%s held by %d team%s" % (len(self.territory), "" if len(self.territory) == 1 else "s",
+                                                       teams, "" if teams == 1 else "s"))
+        elif self.territory_note == "no route":
+            bits.append("no territory feed")
+        if self.territory and self.territory_when and self.clock() - self.territory_when > 15 * 60:
+            bits.append("territory as of %s" % time.strftime("%d %b %H:%M", time.localtime(self.territory_when)))
         bits.append("%d target%s" % (len(self.rabbits), "" if len(self.rabbits) == 1 else "s"))
         if self.tiles:
-            bits.append("%d territory tile%s" % (len(self.tiles), "" if len(self.tiles) == 1 else "s"))
+            bits.append("%d of yours wearing off" % len(self.tiles))
         if self.note in ("offline", "busy") or self.note.startswith("error"):
             bits.append("last seen %s" % (time.strftime("%H:%M", time.localtime(self.when)) if self.when
                                           else "never"))
@@ -459,34 +793,156 @@ class Wars(QObject):
     def stop(self):
         self.timer.stop()
 
+    # What the map asks
+    def _merge(self, tiles, asked, cells, now):
+        """Fold a new answer into what is kept: the cells inside the area asked about are replaced by the answer's,
+        cells elsewhere stay (seen before, kept for when there is no internet). Team outlines (zoomed far out) replace
+        the outlines kept. The oldest cells go first when there are too many."""
+        hulls = [t for t in tiles if t.get("ring")]
+        fresh = [dict(t, seen=now) for t in tiles if t.get("box")]
+        kept = [t for t in self.territory if t.get("box")]
+        old_hulls = [t for t in self.territory if t.get("ring")]
+        if cells or fresh:
+            s, w, n, e = asked
+            kept = [t for t in kept if not (s <= t["box"][0] and t["box"][2] <= n + 1e-9 and w <= t["box"][1]
+                                            and t["box"][3] <= e + 1e-9)]
+            kept += fresh
+            if len(kept) > MAX_KEPT:
+                kept.sort(key=lambda t: t.get("seen", 0))
+                kept = kept[-MAX_KEPT:]
+        if hulls or not cells:
+            old_hulls = hulls
+        self.territory = kept + old_hulls
+
+    def fetch_region(self, bounds):
+        """Keep the territory of a whole region (an offline map being saved), asked in the background now."""
+        wanted = area(bounds)
+        if wanted is None or self.territory_note == "no route" or not self.has_key():
+            return False
+        if self._busy:
+            self._region = wanted
+            return True
+        self._region = None
+        key = self._accounts()["wdgwars_key"]
+        self._busy = True
+        self._zoom = 12
+        threading.Thread(target=self._work, args=(key, False, False, None, wanted), daemon=True,
+                         name="wdgwars-region").start()
+        self.timer.start()
+        return True
+
+    @staticmethod
+    def _inside(tile, lat, lon):
+        if tile.get("box"):
+            s, w, n, e = tile["box"]
+            return s <= lat <= n and w <= lon <= e
+        ring = tile.get("ring") or []
+        inside = False
+        j = len(ring) - 1
+        for i in range(len(ring)):
+            (yi, xi), (yj, xj) = ring[i], ring[j]
+            if (yi > lat) != (yj > lat) and lon < (xj - xi) * (lat - yi) / ((yj - yi) or 1e-12) + xi:
+                inside = not inside
+            j = i
+        return inside
+
+    def tile_at(self, lat, lon):
+        """Who holds this spot: the territory cell there, with your own wear-off warning folded in; or None."""
+        held = next((t for t in self.territory if self._inside(t, lat, lon)), None)
+        mine = next((t for t in self.tiles if self._inside(t, lat, lon)), None)
+        if held is None and mine is None:
+            return None
+        found = dict(held or mine)
+        if mine is not None:
+            found["state"] = mine.get("state") or found.get("state", "")
+            found["team"] = found.get("team") or mine.get("team", "")
+            if mine.get("strength") is not None:
+                found["strength"] = mine["strength"]
+        return found
+
+    @staticmethod
+    def _in(tiles, bounds):
+        if bounds is None:
+            return list(tiles)
+        found = []
+        for tile in tiles:
+            s, w, n, e = tile["box"] if tile.get("box") else (
+                min(c[0] for c in tile["ring"]), min(c[1] for c in tile["ring"]),
+                max(c[0] for c in tile["ring"]), max(c[1] for c in tile["ring"]))
+            if not (n < bounds[0] or s > bounds[2] or e < bounds[1] or w > bounds[3]):
+                found.append(tile)
+        return found
+
+    def legend(self, bounds=None):
+        """[(team, colour, cells)] for the cells in bounds (or all), biggest first, your own team flagged."""
+        counts = {}
+        colors = {}
+        for tile in self._in(self.territory, bounds) or self._in(self.tiles, bounds):
+            team = tile.get("team") or "Unclaimed"
+            counts[team] = counts.get(team, 0) + 1
+            if tile.get("color") and team not in colors:
+                colors[team] = tile["color"]
+        mine = self.me.get("team")
+        return [(team, colors.get(team) or team_color(team, mine, ""), n)
+                for team, n in sorted(counts.items(), key=lambda kv: (kv[0] != mine, -kv[1], kv[0]))]
+
 
 def demo_ask():
     """Demo mode only: a made-up WDGWars around wherever the map is, so the layer can be seen with no account."""
     import random
     where = {"place": (40.0150, -105.2705)}
+    teams = (("Arcanum", "#a970ff"), ("Crusade", "#ff4d5e"), ("Technocracy", "#2ad4ff"), ("Night Owls", "#ffb02e"))
+
+    def owner(row, col):
+        rng = random.Random(row * 7919 + col)
+        if rng.random() < 0.22:
+            return None
+        # Teams hold whole neighbourhoods, as on the real map, with ragged edges where they fight.
+        pick = (row // 3 + col // 4 + (1 if rng.random() < 0.18 else 0)) % len(teams)
+        return teams[pick], rng
 
     def ask(method, url, headers, body=None, timeout=15, agent=None):
         rng = random.Random(7)
         lat0, lon0 = where["place"]
-        if "lat=" in url:
-            query = dict(part.split("=") for part in url.split("?", 1)[1].split("&"))
+        query = dict(part.split("=", 1) for part in url.split("?", 1)[1].split("&")) if "?" in url else {}
+        if "lat" in query:
             lat0, lon0 = where["place"] = float(query["lat"]), float(query["lng"])
         if "/api/rabbits" in url:
             body = {"ok": True, "rabbits": [{"lat": lat0 + rng.uniform(-0.02, 0.02),
                                              "lng": lon0 + rng.uniform(-0.03, 0.03),
                                              "name": "Rabbit %d" % (i + 1)} for i in range(4)]}
-        else:
-            step = 0.004
-            tiles = []
-            for row in range(-4, 5):
-                for col in range(-5, 6):
-                    if rng.random() < 0.45:
+        elif TERRITORY_PATH in url:
+            w, s, e, n = (float(v) for v in query["bbox"].split(","))
+            cells, solo = [], []
+            for row in range(int(math.floor(s / GRID)), int(math.ceil(n / GRID))):
+                for col in range(int(math.floor(w / GRID)), int(math.ceil(e / GRID))):
+                    held = owner(row, col)
+                    if held is None:
                         continue
-                    s0, w0 = lat0 + row * step, lon0 + col * step * 1.3
-                    tiles.append({"bbox": [s0, w0, s0 + step, w0 + step * 1.3],
-                                  "team": rng.choice(["Arcanum", "Crusade", "Technocracy"]),
-                                  "strength": round(rng.uniform(0.2, 1.0), 2)})
-            body = {"ok": True, "me": {"username": "demo", "level": 7, "team": "Technocracy"},
+                    (team, _color), cell = held
+                    if cell.random() < 0.06:
+                        solo.append([round(row * GRID, 2), round(col * GRID, 2)])
+                        continue
+                    cells.append({"lat": round(row * GRID, 2), "lng": round(col * GRID, 2),
+                                  "count": cell.randint(3, 240), "users": cell.randint(1, 4), "user_id": 0,
+                                  "towers": 0, "gang_id": teams.index((team, _color)) + 1})
+            body = {"ok": True, "grid_lat": GRID, "grid_lng": GRID, "cells": cells, "solo_cells": solo,
+                    "gang_hulls": [],
+                    "gangs": {str(i + 1): {"name": name, "color": color, "members": 3 + 5 * i}
+                              for i, (name, color) in enumerate(teams)}}
+        else:
+            row0, col0 = int(math.floor(lat0 / GRID)), int(math.floor(lon0 / GRID))
+            tiles = []
+            for row in range(row0 - 6, row0 + 7):
+                for col in range(col0 - 8, col0 + 9):
+                    held = owner(row, col)
+                    if held is None or held[0][0] != "Technocracy" or held[1].random() < 0.55:
+                        continue
+                    state = held[1].choice(["decaying", "critical", "vulnerable"])
+                    tiles.append({"lat": round(row * GRID, 2), "lng": round(col * GRID, 2),
+                                  "critical": state == "critical", "vulnerable": state == "vulnerable"})
+            body = {"ok": True, "me": {"username": "demo", "level": 7, "team": {"name": "Technocracy",
+                                                                                 "color": "#2ad4ff"}},
                     "uconsole_rank": {"position": 12, "of": 240}, "decay_nearby": tiles}
         return 200, json.dumps(body).encode()
     return ask
@@ -502,9 +958,12 @@ def for_controller(ctl):
     return wars
 
 
-def team_color(team, mine):
-    """A steady colour per team, from the theme. Your own team is always the accent."""
+def team_color(team, mine, site=""):
+    """The team's colour: the portal's own when it said, so the map looks like the site; else a steady one from the
+    theme. With no colour from the site your own team is the accent."""
     from . import theme
+    if site:
+        return site
     if mine and team and team == mine:
         return theme.GOLD
     named = {"arcanum": theme.VIOLET, "crusade": theme.RED, "technocracy": theme.CYAN}
@@ -516,4 +975,37 @@ def team_color(team, mine):
     return choices[int(hashlib.md5(team.encode()).hexdigest(), 16) % len(choices)]
 
 
-__all__ = ["Wars", "agent", "demo_ask", "for_controller", "fetch_rabbits", "fetch_state", "read_rabbits", "read_state", "read_tiles", "team_color"]
+def detail(tile, mine=""):
+    """Words for a tapped cell: whose it is, who took it, how many networks, and how it is holding."""
+    if tile is None:
+        return ""
+    team = tile.get("team") or "Unclaimed"
+    lines = ["%s%s" % (team, "  (your team)" if mine and team == mine else "")]
+    bits = []
+    if tile.get("owner") and tile["owner"] != team:
+        bits.append("taken by %s" % tile["owner"])
+    if tile.get("aps") is not None:
+        bits.append("%d network%s" % (tile["aps"], "" if tile["aps"] == 1 else "s"))
+    if tile.get("users"):
+        bits.append("%d player%s" % (tile["users"], "" if tile["users"] == 1 else "s"))
+    if tile.get("towers"):
+        bits.append("%d relay tower%s" % (tile["towers"], "" if tile["towers"] == 1 else "s"))
+    if bits:
+        lines.append("  ·  ".join(bits))
+    state = tile.get("state") or ""
+    words = {"decaying": "Decaying: still full strength, scan it again to keep it fresh",
+             "critical": "Critical: half strength, a rival needs fewer scans",
+             "vulnerable": "Vulnerable: one rival scan takes it",
+             "fresh": "Fresh"}
+    if state in words:
+        lines.append(words[state])
+    elif tile.get("strength") is not None:
+        lines.append("%d%% strength left" % round(tile["strength"] * 100))
+    if tile.get("box"):
+        s, w, n, e = tile["box"]
+        lines.append("Cell %.2f, %.2f  ·  %.0f m across" % (s, w, (e - w) * 111320 * math.cos(math.radians(s))))
+    return "\n".join(lines)
+
+
+__all__ = ["Wars", "agent", "area", "covers", "demo_ask", "detail", "for_controller", "fetch_rabbits", "fetch_state",
+           "fetch_territories", "read_rabbits", "read_state", "read_territory", "read_tiles", "team_color"]

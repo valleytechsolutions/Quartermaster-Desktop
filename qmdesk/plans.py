@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout
 
-from . import theme, wars
+from . import pins, theme, wars
 from .core import distance_m
 from .tilemap import TileMap
 from .widgets import EmptyHint, Page, button, card, label, side_by_side
@@ -42,11 +42,12 @@ def load_plan(path):
     return [(lat, lon) for lon, lat in data["geometry"]["coordinates"]]
 
 
-def export_gpx(path, name, points):
+def export_gpx(path, name, points, waypoints=()):
     rows = "".join('<rtept lat="%.7f" lon="%.7f"/>' % (lat, lon) for lat, lon in points)
     Path(path).write_text('<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Quartermaster Desktop" '
-                          'xmlns="http://www.topografix.com/GPX/1/1"><rte><name>%s</name>%s</rte></gpx>\n'
-                          % (name.replace("&", "&amp;").replace("<", "&lt;"), rows), encoding="utf-8")
+                          'xmlns="http://www.topografix.com/GPX/1/1">%s<rte><name>%s</name>%s</rte></gpx>\n'
+                          % ("".join(waypoints), name.replace("&", "&amp;").replace("<", "&lt;"), rows),
+                          encoding="utf-8")
 
 
 def densify(points, step=20.0):
@@ -125,10 +126,13 @@ class PlanPage(Page):
         self.b_wars.setToolTip("WDGWars: shade the territory and show the White Rabbit targets")
         tools.addWidget(self.b_wars, 0, Qt.AlignmentFlag.AlignLeft)
         self.wars_note = label("", None, 8.5)
+        self.wars_note.setWordWrap(True)
         self.wars_note.hide()
-        tools.addWidget(self.wars_note, 0, Qt.AlignmentFlag.AlignLeft)
+        tools.addWidget(self.wars_note)
         tools.addStretch(1)
         self.map.wars = self.wars
+        self.pins = pins.for_controller(ctl)       # spots pinned on the Wardrive map
+        self.map.pins = self.pins.items
         self.map.show_wars = bool(ctl.prefs.get("wars_layer"))
         self.b_wars.setChecked(self.map.show_wars)
         self.wars.changed.connect(self._wars_changed)
@@ -136,6 +140,7 @@ class PlanPage(Page):
         root.addLayout(body, 1)
         self._listed = None
         self._centered = False
+        self._pins_seen = 0
 
     def set_shape(self, shape):
         """Portrait: the map on top and the plans under it."""
@@ -218,8 +223,10 @@ class PlanPage(Page):
             return
         name = self.name.text() or "plan"
         path = plans_dir(self.ctl.root) / (safe_name(name) + ".gpx")
-        export_gpx(path, name, self.points)
-        self.window().toast("Saved %s" % path)
+        pins = self.pins.gpx_points()
+        export_gpx(path, name, self.points, pins)
+        self.window().toast("Saved %s%s" % (path, "  (with %d pin%s)" % (len(pins), "" if len(pins) == 1 else "s")
+                                            if pins else ""))
 
     def _delete(self):
         path = self._current_path()
@@ -253,7 +260,11 @@ class PlanPage(Page):
             self.b_wars.setChecked(on)
             self._wars_changed()
         if on:
-            self.wars.poll(self.map.center)
+            self.wars.poll(self.map.center, self.map.geo_bounds(), self.map.zoom)
+        if self.map.pins is not self.pins.items or self._pins_seen != len(self.pins.items):
+            self.map.pins = self.pins.items
+            self._pins_seen = len(self.pins.items)
+            self.map.update()
         fix = self.ctl.gps_fix()
         if fix.get("valid"):
             self.map.set_position(fix["latitude"], fix["longitude"], self.ctl.heading(), center=False)

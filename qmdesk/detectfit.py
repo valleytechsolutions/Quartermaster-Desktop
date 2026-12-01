@@ -49,13 +49,16 @@ AXON_WORD = re.compile(r"(?<![A-Za-z])(?:axon|bodyworn)|^AB[234](?:$|[ _-])", re
 FLEET_BLOCKS = tuple(prefix for prefix, family, _, _ in VENDOR_PREFIXES if family == "Fleet")
 ADULT_PRIORITY = 40         # on the Recon list: below hacker hardware, above the trackers
 ADULT_NAMES = "18+ devices"
+# The engine cuts a maker's name at 31 characters for the Cardputer's screen. Here there is room for the whole of
+# "Lovense or compatible (Mini Sex Machine)": cut at 31, a Mission 2 read as a Mission.
+VENDOR_ROOM = 64
 _ENGINE = {}
 
 
 def _made(category, confidence, evidence, vendor="", name=""):
     out = {"category": category, "label": recon.CATEGORY_LABELS[category], "confidence": confidence,
-           "confidence_name": recon.CONFIDENCE_NAMES[confidence], "evidence": evidence, "vendor": vendor[:31],
-           "payload_valid": True}
+           "confidence_name": recon.CONFIDENCE_NAMES[confidence], "evidence": evidence,
+           "vendor": vendor[:VENDOR_ROOM], "payload_valid": True}
     if name:
         out["name"] = name
     return out
@@ -197,19 +200,33 @@ def classify_ble(address, address_type, ad, adv_length=0):
     name, wide, short, makers = fields(ad, adv_length)
     mac = recon.parse_mac(address) if isinstance(address, str) else address
     public = mac is not None and address_type in (0, 2) and not mac[0] & 3
-    if _flipper_claim(result):
-        busy_block = public and recon._prefix(mac) == BUSY_BAR_BLOCK
-        if busy_block or BUSY_BAR_SERVICE in short or BUSY_BAR_COMPANY in makers:
-            rest = _without(ad, adv_length)
-            result = engine(address, 1 if busy_block else address_type, rest) if rest else dict(NOTHING)
-        if _flipper_claim(result) and result["confidence"] < recon.MEDIUM and short & FLIPPER_ZERO and \
-                name[:7].lower() == "flipper":
-            result = _made("hacker", recon.MEDIUM, "Flipper Zero service + Flipper name; activity unverified",
-                           name=result.get("name", ""))
-    if _axon_by_name(result) and not AXON_WORD.search(name):
-        # Graded again without its name, which stays on the row: whatever else the advert says still counts.
-        rest = _without(ad, adv_length, names=True)
-        result = dict(engine(address, address_type, rest) if rest else NOTHING, name=result.get("name", name))
+    # What the engine is shown. A correction takes a misleading part out of it and has what is left graded again,
+    # and that can bring up another wrong answer that lay underneath: a BUSY Bar named "Jaxon's Bar" is an Axon name
+    # first and a Flipper service once the name is gone. So both are tried until neither applies, each once, and a
+    # part taken out stays out.
+    shown, shown_length, shown_type = ad, adv_length, address_type
+    busy_block = public and recon._prefix(mac) == BUSY_BAR_BLOCK
+    busy = busy_block or BUSY_BAR_SERVICE in short or BUSY_BAR_COMPANY in makers
+    unnamed = False
+    while True:
+        if busy and _flipper_claim(result):
+            busy = False
+            shown, shown_length = _without(shown, shown_length), 0
+            if busy_block:
+                shown_type = 1
+        elif not unnamed and _axon_by_name(result) and not AXON_WORD.search(name):
+            unnamed = True          # the name stays on the row: whatever else the advert says still counts
+            shown, shown_length = _without(shown, shown_length, names=True), 0
+        else:
+            break
+        kept = result.get("name", name)
+        result = engine(address, shown_type, shown) if shown else dict(NOTHING)
+        if kept and not result.get("name"):
+            result = dict(result, name=kept)
+    if _flipper_claim(result) and result["confidence"] < recon.MEDIUM and short & FLIPPER_ZERO and \
+            name[:7].lower() == "flipper":
+        result = _made("hacker", recon.MEDIUM, "Flipper Zero service + Flipper name; activity unverified",
+                       name=result.get("name", ""))
     if _fleet(result):
         result = _nothing(result)
     confidence = result.get("confidence", recon.NONE)

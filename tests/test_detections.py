@@ -41,6 +41,17 @@ def test_lovense_by_its_service_even_when_renamed():
     assert adult.match("", ["7a7a0001-0029-4bd4-bbd5-a6920e4c5653"])[0] == "Lovense or compatible"
 
 
+def test_a_long_model_name_is_shown_whole():
+    # Cut at the 31 characters the Cardputer's screen holds, a Mission 2 read as a Mission.
+    for letters, model in (("CA", "Mission 2"), ("AN", "Lush Anal"), ("BA", "Solace Pro"), ("F", "Sex Machine"),
+                           ("FS", "Mini Sex Machine")):
+        by_name = ble("LVS-%s001" % letters)
+        assert by_name["vendor"] == "Lovense or compatible (%s)" % model, by_name["vendor"]
+        service = "%s0001-0023-4bd4-bbd5-a6920e4c5653" % (letters + "0")[:2].encode().hex()      # F is "F0"
+        assert ble(None, [service])["vendor"] == "Lovense or compatible (%s)" % model, service
+    assert ble("LVS-SexMachine01")["vendor"] == "Lovense or compatible (SexMachine)"
+
+
 def test_lovense_by_its_name():
     assert adult.match("LVS-Lush36")[:2] == ("Lovense or compatible (Lush)", recon.MEDIUM)
     assert adult.match("LVS-Z001")[0] == "Lovense or compatible (Hush)"
@@ -334,6 +345,13 @@ def test_a_flipper_zero_is_its_three_services_and_nothing_else():
     assert drive_watch.ble_hint(sighting("", (), {0x0E29: b"\x01"})) is None
     assert drive_watch.ble_hint(sighting("", ["00003082-0000-1000-8000-00805f9b34fb"])) == "hacker"
     assert drive_watch.wifi_hint("0C:FA:22:01:02:03", "") is None
+    # A BUSY Bar with "axon" inside its name has two wrong answers to lose. The second correction grades what the
+    # first one left, so the marks taken out do not come back.
+    for name in ("Jaxon's Bar", "Klaxon"):
+        assert ble(name, ["3080"], {0x0E29: b"\x01"})["category"] is None, name
+        assert ble(name, (), {0x0006: b"\x01"}, address="0C:FA:22:01:02:03", kind=PUBLIC)["category"] is None, name
+        assert ble(name, ["3080"])["category"] is None, name
+    assert graded(ble("Jaxon's tag", ["3080", "feed"], {0x0E29: b"\x01"})) == ("tile", recon.MEDIUM)
 
 
 def test_axon_inside_another_word_is_not_an_axon_name():

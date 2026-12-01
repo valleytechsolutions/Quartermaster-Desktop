@@ -103,9 +103,10 @@ kind lists them in Recon and alerts while you wardrive, with the long "AAAAAAAA"
   (Sync, Nova, Wand, Pearl, Launch), four-letter factory codes, chip makers' company numbers and the stock serial
   service half of all gadgets carry. So some toys are not found. None is guessed.
 
-It is a kind like any other: turn it off under **Settings > Alert me about** and **Settings > Watch list**. One
-advert never alerts: a toy has to be heard twice. Nothing is ever sent to a toy and nothing connects to it. An
-update turns the kind on once and leaves the kinds you chose as they are.
+It is a kind like any other: turn it off under **Settings > Alert me about** and **Settings > Watch list**. While
+you wardrive, one advert never alerts: a toy has to be heard twice. Recon lists it, and sounds, the first time it
+hears it, as it does for every kind. Nothing is ever sent to a toy and nothing connects to it. An update turns the
+kind on once and leaves the kinds you chose as they are.
 
 ## False alarms taken out
 

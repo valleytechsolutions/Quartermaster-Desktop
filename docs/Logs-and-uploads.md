@@ -22,7 +22,8 @@ each taken them.
   node heard on several drives is one row, with every log it was in.
 - **Drive report** opens the picked Wi-Fi logs on the [Analyze](Analyze.md) page.
 - **Delete…** (or the Delete key) removes the picked logs, after asking. It says when a log has not been uploaded
-  everywhere yet. The log being recorded can't be deleted.
+  everywhere yet. The log being recorded can't be deleted. Alerts found in a deleted log stay on the
+  [Sightings](Sightings.md#past-alerts-stay) map.
 - Right-click a log for the same, and to copy its path.
 
 ## The log analyzer

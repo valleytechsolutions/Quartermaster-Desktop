@@ -199,6 +199,13 @@ def main():
         page.open_spot(max(flock, key=lambda s: s.drives))
         shot("Sightings", "sightings-detail")
     page.back()
+    # Recon's History tab, over the same past drives and the demo's Recon session.
+    recon = w.pages["Recon"]
+    w.open_page("Recon")
+    recon.show_history()
+    recon.history.load_now()
+    shot("Recon", "recon-history")
+    recon.tabs.setCurrentIndex(0)
     shot("Logs")
     logs = w.pages["Logs"]
     wifi_logs = [f for f in logs._paths if f["kind"] == "Wi-Fi + BT"]

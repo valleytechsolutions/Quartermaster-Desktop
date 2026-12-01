@@ -293,6 +293,7 @@ class Timeline(QWidget):
         for k in range(labels):
             i = min(n - 1, int(round(k * (n - 1) / max(1, labels - 1))))
             x = area.left() + i * step + bw / 2
+            x = min(max(x, 34.0), self.width() - 34.0)       # the first and last labels stay whole
             _text(p, QRectF(x - 34, area.bottom() + 4, 68, 16), time.strftime(fmt, time.localtime(self.bins[i][0])),
                   theme.FAINT, 7.5, align=Qt.AlignmentFlag.AlignHCenter)
         if self.cursor_at is not None and 0 <= self.cursor_at < n:
@@ -576,6 +577,209 @@ class Curve(QWidget):
         t, w, b = self.points[i]
         QToolTip.showText(event.globalPosition().toPoint(), "%s\n%s Wi-Fi · %s Bluetooth found so far" % (
             time.strftime("%H:%M:%S", time.localtime(t)), "{:,}".format(w), "{:,}".format(b)), self)
+        self.update()
+
+    def leaveEvent(self, event):
+        self.hover = None
+        self.update()
+
+
+class Punchcard(QWidget):
+    """A week of hours as a grid, Monday at the top and midnight on the left: each cell as bright as the number
+    of devices heard in that hour. grid: 7 rows of 24 counts."""
+
+    DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.grid = [[0] * 24 for _ in range(7)]
+        self.what = "device"
+        self.setMinimumSize(260, 120)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.setMouseTracking(True)
+        self.hover = None
+
+    def set(self, grid, what="device"):
+        self.grid = [list(row) for row in grid]
+        self.what = what
+        self.update()
+
+    def sizeHint(self):
+        return QSize(420, 170)
+
+    def _cells(self):
+        left, top, bottom = 34.0, 4.0, 18.0
+        cell = max(4.0, min((self.width() - left - 4) / 24.0, (self.height() - top - bottom) / 7.0))
+        width = cell * 24
+        left = max(left, (self.width() - width + left - 4) / 2.0)
+        return left, top, cell
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        left, top, cell = self._cells()
+        most = max((max(row) for row in self.grid), default=0)
+        gap = 2.0 if cell >= 10 else 1.0
+        p.setFont(theme.ui_font(7.5))
+        for d, row in enumerate(self.grid):
+            y = top + d * cell
+            _text(p, QRectF(0, y, left - 6, cell), self.DAYS[d], theme.MUTED, 7.5, align=Qt.AlignmentFlag.AlignRight)
+            for h, n in enumerate(row):
+                box = QRectF(left + h * cell + gap / 2, y + gap / 2, cell - gap, cell - gap)
+                p.setPen(Qt.PenStyle.NoPen)
+                if n and most:
+                    # A square root, so one busy hour does not leave every other one looking empty.
+                    k = math.sqrt(n / float(most))
+                    p.setBrush(theme.qcolor(theme.GOLD, int(45 + 210 * k)))
+                else:
+                    p.setBrush(theme.qcolor(theme.LINE, 150))
+                p.drawRoundedRect(box, min(3.0, cell / 4), min(3.0, cell / 4))
+                if self.hover == (d, h):
+                    p.setPen(QPen(QColor(theme.TEXT), 1.4))
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.drawRoundedRect(box, min(3.0, cell / 4), min(3.0, cell / 4))
+        y = top + 7 * cell + 2
+        for h in (0, 6, 12, 18):
+            x = left + h * cell
+            _text(p, QRectF(x - 2, y, 40, 14), "%02d:00" % h, theme.FAINT, 7.5)
+        p.end()
+
+    def _at(self, pos):
+        left, top, cell = self._cells()
+        h, d = int((pos.x() - left) // cell), int((pos.y() - top) // cell)
+        return (d, h) if 0 <= d < 7 and 0 <= h < 24 else None
+
+    def mouseMoveEvent(self, event):
+        at = self._at(event.position())
+        if at != self.hover:
+            self.hover = at
+            self.update()
+        if at is not None:
+            d, h = at
+            n = self.grid[d][h]
+            QToolTip.showText(event.globalPosition().toPoint(), "%s %02d:00–%02d:00\n%s" % (
+                self.DAYS[d], h, (h + 1) % 24, "%d %s%s" % (n, self.what, "" if n == 1 else "s") if n
+                else "Nothing heard"), self)
+
+    def leaveEvent(self, event):
+        self.hover = None
+        self.update()
+
+
+class SignalTrace(QWidget):
+    """One device's signal over time: a line that climbs as it comes closer, coloured from red (far) to green
+    (close), on bands for the same four ranges as the live bars. A gap of more than ten minutes breaks the line,
+    so separate visits read as separate strokes. points: [(time, dBm)]."""
+
+    LOW, HIGH = -100.0, -30.0
+    GAP = 600.0
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.points = []
+        self.setMinimumHeight(120)
+        self.setMouseTracking(True)
+        self.hover = None
+
+    def set(self, points):
+        self.points = sorted(points)
+        self.hover = None
+        self.update()
+
+    def _area(self):
+        return QRectF(46, 8, max(10.0, self.width() - 56), max(10.0, self.height() - 8 - 22))
+
+    def _xy(self, area, t, v):
+        t0, t1 = self.points[0][0], self.points[-1][0]
+        span = max(1.0, t1 - t0)
+        f = 0.5 if t1 == t0 else (t - t0) / span
+        k = (min(self.HIGH, max(self.LOW, v)) - self.LOW) / (self.HIGH - self.LOW)
+        return QPointF(area.left() + area.width() * f, area.bottom() - area.height() * k)
+
+    def paintEvent(self, event):
+        from PySide6.QtGui import QLinearGradient, QPainterPath
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        area = self._area()
+        if not self.points:
+            _text(p, QRectF(self.rect()), "No signal readings for this device", theme.FAINT, 9.5,
+                  align=Qt.AlignmentFlag.AlignHCenter)
+            p.end()
+            return
+        # The bands: very close, close, nearby, far.
+        for top_dbm, low_dbm, color in ((-30, -55, theme.GREEN), (-55, -67, theme.SIG_MID), (-67, -78, theme.AMBER),
+                                        (-78, -100, theme.RED)):
+            y0 = self._xy(area, self.points[0][0], top_dbm).y()
+            y1 = self._xy(area, self.points[0][0], low_dbm).y()
+            p.fillRect(QRectF(area.left(), y0, area.width(), y1 - y0), theme.qcolor(color, 18))
+            if low_dbm in (-55, -100) or area.height() >= 110:      # every band's edge only when there is room
+                _text(p, QRectF(0, y1 - 8, 42, 16), "%d" % low_dbm, theme.FAINT, 7.5,
+                      align=Qt.AlignmentFlag.AlignRight)
+        grad = QLinearGradient(0, area.top(), 0, area.bottom())
+        grad.setColorAt(0.0, QColor(theme.GREEN))
+        grad.setColorAt((self.HIGH + 61) / (self.HIGH - self.LOW), QColor(theme.SIG_MID))
+        grad.setColorAt((self.HIGH + 72) / (self.HIGH - self.LOW), QColor(theme.AMBER))
+        grad.setColorAt(1.0, QColor(theme.RED))
+        strokes, line = [], None
+        last = None
+        for t, v in self.points:
+            pt = self._xy(area, t, v)
+            if line is None or t - last > self.GAP:
+                line = QPainterPath(pt)
+                strokes.append(line)
+            else:
+                line.lineTo(pt)
+            last = t
+        pen = QPen(grad, 2.0)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for stroke in strokes:
+            if stroke.elementCount() == 1:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(grad)
+                p.drawEllipse(stroke.currentPosition(), 2.5, 2.5)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+            else:
+                p.setPen(pen)
+                p.drawPath(stroke)
+        best = max(self.points, key=lambda pt: pt[1])
+        at = self._xy(area, *best)
+        p.setPen(QPen(QColor(theme.BG), 2))
+        p.setBrush(QColor(theme.rssi_color(best[1])))
+        p.drawEllipse(at, 4.5, 4.5)
+        p.setPen(QPen(QColor(theme.LINE), 1))
+        p.drawLine(QPointF(area.left(), area.bottom()), QPointF(area.right(), area.bottom()))
+        t0, t1 = self.points[0][0], self.points[-1][0]
+        span = t1 - t0
+        fmt = "%H:%M:%S" if span < 600 else ("%H:%M" if span < 86400 * 0.9 else "%d %b")
+        n = 1 if span <= 0 else max(2, min(5, int(area.width() // 90)))
+        for k in range(n):
+            t = t0 + (span * k / (n - 1) if n > 1 else 0)
+            x = area.left() + (area.width() * k / (n - 1) if n > 1 else area.width() / 2)
+            x = min(max(x, area.left() + 30), self.width() - 38)
+            _text(p, QRectF(x - 36, area.bottom() + 4, 72, 16), time.strftime(fmt, time.localtime(t)), theme.FAINT,
+                  7.5, align=Qt.AlignmentFlag.AlignHCenter)
+        if self.hover is not None:
+            t, v = self.points[self.hover]
+            pt = self._xy(area, t, v)
+            p.setPen(QPen(QColor(theme.GOLD), 1.2))
+            p.drawLine(QPointF(pt.x(), area.top()), QPointF(pt.x(), area.bottom()))
+            p.setPen(QPen(QColor(theme.BG), 2))
+            p.setBrush(QColor(theme.rssi_color(v)))
+            p.drawEllipse(pt, 4, 4)
+        p.end()
+
+    def mouseMoveEvent(self, event):
+        if not self.points:
+            return
+        area = self._area()
+        x = event.position().x()
+        i = min(range(len(self.points)), key=lambda j: abs(self._xy(area, *self.points[j]).x() - x))
+        self.hover = i
+        t, v = self.points[i]
+        QToolTip.showText(event.globalPosition().toPoint(), "%s\n%d dBm" % (
+            time.strftime("%d %b %H:%M:%S", time.localtime(t)), v), self)
         self.update()
 
     def leaveEvent(self, event):

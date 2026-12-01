@@ -745,8 +745,9 @@ class MainWindow(QMainWindow):
         self.show_alerts()
         drive = self.pages["Wardrive"]
         if page is not drive:
-            if ctl.wardriving:
-                ctl.tick()
+            # Whatever page is on screen: the engine's calls run, and Recon keeps placing what it hears (the Foxhunt
+            # and Recon pages did this only while they were shown). Twice in a second does nothing more.
+            ctl.tick()
             drive.sample()
         if self._was_wardriving and not ctl.wardriving:
             if ctl.prefs.get("drive_summary", True) and ctl.last_summary:

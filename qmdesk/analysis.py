@@ -19,6 +19,7 @@ import math
 from pathlib import Path
 import re
 import time
+import zlib
 
 from quartermaster import recon
 
@@ -221,6 +222,7 @@ class Report:
 
     def __init__(self):
         self.files = []
+        self.unreadable = []         # [(path, why)]: logs left out because they could not be read
         self.meta = {}               # the pre-header of the first log: app, model, ...
         self.rows = 0
         self.skipped = 0
@@ -846,7 +848,14 @@ def analyze(paths, root=None, alert_paths=None, classify=True, progress=None):
     for i, path in enumerate(paths):
         if progress:
             progress("Reading %s" % Path(path).name, i / max(1, len(paths)))
-        read_log(path, report, fixes)
+        try:
+            read_log(path, report, fixes)
+        except (OSError, ValueError, EOFError, csv.Error, zlib.error) as exc:
+            # One broken or foreign file among many leaves the rest to be shown; with none readable it is said.
+            report.unreadable.append((Path(path), str(exc) or exc.__class__.__name__))
+            if len(report.unreadable) == len(paths):
+                raise
+            continue
         report.files.append(Path(path))
     if progress:
         progress("Working out the route", 0.8)

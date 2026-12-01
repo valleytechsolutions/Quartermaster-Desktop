@@ -12,8 +12,11 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 
 SYS_NET = Path("/sys/class/net")
+_phy_info = {}
+PHY_INFO_SECONDS = 60
 SYS_TTY = Path("/sys/class/tty")
 BY_ID = Path("/dev/serial/by-id")
 USB_TTY = re.compile(r"tty(ACM|USB)\d+")
@@ -238,19 +241,31 @@ def wifi_adapters(sys_net=SYS_NET, runner=subprocess.run):
             usb_id = "%s:%s" % (_read(usb / "idVendor").lower(), _read(usb / "idProduct").lower())
             product = " ".join(x for x in (_read(usb / "manufacturer"), _read(usb / "product")) if x)
         info = {"bands": [], "monitor": False, "six_off": False}
-        if phy and shutil.which("iw"):
+        # What a radio can do does not change while it stays plugged in, and the Hardware watch asks every few
+        # seconds: ask iw once per radio. A radio plugged in again gets a new phy name, so it is asked again. The
+        # desktop also reads whether 6 GHz is switched off by the country setting, which can change once the helper
+        # sets the country, so an answer is kept for PHY_INFO_SECONDS only.
+        key = (phy, driver, usb_id, str(usb) if usb is not None else "")
+        cached = _phy_info.get(key) if runner is subprocess.run else None
+        if cached is not None and time.monotonic() - cached[0] < PHY_INFO_SECONDS:
+            info = cached[1]
+        elif phy and shutil.which("iw"):
             try:
                 result = runner(["iw", "phy", phy, "info"], capture_output=True, text=True, errors="replace", timeout=5,
                                 check=False)
                 if result.returncode == 0:
                     info = parse_iw_phy(result.stdout)
+                    if runner is subprocess.run:
+                        if len(_phy_info) >= 16:
+                            _phy_info.clear()
+                        _phy_info[key] = (time.monotonic(), info)
             except (OSError, subprocess.SubprocessError):
                 pass
         label = USB_ADAPTERS.get(usb_id) or DRIVER_CHIPSETS.get(driver) or product or driver or "Wi-Fi adapter"
         adapters.append({
             "interface": name, "phy": phy, "driver": driver, "external": usb is not None, "usb_id": usb_id,
             "product": product, "chipset": DRIVER_CHIPSETS.get(driver, ""), "label": label,
-            "bands": info["bands"], "band_label": band_label(info["bands"]), "monitor": info["monitor"],
+            "bands": list(info["bands"]), "band_label": band_label(info["bands"]), "monitor": info["monitor"],
             "six_off": info["six_off"], "mac": _read(base / "address").upper(), "type": _read(base / "type"),
             "autosuspend": _read(usb / "power" / "control") if usb is not None else "",
         })

@@ -13,7 +13,7 @@ import subprocess
 import threading
 import time
 
-from . import listen
+from . import listen, sdrset
 
 BINARY = "rtl_test"
 INSTALL_LINE = "sudo apt install rtl-sdr rtl-433"
@@ -21,6 +21,8 @@ INSTALL_HINT = "rtl_test is missing. Install it with: sudo apt install rtl-sdr"
 CHECK_SECONDS = 4.0         # long enough to see whether samples get lost
 MEASURE_SECONDS = 120.0     # the frequency error has settled by then
 STOP_WAIT = 2.0
+SURE_READINGS = 6           # rtl_test gives one every ten seconds: a minute of them has settled
+NO_TUNER = "no supported tuner found"
 
 # (name shown, what it is for, the program names that count, whether the tools do without it)
 PROGRAMS = (("rtl_adsb", "Aircraft", ("rtl_adsb",), False),
@@ -91,14 +93,18 @@ def bias_tee_tools(which=shutil.which, runner=subprocess.run):
 def explain(text):
     """Why a stick could not be opened, in plain words, or "" when nothing in the text says so."""
     low = text.lower()
+    if any(w in low for w in listen.DRIVER_WORDS):
+        return "The TV driver holds the stick. Run ./install.sh again to keep it off, then replug the stick."
     if any(w in low for w in listen.BUSY_WORDS):
         return "The RTL-SDR stick is busy with another program. Stop what is using it, then check again."
     if any(w in low for w in listen.DENIED_WORDS):
         return "No permission to use the RTL-SDR stick. Unplug it and plug it in again, or log in again."
-    if "kernel driver is active" in low:
-        return "The TV driver holds the stick. Run ./install.sh again to keep it off, then replug the stick."
     if any(w in low for w in listen.GONE_WORDS):
         return "The RTL-SDR stick was not found. Is it plugged in?"
+    if NO_TUNER in low:
+        # It opens and gives samples all the same, so nothing else here would say that it cannot tune.
+        return "No tuner was found on this stick, so it cannot tune to anything. Unplug it, plug it in again and " \
+               "check once more; if it says so again, the stick is damaged."
     return ""
 
 
@@ -114,11 +120,14 @@ def parse_test(text):
     gains = re.search(r"Supported gain values \((\d+)\):\s*([-0-9. ]+)", text)
     device = re.search(r"Using device \d+:\s*(.+)", text)
     losses = [int(n) for n in re.findall(r"lost at least (\d+) bytes", text)]
-    readings = [r for r in (parse_ppm(line) for line in text.splitlines()) if r is not None]
+    lines = text.splitlines()
+    readings = [r for r in (parse_ppm(line) for line in lines) if r is not None]
+    first = next((at for at, line in enumerate(lines) if parse_ppm(line) is not None), len(lines))
     return {"tuner": tuner.group(1).strip() if tuner else "",
             "gains": gains.group(2).split() if gains else [],
             "device": device.group(1).strip() if device else "",
             "losses": len(losses), "lost": sum(losses),
+            "late_losses": sum("lost at least" in line for line in lines[first + 1:]),
             "sampling": "sampling at" in text.lower() or bool(readings),
             "ppm": readings[-1][2] if readings else None, "readings": len(readings),
             "problem": explain(text)}
@@ -194,27 +203,30 @@ class Job:
             pass
         self.ended = time.monotonic()
         if self.state == "running":
-            # It ended by itself: no stick, a busy stick, or the fake of a test that had no more to say.
-            self.state = "done"
+            # Its output has ended: it is gone, and so is its hold on the stick. By itself (no stick, a busy stick,
+            # the fake of a test that had no more to say), or because it was told to.
+            self.state = "stopped" if self._by_user else "done"
 
     def _timer(self, process):
         if not self._stop.wait(self.seconds):
             self._end(process)
 
     def _end(self, process):
-        """rtl_test is told to stop: it prints what it still held and goes."""
-        if self.state == "running":
-            self.state = "stopped" if self._by_user else "done"
+        """rtl_test is told to stop: it prints what it still held and goes. The job is "running" until it has gone:
+        until then the stick is not free, and whatever wants it next waits for this."""
         try:
             process.terminate()
             process.wait(timeout=STOP_WAIT)
         except subprocess.TimeoutExpired:
             try:
                 process.kill()
-            except OSError:
+                process.wait(timeout=STOP_WAIT)
+            except (OSError, subprocess.TimeoutExpired):
                 pass
         except OSError:
             pass
+        if self.state == "running":
+            self.state = "stopped" if self._by_user else "done"
 
     def stop(self):
         """Ended by you, or because something else needs the stick: here and now."""
@@ -259,9 +271,18 @@ class Job:
         if running:
             return "", "%+d ppm so far, from %d reading%s. It settles over a minute or two." % (
                 result["ppm"], result["readings"], "" if result["readings"] == 1 else "s")
-        sure = "" if result["readings"] >= 6 else " Only %d reading%s: a longer run is more exact." % (
-            result["readings"], "" if result["readings"] == 1 else "s")
-        return "ok", "The stick runs %+d ppm off.%s" % (result["ppm"], sure)
+        # Only a figure that can be trusted is "ok", and only that one is offered as the correction.
+        ppm, count = result["ppm"], result["readings"]
+        if result["late_losses"] or result["losses"] > 1:
+            return "warn", "Samples were lost while it measured, so %+d ppm cannot be trusted. Use another USB " \
+                           "port or a shorter cable, without a hub, and measure again." % ppm
+        if not sdrset.PPM_LOW <= ppm <= sdrset.PPM_HIGH:
+            return "warn", "%+d ppm is more than a stick can be off: something disturbed the measurement. " \
+                           "Measure again." % ppm
+        if count < SURE_READINGS:
+            return "warn", "%+d ppm after %d reading%s: not settled yet. Measure again and let it run for a " \
+                           "minute or more." % (ppm, count, "" if count == 1 else "s")
+        return "ok", "The stick runs %+d ppm off." % ppm
 
 
 # Demo mode and tests: what rtl_test would print, with no radio.

@@ -315,12 +315,12 @@ class Scan:
 
     def _explain(self):
         text = " ".join(self._tail).lower()
+        if any(w in text for w in listen.DRIVER_WORDS):
+            return "The TV driver holds the stick. Run ./install.sh again to keep it off"
         if any(w in text for w in listen.BUSY_WORDS):
             return "The RTL-SDR stick is busy with another program"
         if any(w in text for w in listen.DENIED_WORDS):
             return "No permission to use the RTL-SDR stick. Unplug it and plug it in again, or log in again"
-        if "kernel driver is active" in text:
-            return "The TV driver holds the stick. Run ./install.sh again to keep it off"
         if any(w in text for w in listen.GONE_WORDS):
             return "The RTL-SDR stick was not found. Is it plugged in?"
         return self._tail[-1] if self._tail else ""

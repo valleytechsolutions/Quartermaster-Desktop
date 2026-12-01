@@ -238,9 +238,16 @@ class Cache:
         if self.path is not None:
             try:
                 data = json.loads(self.path.read_text())
-                if data.get("version") == CACHE_VERSION and isinstance(data.get("files"), dict):
-                    self.files = data["files"]
-            except (OSError, ValueError, AttributeError):
+                if isinstance(data.get("files"), dict):
+                    if data.get("version") == CACHE_VERSION:
+                        self.files = data["files"]
+                    else:
+                        # An older version's: logs still on disk are read again. One that is gone cannot be, so
+                        # what it gave is kept for build() to put in the history.
+                        self.files = {key: entry for key, entry in data["files"].items()
+                                      if isinstance(entry, dict) and not Path(key).exists()}
+                        self.dirty = True
+            except (OSError, ValueError, AttributeError, TypeError):
                 self.files = {}
 
     @staticmethod

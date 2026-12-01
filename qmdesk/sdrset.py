@@ -7,7 +7,10 @@ changed on the Stick tab. A tool that is already running keeps what it started w
 a tool starts. No Qt here.
 """
 
+import math
+
 MAX_GAIN = "49.6"           # the most an R820T tuner gives, in dB
+GAIN_LOW, GAIN_HIGH = -9.9, 60.0    # some tuners start below 0 dB; the rtl-sdr programs read -10 as "automatic"
 PPM_LOW, PPM_HIGH = -200, 200
 # What an R820T or R860 stick offers, in dB: shown until the Stick tab has read the list of the stick plugged in.
 USUAL_GAINS = ("0.0", "0.9", "1.4", "2.7", "3.7", "7.7", "8.7", "12.5", "14.4", "15.7", "16.6", "19.7", "20.7",
@@ -21,7 +24,7 @@ def clean_ppm(value):
     """A frequency correction in parts per million, kept inside what a stick can be off by."""
     try:
         return max(PPM_LOW, min(PPM_HIGH, int(round(float(value)))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -33,9 +36,10 @@ def clean_gain(value):
     if text in ("max", "maximum"):
         return "max"
     try:
-        return "%g" % max(0.0, min(60.0, float(text)))
+        number = float(text)
     except ValueError:
         return "auto"
+    return "%g" % max(GAIN_LOW, min(GAIN_HIGH, number)) if math.isfinite(number) else "auto"
 
 
 def load(prefs):

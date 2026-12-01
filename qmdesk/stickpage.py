@@ -187,6 +187,8 @@ class StickPage(Page):
         self.measured = None        # the ppm of the last measurement
         self._probed = False
         self._job_seen = None
+        self._jobs = {}             # the last check and the last measurement: each has a card of its own
+        self._ended = {}            # and what each said when it ended, read once
         self._bias = {}
         self._fill_gain()
         self.ppm.setValue(sdrset.clean_ppm(ctl.prefs.get("sdr_ppm", 0)))
@@ -290,8 +292,6 @@ class StickPage(Page):
             why = self.ctl.check_stick(self._index(), measure=True)
             if why:
                 self.window().toast(why, theme.AMBER, 7)
-            else:
-                self.measured = None
         self.refresh()
 
     def use_measured(self):
@@ -373,12 +373,15 @@ class StickPage(Page):
             self.b_measure.setObjectName(name)
             self.b_measure.style().unpolish(self.b_measure)
             self.b_measure.style().polish(self.b_measure)
-        if job is None:
-            return
-        st = job.status()
-        if job.measure:
+        if job is not None:
+            self._jobs[job.kind] = job
+        # Each card from its own job: a check that Measure cut short, or the other way round, still says how it
+        # ended and is not left saying that it runs.
+        measure, check = self._jobs.get("measure"), self._jobs.get("check")
+        if measure is not None:
+            st = self._status(measure)
+            running = st["state"] == "running"
             if st["ppm"] is not None:
-                self.measured = st["ppm"]
                 self.ppm_value.setText("%+d ppm" % st["ppm"])
             elif running:
                 self.ppm_value.setText("…")
@@ -386,18 +389,32 @@ class StickPage(Page):
             if running:
                 words += "  %d s left." % round(st["left"])
             self.measure_words.setText(words)
-            self.b_use.setEnabled(self.measured is not None and not running)
-        else:
+            # Offered only when it can be trusted: a full run with no samples lost.
+            self.measured = st["ppm"] if not running and st["level"] == "ok" else None
+            self.b_use.setEnabled(self.measured is not None)
+        if check is not None:
+            st = self._status(check)
+            running = st["state"] == "running"
             self.check_chip.set({"ok": "Good", "warn": "Works, with a warning", "bad": "Not working"}.get(
                 st["level"], "Checking…"), st["level"])
             self.check_words.setText(st["words"])
             if st["gains"]:
                 self.gains_words.setText("Gains, in dB: %s" % "  ".join(st["gains"]))
                 self.gains_words.show()
-            if not running and self._job_seen is not job:
+            if not running and self._job_seen is not check:
                 # Once for each check: the gains this very stick offers are what the aircraft gain is picked from.
-                self._job_seen = job
+                self._job_seen = check
                 if st["gains"] and list(ctl.prefs.get("sdr_gains") or []) != st["gains"]:
                     ctl.prefs.set("sdr_gains", st["gains"])
                     self._fill_gain()
                 self.probe()
+
+    def _status(self, job):
+        """What a job says now. One that has ended and been read to its last line says the same from then on."""
+        kept = self._ended.get(job.kind)
+        if kept is not None and kept[0] is job:
+            return kept[1]
+        st = job.status()
+        if st["state"] != "running" and job.ended is not None:
+            self._ended[job.kind] = (job, st)
+        return st

@@ -64,6 +64,9 @@ PRESET_ORDER = ("air_guard", "airband", "air_custom", "noaa", "marine16", "marin
 GAINS = ("auto", "0", "10", "20", "30", "40", "49.6")
 LOW_MHZ, HIGH_MHZ = 24.0, 1766.0
 
+# The TV driver of the system is asked about first: librtlsdr says that it holds the stick and then, as with a
+# stick another program has, that it could not claim it.
+DRIVER_WORDS = ("kernel driver is active",)
 BUSY_WORDS = ("usb_claim_interface", "resource busy", "error -6")
 GONE_WORDS = ("no supported devices", "device not found", "failed to open")
 DENIED_WORDS = ("usb_open error -3", "access denied", "insufficient permissions")
@@ -360,14 +363,14 @@ class Listener:
 
     def _explain(self):
         text = " ".join(self._tail).lower()
+        if any(w in text for w in DRIVER_WORDS):
+            return "The TV driver holds the stick. Run ./install.sh again to keep it off"
         if any(w in text for w in BUSY_WORDS):
             return "The RTL-SDR stick is busy with another program"
         if any(w in text for w in DENIED_WORDS):
             return "No permission to use the RTL-SDR stick. Unplug it and plug it in again, or log in again"
         if any(w in text for w in GONE_WORDS):
             return "The RTL-SDR stick was not found. Is it plugged in?"
-        if "kernel driver is active" in text:
-            return "The TV driver holds the stick. Run ./install.sh again to keep it off"
         return self._tail[-1] if self._tail else ""
 
     def status(self):

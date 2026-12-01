@@ -77,16 +77,18 @@ there.
 - whether samples were lost on the way to the computer. Once, right at the start, is common and harmless. If it goes
   on, use another USB port or a shorter cable, without a hub;
 - or why the stick could not be opened: another program has it, the TV driver of the system took it, or your user may
-  not use it yet. Each comes with what to do.
+  not use it yet. Each comes with what to do;
+- or that the stick opens but no tuner was found on it, so it cannot tune to anything.
 
 With more than one stick, pick the one to check in the box beside the title. A check takes the stick from whatever tab
 was using it, but not from a wardrive.
 
 **Measure the frequency error.** Every stick's clock runs a little fast or slow, so everything it tunes is a little
 off, by so many parts per million (ppm). **Measure** compares it with the computer's clock for up to two minutes; the
-number settles as it runs, and **Stop** ends it early. **Use this correction** puts the result in the setting below. A
-stick with a TCXO (RTL-SDR Blog V3 and V4, Nooelec NESDR SMArt) reads close to 0 and needs none. It is a rough
-measure: good enough to put a narrow channel where it belongs, not a laboratory figure.
+number settles as it runs, and **Stop** ends it early. **Use this correction** puts the result in the setting below.
+It is offered after a run of a minute or more in which no samples were lost: a shorter run has not settled, and lost
+samples make the figure wrong. A stick with a TCXO (RTL-SDR Blog V3 and V4, Nooelec NESDR SMArt) reads close to 0 and
+needs none. It is a rough measure: good enough to put a narrow channel where it belongs, not a laboratory figure.
 
 **Settings for every tool:**
 

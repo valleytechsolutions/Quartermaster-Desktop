@@ -385,3 +385,35 @@ def test_what_the_engine_was_sure_of_is_untouched():
     enginefit.apply()                                    # twice is once
     assert detectfit._ENGINE["ble"] is engine["ble"] and recon.classify_ble is detectfit.classify_ble
     assert drive_watch.TYPES.count("adult") == 1
+
+
+def test_an_advert_no_rule_can_meet_is_not_read_twice(monkeypatch):
+    """Most adverts have no name and nothing the engine knows: those are handed back without a second reading.
+    Whatever a rule could still meet without a name (a service, a maker's mark, a serial) is read."""
+    read = []
+    fields = detectfit.fields
+    monkeypatch.setattr(detectfit, "fields", lambda *args: read.append(1) or fields(*args))
+    plain = ((None, (), {0x0075: bytes.fromhex("4204018066") + bytes(19)}),          # a phone
+             (None, (), {0x004C: bytes.fromhex("1005031c5e4f2a")}),                 # Apple, nearby
+             (None, ["180f", "180a"]), (None, [NORDIC_UART]), (None, (), {0x09C7: b"TN72023022000771"}))
+    for args in plain:
+        ad = recon.advertisement_from_properties(*args) or b"\x02\x01\x06"
+        assert recon.classify_ble("D0:11:22:33:44:55", RANDOM, ad) == \
+            detectfit._ENGINE["ble"]("D0:11:22:33:44:55", RANDOM, ad)
+    assert not read
+    marked = (((None, [LOVENSE_LUSH]), "adult", recon.STRONG),
+              ((None, (), {adult.SVAKOM_COMPANY: adult.SVAKOM_DATA}), "adult", recon.STRONG),
+              ((None, (), {detectfit.XUNTONG: b"TN72023022000771"}), "flock", recon.MEDIUM))
+    for args, category, confidence in marked:
+        ad = recon.advertisement_from_properties(*args)
+        for shape in (ad, bytearray(ad)):
+            assert graded(recon.classify_ble("D0:11:22:33:44:55", RANDOM, shape)) == (category, confidence), args
+    assert len(read) == 6
+    # A name is always read: "Sync" is nobody's, "LVS-Sync" is.
+    assert graded(ble("Sync")) == (None, recon.NONE) and graded(ble("LVS-Lush36")) == ("adult", recon.MEDIUM)
+    # The old battery is known by its name and the block its address is from, with or without the address read.
+    battery = recon.advertisement_from_properties(detectfit.BATTERY_NAME)
+    assert graded(recon.classify_ble("58:8E:81:11:22:33", PUBLIC, battery)) == ("flock", recon.MEDIUM)
+    assert graded(recon.classify_ble(bytes.fromhex("588e81112233"), PUBLIC, battery)) == ("flock", recon.MEDIUM)
+    assert graded(recon.classify_ble("58:8E:81:11:22:33", RANDOM, battery)) == ("flock", recon.LOW)    # the name alone
+    assert graded(recon.classify_ble("zz", PUBLIC, battery)) == ("flock", recon.LOW)

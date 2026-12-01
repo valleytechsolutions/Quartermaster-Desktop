@@ -318,6 +318,29 @@ def test_deleted_logs_keep_their_alerts(tmp_path):
     assert {s.key: s.drives for s in c.spots} == before and c.read == 3
 
 
+def test_an_update_keeps_what_a_log_removed_by_hand_gave(tmp_path):
+    """The detections changed, so the cache of the version before is not used. A log it had read that was removed
+    by hand since cannot be read again: what it gave still goes into the history."""
+    paths = town(tmp_path)
+    a = build(tmp_path)
+    before = {s.key: s.drives for s in a.spots}
+    cache = sightings.cache_path(tmp_path)
+    data = json.loads(cache.read_text())
+    data["version"] = sightings.CACHE_VERSION - 1
+    cache.write_text(json.dumps(data))
+    paths[0].unlink()
+    b = build(tmp_path)
+    assert b.read == 3 and b.archived == 1                           # the three still here are read again
+    assert {s.key: s.drives for s in b.spots} == before
+    assert json.loads(cache.read_text())["version"] == sightings.CACHE_VERSION
+    assert len(json.loads(cache.read_text())["files"]) == 3
+    c = build(tmp_path)
+    assert c.read == 0 and c.archived == 1 and {s.key: s.drives for s in c.spots} == before
+    # A cache of another shape is thrown away, as before.
+    cache.write_text(json.dumps({"version": 1, "files": {str(paths[1]): "x", "gone": None}}))
+    assert build(tmp_path).read == 3
+
+
 def test_logs_deleted_before_they_were_ever_read_are_kept(tmp_path):
     paths = town(tmp_path)
     # The Logs page keeps them first, without the Sightings page ever having been opened.

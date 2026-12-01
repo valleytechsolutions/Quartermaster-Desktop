@@ -40,6 +40,10 @@ BATTERY_NAME = "FS Ext Battery"
 BATTERY_BLOCKS = frozenset((0x588e81, 0xec1bbd, 0x9035ea, 0xcccccc, 0xb4e3f9, 0x040d84, 0xf082c0, 0x1c34f1,
                             0x943469, 0x385b44))
 XUNTONG = 0x09c8
+# As they lie in an advertisement. One that has no name, that the engine knows nothing of, and that holds none of
+# these three cannot meet any rule here: classify_ble hands the engine's answer back without reading it again.
+XUNTONG_MARK = bytes((XUNTONG & 0xff, XUNTONG >> 8))
+LOVENSE_MARK = bytes.fromhex(adult.LOVENSE_SERVICE_TAIL.replace("-", ""))[::-1]
 SERIAL_DIGITS = 8           # TN and at least this many digits: fewer could be chance
 PENGUIN = re.compile(r"Penguin-(?:20|21|30|31)[0-9]{8}")
 FLIPPER_ZERO = frozenset((0x3081, 0x3082, 0x3083))      # black, white and transparent
@@ -197,8 +201,16 @@ def classify_ble(address, address_type, ad, adv_length=0):
     result = engine(address, address_type, ad, adv_length)
     if not result.get("payload_valid"):
         return result
+    known = result.get("category") is not None
+    if not known and "name" not in result:
+        raw = bytes(ad)
+        if XUNTONG_MARK not in raw and LOVENSE_MARK not in raw and adult.SVAKOM_DATA not in raw:
+            return result                               # most adverts: a phone, a watch, a beacon
     name, wide, short, makers = fields(ad, adv_length)
-    mac = recon.parse_mac(address) if isinstance(address, str) else address
+    # The address is read only where a rule looks at it: a correction, or the battery's name.
+    mac = None
+    if known or name == BATTERY_NAME:
+        mac = recon.parse_mac(address) if isinstance(address, str) else address
     public = mac is not None and address_type in (0, 2) and not mac[0] & 3
     # What the engine is shown. A correction takes a misleading part out of it and has what is left graded again,
     # and that can bring up another wrong answer that lay underneath: a BUSY Bar named "Jaxon's Bar" is an Axon name

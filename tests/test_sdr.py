@@ -4,6 +4,7 @@ line, and the rules of who gets a stick."""
 
 import os
 import subprocess
+import threading
 import time
 
 import numpy as np
@@ -500,10 +501,26 @@ def test_what_rtl_test_said_is_read():
     for said, words in (("usb_claim_interface error -6\nFailed to open rtlsdr device #0.", "busy with another"),
                         ("No supported devices found.", "not found. Is it plugged in"),
                         ("usb_open error -3\nPlease fix the device permissions", "No permission"),
-                        ("Kernel driver is active, or device is claimed by second instance", "TV driver"),
+                        # librtlsdr says both of the TV driver, in this order: it is the first that tells.
+                        ("Kernel driver is active, or device is claimed by second instance of librtlsdr.\n"
+                         "In the first case, please either detach or blacklist the kernel module\n"
+                         "(dvb_usb_rtl28xxu), or enable automatic detaching at compile time.\n\n"
+                         "usb_claim_interface error -6\nFailed to open rtlsdr device #0.", "TV driver"),
+                        # It opens and gives samples, and cannot tune to anything.
+                        ("Using device 0: Generic RTL2832U OEM\nNo supported tuner found\n"
+                         "Enabled direct sampling mode, input 1\nSupported gain values (0): \n"
+                         "Sampling at 2048000 S/s.\nReading samples in async mode...", "No tuner was found"),
                         ("", "did not find a tuner")):
         level, told = sdrcheck.verdict(sdrcheck.parse_test(said))
         assert level == "bad" and words in told, said
+    # Radio and Spectrum say the same of the TV driver.
+    for tool in (listen.Listener(0, [100.0e6], "wbfm"), spectrum.Scan(0, 88.0e6, 108.0e6)):
+        tool._tail = type(tool._tail)(("Kernel driver is active, or device is claimed by second instance of "
+                                       "librtlsdr.", "usb_claim_interface error -6",
+                                       "Failed to open rtlsdr device #0."))
+        assert "TV driver" in tool._explain(), tool
+        tool._tail = type(tool._tail)(("usb_claim_interface error -6", "Failed to open rtlsdr device #0."))
+        assert "busy with another program" in tool._explain(), tool
     other = sdrcheck.parse_test("Found Elonics E4000 tuner\nSupported gain values (14): -1.0 1.5 4.0 42.0\n")
     assert other["tuner"] == "Elonics E4000" and other["gains"] == ["-1.0", "1.5", "4.0", "42.0"]
 
@@ -562,11 +579,56 @@ def test_a_measurement_settles_and_can_be_stopped():
     assert "ppm so far" in slow.status()["words"] and slow.status()["left"] > 100
     slow.stop()
     status = slow.status()
-    assert slow.state == "stopped" and status["ppm"] is not None and "a longer run is more exact" in status["words"]
+    # Too short a run is not one to set the correction by.
+    assert slow.state == "stopped" and status["ppm"] is not None and status["level"] == "warn"
+    assert "not settled yet" in status["words"] and "reading" in status["words"]
     early = sdrcheck.Job(0, measure=True, launcher=sdrcheck.demo_launcher(gap=30), which=NAMES)
     assert early.start() and until(lambda: "Sampling" in early.text())
     early.stop()
     assert early.status()["level"] == "warn" and "before the first reading" in early.status()["words"]
+
+
+def test_a_measurement_that_cannot_be_trusted_is_not_good():
+    def measured(text):
+        job = sdrcheck.Job(0, measure=True)
+        job._lines, job.state = (HEALTHY + text).splitlines(), "done"
+        status = job.status()
+        return status["level"], status["words"]
+    line = "real sample rate: %d current PPM: %d cumulative PPM: %d\n"
+    steady = "".join(line % (2048078, 38, 38) for _ in range(7))
+    assert measured(steady) == ("ok", "The stick runs +38 ppm off.")
+    # One loss right at the start is common, and before the measurement begins.
+    assert measured("lost at least 148 bytes\n" + steady)[0] == "ok"
+    # Samples lost while it measured: fewer were counted, and the figure falls with them.
+    level, words = measured(steady + "lost at least 96000 bytes\n" + line % (2045900, -1028, -1028))
+    assert level == "warn" and "Samples were lost" in words and "-1028 ppm cannot be trusted" in words
+    assert measured("lost at least 148 bytes\nlost at least 4096 bytes\n" + steady)[0] == "warn"
+    # More than any stick is off by.
+    level, words = measured("".join(line % (2049000, 488, 488) for _ in range(7)))
+    assert level == "warn" and "more than a stick can be off" in words
+    assert measured("".join(line % (2048078, 38, 38) for _ in range(5)))[0] == "warn"       # under a minute
+    assert measured("usb_claim_interface error -6\n")[0] == "bad"
+
+
+def test_a_job_keeps_its_stick_until_rtl_test_is_gone():
+    """The check's four seconds are over, and rtl_test takes a moment to close the stick: until it has, the stick
+    is the check's, so a wardrive or a scan that starts then waits for it and does not open a stick still held."""
+    class Slow(sdrcheck.DemoProcess):
+        gone = None
+
+        def terminate(self):
+            threading.Timer(0.4, lambda: (setattr(self, "gone", time.monotonic()), self.stopped.set())).start()
+
+    made = []
+    job = sdrcheck.Job(0, launcher=lambda args, **kw: made.append(Slow(args)) or made[-1], which=NAMES, seconds=0.1)
+    assert job.start()
+    assert until(lambda: job.state != "running", 3)
+    assert made[0].gone is not None and job.state == "done"         # not before it had gone
+    # Stopped by hand the same: stop() returns when it is gone, and says that it was stopped.
+    job = sdrcheck.Job(0, measure=True, launcher=lambda args, **kw: made.append(Slow(args)) or made[-1], which=NAMES)
+    assert job.start() and until(lambda: "Sampling" in job.text())
+    job.stop()
+    assert made[1].gone is not None and job.state == "stopped"
 
 
 def test_the_programs_installed_are_told():
@@ -639,7 +701,12 @@ def test_the_settings_reach_the_engines_rtl_adsb(ctl):
     assert adsb.rtl_command("/usr/bin/rtl_adsb") == ["/usr/bin/rtl_adsb", "-d", "0", "-S"]
     # What is typed by hand into the settings file is kept inside what a stick can do.
     assert sdrset.clean_ppm("999") == 200 and sdrset.clean_ppm(-999) == -200 and sdrset.clean_ppm("x") == 0
+    assert sdrset.clean_ppm(10 ** 320) == 0 and sdrset.clean_ppm("inf") == 0 and sdrset.clean_ppm("nan") == 0
     assert sdrset.clean_gain("Maximum") == "max" and sdrset.clean_gain("junk") == "auto"
+    # A tuner whose gains start below 0 dB gets the one picked; -10 would be read as "automatic" by the tools.
+    assert sdrset.clean_gain("-9.9") == "-9.9" and sdrset.clean_gain("-1.0") == "-1" and sdrset.clean_gain(-40) == "-9.9"
+    assert sdrset.gain_args("-4.0") == ["-g", "-4"] and sdrset.clean_gain(99) == "60"
+    assert sdrset.clean_gain("nan") == "auto" and sdrset.clean_gain("inf") == "auto"
     assert sdrset.gain_args("auto") == [] and sdrset.gain_args("max") == ["-g", "49.6"]
     # A new Controller reads them from its own settings when it starts.
     sdrset.current.update(ppm=99)
@@ -734,8 +801,26 @@ def test_the_stick_tab_checks_measures_and_sets(app, ctl):
         assert ctl.stick_job.measure and ctl.stick_job.state == "running"
         page.refresh()
         assert page.b_measure.text() == "Stop" and page.b_check.isEnabled()
+        # The check it cut short says how it ended, and is not left "Checking…".
+        assert page.check_chip.text() == "Good" and "Checking stick" not in page.check_words.text()
         page.toggle_measure()
         assert ctl.stick_job.state == "stopped" and page.b_measure.text() == "Measure"
+        # Stopped before it settled: nothing to set the correction by.
+        assert not page.b_use.isEnabled() and page.measured is None
+        # A check started while it measures: the measurement's card says that it stopped, not "so far ... s left".
+        assert ctl.check_stick(0, measure=True, launcher=sdrcheck.demo_launcher(gap=0.02), which=NAMES) == ""
+        assert until(lambda: ctl.stick_job.status()["readings"] >= 2)
+        page.refresh()
+        assert "so far" in page.measure_words.text() and "s left" in page.measure_words.text()
+        page.check()
+        page.refresh()
+        assert "so far" not in page.measure_words.text() and "not settled yet" in page.measure_words.text()
+        assert not page.b_use.isEnabled()
+        # A stick whose gains start below 0 dB: each is its own choice.
+        ctl.stop_stick_job()
+        ctl.prefs.set("sdr_gains", ["-9.9", "-4.0", "7.1", "17.9", "19.2"])
+        page._fill_gain()
+        assert [page.gain.itemData(i) for i in range(2, 5)] == ["-9.9", "-4", "7.1"]
     finally:
         ctl.stop_stick_job()
         w.close()

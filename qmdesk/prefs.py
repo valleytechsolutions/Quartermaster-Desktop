@@ -5,7 +5,9 @@ import os
 from pathlib import Path
 
 PATH = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "quartermaster-desktop" / "desktop.json"
-DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto", "map_files": [], "keep_awake": True,
+DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
+            "map_engine": "builtin",     # "builtin" (drawn by the app) or "maplibre" (optional, maplibre.py)
+            "map_files": [], "keep_awake": True,
             # Look and feel
             "theme": "default",         # one of theme.ORDER: default, light, dark, wdgwars, tactical, arctic, night
             "sidebar": "auto",          # "auto" (narrow under 1100 px), "wide" or "narrow"

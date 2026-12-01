@@ -38,6 +38,26 @@ colours like your offline files, and keeps every one in `~/.cache/quartermaster-
 oldest go first). So any place the map has shown once works with no signal. Where a vector tile cannot be fetched,
 OpenStreetMap picture tiles seen before stand in.
 
+## Map engine
+
+**Settings > Offline maps > Map engine** picks what draws the streets. Everything drawn over them (you, the heat
+line, the dots, planes, LoRa nodes, the WDGWars territory, pins, the key and the scale bar) is the same with either.
+
+| Engine | |
+| --- | --- |
+| Built in | The default. Drawn by the app itself, with nothing more to install. The lightest on small computers. |
+| MapLibre | MapLibre GL, the engine the WDGWars website uses. Smooth on a laptop with a graphics chip (it draws with WebGL). |
+
+MapLibre needs Qt's web engine, which the base install leaves out to stay small. Choose MapLibre, press
+**Install MapLibre** (about 150 MB, once), then **Restart now**. On a system that uses the distribution's own Qt for
+Python, the card shows the `apt` line to run instead.
+
+MapLibre reads the same maps as the built-in engine, through a small server of the app's own on `127.0.0.1`: your
+offline map files first, then the online map from the same disk cache (so a place seen with either engine works offline
+with both). Label fonts are fetched once and kept in `~/.cache/quartermaster-desktop/fonts`; until then MapLibre
+draws labels with a font of the computer's own. If MapLibre cannot start (no WebGL, for example) the map switches to
+the built-in engine by itself and says so. If the map stays blank with MapLibre on, choose Built in again.
+
 ## Your own map files
 
 **Add a file…** copies any `.mbtiles` or `.pmtiles` file into the maps folder. Vector files in the Protomaps or

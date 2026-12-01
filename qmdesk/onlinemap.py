@@ -137,33 +137,59 @@ class OnlineVector:
                 thread.start()
             self._wake.notify()
 
+    def _fetch_one(self, key):
+        """Fetch one tile and keep it on disk: its bytes, or None (and not asked for again for a while)."""
+        data = None
+        try:
+            url = self._template().format(z=key[0], x=key[1], y=key[2])
+            data = self._fetch(url)
+            path = self._file(*key)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            part = path.with_suffix(".part%d" % threading.get_ident())
+            part.write_bytes(data)
+            os.replace(part, path)
+        except Exception:
+            data = None
+        with self._lock:
+            self._pending.discard(key)
+            if data is not None:
+                self._failed.pop(key, None)
+                self.fetched += 1
+            else:
+                self._failed[key] = self.clock()
+                self.failures += 1
+        return data
+
+    def fetch_now(self, z, x, y):
+        """The tile's bytes, waiting for the network if it is not on disk: for the MapLibre engine, which asks
+        from threads of its own. None when it cannot be had (no internet a moment ago, or switched off)."""
+        if not self.enabled:
+            return None
+        d = max(0, z - MAXZOOM)
+        key = (z - d, x >> d, y >> d)
+        path = self._file(*key)
+        try:
+            data = path.read_bytes()
+            if self.clock() - path.stat().st_mtime > STALE_DAYS * 86400:
+                self.want(*key)
+        except OSError:
+            data = None
+        if data is None:
+            failed = self._failed.get(key)
+            if failed is not None and self.clock() - failed < RETRY_S:
+                return None
+            data = self._fetch_one(key)
+        if data and data[:2] == b"\x1f\x8b":
+            data = gzip.decompress(data)
+        return data
+
     def _run(self):
         while True:
             with self._lock:
                 while not self._queue:
                     self._wake.wait()
                 key = self._queue.pop()             # newest first
-            ok = False
-            try:
-                url = self._template().format(z=key[0], x=key[1], y=key[2])
-                data = self._fetch(url)
-                path = self._file(*key)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                part = path.with_suffix(".part%d" % threading.get_ident())
-                part.write_bytes(data)
-                os.replace(part, path)
-                ok = True
-            except Exception:
-                pass
-            with self._lock:
-                self._pending.discard(key)
-                if ok:
-                    self._failed.pop(key, None)
-                    self.fetched += 1
-                else:
-                    self._failed[key] = self.clock()
-                    self.failures += 1
-            if ok and self.ready is not None:
+            if self._fetch_one(key) is not None and self.ready is not None:
                 self.ready()
 
     def pending(self):

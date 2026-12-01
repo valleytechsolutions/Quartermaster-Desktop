@@ -172,6 +172,7 @@ class TileMap(QWidget):
         self._last_tap = None       # (time, place), for a double tap
         self._vector_shown = False
         self._credit = ""
+        self.base = None            # the MapLibre view under the map, when that engine is on (maplibre.py)
         # The heat map, the route and the dots are drawn once into pictures a little bigger than the map, and
         # only drawn again when what they show changes, the zoom changes or the map moves past the margin. While
         # driving the map is drawn 30 times a second, and thousands of dots each time made it stutter.
@@ -524,10 +525,17 @@ class TileMap(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor(theme.MAP_BG))
         self._vector_shown = False
         self._credit = ""
-        self._draw_tiles(p)
+        base = self.base
+        if base is not None and base.ready:
+            # MapLibre draws the streets underneath; everything else is drawn here, as with the built-in engine.
+            base.sync()
+            self._vector_shown = True
+            self._credit = base.credit
+        else:
+            p.fillRect(self.rect(), QColor(theme.MAP_BG))
+            self._draw_tiles(p)
         wars = self.wars if self.show_wars else None
         if wars is not None and (wars.tiles or wars.territory):
             self._draw_layer(p, "wars", self._draw_wars_tiles, (id(wars.tiles), len(wars.tiles), id(wars.territory),
@@ -554,6 +562,14 @@ class TileMap(QWidget):
         self._draw_position(p)              # you, over the key: never hidden while driving
         self._draw_overlay(p)
         p.end()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.base is None and not getattr(self, "_base_tried", False):
+            self._base_tried = True
+            from . import maplibre
+            if maplibre.wanted():
+                self.base = maplibre.attach(self)
 
     def _view_bounds(self, pad=0.0):
         """What a layer draws: the map, and its margin while a cached layer is being drawn."""

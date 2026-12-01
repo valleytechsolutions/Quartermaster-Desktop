@@ -36,10 +36,10 @@ CELL_LAT, CELL_LON = 0.0004, 0.0016     # covered() grid cells: each wider than 
 WARDRIVE_SPEED = 25 / 3.6               # m/s: a steady wardriving pace through town, for the time a plan takes
 SWEEPS = ((200, "Narrow sweep"), (400, "Medium sweep"), (800, "Wide sweep"))
 FINISHES = (("start", "Finish back at the start"), ("end", "Finish at the end pin"), ("anywhere", "Finish anywhere"))
-MODES = (("squares", "Squares", "Tap squares: every street in them is driven"),
+MODES = (("squares", "Squares", "Tap squares to drive every street in them"),
          ("start", "Start", "Tap where the drive starts"),
          ("end", "End", "Tap where the drive ends"),
-         ("stops", "Stops", "Tap stops: the quickest way through them"))
+         ("stops", "Stops", "Tap stops to pass, in order"))
 
 
 # Files
@@ -530,7 +530,7 @@ class PlanPage(Page):
         tools.setContentsMargins(8, 8, 8, 8)
         tools.setSpacing(6)
         bar = QHBoxLayout()
-        bar.setSpacing(5)
+        bar.setSpacing(6)
         self.modes = {}
         group = QButtonGroup(self)
         group.setExclusive(True)
@@ -548,7 +548,6 @@ class PlanPage(Page):
         bar.addStretch(1)
         tools.addLayout(bar)
         self.hint = label(MODES[0][2], None, 8.5)
-        self.hint.setWordWrap(True)
         tools.addWidget(self.hint, 0, Qt.AlignmentFlag.AlignLeft)
         self.wars_note = label("", None, 8.5)
         self.wars_note.setWordWrap(True)

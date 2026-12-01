@@ -25,7 +25,7 @@ it: that takes Deep scan or a Dragon Detector. What it does hear, and what alert
 
 | Heard | Graded | Why |
 | --- | --- | --- |
-| A network named `Flock-` and six characters that are the end of its own address, such as `Flock-7F68FF` on `70:C9:4E:7F:68:FF` | Medium. Strong on an address block Flock cameras use | The camera's setup network names itself after its address. In flock-you's field data 780 of 803 such networks do |
+| A network named `Flock-` and six characters that are the end of its own address, such as `Flock-7F68FF` on `70:C9:4E:7F:68:FF` | Medium. Strong in Flock Safety's own address block, `B4:1E:52` | The camera's setup network names itself after its address. In flock-you's field data 780 of 803 such networks do |
 | The same kind of name that does **not** match its address (`Flock-123456`), or the bare name `Flock` | Weak, no alert | Imitations, placeholders, and the lure some tools send |
 | An address in Flock Safety's own block, `B4:1E:52` | Medium | The only block registered to Flock |
 | Bluetooth name `FS Ext Battery` from one of the ten address blocks those batteries are heard from | Medium | Name and block together. Either one alone stays weak |
@@ -34,6 +34,13 @@ it: that takes Deep scan or a Dragon Detector. What it does hear, and what alert
 | The Flock Bluetooth service | Strong | Flock's own 128-bit service |
 
 A chip maker's address block alone never alerts: laptops and televisions use the same radios.
+
+**What this finds, and what it does not.** These ways find a camera that is being set up, an older camera and the
+batteries. The people who gathered the field data (flock-you) say that the cameras' setup network was switched off
+around December 2025 and that the Bluetooth ways found fewer from spring 2026 on. So with Deep scan off, driving
+past a current camera and hearing nothing is to be expected. The probes a camera sends are what gives a current one
+away: turn **Deep scan** on with a spare adapter, or plug in a Dragon Detector. None of these rules has been tried
+on a live camera yet; tell us what yours hears.
 
 ## Alert sounds
 
@@ -105,8 +112,8 @@ kind lists them in Recon and alerts while you wardrive, with the long "AAAAAAAA"
 
 It is a kind like any other: turn it off under **Settings > Alert me about** and **Settings > Watch list**. While
 you wardrive, one advert never alerts: a toy has to be heard twice. Recon lists it, and sounds, the first time it
-hears it, as it does for every kind. Nothing is ever sent to a toy and nothing connects to it. An update turns the
-kind on once and leaves the kinds you chose as they are.
+hears it, as it does for every kind. The app never connects to a toy and never sends it a command: it reads what
+the toy tells every scanner nearby. An update turns the kind on once and leaves the kinds you chose as they are.
 
 ## False alarms taken out
 
@@ -137,4 +144,5 @@ on without changing the kinds you chose.
 The [Hardware](Hardware-and-nodes.md) page shows which adapter can listen. [Settings](Settings.md#scan-profile) turns
 Deep scan on, and **Maximum coverage** uses every spare adapter for it.
 
-It only listens. It never sends anything to the devices and networks it hears.
+It only listens. It never connects to the devices and networks it hears and sends them no commands: it scans the
+way a phone does when it lists what is nearby.

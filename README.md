@@ -88,8 +88,9 @@ of it sits a desktop app.
 - **[Themes](docs/Themes.md)**: Dark (the standard Quartermaster look), Light, BWM (black and red), WDGWars
   (cyberpunk blue and purple), Graphite, Tactical, Arctic and Night Drive, chosen in Settings. Maps, radar and charts
   follow the theme.
-- It only listens. It never connects to or sends anything to the networks and devices it hears. The one
-  exception is LoRa messaging: a message you write on the LoRa page goes out from your own radio.
+- It only listens. It never connects to the networks and devices it hears and sends them no commands: it scans the
+  way a phone does when it lists what is nearby. The one exception is LoRa messaging: a message you write on the
+  LoRa page goes out from your own radio.
 
 ## Screenshots
 

@@ -41,7 +41,7 @@ EXACT = {
     "OhMiBod ESCA": "OhMiBod", "OhMiBod Foxy": "OhMiBod", "OhMiBod Chill Panty Vibe": "OhMiBod",
     "OhMiBod Sphinx": "OhMiBod",
     "We-Vibe Rocketman": "Kiiroo", "Keon R2": "Kiiroo", "KEON WIFI": "Kiiroo", "Keon Wifi": "Kiiroo",
-    "KEON2": "Kiiroo", "Virtual Blowbot": "Kiiroo",
+    "Virtual Blowbot": "Kiiroo",
     "IdaWave": "LELO", "Ida Wave": "LELO", "TianiHarmony": "LELO", "Tiani Harmony": "LELO", "Tiani Twist": "LELO",
     "SONA3 Cruise": "LELO", "F1SV3": "LELO", "F1SV2A": "LELO", "F1SV2X": "LELO",
     "PROSTATE VIBE": "Lovehoney", "KNICKER VIBE": "Lovehoney", "LOVE EGG": "Lovehoney",

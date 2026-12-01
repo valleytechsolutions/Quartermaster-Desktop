@@ -308,8 +308,8 @@ class NodesPage(Page):
         # The hub's own radio address: a C5 Wardriver node set to talk to one Core only is given this one.
         self.hub_address = label("", "muted", 9.5)
         self.hub_address.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.hub_address.setToolTip("The hub's radio address. On a C5 Wardriver node, enter it as the Core MAC to "
-                                    "bind that node to this hub.")
+        self.hub_address.setToolTip("The hub's radio address. On a C5 Wardriver node with firmware 2.4 or later, "
+                                    "enter it as the Core MAC to bind that node to this hub.")
         self.b_copy = button("Copy", None, self._copy_address)
         dl.addWidget(self.hub_address, 7, 0, 1, 2)
         dl.addWidget(self.b_copy, 7, 2)
@@ -447,8 +447,8 @@ class NodesPage(Page):
         else:
             facts = "Not heard since the app started"
         if foreign(node):
-            facts += "\nIt reports Wi-Fi networks and Bluetooth addresses only: no Bluetooth names or services, so " \
-                     "no Bluetooth alerts come from it."
+            facts += "\nIt reports Wi-Fi networks, and of Bluetooth at most addresses: no names or services, so " \
+                     "no Bluetooth alerts come from it, but for an address in My alerts. Its link is not encrypted."
         if node["error"]:
             facts += "\n" + node["error"]
         self.d_facts.setText(facts)

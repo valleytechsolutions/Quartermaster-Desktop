@@ -7,7 +7,9 @@ so that none of them alerts on a neighbour's gadget.
 
 Added
 - 18+: adult toys (adult.py), a kind of its own in Recon and in wardrive alerts.
-- Flock cameras without Deep scan. An ordinary Wi-Fi scan cannot hear a camera's probes, but it does hear:
+- Flock cameras without Deep scan. An ordinary Wi-Fi scan cannot hear a camera's probes, but it does hear what
+  follows. These find a camera that is being set up, an older one and the batteries; flock-you's own notes say
+  that newer cameras have the setup network switched off, so Deep scan stays the way to hear those.
   - its setup network, named Flock-XXXXXX after the end of its own address (780 of 803 such networks in
     flock-you's field data are named exactly so; the rest are imitations and placeholders, and stay weak);
   - its older battery, "FS Ext Battery", from the ten address blocks 4899 of 4907 of them are heard from;
@@ -33,7 +35,9 @@ from . import adult
 
 NOTHING = {"category": None, "confidence": recon.NONE, "payload_valid": True}
 FLOCK = "flock"
-FLOCK_NET = re.compile(r"(?:Flock|FLOCK)-([0-9A-Fa-f]{6})")
+# Capital letters, as every one of the 803 such networks in the field data is written.
+FLOCK_NET = re.compile(r"(?:Flock|FLOCK)-([0-9A-F]{6})")
+FLOCK_OWN = 0xb41e52        # the one address block registered to Flock Safety; the others are module makers'
 # Silicon Labs address blocks the "FS Ext Battery" is heard from. They are a chip maker's: without the name they
 # mean nothing, so they are in no other table and never hint by themselves.
 BATTERY_NAME = "FS Ext Battery"
@@ -185,11 +189,16 @@ def _flock_net(mac, ssid):
     found = FLOCK_NET.fullmatch(ssid or "")
     if found is None:
         return None
-    if mac[0] & 3 or found.group(1).lower() != bytes(mac[3:6]).hex():
+    if mac[0] & 3 or found.group(1) != bytes(mac[3:6]).hex().upper():
         return (recon.LOW, "Flock-style name that does not end in its own address: an imitation or a placeholder")
-    if recon._prefix(mac) in recon._FLOCK_OUIS:
-        return (recon.STRONG, "Flock setup network named after its own address, on an address block Flock "
-                              "cameras use; spoofable")
+    block = recon._prefix(mac)
+    if block == FLOCK_OWN:
+        return (recon.STRONG, "Flock setup network named after its own address, in Flock Safety's own address "
+                              "block; spoofable")
+    if block in recon._FLOCK_OUIS:
+        # Three signs that agree, on a block many other gadgets share: medium until a live camera has shown more.
+        return (recon.MEDIUM, "Flock setup network named after its own address, on an address block Flock "
+                              "cameras are heard from; spoofable")
     return (recon.MEDIUM, "Flock setup network named after its own address; spoofable")
 
 

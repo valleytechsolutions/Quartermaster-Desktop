@@ -716,7 +716,7 @@ class Controller:
                          if bluetooth else "No Bluetooth adapter found"))
         if not cfg.get("deep_scan"):
             ways.append(("Deep scan", False, "Off in Settings: turn it on to hear the probes a camera sends, which "
-                                             "an ordinary scan cannot hear"))
+                                             "an ordinary scan cannot hear. Newer cameras send little else"))
         else:
             try:
                 roles = deepscan.assign([a for a in adapters if isinstance(a, dict) and a.get("interface")],

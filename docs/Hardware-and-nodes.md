@@ -61,22 +61,26 @@ How it works, in short:
 - The nodes talk to the hub over **ESP-NOW**, the ESP32's own radio link, so they need no Wi-Fi network and no
   cable. Only the hub is plugged in. Up to 17 wireless nodes can join one hub, and a node out of the hub's reach
   is relayed by one that is in reach, up to three hops.
-- The app shares the channels out between the nodes, so each one sweeps its own part of the bands and none of them
-  doubles another. Dual-band boards (ESP32-C5) are given 5 GHz first.
+- The app shares the channels out between the nodes, so each one sweeps its own part of the bands. A channel goes
+  to one node; with three nodes or more the three busiest (1, 6 and 11) go to two. Dual-band boards (ESP32-C5) are
+  given 5 GHz first.
 - **The hub does not scan.** It stays on one channel to hear its nodes, which is why its row says *hub* and shows no
   channels. Use your spare board for it.
 - Every sighting comes with its age, so the app puts it at the place you were when the node heard it, not where you
   are when it arrives.
-- The link is encrypted with a key of your own that the app makes the first time. A stranger's node cannot join:
-  you open pairing and you pick the node.
+- The link to a Quartermaster node is encrypted with a key of your own that the app makes the first time. A
+  stranger's node cannot join: you open pairing and you pick the node.
 
 **Other wardriver nodes.** Nodes of the ESP32 Dual Band Wardriver (C5 Wardriver, in node mode with its encryption
 off) and Piglet nodes can join the same hub: open pairing and double-click them like any other. To make such a
 node talk to your hub only, pick the hub and press **Copy** next to **Hub address**, then enter that address as
-the node's Core MAC. These nodes report Wi-Fi networks and Bluetooth addresses only, with no Bluetooth names or
-services, so Bluetooth alerts (trackers, Flock batteries, 18+) never come from them. A Quartermaster node sends
-Bluetooth names and maker numbers; alerts that need a service or the maker's data need a Bluetooth adapter on the
-computer itself.
+the node's Core MAC (C5 Wardriver firmware 2.4 or later has that setting; 2.3 does not). Their link is not
+encrypted: they send in the clear, and a node not bound to a hub sends to every hub in reach.
+
+These nodes report Wi-Fi networks. A C5 Wardriver node also reports the addresses of Bluetooth devices, with no
+names or services; a Piglet node reports no Bluetooth. So Bluetooth alerts (trackers, Flock batteries, 18+) never
+come from them, but for an address you put in My alerts. A Quartermaster node sends Bluetooth names and maker
+numbers; alerts that need a service or the maker's data need a Bluetooth adapter on the computer itself.
 
 ### Flash a board
 

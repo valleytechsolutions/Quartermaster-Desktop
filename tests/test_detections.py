@@ -74,7 +74,8 @@ def test_other_makers_by_their_own_names():
 def test_look_alikes_are_not_18_plus():
     for name in ("lvs-lush36", "LVS-", "LVS", "LOVE-Egg", "Sync", "Nova", "Wand", "Pearl", "Launch", "Titan",
                  "the handy", "The Handy 2", "HISMITH2", "Hismith", "OhMiBod", "LUNA 3", "UFO", "BEAR", "BT05",
-                 "MV", "Keon", "Lovense", "Vibe", "ZALO", "Utim", "OHD_hw9_1", "Eropair", "Penguin-2023456789"):
+                 "MV", "Keon", "KEON2", "Lovense", "Vibe", "ZALO", "Utim", "OHD_hw9_1", "Eropair",
+                 "Penguin-2023456789"):
         assert adult.match(name) is None, name
     # The stock serial service of countless gadgets, a look-alike family of other makers, and another
     # company's number without Svakom's own bytes.
@@ -223,12 +224,20 @@ def test_recon_lists_18_plus_and_sounds_its_tone(tmp_path):
 
 def test_a_flock_setup_network_named_after_its_own_address():
     known = recon.classify_wifi("70:C9:4E:7F:68:FF", "Flock-7F68FF")
-    assert graded(known) == ("flock", recon.STRONG) and known["vendor"] == "Flock Safety"
+    # A module maker's block that cameras are heard from: it alerts, and is not called certain.
+    assert graded(known) == ("flock", recon.MEDIUM) and known["vendor"] == "Flock Safety"
     assert "named after its own address" in known["evidence"] and "spoofable" in known["evidence"]
-    assert graded(recon.classify_wifi("08:3A:88:0A:1B:2C", "FLOCK-0a1b2c")) == ("flock", recon.STRONG)
+    assert "Flock cameras are heard from" in known["evidence"]
+    assert graded(recon.classify_wifi("08:3A:88:0A:1B:2C", "FLOCK-0A1B2C")) == ("flock", recon.MEDIUM)
     # The name agrees with the address on a block nobody has listed: two signs, medium.
-    assert graded(recon.classify_wifi("B8:27:EB:12:AB:CD", "Flock-12ABCD")) == ("flock", recon.MEDIUM)
-    assert graded(recon.classify_wifi("B4:1E:52:01:02:03", "Flock-010203")) == ("flock", recon.STRONG)
+    other = recon.classify_wifi("B8:27:EB:12:AB:CD", "Flock-12ABCD")
+    assert graded(other) == ("flock", recon.MEDIUM) and "heard from" not in other["evidence"]
+    # Strong only in the one block that is Flock's own.
+    own = recon.classify_wifi("B4:1E:52:01:02:03", "Flock-010203")
+    assert graded(own) == ("flock", recon.STRONG) and "Flock Safety's own address block" in own["evidence"]
+    # Every such network in the field data is written in capitals: small letters are somebody's imitation.
+    assert graded(recon.classify_wifi("08:3A:88:0A:1B:2C", "FLOCK-0a1b2c")) == ("flock", recon.LOW)
+    assert graded(recon.classify_wifi("B4:1E:52:0A:1B:2C", "Flock-0a1b2c")) == ("flock", recon.MEDIUM)   # its block
 
 
 def test_flock_names_that_do_not_fit_stay_weak():

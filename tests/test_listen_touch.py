@@ -155,11 +155,15 @@ def test_sensors_never_take_the_stick_listen_has(tmp_path):
 def test_every_scrolling_area_follows_a_finger(app, tmp_path):
     w = window_with(tmp_path, app)
     try:
+        from qmdesk.sdrpage import TABS
         from qmdesk.window import NAV
-        for name, *_ in NAV:
+        for name in [name for name, *_ in NAV] + [tab for tab, _cls in TABS]:      # each tab of the ADS-B page too
             w.open_page(name)
             app.processEvents()
         w.touch.sweep()
+        for tab in ("Radio", "Spectrum", "Sensors", "Stick"):
+            inside = w.pages[tab].findChildren(QAbstractScrollArea)
+            assert inside and all(QScroller.hasScroller(a.viewport()) for a in inside), tab
         areas = [a for a in w.findChildren(QAbstractScrollArea) if a.viewport() is not None]
         assert len(areas) > 20
         missing = [type(a).__name__ for a in areas if not QScroller.hasScroller(a.viewport())]

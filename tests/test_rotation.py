@@ -329,12 +329,23 @@ def overflow(page):
 
 
 def test_every_page_fits_every_shape(app, tmp_path):
-    from qmdesk import theme
+    from qmdesk import sdrcheck, theme
+    from qmdesk.sdrpage import NAME as SDR, TABS
     from qmdesk.window import NAV
     app.setStyleSheet(theme.STYLE)          # with the app's own padding and fonts, as people see it
     w = window_with(tmp_path, app)
     try:
         w.ctl.start_wardrive()
+        # The Stick tab with a check to tell of, then Spectrum with a sweep to draw and signals in its list. (One
+        # after the other: the wardrive's sensors have the demo's second stick, so both would want the first.)
+        assert w.ctl.check_stick(0, launcher=sdrcheck.demo_launcher(finite=True), which=lambda name: name) == ""
+        deadline = time.time() + 5
+        while w.ctl.stick_job.state == "running" and time.time() < deadline:
+            time.sleep(0.02)
+        assert w.ctl.start_spectrum(88_000_000, 108_000_000, band="fm") == ""
+        while w.ctl.spectrum.data.sweeps < 1 and time.time() < deadline:
+            time.sleep(0.02)
+        assert w.ctl.stick_job.state == "done" and w.ctl.spectrum.data.sweeps >= 1
         for size in SIZES:
             w.resize(*size)
             for _ in range(5):
@@ -357,7 +368,23 @@ def test_every_page_fits_every_shape(app, tmp_path):
                 assert not bad, (name, size, bad[:5])
             # The header never runs off the window either.
             assert not overflow(w.topbar), (size, overflow(w.topbar)[:5])
+            # Every tab of the ADS-B page, with something in it and its own buttons in the header.
+            hub = w.pages[SDR]
+            for tab, _cls in TABS:
+                w.open_page(tab)
+                w.refresh()
+                for _ in range(3):
+                    app.processEvents()
+                inside = w.pages[tab]
+                assert w.stack.currentWidget() is hub and hub.inner.currentWidget() is inside
+                assert hub.shape == w.shape and inside.shape == hub.inner_shape == hub.shape_inside(w.shape)
+                assert hub.minimumSizeHint().width() <= hub.width(), (tab, size)
+                bad = overflow(hub)
+                assert not bad, (tab, size, bad[:5])
+                assert not overflow(w.topbar), (tab, size, overflow(w.topbar)[:5])
     finally:
+        w.ctl.stop_spectrum()
+        w.ctl.stop_stick_job()
         w.ctl.stop_wardrive()
         w.close()
         app.setStyleSheet("")

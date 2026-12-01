@@ -122,11 +122,11 @@ class DeskWatch(drive_watch.DriveWatch):
 
 
 class ReconSound:
-    """Recon's alert sound: the siren for an Axon body camera and the crow for a Flock camera (or whatever tone
-    Settings gives those kinds in Drive Alerts), the usual beep for everything else."""
+    """Recon's alert sound: the siren for an Axon body camera, the crow for a Flock camera and the 18+ kind's own
+    tone (or whatever tone Settings gives those kinds in Drive Alerts), the usual beep for everything else."""
 
     # The kinds that sound as they do in a wardrive, with how long to wait before the same kind sounds again.
-    OWN_TONE = {AXON: AXON_GAP, FLOCK: 30.0}
+    OWN_TONE = {AXON: AXON_GAP, FLOCK: 30.0, "adult": 60.0}
 
     def __init__(self, player, recon=lambda: None, clock=None):
         import time

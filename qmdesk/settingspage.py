@@ -108,7 +108,19 @@ def upgrade(cfg, applied):
             changes.update({key: MAXIMUM[key] for key in CONTINUOUS})
     if applied < 5:
         changes.update(flock_everywhere(dict(cfg, **changes)))
+    if applied < 6:
+        changes.update(with_18_plus(dict(cfg, **changes)))
     return changes
+
+
+def with_18_plus(cfg):
+    """Version 6: the 18+ kind (adult toys) is watched for like every other kind, in a wardrive and in Recon. The
+    kinds you chose stay as they are, and it can be turned off again like any of them."""
+    from .adult import CATEGORY
+    types = list(cfg.get("drive_alert_types") or ())
+    categories = list(cfg.get("recon_categories") or ())
+    return {"drive_alert_types": [k for k in drive_watch.TYPES if k in types or k == CATEGORY],
+            "recon_categories": [c for c in recon.CATEGORIES if c in categories or c == CATEGORY]}
 
 
 def flock_everywhere(cfg):
@@ -313,8 +325,8 @@ class SettingsPage(Page):
         pl.addWidget(label("Watch for everything", None, 10.5, QFont.Weight.DemiBold), 3, 0)
         pl.addWidget(label("Recon and Drive Alerts look for every kind they know: Flock and other ALPR cameras, Axon "
                            "body cameras, Raven sensors, Ring cameras, drones, Meta glasses, card skimmers, AirTags, "
-                           "Samsung, Google and Tile trackers, beacons, smart speakers, and hacker hardware (WiFi "
-                           "Pineapple, Flipper Zero, Pwnagotchi, Biscuit and more), with deauth floods and evil "
+                           "Samsung, Google and Tile trackers, beacons, smart speakers, 18+ devices, and hacker hardware "
+                           "(WiFi Pineapple, Flipper Zero, Pwnagotchi, Biscuit and more), with deauth floods and evil "
                            "twins when Deep scan listens, networks that drop their security, spoofed copies of "
                            "your own networks, Karma access points, malformed network names and cars that follow "
                            "you.", "help", 9, wrap=True), 3, 1)

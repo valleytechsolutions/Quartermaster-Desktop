@@ -8,7 +8,7 @@ import sys
 import threading
 
 
-DEFAULTS_VERSION = 5   # raised when the desktop defaults change, so an existing install takes the new ones once
+DEFAULTS_VERSION = 6   # raised when the desktop defaults change, so an existing install takes the new ones once
 
 
 def main(argv=None):

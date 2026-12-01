@@ -42,8 +42,9 @@ def pre_header(os_version="", *, display_profile="cardputer", _original=wigle.pr
 
 
 def apply():
-    from . import deskwatch, skyfit
+    from . import deskwatch, detectfit, skyfit
     deskwatch.register()
+    detectfit.apply()       # after the tones are registered: the 18+ kind takes one of them
     skyfit.apply()
     wigle.DISPLAY_SIZES.setdefault(PROFILE, "desktop")
     if wigle.pre_header is not pre_header:

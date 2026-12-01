@@ -33,7 +33,7 @@ from quartermaster import recon, wigle
 
 from . import analysis
 
-CACHE_VERSION = 2
+CACHE_VERSION = 3       # raised when the detections change: every log on disk is then read once more
 HISTORY_VERSION = 1
 PLACE_M = 200.0        # sightings this close together are one place
 MOVING_M = 600.0       # places further apart than this: the device moves
@@ -50,7 +50,7 @@ except Exception:          # an engine without Drive Alerts: Recon's own names a
     LABELS, NAMES, PRIORITY = dict(recon.CATEGORY_LABELS), {}, dict(recon.PRIORITY)
 
 # Kinds that are made to move: they count as moving from the first place, a camera only once it is seen far apart.
-MOVERS = {"airtag", "samsung_tag", "google_tag", "tile", "drone", "axon", "glasses", "ibeacon"}
+MOVERS = {"airtag", "samsung_tag", "google_tag", "tile", "drone", "axon", "glasses", "ibeacon", "adult"}
 
 FIXED, MOVING = "fixed", "moving"
 
@@ -64,7 +64,7 @@ SHORT = {"flock": "Flock", "alpr": "ALPR", "axon": "Axon", "ring": "Ring", "came
          "google_tag": "Find Hub tags", "tile": "Tile", "ibeacon": "Beacons", "hacker": "Hacker gear",
          "listener": "Speakers", "deauth": "Deauth", "eviltwin": "Evil twins", "lorawan": "LoRaWAN", "mine": "Mine",
          "follower": "Following cars", "spoof": "Spoofed", "karma": "Karma", "cryptodrop": "Security drops",
-         "badname": "Bad names"}
+         "badname": "Bad names", "adult": "18+"}
 
 # What each kind is, in a sentence or two, for the details of a device: what was found, and what it means.
 ABOUT = {
@@ -106,6 +106,8 @@ ABOUT = {
     "cryptodrop": "An access point that was protected now offers the same network with weaker or no security.",
     "badname": "A network name with control characters, format strings or script in it, made to break or take over "
                "whatever shows it.",
+    "adult": "An adult toy that is switched on and not connected to its app: it gives its maker's name or service to "
+             "anyone listening. Nothing was sent to it.",
 }
 
 
@@ -819,7 +821,7 @@ KML_COLORS = {"red": "ff5e4dff", "amber": "ff20b0ff", "violet": "ffff7ba7", "cya
 KML_STYLE_OF = {"flock": "red", "alpr": "red", "axon": "red", "deauth": "red", "eviltwin": "red", "ring": "amber",
                 "camera": "amber", "raven": "amber", "skimmer": "amber", "airtag": "violet", "samsung_tag": "violet",
                 "google_tag": "violet", "tile": "violet", "drone": "cyan", "listener": "cyan", "glasses": "pink",
-                "hacker": "pink", "lorawan": "blue", "ibeacon": "blue", "mine": "gold"}
+                "hacker": "pink", "lorawan": "blue", "ibeacon": "blue", "mine": "gold", "adult": "pink"}
 
 
 def to_kml(spots):

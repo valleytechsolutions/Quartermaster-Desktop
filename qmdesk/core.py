@@ -677,15 +677,17 @@ class Controller:
         cfg, hw = self.cfg, self.hw
         adapters, bluetooth = list(hw.adapters or ()), list(hw.bluetooth or ())
         ways = []
-        ways.append(("Wi-Fi", bool(adapters), "Flock network names and makers' addresses, in every scan"
-                     if adapters else "No Wi-Fi adapter found"))
+        ways.append(("Wi-Fi", bool(adapters), "Camera setup networks (Flock-XXXXXX, named after their own "
+                     "address) and Flock's own address block, in every scan" if adapters else
+                     "No Wi-Fi adapter found"))
         if cfg.get("ble", True) is False:
             ways.append(("Bluetooth", False, "Bluetooth scan is off in Settings"))
         else:
-            ways.append(("Bluetooth", bool(bluetooth), "Flock's Bluetooth batteries and their service" if bluetooth
-                         else "No Bluetooth adapter found"))
+            ways.append(("Bluetooth", bool(bluetooth), "Flock's batteries, by name, serial and service"
+                         if bluetooth else "No Bluetooth adapter found"))
         if not cfg.get("deep_scan"):
-            ways.append(("Deep scan", False, "Off in Settings: turn it on to hear Flock probes"))
+            ways.append(("Deep scan", False, "Off in Settings: turn it on to hear the probes a camera sends, which "
+                                             "an ordinary scan cannot hear"))
         else:
             try:
                 roles = deepscan.assign([a for a in adapters if isinstance(a, dict) and a.get("interface")],
@@ -697,6 +699,9 @@ class Controller:
                          "%s listens for Flock probes on channels 1, 6 and 11" % (spare.get("label") or
                                                                                  spare.get("interface"))
                          if spare is not None else roles.get("unavailable") or "No spare adapter"))
+        if getattr(self.nodes, "dragons", None):
+            # A Dragon Detector on USB listens on a radio of its own: it hears probes with no spare adapter.
+            ways.append(("Dragon Detector", True, "On USB: hears Flock probes on its own radio during a wardrive"))
         return ways
 
     def sensor_dongles(self):

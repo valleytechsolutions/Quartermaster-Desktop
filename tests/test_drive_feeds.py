@@ -340,7 +340,8 @@ def test_upgrade_puts_back_continuous_scanning_and_the_axon_siren():
     five = upgrade(cfg, 4)
     assert "flock" in five["drive_alert_types"] and "flock" in five["recon_categories"] and five["deep_scan"] is True
     assert five["drive_alert_sounds"] == {"flock": "crow", "axon": "siren"}
-    assert upgrade(cfg, 5) == {}
+    assert set(upgrade(cfg, 5)) == {"drive_alert_types", "recon_categories"}      # version 6 adds the 18+ kind
+    assert upgrade(cfg, 6) == {}
     fresh = upgrade(config.load(os.devnull), 0)
     assert fresh["wifi_pause"] == 0.0 and fresh["drive_alert_sounds"]["axon"] == "siren"
     assert fresh["drive_alert_sounds"]["flock"] == "crow"

@@ -103,8 +103,8 @@ def test_wardrive_map_shows_planes_and_lora_with_their_bars(app, tmp_path):
         run(app, 3, window)
         assert ctl.sky is not None and ctl.sky_by_drive is ctl.drive
         assert page.sky_bar.isVisible() and page.mesh_bar.isVisible()
-        assert len(page.map.planes) == 6 and page.map.nodes
-        assert page.sky_bar.values[0] == ("6", "now") and page.sky_bar.values[1][1] == "logged"
+        assert len(page.map.planes) == 7 and page.map.nodes
+        assert page.sky_bar.values[0] == ("7", "now") and page.sky_bar.values[1][1] == "logged"
         assert page.mesh_bar.values[1][1] == "nodes" and int(page.mesh_bar.values[1][0]) == len(page.map.nodes)
         for size in ((960, 600), (600, 960), (1280, 800)):
             window.resize(*size)
@@ -304,16 +304,27 @@ def test_axon_gets_the_siren_from_the_first_second(tmp_path):
     assert not watch._sound("axon", now[0])              # turned off on purpose stays off
 
 
-def test_recon_plays_the_siren_for_an_axon_and_the_beep_otherwise():
+def test_recon_plays_the_siren_for_an_axon_the_crow_for_a_flock_and_the_beep_otherwise():
     player, now = Player(), [0.0]
 
     class Recon:
         alerts = [{"category": "axon"}]
+        cfg = {}
     sound = ReconSound(player, lambda: Recon, clock=lambda: now[0])
     assert sound.play("high") and player.played[-1][:2] == ("siren", "axon")
     Recon.alerts = [{"category": "flock"}]
     sound.play()
+    assert player.played[-1][:2] == ("crow", "flock")
+    count = len(player.played)
+    sound.play()
+    assert len(player.played) == count            # the same camera does not caw again at once
+    Recon.alerts = [{"category": "ring"}]
+    sound.play()
     assert player.played[-1][0] == "beep"
+    now[0] += 100
+    Recon.alerts, Recon.cfg = [{"category": "flock"}], {"drive_alert_sounds": {"flock": "ping"}}
+    sound.play()
+    assert player.played[-1][0] == "ping"         # the tone picked in Settings is used in Recon too
 
 
 def test_upgrade_puts_back_continuous_scanning_and_the_axon_siren():
@@ -322,12 +333,31 @@ def test_upgrade_puts_back_continuous_scanning_and_the_axon_siren():
     changes = upgrade(cfg, 3)
     assert all(changes[key] == MAXIMUM[key] for key in CONTINUOUS)
     assert changes["wifi_pause"] == 0.0 and changes["ble"] is True
-    assert changes["drive_alert_sounds"]["axon"] == "siren" and changes["drive_alert_sounds"]["flock"] == "ping"
-    cfg["drive_alert_sounds"] = {"axon": "silent"}
-    assert upgrade(cfg, 3)["drive_alert_sounds"]["axon"] == "silent"
-    assert upgrade(cfg, 4) == {}
+    assert changes["drive_alert_sounds"]["axon"] == "siren" and changes["drive_alert_sounds"]["flock"] == "crow"
+    cfg["drive_alert_sounds"] = {"axon": "silent", "flock": "silent"}
+    assert upgrade(cfg, 3)["drive_alert_sounds"] == {"axon": "silent", "flock": "silent"}
+    cfg.update(drive_alert_types=["axon"], recon_categories=["ring"], deep_scan=False, drive_alert_sounds={})
+    five = upgrade(cfg, 4)
+    assert "flock" in five["drive_alert_types"] and "flock" in five["recon_categories"] and five["deep_scan"] is True
+    assert five["drive_alert_sounds"] == {"flock": "crow", "axon": "siren"}
+    assert upgrade(cfg, 5) == {}
     fresh = upgrade(config.load(os.devnull), 0)
-    assert fresh["wifi_pause"] == 0.0 and fresh["drive_alert_sounds"].get("axon", "siren") == "siren"
+    assert fresh["wifi_pause"] == 0.0 and fresh["drive_alert_sounds"]["axon"] == "siren"
+    assert fresh["drive_alert_sounds"]["flock"] == "crow"
+
+
+def test_the_crow_is_a_real_sound_of_three_calls():
+    from quartermaster import tones
+    from qmdesk import sounds
+    sounds.register()
+    samples = tones.render("crow", "high")
+    assert 0.9 < len(samples) / tones.RATE < 1.8
+    assert 20000 < int(abs(samples.astype(int)).max()) < 32767     # loud, never clipped flat
+    loud = (abs(samples.astype(float)) > 2000).astype(int)
+    starts = sum(1 for i in range(1, len(loud)) if loud[i] and not loud[i - 1] and not loud[max(0, i - 800):i].any())
+    assert starts == 3
+    assert tones.render("blip", "high").size          # the engine's own tones still render
+    assert "crow" in tones.ORDER
 
 
 # The aircraft list: exact types

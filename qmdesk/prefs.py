@@ -17,8 +17,16 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto", "map_files": [
             "lora": True,               # listen with a LoRa radio when one is plugged in
             "lora_hosts": [],           # other meshtasticd to listen to, "host:port"
             "rotation": "system",       # "system", "auto" or 0, 90, 180, 270 (display.py)
+            "recon_radar": "all",       # what the Recon radar shows: "all", "flagged", "wifi" or "ble"
             # Kismet-style extras: your own networks (spoof alerts), sub-GHz sensors and your car's tyre sensors.
-            "my_networks": [], "sensors": "auto", "sensor_plan": "auto", "my_sensors": []}
+            "my_networks": [], "sensors": "auto", "sensor_plan": "auto", "my_sensors": [],
+            "touch_drag": "touch",      # what scrolls a list by dragging: "touch" (a finger) or "mouse" (a finger or
+                                        # the mouse, for touch screens that reach Linux as a mouse)
+            "sky_filter": "all",        # the Aircraft list: "all", "military" or "civil"
+            # Listen (rtl_fm): what was tuned last
+            "listen_preset": "air_guard", "listen_freq": "", "listen_mode": "am", "listen_squelch": 0,
+            "listen_gain": "auto", "listen_volume": 70,
+            "wars_layer": False}
 
 
 class Prefs(dict):

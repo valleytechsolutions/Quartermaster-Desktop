@@ -47,7 +47,8 @@ of it sits a desktop app.
   so no access point is missed.
 - **[Recon](docs/Recon-and-Foxhunt.md)**: a radar of the devices around you, placed where they most likely are and
   how far, with alerts and tones for cameras, trackers and devices following you, and a signal bar on each flagged
-  device that climbs as you get closer.
+  device that climbs as you get closer. Its History tab charts every past session from the logs: what was found, when
+  in the week, what keeps coming back and how close it came.
 - **[What it detects](docs/Detections.md)**: Flock and other plate cameras, Axon body cameras, trackers, drones,
   skimmers, Wi-Fi Pineapples, Flipper Zeros, Biscuits, Pwnagotchis, deauth floods and evil twins, plus wireless IDS
   checks: networks that drop their security, spoofed copies of your own networks, Karma access points and malformed
@@ -56,14 +57,18 @@ of it sits a desktop app.
   LoRa radio or ESP32 board and it is used straight away. Add, pair and flash Quartermaster Nodes from the app.
 - **[Foxhunt](docs/Recon-and-Foxhunt.md#foxhunt)**: walk or drive to one device, with a signal meter, warmer or
   colder, Geiger clicks and its likely place on the map.
-- **[Aircraft](docs/Aircraft.md)**: a live map of the planes an RTL-SDR stick hears, each pointing where it flies.
+- **[Aircraft](docs/Aircraft.md)**: a live map of the planes an RTL-SDR stick hears, each pointing where it flies,
+  with everything each one says and military aircraft marked with a star.
+- **[Listen](docs/Listen.md)**: hear airband, weather radio, marine, family radios, ham and FM with an RTL-SDR stick,
+  scan, and record. Receive only.
 - **[LoRa](docs/LoRa.md)**: plug in a Meshtastic or MeshCore radio, or a USB LoRa stick such as the Elecrow
   MeshStick or Glytch Mesh Mod, and every node it hears is mapped, listed and logged packet by packet, ready for
   WDGWars and Wardrift. Message over the mesh on its channels or node to node, and pick its preset (LongFast,
   LongTurbo and the rest).
 - **[Sensors](docs/Sensors.md)**: tyre pressure sensors, weather stations, meters and remotes heard through rtl_433,
   and a **Car following you?** alert when a car's tyre sensors keep turning up along your route.
-- **[Plan a drive](docs/Plan-a-drive.md)**: draw the streets you mean to cover and see how much you have done.
+- **[Plan a drive](docs/Plan-a-drive.md)**: draw the streets you mean to cover and see how much you have done, with
+  WDGWars territory and White Rabbit targets over the map (also on the Wardrive map).
 - **[Analyze](docs/Analyze.md)**: after a drive, the route, security, most seen networks, vendors (OUI) and every
   alert on the map, from your logs or any WiGLE CSV, and a report to share.
 - **[Sightings](docs/Sightings.md)**: every alert from every drive merged on one map, filtered by kind (Flock, Ring,

@@ -9,6 +9,11 @@ the WiGLE logs too (logs/quartermaster_*.wigle.csv, plain or gzipped, and any ot
 that never made it into a live log is still found. What each file gave is cached by size and time, so opening the page
 again only reads the files that are new or changed.
 
+Past alerts stay. When a log is deleted (to make room, or from the Logs page), what it gave moves into a history kept
+beside the cache (<data root>/sightings/history.json), so a Flock camera found last spring is still on the map. Only a
+drive that was thrown away (Discard) is forgotten, and anything you hide yourself is kept out of sight until you show it
+again.
+
 No Qt in here, so it can run in a worker thread and be tested on its own.
 """
 
@@ -20,6 +25,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import threading
 import time
 from xml.sax.saxutils import escape
 
@@ -28,6 +34,7 @@ from quartermaster import recon, wigle
 from . import analysis
 
 CACHE_VERSION = 2
+HISTORY_VERSION = 1
 PLACE_M = 200.0        # sightings this close together are one place
 MOVING_M = 600.0       # places further apart than this: the device moves
 SESSION_GAP = 600.0    # logs this close in time are the same drive (the live log and the WiGLE log of one drive)
@@ -36,9 +43,9 @@ CONFIDENCE_NAMES = {"low": "Low", "medium": "Medium", "high": "High"}
 
 try:
     from quartermaster import drive_watch
-    LABELS = dict(drive_watch.LABELS)
-    NAMES = dict(drive_watch.NAMES)
-    PRIORITY = dict(drive_watch.PRIORITY)
+    # The engine's own tables, not copies: the desktop app adds its own kinds to them (deskwatch.register), and
+    # they must have their names here whichever was imported first.
+    LABELS, NAMES, PRIORITY = drive_watch.LABELS, drive_watch.NAMES, drive_watch.PRIORITY
 except Exception:          # an engine without Drive Alerts: Recon's own names are enough
     LABELS, NAMES, PRIORITY = dict(recon.CATEGORY_LABELS), {}, dict(recon.PRIORITY)
 
@@ -55,7 +62,55 @@ def label_of(category):
 SHORT = {"flock": "Flock", "alpr": "ALPR", "axon": "Axon", "ring": "Ring", "camera": "Cameras", "glasses": "Meta glasses",
          "drone": "Drones", "skimmer": "Skimmers", "raven": "Raven", "airtag": "AirTags", "samsung_tag": "SmartTags",
          "google_tag": "Find Hub tags", "tile": "Tile", "ibeacon": "Beacons", "hacker": "Hacker gear",
-         "listener": "Speakers", "deauth": "Deauth", "eviltwin": "Evil twins", "lorawan": "LoRaWAN", "mine": "Mine"}
+         "listener": "Speakers", "deauth": "Deauth", "eviltwin": "Evil twins", "lorawan": "LoRaWAN", "mine": "Mine",
+         "follower": "Following cars", "spoof": "Spoofed", "karma": "Karma", "cryptodrop": "Security drops",
+         "badname": "Bad names"}
+
+# What each kind is, in a sentence or two, for the details of a device: what was found, and what it means.
+ABOUT = {
+    "flock": "A Flock Safety licence plate camera. It photographs every passing car and reads its plate, make and "
+             "colour, and keeps the record for police searches. Usually on a pole with a small solar panel.",
+    "alpr": "An automatic licence plate reader that is not a Flock camera: it reads the plates of passing cars and "
+            "keeps where and when each one went by.",
+    "raven": "A Flock Raven sensor: a microphone that listens for gunshots and reports where they came from. Often on "
+             "a pole or a building near a Flock camera.",
+    "axon": "Axon gear: a police body camera, a TASER or an in-car camera. Seen while driving, it usually means a police "
+            "officer or patrol car close by.",
+    "ring": "A Ring doorbell or camera. It records the street in front of it, and footage can be shared with police.",
+    "camera": "A camera with its own Wi-Fi: a security camera, a dashcam or another recorder, found by its setup "
+              "hotspot or its name.",
+    "glasses": "Camera glasses, such as Ray-Ban Meta: someone nearby may be recording photos or video.",
+    "skimmer": "A serial Bluetooth module of the kind found inside card skimmers. Most are harmless (cars, tools, "
+               "hobby boards), so treat it as a hint, unless it sits at a fuel pump or a cash machine.",
+    "drone": "A drone broadcasting Remote ID: its serial number and position are in the air for anyone to hear.",
+    "airtag": "An Apple AirTag or other Find My tracker. Heard in many places along your route, it may be travelling "
+              "with you.",
+    "samsung_tag": "A Samsung SmartTag tracker. Heard in many places along your route, it may be travelling with you.",
+    "google_tag": "A Google Find Hub tracker. Heard in many places along your route, it may be travelling with you.",
+    "tile": "A Tile tracker. Heard in many places along your route, it may be travelling with you.",
+    "ibeacon": "A proximity beacon: shops, venues and apps use them to tell where a phone is.",
+    "hacker": "Hacking hardware: a Wi-Fi Pineapple, Flipper Zero, Pwnagotchi or similar tool, owned by someone "
+              "nearby.",
+    "listener": "A smart speaker or its setup hotspot: a microphone that is always listening for its wake word.",
+    "deauth": "Someone knocking devices off a Wi-Fi network: a deauthentication flood, used to jam or to catch "
+              "passwords.",
+    "eviltwin": "The same network name open on one access point and protected on another: a copy made to trick phones "
+                "into joining it.",
+    "lorawan": "A LoRaWAN network: smart meters, parking sensors and other long-range Internet of Things devices.",
+    "mine": "One of your own alerts: an address or name you asked to be told about.",
+    "follower": "A car whose tyre sensors were heard in several places far apart along your route: it may be "
+                "following you.",
+    "spoof": "One of your own networks by name, from an access point that is not yours: someone copying it.",
+    "karma": "An access point answering to many network names, as Karma and MANA rogue access points do to catch "
+             "phones.",
+    "cryptodrop": "An access point that was protected now offers the same network with weaker or no security.",
+    "badname": "A network name with control characters, format strings or script in it, made to break or take over "
+               "whatever shows it.",
+}
+
+
+def about_of(category):
+    return ABOUT.get(category, "")
 
 
 def short_of(category):
@@ -230,16 +285,152 @@ def cache_path(root):
     return Path(root) / "cache" / "sightings.json"
 
 
+def history_path(root):
+    return Path(root) / "sightings" / "history.json"
+
+
+_history_lock = threading.Lock()     # build() in its worker thread and forget() from a Discard must not race
+
+
+class History:
+    """What logs that are gone gave, so their alerts stay on the map; the drives thrown away; the devices hidden.
+
+    files: {path: {"facts", "start", "end", "gone"}}. forgotten: paths that must never come back (a discarded
+    drive). hidden: device keys ("category|address") kept off the map until shown again."""
+
+    def __init__(self, path=None):
+        self.path = Path(path) if path else None
+        self.files, self.forgotten, self.hidden = {}, set(), set()
+        self.dirty = False
+        if self.path is not None:
+            try:
+                data = json.loads(self.path.read_text())
+            except (OSError, ValueError):
+                data = None
+            if isinstance(data, dict) and data.get("version") == HISTORY_VERSION:
+                files = data.get("files")
+                self.files = {k: v for k, v in files.items() if isinstance(v, dict) and
+                              isinstance(v.get("facts"), list)} if isinstance(files, dict) else {}
+                self.forgotten = {str(x) for x in data.get("forgotten") or () if isinstance(x, str)}
+                self.hidden = {str(x) for x in data.get("hidden") or () if isinstance(x, str)}
+
+    def keep(self, path, facts, start, end, gone=None):
+        if str(path) in self.forgotten:
+            return
+        self.files[str(path)] = {"facts": facts, "start": start, "end": end, "gone": gone or time.time()}
+        self.dirty = True
+
+    def drop(self, path):
+        if self.files.pop(str(path), None) is not None:
+            self.dirty = True
+
+    def forget(self, path):
+        self.drop(path)
+        if str(path) not in self.forgotten:
+            self.forgotten.add(str(path))
+            self.dirty = True
+
+    def save(self):
+        if self.path is None or not self.dirty:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=".history-", dir=str(self.path.parent))
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"version": HISTORY_VERSION, "files": self.files, "forgotten": sorted(self.forgotten),
+                           "hidden": sorted(self.hidden)}, f, separators=(",", ":"))
+            os.replace(tmp, self.path)
+            self.dirty = False
+        except OSError:
+            pass
+
+
+def key_text(key):
+    """A device key as one string, for the hidden list: "flock|B4:1E:52:00:10:01"."""
+    return "%s|%s" % key
+
+
+def forget(root, paths):
+    """A drive was thrown away: whatever its files gave must not stay on the map. Paths still on disk (an alerts
+    log cut back to what it held before) are read again as they are now, so only the missing ones are forgotten."""
+    gone = [Path(p) for p in paths if p and not Path(p).exists()]
+    if not gone or root is None:
+        return
+    with _history_lock:
+        history = History(history_path(root))
+        cache = Cache(cache_path(root))
+        for p in gone:
+            history.forget(p)
+            if cache.files.pop(str(p), None) is not None:
+                cache.dirty = True
+        history.save()
+        cache.save()
+
+
+def keep(root, paths, classify=True):
+    """Logs are about to be deleted: put what they gave in the history first, so their alerts stay on the map.
+    Uses what the cache already has; a log never read before is read now."""
+    if root is None:
+        return 0
+    kept = 0
+    with _history_lock:
+        history = History(history_path(root))
+        cache = Cache(cache_path(root))
+        for p in paths:
+            p = Path(p)
+            name = p.name
+            live = name.endswith(".jsonl") and (name.startswith("drive_") or name.startswith("recon_"))
+            wigle_log = ".wigle.csv" in name
+            if not (live or wigle_log) or not p.exists():
+                continue
+            entry = cache.get(p)
+            if entry is None:
+                try:
+                    facts, start, end = read_live_log(p) if live else read_wigle_log(p, classify)
+                except Exception:
+                    continue
+            else:
+                facts, start, end = entry["facts"], entry["start"], entry["end"]
+            history.keep(p, facts, start, end)
+            if cache.files.pop(str(p), None) is not None:
+                cache.dirty = True
+            kept += 1
+        history.save()
+        cache.save()
+    return kept
+
+
+def set_hidden(root, keys, hidden=True):
+    """Hide devices (a neighbour's doorbell you pass every day) or show them again. keys: Spot.key tuples."""
+    with _history_lock:
+        history = History(history_path(root))
+        for key in keys:
+            text = key_text(key)
+            if hidden and text not in history.hidden:
+                history.hidden.add(text)
+                history.dirty = True
+            elif not hidden and text in history.hidden:
+                history.hidden.discard(text)
+                history.dirty = True
+        history.save()
+
+
 # Drives
 class Session:
     """One drive (or one Recon session): every log that covers the same stretch of time."""
 
-    __slots__ = ("id", "start", "end", "files", "kind")
+    __slots__ = ("id", "start", "end", "files", "kind", "archived")
 
     def __init__(self, sid, start, end):
         self.id, self.start, self.end = sid, start, end
         self.files = []
         self.kind = "drive"
+        self.archived = False        # every log of it is gone: it lives on in the history
+
+    @property
+    def key(self):
+        """Stays the same from one build to the next, unlike id: its first log's name."""
+        return self.files[0].name if self.files else "#%d" % self.id
 
     @property
     def title(self):
@@ -249,10 +440,10 @@ class Session:
 
     @property
     def wigle_files(self):
-        return [f for f in self.files if ".csv" in f.name]
+        return [f for f in self.files if ".csv" in f.name and f.exists()]
 
 
-def _sessions(spans):
+def _sessions(spans, gone=frozenset()):
     """spans: [(path, start, end)] -> {path: Session}, joining logs whose times overlap."""
     timed = sorted((s, e if e is not None else s, p) for p, s, e in spans if s is not None)
     sessions, by_path = [], {}
@@ -275,6 +466,7 @@ def _sessions(spans):
         names = [f.name for f in s.files]
         if names and all(n.startswith("recon_") for n in names):
             s.kind = "recon"
+        s.archived = bool(s.files) and all(str(f) in gone for f in s.files)
     return sessions, by_path
 
 
@@ -284,7 +476,8 @@ class Spot:
 
     __slots__ = ("key", "category", "label", "address", "name", "vendor", "transport", "confidence", "evidence",
                  "alert", "following", "owner", "remote_id", "channel", "security", "sources", "sightings",
-                 "sessions", "first", "last", "best", "lat", "lon", "places", "motion", "spread", "heard")
+                 "sessions", "first", "last", "best", "lat", "lon", "places", "motion", "spread", "heard", "hidden",
+                 "new")
 
     def __init__(self, key, fact):
         self.key = key
@@ -305,6 +498,12 @@ class Spot:
         self.places = []
         self.motion = FIXED
         self.spread = 0.0
+        self.hidden = False          # you hid it: kept off the map until shown again
+        self.new = False             # first heard on your latest drive
+
+    @property
+    def about(self):
+        return about_of(self.category)
 
     def add(self, fact, session):
         if RANK.get(fact["k"], 0) > RANK.get(self.confidence, 0):
@@ -403,16 +602,26 @@ class Atlas:
     """Every device from every log, with the drives they came from."""
 
     def __init__(self):
-        self.spots = []
+        self.spots = []              # every device, hidden ones too (filter() leaves those out)
         self.sessions = []
         self.files = []
         self.errors = []             # [(file name, reason)]
         self.read = 0                # files read this time (the rest came from the cache)
+        self.archived = 0            # logs that are gone, whose finds come from the history
+        self.latest = None           # the newest drive's Session: what was first heard on it is new
         self.built = time.time()
+
+    @property
+    def hidden(self):
+        return [s for s in self.spots if s.hidden]
+
+    def session_by_key(self, key):
+        return next((s for s in self.sessions if s.key == key), None)
 
     # What is there
     def categories(self, spots=None):
-        return Counter(s.category for s in (self.spots if spots is None else spots))
+        return Counter(s.category for s in (self.spots if spots is None else spots) if spots is not None or
+                       not s.hidden)
 
     def session(self, sid):
         return self.sessions[sid] if 0 <= sid < len(self.sessions) else None
@@ -422,19 +631,25 @@ class Atlas:
         return [s for s in self.sessions if any(s.id in spot.sessions for spot in self.spots)]
 
     def filter(self, categories=None, alerts_only=False, since=None, session=None, search="", repeat=False,
-               motion=None):
-        """The devices that match, each narrowed to the sightings that match. categories None means every kind."""
+               motion=None, hidden=False, new=False):
+        """The devices that match, each narrowed to the sightings that match. categories None means every kind.
+        hidden: False leaves out the devices you hid, True shows only those."""
         text = search.strip().lower()
         needle = re.sub(r"[^0-9a-f]", "", text) if text else ""
         out = []
         narrow = since is not None or session is not None
         for spot in self.spots:
+            if spot.hidden != bool(hidden):
+                continue
+            if new and not spot.new:
+                continue
             if categories is not None and spot.category not in categories:
                 continue
             if alerts_only and not spot.alert:
                 continue
             if text:
-                hay = " ".join((spot.name, spot.address, spot.vendor, spot.label, spot.owner, spot.remote_id)).lower()
+                hay = " ".join((spot.name, spot.address, spot.vendor, spot.label, spot.owner, spot.remote_id,
+                                spot.evidence)).lower()
                 if text not in hay and not (len(needle) >= 4 and needle in spot.address.lower().replace(":", "")):
                     continue
             if narrow:
@@ -508,6 +723,7 @@ def build(root=None, live_paths=None, wigle_paths=None, extra=(), cache=None, cl
     atlas = Atlas()
     jobs = [(Path(p), "live") for p in live_paths] + [(Path(p), "wigle") for p in wigle_paths]
     spans, facts_of = [], {}
+    gone = set()
     for i, (path, kind) in enumerate(jobs):
         if progress:
             progress("Reading %s" % path.name, i / max(1, len(jobs)))
@@ -528,11 +744,29 @@ def build(root=None, live_paths=None, wigle_paths=None, extra=(), cache=None, cl
         atlas.files.append(path)
         spans.append((path, start, end))
         facts_of[str(path)] = facts
+    # Logs that were read before and are gone now: what they gave goes into the history, so their alerts stay.
+    here = {str(p) for p, _ in jobs}
+    with _history_lock:
+        history = History(history_path(root)) if root is not None else History()
+        for key, entry in cache.files.items():
+            if key not in here and not Path(key).exists():
+                history.keep(key, entry.get("facts") or [], entry.get("start"), entry.get("end"))
+        for key in list(history.files):
+            if key in here:
+                history.drop(key)        # it is back (or was never really deleted): the log itself counts
+        history.save()
     cache.keep_only([p for p, _ in jobs])
     cache.save()
+    for key, entry in history.files.items():
+        facts = entry.get("facts") or []
+        spans.append((Path(key), entry.get("start"), entry.get("end")))
+        facts_of[key] = facts
+        gone.add(key)
+    atlas.archived = len(gone)
+    hidden = history.hidden
     if progress:
         progress("Putting the drives together", 0.9)
-    atlas.sessions, by_path = _sessions(spans)
+    atlas.sessions, by_path = _sessions(spans, gone)
     spots = {}
     for path, facts in facts_of.items():
         sid = by_path[path].id if path in by_path else -1
@@ -546,6 +780,13 @@ def build(root=None, live_paths=None, wigle_paths=None, extra=(), cache=None, cl
             spot.add(fact, sid)
     atlas.spots = sorted((s.finish() for s in spots.values()),
                          key=lambda s: (not s.alert, -PRIORITY.get(s.category, 0), -s.drives, -(s.last or 0)))
+    timed = [s for s in atlas.sessions if s.start is not None and s.kind == "drive"]
+    atlas.latest = max(timed, key=lambda s: s.start) if timed else None
+    many = sum(1 for s in timed if any(s.id in spot.sessions for spot in atlas.spots)) > 1
+    for spot in atlas.spots:
+        spot.hidden = key_text(spot.key) in hidden
+        # New: heard on the latest drive and never before it. With only one drive, everything would be new.
+        spot.new = bool(many and atlas.latest is not None and spot.sessions == {atlas.latest.id})
     if progress:
         progress("Done", 1.0)
     return atlas

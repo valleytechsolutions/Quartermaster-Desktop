@@ -7,6 +7,7 @@ coloured by signal, so its reach shows at a glance. The page lays itself out sid
 stacked on a tall one, so it works at 960x600 and turned to portrait.
 """
 
+import functools
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -99,8 +100,10 @@ def place_of(row):
     return None
 
 
+@functools.lru_cache(maxsize=64)
 def shape(role, size):
-    """A relay is a diamond, a tracker a triangle, a sensor a square, anything else a circle."""
+    """A relay is a diamond, a tracker a triangle, a sensor a square, anything else a circle. Made once for each
+    role and size: the maps draw these many times a second, and only ever draw them (never change them)."""
     path = QPainterPath()
     if role in RELAYS:
         path.moveTo(0, -size)
@@ -341,6 +344,7 @@ class LoraPage(Page):
 
         self.keys = []
         self.packet_keys = []
+        self._packet_sig = None
         self._sig = None
         self._fitted = False
         self._layout = None
@@ -586,6 +590,11 @@ class LoraPage(Page):
             self.table.setItem(i, 7, cell(distance_words(away(r), units)))
 
     def _fill_packets(self, packets, now, st):
+        # Only when something new was heard: 300 rows built again every second would make the page drag.
+        sig = (st["packets"], len(packets), packets[0]["t"] if packets else None, st["logging"])
+        if sig == self._packet_sig:
+            return
+        self._packet_sig = sig
         self.packet_keys = []
         self.packets.setRowCount(len(packets))
         for i, pk in enumerate(packets):

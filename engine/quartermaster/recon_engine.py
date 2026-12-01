@@ -378,6 +378,8 @@ class Recon:
         return max(distance_m(first, (p[1], p[2])) for p in places) >= FOLLOW_MIN_METERS
 
     def _write(self, record):
+        if self.state != "running":
+            return      # a sweep that came back after Stop: the log is closed and stays closed
         try:
             if self._log is None:
                 if shutil.disk_usage(self.log_path.parent).free < MIN_FREE_BYTES:

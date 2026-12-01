@@ -609,6 +609,9 @@ class RadioTab(QWidget):
         else:
             words = ("<b>%s</b> plugged in. Waiting for meshtasticd to answer on port 4403. If it does not, Set "
                      "up checks its settings and restarts it." % names)
+            why = st["host_errors"].get(lora.DAEMON)
+            if why:
+                words += "<br><span style='color:%s'>meshtasticd %s.</span>" % (theme.AMBER, _html(why))
             need = True
         unknown = [s for s in sticks if not s["known"]]
         if unknown and need:

@@ -49,7 +49,7 @@ AIRLINES = {
     # Military and government callsigns heard every day
     "RCH": "US Air Force (Reach)", "CNV": "US Navy (Convoy)", "PAT": "US Army (Patriot)",
 }
-MILITARY_CALLSIGNS = frozenset({"RCH", "CNV", "PAT"})
+MILITARY_CALLSIGNS = frozenset({"RCH", "CNV", "PAT"})     # kept: the airline list above names them too
 
 # ICAO 24-bit address blocks given to each state (Annex 10, Volume III). (first, last, country).
 BLOCKS = (
@@ -71,8 +71,47 @@ BLOCKS = (
     (0xA00000, 0xAFFFFF, "United States"), (0xC00000, 0xC3FFFF, "Canada"), (0xC80000, 0xC87FFF, "New Zealand"),
     (0xE00000, 0xE3FFFF, "Argentina"), (0xE40000, 0xE7FFFF, "Brazil"), (0xE80000, 0xE80FFF, "Chile"),
 )
-# Addresses kept for state aircraft: above the last US civil N-number, and the UK's military block.
-MILITARY_BLOCKS = ((0xADF7C8, 0xAFFFFF, "US military or government"), (0x43C000, 0x43CFFF, "UK military"))
+# Address blocks states keep for their military and other state aircraft. The US one starts above the last civil
+# N-number; the others are the ranges plane spotters and receiver software commonly use. (first, last, words)
+MILITARY_BLOCKS = (
+    (0xADF7C8, 0xAFFFFF, "US military or government"), (0x43C000, 0x43CFFF, "UK military"),
+    (0x3AA000, 0x3AFFFF, "French military"), (0x3B7000, 0x3BFFFF, "French military"),
+    (0x3EA000, 0x3EBFFF, "German military"), (0x3F4000, 0x3FBFFF, "German military"),
+    (0x33FF00, 0x33FFFF, "Italian military"), (0x444000, 0x446FFF, "Austrian military"),
+    (0x44F000, 0x44FFFF, "Belgian military"), (0x457000, 0x457FFF, "Bulgarian military"),
+    (0x45F400, 0x45F4FF, "Danish military"), (0x468000, 0x4683FF, "Greek military"),
+    (0x473C00, 0x473C0F, "Hungarian military"), (0x478100, 0x4781FF, "Norwegian military"),
+    (0x480000, 0x480FFF, "Dutch military"), (0x48D800, 0x48D87F, "Polish military"),
+    (0x497C00, 0x497CFF, "Portuguese military"), (0x498420, 0x49842F, "Czech military"),
+    (0x4B7000, 0x4B7FFF, "Swiss military"), (0x4B8200, 0x4B82FF, "Turkish military"),
+    (0x010070, 0x01008F, "Egyptian military"), (0x7CF800, 0x7CFAFF, "Australian military"),
+    (0x800200, 0x8002FF, "Indian military"), (0xC20000, 0xC3FFFF, "Canadian military"),
+    (0xE40000, 0xE41FFF, "Brazilian military"),
+)
+
+# Callsigns that only state aircraft fly under: three-letter ICAO designators (RCH123) and the spoken words some
+# units file as their callsign (SPAR19, PEDRO66).
+MILITARY_PREFIXES = {
+    "RCH": "US Air Force (Reach)", "CNV": "US Navy (Convoy)", "PAT": "US Army (Patriot)",
+    "SAM": "US Air Force (Special Air Mission)", "CFC": "Canadian Forces", "RRR": "Royal Air Force (Ascot)",
+    "GAF": "German Air Force", "CTM": "French Air Force (Cotam)", "FAF": "French Air Force",
+    "IAM": "Italian Air Force", "BAF": "Belgian Air Force", "NAF": "Netherlands Air Force",
+    "HAF": "Hellenic Air Force", "PLF": "Polish Air Force", "SVF": "Swedish Air Force",
+    "NOW": "Royal Norwegian Air Force", "SUI": "Swiss Air Force", "AME": "Spanish Air Force",
+    "ASY": "Royal Australian Air Force", "KIW": "Royal New Zealand Air Force", "MMF": "NATO tanker (MMF)",
+}
+MILITARY_WORDS = {
+    "REACH": "US Air Force (Reach)", "SPAR": "US Air Force VIP (Spar)", "EVAC": "US military medevac",
+    "PEDRO": "US Air Force rescue (Pedro)", "KING": "US Air Force rescue (King)", "NAVY": "US Navy",
+    "ARMY": "US Army", "NATO": "NATO", "TEAL": "US Air Force Hurricane Hunters (Teal)", "DUKE": "US military (Duke)",
+    "TOPCAT": "US Navy (Topcat)", "ASCOT": "Royal Air Force (Ascot)",
+}
+# ICAO type designators only military aircraft carry.
+MILITARY_TYPES = frozenset((
+    "C17", "C5", "C5M", "C130", "C30J", "C27J", "A400", "K35R", "K35E", "KC46", "K46", "R135", "E3TF", "E3CF", "E6",
+    "E8", "E2", "C2", "P8", "P3", "B52", "B1", "B2", "F15", "F16", "F18", "F18S", "F22", "F35", "A10", "U2", "T38",
+    "T6", "H60", "H47", "H64", "H53", "H53S", "V22", "EUFI", "TOR", "GLHK", "Q4", "MQ9", "RFAL", "M2KC", "TEX2",
+))
 
 # The FAA's N-number to address mapping: N1 is A00001, N99999 is ADF7C7, in this order.
 _LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"          # no I and no O
@@ -130,17 +169,30 @@ def country(code):
     return ""
 
 
-def military(code, callsign=""):
-    """"US military or government" and the like when the address or the callsign says so, else ""."""
+def military(code, callsign="", type_code=""):
+    """"US military or government" and the like when the address, the callsign or the type says so, else ""."""
+    return military_why(code, callsign, type_code)[0]
+
+
+def military_why(code, callsign="", type_code=""):
+    """(words, how it is known) for a military or state aircraft, else ("", ""). The callsign says the most, then the
+    address block, then the type."""
+    text = (callsign or "").strip().upper()
+    prefix = text[:3]
+    if prefix in MILITARY_PREFIXES and len(text) > 3 and text[3:4].isdigit():
+        return MILITARY_PREFIXES[prefix], "callsign %s" % text
+    letters = text.rstrip("0123456789")
+    if letters in MILITARY_WORDS and len(letters) < len(text):
+        return MILITARY_WORDS[letters], "callsign %s" % text
     value = _address(code)
     if value is not None:
         for first, last, name in MILITARY_BLOCKS:
             if first <= value <= last:
-                return name
-    prefix = (callsign or "").strip().upper()[:3]
-    if prefix in MILITARY_CALLSIGNS and len((callsign or "").strip()) > 3:
-        return AIRLINES[prefix]
-    return ""
+                return name, "address %06X is in a military block" % value
+    kind = (type_code or "").strip().upper()
+    if kind in MILITARY_TYPES:
+        return "Military", "type %s is military only" % kind
+    return "", ""
 
 
 def airline(callsign):
@@ -185,9 +237,11 @@ def describe(hex_code, callsign="", category_code="", squawk="", record=None):
     kind, family = category(category_code)
     model = model_words(record.get("desc"))
     type_code = (record.get("type") or "").strip().upper()
-    forces = military(code, callsign) or ("Military" if record.get("military") else "")
-    if operator and callsign[:3] in MILITARY_CALLSIGNS:
-        forces, operator = operator, ""       # "US Air Force (Reach)" says more than the address block
+    forces, why = military_why(code, callsign, type_code)
+    if not forces and record.get("military"):
+        forces, why = "Military", "the aircraft list marks it military"
+    if forces and operator and callsign[:3] in MILITARY_PREFIXES:
+        operator = ""                         # "US Air Force (Reach)" is already said
     emergency = SQUAWKS.get((squawk or "").strip(), "")
     what = model or (type_code if type_code else "") or kind
     parts = [p for p in (emergency.upper() if emergency else "", forces, operator, what) if p]
@@ -197,4 +251,18 @@ def describe(hex_code, callsign="", category_code="", squawk="", record=None):
     return {"name": name, "callsign": callsign, "registration": registration, "operator": operator, "kind": kind,
             "model": model, "type_code": type_code, "owner": (record.get("owner") or "").strip(),
             "year": record.get("year") or "", "what": what, "family": family, "country": country(code),
-            "military": forces, "emergency": emergency, "line": "  ·  ".join(parts)}
+            "military": forces, "military_why": why, "emergency": emergency, "squawk_words": squawk_words(squawk),
+            "line": "  ·  ".join(parts)}
+
+
+# Squawk codes with a meaning of their own, for the details of a plane. The emergency codes are worldwide; the
+# others are the ones most often heard over the US and Europe.
+SQUAWK_WORDS = dict(SQUAWKS, **{
+    "1200": "VFR (US)", "7000": "VFR (Europe)", "2000": "Entering from an area without radar",
+    "1277": "Search and rescue (US)", "7400": "Lost link (drone)", "7777": "Military intercept (US)",
+    "0000": "No code set", "1202": "Glider (US)", "4000": "Military training route (US)", "7001": "Low level (UK)",
+})
+
+
+def squawk_words(squawk):
+    return SQUAWK_WORDS.get((squawk or "").strip(), "")

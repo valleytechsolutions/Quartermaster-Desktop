@@ -8,12 +8,6 @@ CardputerZero's hardware (LoRa and Cap power) are left out.
 
 While a wardrive runs, the scanning, Deep scan, logging and GPS settings are locked so the log stays consistent.
 
-## API Keys
-
-At the top: your WiGLE, WDGWars and Wardrift keys, which send finished logs and read your [Stats](Stats.md). Each
-site's line shows what it has been sent, with **Test**, and **Upload now** sends everything waiting. This used to be
-the Uploads page. See [Logs and uploads](Logs-and-uploads.md#uploads).
-
 ## Scan profile
 
 A new install starts on **Maximum coverage** and **Watch for everything**, with alert sounds on, so the app scans as
@@ -45,7 +39,9 @@ on wider ones. Ctrl+B or the logo switches it at any time.
 
 **Drive summary**: the card shown when a wardrive stops. See [Wardrive](Wardrive.md#when-the-drive-stops).
 
-The line under the profiles says whether the radio helper is ready. If it is not installed, run the installer again.
+The line under the profiles says whether the radio helper is ready, and the **Flock detection** line says which ways
+of hearing a Flock camera can run on this computer (see [What it detects](Detections.md#flock-cameras-every-way-there-is)).
+**API Keys** is the last card, at the very bottom. If it is not installed, run the installer again.
 
 ## Display
 
@@ -55,6 +51,10 @@ The line under the profiles says whether the radio helper is ready. If it is not
 **Automatic**, which follows a convertible's tilt sensor. **Leave it to the system** (the default) never touches the
 screen. After a turn you pick by hand, a card asks whether to keep it and turns the screen back by itself after 15
 seconds if nobody answers. See [Screen rotation](Screen-rotation.md).
+
+**Finger scrolling**: every list, table and page scrolls under a finger, as on a tablet, glides on after a flick and
+stops under a touch; a tap is a click. A finger on a map moves the map. If dragging with a finger still selects
+instead of scrolling, your touch screen reaches Linux as a mouse: pick **Finger or mouse**.
 
 ## Appearance
 
@@ -76,3 +76,17 @@ the app. **Keep** goes back to the theme in use. See [Themes](Themes.md) for all
 ## Offline maps
 
 The map source and region downloads. See [Offline maps](Offline-maps.md).
+
+## API Keys
+
+Last on the page: your WiGLE, WDGWars and Wardrift keys, which send finished logs and read your [Stats](Stats.md).
+The upload chip in the top bar jumps straight here.
+
+- A site with no key shows a box to paste it into (WiGLE takes the API name and token, or its *Encoded for use* text
+  in the first box). **Save** lights up once the key is complete, and a new key is tested straight away.
+- Once a key is saved the box goes away, so nothing can be typed over it by accident. The key shows only as its last
+  four characters, with **Test key**, **Change** (paste a new one; **Cancel** keeps the old) and **Remove** (press it
+  twice; the second press confirms).
+- Each site's line shows what it has been sent, and **Upload now** sends everything waiting.
+
+See [Logs and uploads](Logs-and-uploads.md#uploads).

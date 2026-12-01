@@ -30,6 +30,7 @@ HEARD_BY_SENSOR = "Sub-GHz sensor"
 
 # An Axon body camera is a police officer nearby: it always gets the siren, loud enough to hear over the road.
 AXON = "axon"
+FLOCK = "flock"
 AXON_GAP = 20.0             # seconds between two sirens: a patrol car going by is one siren, not a minute of them
 _UP, _DOWN = (620, 1500, 650, "tri", 1.0, "exp"), (1500, 620, 650, "tri", 1.0, "exp")
 _YELP = [(700, 1700, 160, "tri", 1.0, "lin"), (1700, 700, 160, "tri", 1.0, "lin")]
@@ -51,6 +52,10 @@ def register():
     drive_watch.HEARD_BY.setdefault("sensor", HEARD_BY_SENSOR)
     drive_watch.DEFAULT_TONES[AXON] = "siren"
     tones.TONES["siren"] = SIREN
+    # A Flock camera caws like a crow, in a wardrive and in Recon (sounds.py makes the sound).
+    from . import sounds
+    sounds.register()
+    drive_watch.DEFAULT_TONES[FLOCK] = sounds.CROW
     missing = tuple(kind for kind in NEW_TYPES if kind not in drive_watch.TYPES)
     if missing:
         drive_watch.TYPES = tuple(drive_watch.TYPES) + missing
@@ -117,25 +122,39 @@ class DeskWatch(drive_watch.DriveWatch):
 
 
 class ReconSound:
-    """Recon's alert sound: the siren for an Axon body camera, the usual beep for everything else."""
+    """Recon's alert sound: the siren for an Axon body camera and the crow for a Flock camera (or whatever tone
+    Settings gives those kinds in Drive Alerts), the usual beep for everything else."""
+
+    # The kinds that sound as they do in a wardrive, with how long to wait before the same kind sounds again.
+    OWN_TONE = {AXON: AXON_GAP, FLOCK: 30.0}
 
     def __init__(self, player, recon=lambda: None, clock=None):
         import time
         self.player = player
         self.recon = recon
         self.clock = clock or time.monotonic
-        self._siren_at = -1e9
+        self._at = {}
+
+    def tone_for(self, kind, cfg):
+        chosen = (cfg.get("drive_alert_sounds") or {}).get(kind) if isinstance(cfg, dict) else None
+        if chosen == "silent":
+            return "beep"       # turned off for wardrive alerts: Recon still beeps, as it does for every kind
+        if chosen in tones.TONES:
+            return chosen
+        return drive_watch.DEFAULT_TONES.get(kind, "beep")
 
     def play(self, volume="medium"):
         recon = self.recon()
         alerts = getattr(recon, "alerts", None)
         latest = alerts[0] if alerts else None
-        if latest is not None and latest.get("category") == AXON:
+        kind = latest.get("category") if isinstance(latest, dict) else None
+        if kind in self.OWN_TONE:
             now = self.clock()
-            if now - self._siren_at >= AXON_GAP:
-                self._siren_at = now
-                return self.player.play("siren", volume, kind=AXON, priority=drive_watch.TONE_PRIORITY.get(AXON, 99))
-            return False
+            if now - self._at.get(kind, -1e9) < self.OWN_TONE[kind]:
+                return False
+            self._at[kind] = now
+            tone = self.tone_for(kind, getattr(recon, "cfg", None))
+            return self.player.play(tone, volume, kind=kind, priority=drive_watch.TONE_PRIORITY.get(kind, 95))
         return self.player.play("beep", volume, kind="recon")
 
 

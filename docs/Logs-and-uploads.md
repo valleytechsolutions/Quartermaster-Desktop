@@ -22,7 +22,8 @@ each taken them.
   node heard on several drives is one row, with every log it was in.
 - **Drive report** opens the picked Wi-Fi logs on the [Analyze](Analyze.md) page.
 - **Delete…** (or the Delete key) removes the picked logs, after asking. It says when a log has not been uploaded
-  everywhere yet. The log being recorded can't be deleted.
+  everywhere yet. The log being recorded can't be deleted. Alerts found in a deleted log stay on the
+  [Sightings](Sightings.md#past-alerts-stay) map.
 - Right-click a log for the same, and to copy its path.
 
 ## The log analyzer
@@ -79,7 +80,7 @@ quartermaster-desktop --export ~/quartermaster/logs/WigleWifi_*.csv --format kml
 
 ## Uploads
 
-![API Keys at the top of Settings](screenshots/settings.png)
+![API Keys in Settings](screenshots/api-keys.png)
 
 Uploads use Quartermaster's own uploader: each log is sent once to each site, a failed upload is tried again later,
 and the state of every log is kept in a ledger.
@@ -88,8 +89,10 @@ and the state of every log is kept in a ledger.
    - **WiGLE**: wigle.net, Account page, *Show My Token*. You need the API name and the API token.
    - **WDGWars**: wdgwars.pl, Profile, *Generate API key*.
    - **Wardrift**: wardrift.net, Dashboard, *API Keys*.
-2. Paste them in **Settings > API Keys** (the top of Settings; the upload chip in the top bar opens it) and press
-   **Save keys**. **Test** checks each one, and each site's line shows how many logs it has been sent.
+2. Paste them in **Settings > API Keys** (the bottom of Settings; the upload chip in the top bar opens it) and press
+   **Save**. A new key is tested at once, then locked: it shows only its last four characters, with **Test key**,
+   **Change** and **Remove**, so it can't be typed over by accident. Each site's line shows how many logs it has
+   been sent.
 3. With **Automatic** uploads on in Settings, finished logs go up whenever the computer is online. **Upload now**
    (next to API Keys) sends them at once.
 

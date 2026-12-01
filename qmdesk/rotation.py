@@ -198,7 +198,7 @@ class Rotation(QObject):
         QTimer.singleShot(600, self._show_confirm)
 
     def _show_confirm(self):
-        if self.confirm is not None:
+        if self.confirm is not None and self.window.isVisible():
             self.confirm.place()
             self.confirm.show()
             self.confirm.raise_()
@@ -261,6 +261,12 @@ class Rotation(QObject):
 
     def stop(self):
         self.set_auto(False)
+        if self.confirm is not None:        # a closed window must not leave a modal card behind
+            card, self.confirm = self.confirm, None
+            card.timer.stop()
+            card._done = True
+            card.hide()
+            card.deleteLater()
 
 
 def screen_icon(angle, size=40, color=None, lit=False):

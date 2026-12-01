@@ -24,6 +24,7 @@ from .analyzepage import AnalyzePage
 from .foxhunt import FoxhuntPage
 from .plans import PlanPage
 from .reconpage import ReconPage
+from .listenpage import ListenPage
 from .sensorspage import SensorsPage
 from .settingspage import SettingsPage
 from .sightingspage import SightingsPage
@@ -32,7 +33,8 @@ from .wardrive import WardrivePage
 from .widgets import Banner, BatteryChip, Chip, ElideLabel, fmt_time, label, shape_of
 
 NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "✛", FoxhuntPage),
-       ("Aircraft", "✈", AircraftPage), ("LoRa", "⌇", LoraPage), ("Sensors", "≋", SensorsPage), ("Plan", "⤳", PlanPage),
+       ("Aircraft", "✈", AircraftPage), ("LoRa", "⌇", LoraPage), ("Sensors", "≋", SensorsPage),
+       ("Listen", "♫", ListenPage), ("Plan", "⤳", PlanPage),
        ("Analyze", "▦", AnalyzePage), ("Sightings", "⌖", SightingsPage), ("Logs", "≡", LogsPage),
        ("Stats", "▲", StatsPage),
        ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),
@@ -111,7 +113,7 @@ class MainWindow(QMainWindow):
         nav.setObjectName("navList")
         nl = QVBoxLayout(nav)
         nl.setContentsMargins(0, 0, 0, 0)
-        nl.setSpacing(4)
+        nl.setSpacing(3)
         self.nav_area = QScrollArea()
         self.nav_area.setObjectName("navArea")
         self.nav_area.setFrameShape(QFrame.Shape.NoFrame)
@@ -266,6 +268,10 @@ class MainWindow(QMainWindow):
         self.fast.timeout.connect(self._run_calls)
         self.fast.start(100)
         self.open_page("Wardrive")
+        # Finger scrolling on every list, table and page, as on a tablet (touch.py).
+        from .touch import Touch
+        self.touch = Touch(ctl.prefs, self)
+        self.touch.start()
         from .awake import KeepAwake
         self.awake = KeepAwake()
         QTimer.singleShot(800, self.keep_awake)
@@ -361,7 +367,8 @@ class MainWindow(QMainWindow):
         marks = {"Wardrive": theme.RED if ctl.wardriving else None,
                  "Recon": theme.AMBER if ctl.recon_running else None,
                  "Settings": theme.GOLD if up.get("uploading") or (up.get("keys") and up.get("waiting")) else None,
-                 "Aircraft": theme.GREEN if getattr(ctl, "sky", None) is not None else None}
+                 "Aircraft": theme.GREEN if getattr(ctl, "sky", None) is not None else None,
+                 "Listen": theme.GREEN if ctl.listening() else None}
         if alerts:
             marks["Wardrive"] = theme.RED
         for name, b in self.navs.items():
@@ -458,7 +465,7 @@ class MainWindow(QMainWindow):
         self.side.setFixedWidth(SIDE_RAIL if rail else SIDE_WIDE)
         self.side_layout.setContentsMargins(*((8, 10, 8, 8) if rail else (12, 16, 12, 12)))
         self.side_layout.setSpacing(2 if rail else 4)
-        self.nav_list.layout().setSpacing(2 if rail else 4)
+        self.nav_list.layout().setSpacing(2 if rail else 3)
         self.brand_gap.changeSize(0, 6 if rail else 14)
         self.brand_names.setVisible(not rail)
         for b in self._side_labels:
@@ -487,8 +494,8 @@ class MainWindow(QMainWindow):
         else:
             self.rec.setText(text)
             self.rec.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        if color:
-            self.rec.setStyleSheet("color: %s;" % color)
+        if color and self.rec.styleSheet() != "color: %s;" % color:
+            self.rec.setStyleSheet("color: %s;" % color)     # a style sheet pass only when the colour changes
 
     def show_keys(self):
         """Every keyboard shortcut on one card (F1)."""
@@ -810,6 +817,7 @@ class MainWindow(QMainWindow):
                 return
         self.timer.stop()
         self.rotation.stop()
+        self.touch.stop()
         self.updates.stop()
         self.awake.stop(int(self.winId()))
         self.ctl.close()

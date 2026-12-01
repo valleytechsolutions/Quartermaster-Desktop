@@ -12,9 +12,10 @@ from pathlib import Path
 import time
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
-from PySide6.QtGui import (QBrush, QColor, QEventPoint, QImage, QInputDevice, QPainter, QPainterPath, QPen,
+from PySide6.QtGui import (QBrush, QColor, QEventPoint, QFont, QImage, QInputDevice, QPainter, QPainterPath, QPen,
                            QRadialGradient)
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxyFactory, QNetworkReply, QNetworkRequest
+import numpy as np
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QAbstractSpinBox, QApplication, QComboBox,
                                QLineEdit, QWidget)
 
@@ -47,10 +48,14 @@ def set_source(mode):
     SOURCE["mode"] = mode if mode in ("auto", "offline", "online") else "auto"
 HEAT_CELL = 22          # pixels per heat map cell
 TAP_SLOP = 12           # a finger may wander this far (pixels) and still be a tap, not a drag
+ABSENT_S = 4.0          # how long a tile missing from the disk is taken to be still missing
 SNAP_MS = 170           # after a pinch, the glide to the nearest whole zoom level, where tiles are sharp
 DRAG_SLOP = 6           # pixels a mouse press may move and still be a click (touch screens seen as a mouse jitter)
 GLIDE_FAR = 400.0       # metres: a fix further than this from the last one jumps there instead of gliding
 FRAME_MS = 33
+LAYER_MARGIN = 192      # pixels drawn past each edge of a cached layer, so a slow pan reuses it
+HEAT_LEVELS = 64        # steps of the heat map's colour, each one a spot drawn once
+ROUTE_LEVELS = 48       # colours the heat line is drawn in: runs of one colour go down as one line
 # Cold to hot, for the heat line and the heat map.
 RAMP = [(0.0, (40, 110, 255)), (0.35, (40, 220, 200)), (0.6, (120, 230, 60)), (0.8, (255, 200, 0)),
         (1.0, (255, 60, 60))]
@@ -63,6 +68,15 @@ def ramp(t):
             k = (t - t0) / (t1 - t0) if t1 > t0 else 0
             return QColor(*(int((a + (b - a) * k) * theme.HEAT_LEVEL) for a, b in zip(c0, c1)))
     return QColor(*(int(v * theme.HEAT_LEVEL) for v in RAMP[-1][1]))
+
+
+def mercator(lats, lons):
+    """Web Mercator place of many points at once, from 0 to 1 across the world: numpy arrays (x, y)."""
+    lat = np.clip(np.asarray(lats, dtype=np.float64), -85.0511, 85.0511)
+    s = np.sin(np.radians(lat))
+    x = (np.asarray(lons, dtype=np.float64) + 180.0) / 360.0
+    y = 0.5 - np.log((1 + s) / (1 - s)) / (4 * math.pi)
+    return x, y
 
 
 def world_px(lat, lon, zoom):
@@ -124,15 +138,25 @@ class TileMap(QWidget):
         self.lead = 0.0
         self.resume_after = 0
         self.show_heat = True
+        self.wars = None          # a wars.Wars: WDGWars territory and targets, drawn while show_wars is on
+        self.show_wars = False
         self.show_route = True
         self._tiles = OrderedDict()
         self._pending = set()
         self._failed = set()
+        self._absent = {}           # tile: when it was last found missing on disk
         self._drag = None
         self._wheel = 0             # wheel turn not yet worth a zoom step (touchpads send it in small pieces)
         self._touch = None          # the fingers on a touch screen, while any are down
         self._last_tap = None       # (time, place), for a double tap
         self._vector_shown = False
+        # The heat map, the route and the dots are drawn once into pictures a little bigger than the map, and
+        # only drawn again when what they show changes, the zoom changes or the map moves past the margin. While
+        # driving the map is drawn 30 times a second, and thousands of dots each time made it stutter.
+        self._layers = {}           # name: {"key", "image", "zoom", "left", "top"}
+        self._projected = {}        # name: (the list it was made from, its length, numpy arrays)
+        self._sprites = {}          # (rgba, radius, scale): a dot, drawn once
+        self._view = None           # (x0, y0, x1, y1): what to draw while a layer is drawn, past the edges
         self.setAttribute(Qt.WidgetAttribute.WA_AcceptTouchEvents)
         self._glide = None          # (from (lat, lon, heading), started, seconds)
         self._last_fix = 0.0
@@ -197,6 +221,10 @@ class TileMap(QWidget):
             self.center = self._follow_center(self._now_shown())
         self.followChanged.emit(on)
         self.update()
+
+    def user_moved(self):
+        """Called whenever the person drags or zooms the map, by mouse, wheel, finger or touchpad. A map that
+        keeps fitting itself to what it shows stops doing so here."""
 
     def hold(self):
         """You are looking around the map: follow again only after resume_after seconds without a touch."""
@@ -266,14 +294,20 @@ class TileMap(QWidget):
                       self.zoom)
 
     def set_route(self, points):
+        if points is self.route or points == self.route:
+            return              # the same line: the picture of it stays
         self.route = points
         self.update()
 
     def set_heat(self, points):
+        if points is self.heat or points == self.heat:
+            return
         self.heat = points
         self.update()
 
     def set_points(self, points):
+        if points is self.points:
+            return
         self.points = points
         self.update()
 
@@ -364,12 +398,9 @@ class TileMap(QWidget):
         if image is not None:
             self._tiles.move_to_end(key)
             return image
-        path = self._tile_path(z, x, y)
-        if path.exists():
-            image = QImage(str(path))
-            if not image.isNull():
-                self._keep(key, image)
-                return image
+        image = self._disk_tile(key)
+        if image is not None:
+            return image
         if self._net is not None and mode != "offline" and key not in self._pending and key not in self._failed:
             self._pending.add(key)
             url = self.server.format(z=z, x=x, y=y, s="abc"[(x + y) % 3])
@@ -378,6 +409,25 @@ class TileMap(QWidget):
             request.setAttribute(QNetworkRequest.Attribute.User, key)
             self._net.get(request)
         return None
+
+    def _disk_tile(self, key):
+        """A tile saved on disk, or None. A tile that is not there is looked for again only every ABSENT_S seconds,
+        not on every frame: a map with no tiles for where you are would otherwise ask the disk dozens of times a
+        frame while it glides."""
+        now = time.monotonic()
+        looked = self._absent.get(key)
+        if looked is not None and now - looked < ABSENT_S:
+            return None
+        path = self._tile_path(*key)
+        image = QImage(str(path)) if path.exists() else None
+        if image is None or image.isNull():
+            if len(self._absent) > 20000:
+                self._absent.clear()
+            self._absent[key] = now
+            return None
+        self._absent.pop(key, None)
+        self._keep(key, image)
+        return image
 
     def _scale(self):
         return 2.0 if self.devicePixelRatioF() > 1.2 else 1.0
@@ -418,18 +468,106 @@ class TileMap(QWidget):
         p.fillRect(self.rect(), QColor(theme.MAP_BG))
         self._vector_shown = False
         self._draw_tiles(p)
-        if self.show_heat:
-            self._draw_heat(p)
-        if self.show_route:
-            self._draw_route(p)
-        if self.show_points:
-            self._draw_points(p)
+        wars = self.wars if self.show_wars else None
+        if wars is not None and wars.tiles:
+            self._draw_layer(p, "wars", self._draw_wars_tiles, (id(wars.tiles), len(wars.tiles),
+                                                                 wars.me.get("team")))
+        if self.show_heat and self.heat:
+            self._draw_layer(p, "heat", self._draw_heat, (id(self.heat), len(self.heat), theme.HEAT_LEVEL))
+        if self.show_route and len(self.route) >= 2:
+            self._draw_layer(p, "route", self._draw_route, (id(self.route), len(self.route),
+                                                            self.route[-1] if self.route else None,
+                                                            theme.HEAT_LEVEL, getattr(self, "trace", None) and
+                                                            id(self.trace)))
+        if self.show_points and self.points:
+            self._draw_layer(p, "points", self._draw_points, (id(self.points), len(self.points)))
         self._draw_overlays(p)
         self._draw_circle(p)
         self._draw_markers(p)
+        if wars is not None and wars.rabbits:
+            self._draw_rabbits(p, wars.rabbits)
         self._draw_position(p)
         self._draw_overlay(p)
         p.end()
+
+    def _view_bounds(self, pad=0.0):
+        """What a layer draws: the map, and its margin while a cached layer is being drawn."""
+        if self._view is not None:
+            x0, y0, x1, y1 = self._view
+        else:
+            x0, y0, x1, y1 = 0.0, 0.0, float(self.width()), float(self.height())
+        return x0 - pad, y0 - pad, x1 + pad, y1 + pad
+
+    def _origin(self):
+        """The world pixel at the top left of the map, at the zoom it is drawn at."""
+        cx, cy = world_px(*self.center, self.zoom)
+        return cx - self.width() / 2, cy - self.height() / 2
+
+    def _draw_layer(self, p, name, draw, data_key):
+        """Draw one layer from its picture, drawing the picture again only when it must be."""
+        w, h = self.width(), self.height()
+        if w <= 0 or h <= 0:
+            return
+        dpr = self.devicePixelRatioF()
+        key = (data_key, w, h, dpr, theme.NAME, round(self.zoom, 6) if self.zoom != round(self.zoom) else None)
+        left, top = self._origin()
+        layer = self._layers.get(name)
+        m = LAYER_MARGIN
+        if layer is not None and layer["key"][:5] == key[:5]:
+            if layer["zoom"] == self.zoom:
+                dx, dy = layer["left"] - left, layer["top"] - top
+                if abs(dx) <= m and abs(dy) <= m:
+                    p.drawImage(QPointF(dx - m, dy - m), layer["image"])
+                    return
+            elif self.zoom != round(self.zoom) and abs(self.zoom - layer["zoom"]) < 1.5:
+                # Fingers pinch: the picture grows or shrinks with the map until they let go, if it still
+                # covers the map.
+                k = 2 ** (self.zoom - layer["zoom"])
+                x = (layer["left"] - m) * k - left
+                y = (layer["top"] - m) * k - top
+                size = layer["image"].deviceIndependentSize()
+                if x <= 0 and y <= 0 and x + size.width() * k >= w and y + size.height() * k >= h:
+                    p.save()
+                    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                    p.translate(x, y)
+                    p.scale(k, k)
+                    p.drawImage(QPointF(0, 0), layer["image"])
+                    p.restore()
+                    return
+        image = QImage(int(math.ceil((w + 2 * m) * dpr)), int(math.ceil((h + 2 * m) * dpr)),
+                       QImage.Format.Format_ARGB32_Premultiplied)
+        image.setDevicePixelRatio(dpr)
+        image.fill(Qt.GlobalColor.transparent)
+        q = QPainter(image)
+        q.setRenderHint(QPainter.RenderHint.Antialiasing)
+        q.translate(m, m)
+        self._view = (-m, -m, w + m, h + m)
+        try:
+            draw(q)
+        finally:
+            self._view = None
+            q.end()
+        self._layers[name] = {"key": key, "image": image, "zoom": self.zoom, "left": left, "top": top}
+        p.drawImage(QPointF(-m, -m), image)
+
+    def _project(self, name, items):
+        """Mercator places of a list of (lat, lon, ...) items, worked out once per list."""
+        cached = self._projected.get(name)
+        if cached is not None and cached[0] is items and cached[1] == len(items):
+            return cached[2]
+        n = len(items)
+        lats = np.fromiter((it[0] for it in items), dtype=np.float64, count=n)
+        lons = np.fromiter((it[1] for it in items), dtype=np.float64, count=n)
+        arrays = mercator(lats, lons)
+        self._projected[name] = (items, n, arrays)
+        return arrays
+
+    def _screen_xy(self, name, items):
+        """Screen x and y of every item, as numpy arrays."""
+        mx, my = self._project(name, items)
+        n = TILE * (2 ** self.zoom)
+        left, top = self._origin()
+        return mx * n - left, my * n - top
 
     def _draw_tiles(self, p):
         # Tiles of the nearest whole level, drawn a little bigger or smaller while a pinch is between levels.
@@ -483,13 +621,7 @@ class TileMap(QWidget):
             if image is None:
                 image = self._tiles.get(key)
             if image is None:
-                path = self._tile_path(*key)
-                if path.exists():
-                    image = QImage(str(path))
-                    if not image.isNull():
-                        self._keep(key, image)
-                    else:
-                        image = None
+                image = self._disk_tile(key)
             if image is not None:
                 size = TILE >> up
                 sx, sy = (x - ((x >> up) << up)) * size, (y - ((y >> up) << up)) * size
@@ -502,23 +634,51 @@ class TileMap(QWidget):
     def _draw_heat(self, p):
         if not self.heat:
             return
-        cells = {}
-        w, h = self.width(), self.height()
-        for lat, lon, weight in self.heat:
-            pt = self.to_screen(lat, lon)
-            if -HEAT_CELL < pt.x() < w + HEAT_CELL and -HEAT_CELL < pt.y() < h + HEAT_CELL:
-                key = (int(pt.x() // HEAT_CELL), int(pt.y() // HEAT_CELL))
-                cells[key] = cells.get(key, 0.0) + weight
-        if not cells:
+        mx, my = self._project("heat", self.heat)
+        weights = self._projected.get("heat_w")
+        if weights is None or weights[0] is not self.heat or weights[1] != len(self.heat):
+            weights = (self.heat, len(self.heat),
+                       np.fromiter((it[2] for it in self.heat), dtype=np.float64, count=len(self.heat)))
+            self._projected["heat_w"] = weights
+        weight = weights[2]
+        n = TILE * (2 ** self.zoom)
+        left, top = self._origin()
+        wx, wy = mx * n, my * n
+        x0, y0, x1, y1 = self._view_bounds(HEAT_CELL * 2)
+        keep = (wx > left + x0) & (wx < left + x1) & (wy > top + y0) & (wy < top + y1)
+        if not keep.any():
             return
-        top = max(cells.values())
-        scale = math.log1p(top)
-        radius = HEAT_CELL * 1.6
-        p.setPen(Qt.PenStyle.NoPen)
-        for (cx, cy), value in cells.items():
-            t = math.log1p(value) / scale if scale else 1.0
+        # Cells are fixed to the world, not the screen, so they hold still while the map pans.
+        gx = np.floor(wx[keep] / HEAT_CELL).astype(np.int64)
+        gy = np.floor(wy[keep] / HEAT_CELL).astype(np.int64)
+        cells, where = np.unique(np.stack((gx, gy), axis=1), axis=0, return_inverse=True)
+        values = np.bincount(where.ravel(), weights=weight[keep], minlength=len(cells))
+        top_value = float(values.max())
+        scale = math.log1p(top_value)
+        dpr = p.device().devicePixelRatioF() if hasattr(p.device(), "devicePixelRatioF") else 1.0
+        half = HEAT_CELL * 1.6
+        ts = np.log1p(values) / scale if scale else np.ones(len(values))
+        levels = np.clip(np.round(ts * (HEAT_LEVELS - 1)), 0, HEAT_LEVELS - 1).astype(int).tolist()
+        for (gx, gy), level in zip(cells.tolist(), levels):
+            p.drawImage(QPointF(gx * HEAT_CELL + HEAT_CELL / 2 - left - half,
+                                gy * HEAT_CELL + HEAT_CELL / 2 - top - half), self._heat_sprite(level, dpr))
+
+    def _heat_sprite(self, level, scale):
+        """One soft heat spot of a level, drawn once: a radial fade of its colour on the cold-to-hot ramp."""
+        key = ("heat", level, scale, theme.HEAT_LEVEL)
+        image = self._sprites.get(key)
+        if image is None:
+            t = level / (HEAT_LEVELS - 1)
+            radius = HEAT_CELL * 1.6
+            size = radius * 2
+            image = QImage(int(math.ceil(size * scale)), int(math.ceil(size * scale)),
+                           QImage.Format.Format_ARGB32_Premultiplied)
+            image.setDevicePixelRatio(scale)
+            image.fill(Qt.GlobalColor.transparent)
+            q = QPainter(image)
+            q.setRenderHint(QPainter.RenderHint.Antialiasing)
+            center = QPointF(radius, radius)
             color = ramp(t)
-            center = QPointF(cx * HEAT_CELL + HEAT_CELL / 2, cy * HEAT_CELL + HEAT_CELL / 2)
             grad = QRadialGradient(center, radius)
             inner = QColor(color)
             inner.setAlpha(int(70 + 110 * t))
@@ -526,38 +686,107 @@ class TileMap(QWidget):
             outer.setAlpha(0)
             grad.setColorAt(0.0, inner)
             grad.setColorAt(1.0, outer)
-            p.setBrush(QBrush(grad))
-            p.drawEllipse(center, radius, radius)
+            q.setPen(Qt.PenStyle.NoPen)
+            q.setBrush(QBrush(grad))
+            q.drawEllipse(center, radius, radius)
+            q.end()
+            self._sprites[key] = image
+        return image
 
     def _draw_route(self, p):
         if len(self.route) < 2:
             return
-        pts = [(self.to_screen(lat, lon), heat) for lat, lon, heat in self.route]
+        xs, ys = self._screen_xy("route", self.route)
+        x0, y0, x1, y1 = self._view_bounds(20)
+        inside = (xs > x0) & (xs < x1) & (ys > y0) & (ys < y1)
+        # A segment is drawn when either end is in view (or it crosses the view: both ends far apart).
+        seg = inside[:-1] | inside[1:] | ((np.abs(np.diff(xs)) + np.abs(np.diff(ys))) > 40)
+        if not seg.any():
+            return
+        heat = np.fromiter((it[2] for it in self.route), dtype=np.float64, count=len(self.route))
+        level = np.clip(np.round((heat[:-1] + heat[1:]) / 2 * (ROUTE_LEVELS - 1)), 0, ROUTE_LEVELS - 1).astype(int)
+        xs, ys, seg, level = xs.tolist(), ys.tolist(), seg.tolist(), level.tolist()
+        # Runs of segments in view, and within them runs of one colour.
+        runs, start = [], None
+        for i, on in enumerate(seg):
+            if on and start is None:
+                start = i
+            elif not on and start is not None:
+                runs.append((start, i))
+                start = None
+        if start is not None:
+            runs.append((start, len(seg)))
         # A dark casing first, so the line reads on any street colour.
-        casing = QPainterPath(pts[0][0])
-        for pt, _ in pts[1:]:
-            casing.lineTo(pt)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(QColor(0, 0, 0, 170), 9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
                       Qt.PenJoinStyle.RoundJoin))
-        p.drawPath(casing)
-        for (a, ha), (b, hb) in zip(pts, pts[1:]):
-            p.setPen(QPen(ramp((ha + hb) / 2), 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            p.drawLine(a, b)
+        for a, b in runs:
+            p.drawPolyline([QPointF(xs[i], ys[i]) for i in range(a, b + 1)])
+        pens = {}
+        for a, b in runs:
+            i = a
+            while i < b:
+                j = i
+                while j + 1 < b and level[j + 1] == level[i]:
+                    j += 1
+                pen = pens.get(level[i])
+                if pen is None:
+                    pen = pens[level[i]] = QPen(ramp(level[i] / (ROUTE_LEVELS - 1)), 5, Qt.PenStyle.SolidLine,
+                                                Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+                p.setPen(pen)
+                p.drawPolyline([QPointF(xs[k], ys[k]) for k in range(i, j + 2)])
+                i = j + 1
+
+    def _sprite(self, color, r, scale):
+        """One dot with its dark rim, drawn once and stamped wherever a dot of that colour and size goes."""
+        if not isinstance(color, QColor):
+            color = QColor(color)
+        key = (color.rgba(), round(r, 2), scale)
+        image = self._sprites.get(key)
+        if image is None:
+            size = int(math.ceil((r + 1.5) * 2))
+            image = QImage(int(math.ceil(size * scale)), int(math.ceil(size * scale)),
+                           QImage.Format.Format_ARGB32_Premultiplied)
+            image.setDevicePixelRatio(scale)
+            image.fill(Qt.GlobalColor.transparent)
+            q = QPainter(image)
+            q.setRenderHint(QPainter.RenderHint.Antialiasing)
+            q.setPen(QPen(QColor(0, 0, 0, 170), 1.2))
+            q.setBrush(color)
+            q.drawEllipse(QPointF(size / 2, size / 2), r, r)
+            q.end()
+            if len(self._sprites) > 512:
+                self._sprites.clear()
+            self._sprites[key] = image
+        return image
 
     def _draw_points(self, p):
         if not self.points:
             return
-        w, h = self.width(), self.height()
+        xs, ys = self._screen_xy("points", self.points)
+        x0, y0, x1, y1 = self._view_bounds(10)
+        keep = np.flatnonzero((xs > x0) & (xs < x1) & (ys > y0) & (ys < y1))
+        if not len(keep):
+            return
         # Small dots when zoomed out, so a city of networks stays readable; bigger as you zoom in.
         grow = 0.6 if self.zoom <= 13 else (0.85 if self.zoom <= 15 else 1.0)
-        p.setPen(QPen(QColor(0, 0, 0, 170), 1.2))
-        for lat, lon, color, radius in self.points:
-            pt = self.to_screen(lat, lon)
-            if -10 < pt.x() < w + 10 and -10 < pt.y() < h + 10:
-                p.setBrush(color)
-                r = radius * grow
-                p.drawEllipse(pt, r, r)
+        # Where dots land on the same pixel, the one drawn last is all that shows: draw only that one.
+        px = np.round(xs[keep]).astype(np.int64)
+        py = np.round(ys[keep]).astype(np.int64)
+        spot = (px - int(x0)) * 1_000_003 + (py - int(y0))
+        _, last = np.unique(spot[::-1], return_index=True)
+        keep = np.sort(keep[len(keep) - 1 - last])
+        scale = p.device().devicePixelRatioF() if hasattr(p.device(), "devicePixelRatioF") else 1.0
+        points = self.points
+        last, image, half = None, None, 0.0
+        for i, x, y in zip(keep.tolist(), xs[keep].tolist(), ys[keep].tolist()):
+            item = points[i]
+            style = (item[2], item[3])
+            if style != last:
+                last = style
+                image = self._sprite(item[2], item[3] * grow, scale)
+                half = image.deviceIndependentSize().width() / 2
+            p.drawImage(QPointF(x - half, y - half), image)
 
     def metres_per_px(self, lat):
         return 156543.03392 * math.cos(math.radians(lat)) / (2 ** self.zoom)
@@ -590,6 +819,61 @@ class TileMap(QWidget):
             p.setBrush(QColor(color))
             for lat, lon in points:
                 p.drawEllipse(self.to_screen(lat, lon), 5, 5)
+
+    def _draw_wars_tiles(self, p):
+        """WDGWars territory: each tile shaded in its team's colour, fainter as it wears off."""
+        from .wars import team_color
+        wars = self.wars
+        x0, y0, x1, y1 = self._view_bounds()
+        mine = wars.me.get("team")
+        for tile in wars.tiles:
+            if tile.get("ring"):
+                corners = [self.to_screen(lat, lon) for lat, lon in tile["ring"]]
+            else:
+                s, w, n, e = tile["box"]
+                corners = [self.to_screen(n, w), self.to_screen(n, e), self.to_screen(s, e), self.to_screen(s, w)]
+            xs, ys = [c.x() for c in corners], [c.y() for c in corners]
+            if max(xs) < x0 or min(xs) > x1 or max(ys) < y0 or min(ys) > y1:
+                continue
+            color = QColor(team_color(tile.get("team", ""), mine))
+            strength = tile.get("strength")
+            share = 1.0 if strength is None else 0.35 + 0.65 * strength
+            path = QPainterPath(corners[0])
+            for c in corners[1:]:
+                path.lineTo(c)
+            path.closeSubpath()
+            fill = QColor(color)
+            fill.setAlpha(int(70 * share))
+            edge = QColor(color)
+            edge.setAlpha(int(200 * share))
+            p.setBrush(fill)
+            p.setPen(QPen(edge, 1.5))
+            p.drawPath(path)
+
+    def _draw_rabbits(self, p, rabbits):
+        """WDGWars White Rabbit targets: a ring and a dot, named when the map is close in."""
+        ring = QColor(theme.TEXT)
+        shade = QColor(0, 0, 0, 170)
+        font = theme.ui_font(8, QFont.Weight.DemiBold)
+        w, h = self.width(), self.height()
+        for r in rabbits:
+            pt = self.to_screen(r["lat"], r["lon"])
+            if pt.x() < -20 or pt.y() < -20 or pt.x() > w + 20 or pt.y() > h + 20:
+                continue
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(shade, 4))
+            p.drawEllipse(pt, 9, 9)
+            p.setPen(QPen(ring, 2))
+            p.drawEllipse(pt, 9, 9)
+            p.setPen(QPen(shade, 1))
+            p.setBrush(ring)
+            p.drawEllipse(pt, 3, 3)
+            if self.zoom >= 14:
+                p.setFont(font)
+                p.setPen(shade)
+                p.drawText(pt + QPointF(13, 5), r.get("name", ""))
+                p.setPen(ring)
+                p.drawText(pt + QPointF(12, 4), r.get("name", ""))
 
     def _draw_markers(self, p):
         for lat, lon, color, _label in self.markers:
@@ -640,8 +924,14 @@ class TileMap(QWidget):
         p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
     # Mouse
+    def _hold_page(self):
+        """A finger (or a drag) on the map moves the map: a scrolling page the map sits in stays where it is."""
+        from .touch import hold_page
+        hold_page(self)
+
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            self._hold_page()
             self._stop_snap()
             self._drag = (event.position(), self.center, False)
 
@@ -655,6 +945,7 @@ class TileMap(QWidget):
         if self.following:
             self.follow(False)
         self.hold()
+        self.user_moved()
         cx, cy = world_px(*center, self.zoom)
         self.center = latlon(cx - delta.x(), cy - delta.y(), self.zoom)
         self._drag = (start, center, True)
@@ -666,6 +957,7 @@ class TileMap(QWidget):
         self._drag = None
 
     def mouseDoubleClickEvent(self, event):
+        self.user_moved()
         self.zoom_by(1, event.position())
 
     def wheelEvent(self, event):
@@ -679,6 +971,7 @@ class TileMap(QWidget):
         while abs(self._wheel) >= 120:
             step = 1 if self._wheel > 0 else -1
             self._wheel -= 120 * step
+            self.user_moved()
             self.zoom_by(step, event.position())
         event.accept()
 
@@ -700,6 +993,8 @@ class TileMap(QWidget):
         if kind == QEvent.Type.TouchBegin and event.points() and self._on_control(event.points()[0].position()):
             event.ignore()          # a button on the map: Qt turns the touch into a click for it
             return False
+        if kind == QEvent.Type.TouchBegin:
+            self._hold_page()
         if kind == QEvent.Type.TouchCancel:
             self.touch({}, cancel=True)
         else:
@@ -751,6 +1046,7 @@ class TileMap(QWidget):
             a, b = points[ids[0]], points[ids[1]]
             mid = (a + b) / 2
             t["at"] = mid
+            self.user_moved()
             zoom = max(MIN_ZOOM, min(MAX_ZOOM, t["zoom"] + math.log2(max(8.0, math.hypot(*(b - a).toTuple())) /
                                                                      t["gap"])))
             if self.following:
@@ -771,6 +1067,7 @@ class TileMap(QWidget):
         if self.following:
             self.follow(False)
         self.hold()
+        self.user_moved()
         cx, cy = world_px(*t["center"], self.zoom)
         self.center = latlon(cx - delta.x(), cy - delta.y(), self.zoom)
         self.update()
@@ -782,6 +1079,7 @@ class TileMap(QWidget):
         if last is not None and now - last[0] < QApplication.doubleClickInterval() / 1000.0 and \
                 abs(point.x() - last[1].x()) + abs(point.y() - last[1].y()) < 40:
             self._last_tap = None
+            self.user_moved()
             self.zoom_by(1, point)
             return
         self.clicked.emit(*self.to_latlon(point))
@@ -793,6 +1091,7 @@ class TileMap(QWidget):
             if self._snap.state() == QVariantAnimation.State.Running:
                 self._snap.stop()
             self._gesture_at = event.position()
+            self.user_moved()
             self.set_zoom(self.zoom + math.log2(max(0.25, 1.0 + event.value())), self._gesture_at)
             self._gesture_end.start()
             return True

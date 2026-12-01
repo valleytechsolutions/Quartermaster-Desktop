@@ -51,7 +51,7 @@
 | F11 | Full screen on and off |
 | Ctrl+Q, or **Quit** in the side bar | Quit. A running wardrive or Recon is saved first. |
 | Mouse wheel, + and − buttons, double-click | Zoom a map |
-| Pinch with two fingers | Zoom a map on a touch screen (and move it at the same time) |
+| Pinch with two fingers | Zoom any map: on a touch screen (and move it at the same time), or on a touchpad |
 | Drag | Move a map, with the mouse or a finger. **Follow** brings it back to you. |
 | M, F, Ctrl+F, Esc | On the Wardrive page: full-screen map, follow, filter the list, back. See [Wardrive](Wardrive.md). |
 

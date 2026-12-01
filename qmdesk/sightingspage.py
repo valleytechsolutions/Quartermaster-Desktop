@@ -13,21 +13,24 @@ import time
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QPointF, QRectF, QSize, QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout, 
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout,
                                QLineEdit, QListView, QMenu, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget,
-                               QStyle, QStyledItemDelegate, QToolButton, QVBoxLayout, QWidget)
+                               QStyle, QStyledItemDelegate, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from . import sightings, theme
 from .charts import category_color
 from .flow import FlowLayout
 from .sightings import MOVING
 from .tilemap import TileMap
-from .widgets import Page, button, label
+from .widgets import ElideLabel, Page, button, label
 
+PLACES_SHOWN = 6         # places listed in the details; the rest are on the map
 TIMES = (("All time", None), ("Last 24 hours", 1), ("Last 7 days", 7), ("Last 30 days", 30), ("Last 90 days", 90),
          ("Last year", 365))
 MOTIONS = (("Fixed and moving", None), ("Stays put", sightings.FIXED), ("Moves", MOVING))
 RESCAN_S = 30.0          # while the page is open, look for new or grown logs this often
+FIXED_CHIPS = 5          # Alerted only, 2+ drives, New, Hidden and the rule before the kind chips
+CLUSTER_PX = 22          # pins closer than this on screen are drawn as one, with a count
 
 
 def when(epoch, fmt="%d %b %Y, %H:%M"):
@@ -63,6 +66,8 @@ class SightingsMap(TileMap):
         super().__init__(parent)
         self.following = False
         self.pins = []
+        self._order = []                 # pins, the ones drawn on top first: worked out once per change, not per frame
+        self._groups = None              # the clusters of the last frame, for clicks and tool tips
         self.selected = None
         self.show_heat = False
         self.clicked.connect(self._pick)
@@ -96,11 +101,19 @@ class SightingsMap(TileMap):
 
     def set_pins(self, pins):
         self.pins = pins
+        self._reorder()
         self.set_heat([(p["lat"], p["lon"], float(max(1, p["drives"]))) for p in pins])
 
     def select(self, spot):
         self.selected = spot
+        self._reorder()
         self.update()
+
+    def _reorder(self):
+        sel = self.selected
+        self._order = sorted(self.pins, key=lambda a: (a["spot"] is not sel, not a["alert"],
+                                                       -sightings.PRIORITY.get(a["category"], 0)))
+        self._groups = None
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -139,22 +152,53 @@ class SightingsMap(TileMap):
         p.end()
 
     def clusters(self):
-        """Pins that would sit on top of each other, as one group each: [(point, [pins])]."""
+        """Pins that would sit on top of each other, as one group each: [(point, [pins])].
+
+        Each pin joins the first group within CLUSTER_PX of it. Groups are found through a grid of cells that size,
+        so only the nine cells around a pin are looked at: smooth with thousands of pins, even mid-pinch."""
         w, h = self.width(), self.height()
-        groups = []
-        order = sorted(self.pins, key=lambda a: (a["spot"] is not self.selected, not a["alert"],
-                                                 -sightings.PRIORITY.get(a["category"], 0)))
-        for a in order:
+        groups, cells = [], {}
+        size = float(CLUSTER_PX)
+        reach = CLUSTER_PX ** 2
+        for a in self._order:
             pt = self.to_screen(a["lat"], a["lon"])
-            if not (-30 < pt.x() < w + 30 and -40 < pt.y() < h + 30):
+            x, y = pt.x(), pt.y()
+            if not (-30 < x < w + 30 and -40 < y < h + 30):
                 continue
-            for g in groups:
-                if (g[0].x() - pt.x()) ** 2 + (g[0].y() - pt.y()) ** 2 < 22 ** 2:
-                    g[1].append(a)
-                    break
+            cx, cy = int(x // size), int(y // size)
+            found = None
+            for gx in (cx - 1, cx, cx + 1):
+                for gy in (cy - 1, cy, cy + 1):
+                    for g in cells.get((gx, gy), ()):
+                        if (g[0].x() - x) ** 2 + (g[0].y() - y) ** 2 < reach and (found is None or g[2] < found[2]):
+                            found = g
+            if found is not None:
+                found[1].append(a)
             else:
-                groups.append((pt, [a]))
-        return groups
+                g = (pt, [a], len(groups))
+                groups.append(g)
+                cells.setdefault((cx, cy), []).append(g)
+        out = [(g[0], g[1]) for g in groups]
+        self._groups = out
+        return out
+
+    def group_at(self, point, reach=16):
+        """The pins under a point on the screen (the head of a pin, not its tip), or None."""
+        groups = self._groups if self._groups is not None else self.clusters()
+        for pt, members in groups:
+            if (pt.x() - point.x()) ** 2 + (pt.y() - 18 - point.y()) ** 2 < reach ** 2:
+                return pt, members
+        return None
+
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        if event.buttons() != Qt.MouseButton.NoButton:
+            return
+        hit = self.group_at(event.position())
+        if hit is None:
+            QToolTip.hideText()
+            return
+        QToolTip.showText(event.globalPosition().toPoint(), pin_tip(hit[1]), self)
 
     def _draw_pins(self, p):
         groups = self.clusters()
@@ -212,18 +256,41 @@ class SightingsMap(TileMap):
 
     def _pick(self, lat, lon):
         here = self.to_screen(lat, lon)
-        for pt, members in self.clusters():
-            if (pt.x() - here.x()) ** 2 + (pt.y() - 18 - here.y()) ** 2 < 16 ** 2:
-                spots = {id(m["spot"]) for m in members}
-                if len(spots) > 1 and self.zoom < 18:
-                    # Several in one place: come closer so each gets its own pin.
-                    self.zoom_by(2, here)
-                    self.center = (members[0]["lat"], members[0]["lon"])
-                    self.update()
-                    return
-                self.picked.emit(members[0]["spot"])
-                return
-        self.picked.emit(None)
+        hit = self.group_at(here)
+        if hit is None:
+            self.picked.emit(None)
+            return
+        members = hit[1]
+        spots = {id(m["spot"]) for m in members}
+        if len(spots) > 1 and self.zoom < 18:
+            # Several in one place: come closer so each gets its own pin.
+            self.zoom_by(2, here)
+            self.center = (members[0]["lat"], members[0]["lon"])
+            self._groups = None
+            self.update()
+            return
+        self.picked.emit(members[0]["spot"])
+
+
+def pin_tip(members):
+    """The tool tip of a pin: what it is and how often you passed it, or what a group of pins holds."""
+    spots = []
+    for m in members:
+        if all(m["spot"] is not s for s in spots):
+            spots.append(m["spot"])
+    if len(spots) == 1:
+        s = spots[0]
+        lines = ["%s%s" % (s.label, " (alerted)" if s.alert else ""), s.name or s.address or "",
+                 "Seen on %d drive%s · last %s" % (s.drives, "" if s.drives == 1 else "s", ago(s.last)),
+                 "Click for every place it was heard"]
+        return "\n".join(x for x in lines if x)
+    kinds = {}
+    for s in spots:
+        kinds[s.label] = kinds.get(s.label, 0) + 1
+    body = ["%d × %s" % (n, k) for k, n in sorted(kinds.items(), key=lambda kv: -kv[1])[:6]]
+    if len(kinds) > 6:
+        body.append("and %d more kinds" % (len(kinds) - 6))
+    return "%d devices here\n%s\nClick to come closer" % (len(spots), "\n".join(body))
 
 
 # The list
@@ -269,8 +336,9 @@ class SpotModel(QAbstractListModel):
                 return (-sightings.PRIORITY.get(s.category, 0), s.label, (s.name or s.address).lower())
             return ((s.name or "~" + s.address).lower(),)
         if role == Qt.ItemDataRole.ToolTipRole:
-            return "%s%s\n%s\nSeen on %d drive%s, logged %d time%s · %s%s" % (
-                s.label, " (alerted)" if s.alert else "", s.address or s.name, s.drives, "" if s.drives == 1 else "s",
+            return "%s%s%s\n%s\nSeen on %d drive%s, logged %d time%s · %s%s" % (
+                s.label, " (alerted)" if s.alert else "", " · new on your last drive" if s.new else "",
+                s.address or s.name, s.drives, "" if s.drives == 1 else "s",
                 s.heard, "" if s.heard == 1 else "s", "moves" if s.motion == MOVING else "stays put",
                 ("\n" + s.evidence) if s.evidence else "")
         return None
@@ -325,6 +393,18 @@ class SpotDelegate(QStyledItemDelegate):
         dw = p.fontMetrics().horizontalAdvance(drives)
         p.setPen(QColor(theme.GOLD if s.drives > 1 else theme.MUTED))
         p.drawText(QRectF(right - dw, top, dw, 18), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, drives)
+        if s.new and right - dw - left > 120:
+            # First heard on your latest drive: a small badge before the drive count.
+            p.setFont(theme.ui_font(7, QFont.Weight.Bold))
+            bw = p.fontMetrics().horizontalAdvance("NEW") + 10
+            badge = QRectF(right - dw - 8 - bw, top + 2, bw, 14)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.qcolor(theme.GREEN, 50))
+            p.drawRoundedRect(badge, 7, 7)
+            p.setPen(QColor(theme.GREEN))
+            p.drawText(badge, Qt.AlignmentFlag.AlignCenter, "NEW")
+            dw += bw + 8
+            p.setFont(f1)
         name = s.name or s.address or s.label
         font = theme.ui_font(10, QFont.Weight.DemiBold) if s.name else theme.mono_font(9.5, True)
         p.setFont(font)
@@ -394,6 +474,38 @@ class KindChip(QPushButton):
         p.setBrush(c)
         p.drawEllipse(QPointF(12, self.height() / 2), 4, 4)
         p.end()
+
+
+class PlaceRow(QFrame):
+    """One place a device was heard from: where, and how often. A click (or a tap) shows it up close.
+    Two lines that end in … when narrow, so nothing is ever cut off on a turned screen."""
+
+    def __init__(self, first, second, on_click, parent=None):
+        super().__init__(parent)
+        self.setObjectName("placeRow")
+        self.on_click = on_click
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Show this place up close")
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setStyleSheet("QFrame#placeRow { background: %s; border: 1px solid %s; border-radius: 8px; }"
+                           "QFrame#placeRow:hover { border-color: %s; }" % (theme.RAISED, theme.LINE, theme.GOLD_DIM))
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 5, 10, 5)
+        lay.setSpacing(1)
+        self.top = ElideLabel(first)
+        self.top.setFont(theme.ui_font(9, QFont.Weight.DemiBold))
+        self.bottom = ElideLabel(second)
+        self.bottom.setFont(theme.ui_font(8.5))
+        self.bottom.setStyleSheet("color: %s;" % theme.MUTED)
+        for w in (self.top, self.bottom):
+            w.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            lay.addWidget(w)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.on_click()
+        super().mouseReleaseEvent(event)
 
 
 class Fact(QFrame):
@@ -469,12 +581,16 @@ class SightingsPage(Page):
         self.b_alerts.setToolTip("Only what raised an alert on a drive, not everything a signature matched")
         self.b_repeat = button("2+ drives", "filter", lambda: self.apply(fit=True), checkable=True)
         self.b_repeat.setToolTip("Only what was heard on more than one drive: the things you keep passing")
+        self.b_new = button("New", "filter", lambda: self.apply(fit=True), checkable=True)
+        self.b_new.setToolTip("Only what was first heard on your latest drive")
+        self.b_hidden = button("Hidden", "filter", lambda: self.apply(fit=True), checkable=True)
+        self.b_hidden.setToolTip("The devices you hid. Pick one and press Show again to put it back on the map.")
         root.addWidget(tools)
 
         self.kinds = QWidget()
         self.kinds.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         self.kind_flow = FlowLayout(self.kinds, 6, 6)
-        for b in (self.b_alerts, self.b_repeat):
+        for b in (self.b_alerts, self.b_repeat, self.b_new, self.b_hidden):
             b.setFont(theme.ui_font(8.5, QFont.Weight.DemiBold))
             b.setStyleSheet("QPushButton#filter { padding: 3px 10px; border-radius: 12px; }")
             self.kind_flow.addWidget(b)
@@ -484,7 +600,7 @@ class SightingsPage(Page):
         self.kind_flow.addWidget(rule)
         root.addWidget(self.kinds)
 
-        self.summary = label("", "muted", 9)
+        self.summary = label("", "muted", 9, wrap=True)    # wraps on a narrow screen instead of being cut off
         self.summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         root.addWidget(self.summary)
 
@@ -598,6 +714,23 @@ class SightingsPage(Page):
         self.d_sub = label("", "muted", 9, wrap=True)
         self.d_sub.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.d_sub)
+        # What it is, in plain words: the first thing to know about a pin on the map.
+        self.d_about = label("", "help", 9, wrap=True)
+        self.d_about.setObjectName("about")
+        self.d_about.setStyleSheet("QLabel#about { background: %s; border: 1px solid %s; border-radius: 8px;"
+                                   " padding: 7px 9px; color: %s; }" % (theme.RAISED, theme.LINE, theme.TEXT))
+        lay.addWidget(self.d_about)
+        acts = QWidget()
+        acts.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        af = FlowLayout(acts, 0, 6)
+        self.b_where = button("Copy location", None, self._copy_where)
+        self.b_where.setToolTip("Copy where it is, as latitude, longitude")
+        af.addWidget(self.b_where)
+        self.b_hide = button("Hide", None, self._toggle_hidden)
+        self.b_hide.setToolTip("Keep it off the map and the list: a neighbour's doorbell you pass every day. "
+                               "The Hidden filter shows it again.")
+        af.addWidget(self.b_hide)
+        lay.addWidget(acts)
         grid = QGridLayout()
         grid.setSpacing(6)
         self.f_drives, self.f_seen = Fact("Drives"), Fact("Times logged")
@@ -609,6 +742,11 @@ class SightingsPage(Page):
         self.d_facts.setTextFormat(Qt.TextFormat.RichText)
         self.d_facts.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.d_facts)
+        self.d_places_title = label("PLACES IT WAS HEARD", "section", 8.5)
+        lay.addWidget(self.d_places_title)
+        self.d_places = QVBoxLayout()
+        self.d_places.setSpacing(4)
+        lay.addLayout(self.d_places)
         lay.addWidget(label("DRIVES IT WAS ON", "section", 8.5))
         self.d_drives = QVBoxLayout()
         self.d_drives.setSpacing(4)
@@ -684,7 +822,7 @@ class SightingsPage(Page):
         self.drive.clear()
         self.drive.addItem("Every drive", None)
         for s in sorted(self.atlas.drives, key=lambda s: -(s.start or 0)):
-            self.drive.addItem(("Recon · " if s.kind == "recon" else "") + s.title, s.id)
+            self.drive.addItem(("Recon · " if s.kind == "recon" else "") + s.title, s.key)
         i = self.drive.findData(keep)
         self.drive.setCurrentIndex(max(0, i))
         self.drive.blockSignals(False)
@@ -692,18 +830,22 @@ class SightingsPage(Page):
     # Filters
     def _filters(self, with_kinds=True):
         days = self.when.currentData()
+        key = self.drive.currentData()
+        session = self.atlas.session_by_key(key) if key is not None and self.atlas else None
         return {"categories": self.only if with_kinds else None, "alerts_only": self.b_alerts.isChecked(),
-                "since": time.time() - days * 86400 if days else None, "session": self.drive.currentData(),
+                "since": time.time() - days * 86400 if days else None,
+                "session": session.id if session is not None else None,
                 "search": self.search.text(), "repeat": self.b_repeat.isChecked(),
-                "motion": self.motion.currentData()}
+                "motion": self.motion.currentData(), "hidden": self.b_hidden.isChecked(),
+                "new": self.b_new.isChecked()}
 
     def _fill_kinds(self, counts):
         """One chip per kind there is, with how many pass the other filters; kinds never seen get none."""
         present = set(self.atlas.categories()) if self.atlas else set()
         order = sorted(present, key=lambda c: (-sightings.PRIORITY.get(c, 0), sightings.label_of(c)))
         if list(self.chips) != ["*"] + order:
-            while self.kind_flow.count() > 3:
-                item = self.kind_flow.takeAt(3)
+            while self.kind_flow.count() > FIXED_CHIPS:
+                item = self.kind_flow.takeAt(FIXED_CHIPS)
                 if item.widget():
                     item.widget().deleteLater()
             self.chips = {}
@@ -766,6 +908,15 @@ class SightingsPage(Page):
                 self.b_export.setEnabled(False)
             return
         self.stack.setCurrentIndex(1)
+        hidden = len(self.atlas.hidden)
+        if not hidden and self.b_hidden.isChecked():
+            self.b_hidden.setChecked(False)
+        self.b_hidden.setText("Hidden  %d" % hidden)
+        self.b_hidden.setVisible(bool(hidden))
+        has_new = any(s.new for s in self.atlas.spots)
+        if not has_new and self.b_new.isChecked():
+            self.b_new.setChecked(False)
+        self.b_new.setVisible(has_new)
         unkinded = self.atlas.filter(**self._filters(with_kinds=False))
         self._fill_kinds(self.atlas.categories(unkinded))
         self.view = [s for s in unkinded if self.only is None or s.category in self.only]
@@ -795,6 +946,11 @@ class SightingsPage(Page):
             span = " · since %s" % when(min(firsts), "%d %b %Y")
         text = "{:,} device{} · {:,} alerted · {:,} on 2+ drives · {:,} moving · from {:,} drive{}{}".format(
             len(v), "" if len(v) == 1 else "s", alerted, repeat, moving, drives, "" if drives == 1 else "s", span)
+        new = sum(s.new for s in v)
+        if new:
+            text += " · {:,} new on your last drive".format(new)
+        if a.archived:
+            text += " · {:,} deleted log{} kept".format(a.archived, "" if a.archived == 1 else "s")
         if a.errors:
             text += " · %d log%s could not be read" % (len(a.errors), "" if len(a.errors) == 1 else "s")
         self.summary.setText(text)
@@ -844,7 +1000,14 @@ class SightingsPage(Page):
                             spot.remote_id and "Remote ID %s" % spot.remote_id) if b]
         self.d_sub.setText(" · ".join(bits))
         self.d_sub.setVisible(bool(bits))
+        about = spot.about
+        if spot.new:
+            about = ("New: first heard on your latest drive. " + about).strip()
+        self.d_about.setText(about)
+        self.d_about.setVisible(bool(about))
         self.b_copy.setEnabled(bool(spot.address))
+        self.b_where.setEnabled(spot.lat is not None)
+        self.b_hide.setText("Show again" if spot.hidden else "Hide")
         self.f_drives.set(spot.drives, theme.GOLD if spot.drives > 1 else None)
         self.f_seen.set("{:,}".format(spot.heard))
         self.f_places.set(len(spot.places))
@@ -869,6 +1032,7 @@ class SightingsPage(Page):
         self.d_facts.setText("<table cellspacing=0 cellpadding=2>%s</table>" % "".join(
             "<tr><td style='color:%s; padding-right:10px'>%s</td><td>%s</td></tr>" % (
                 theme.MUTED, k, v.replace("&", "&amp;").replace("<", "&lt;")) for k, v in rows))
+        self._fill_spot_places(spot)
         self._fill_spot_drives(spot)
         self.side.setCurrentIndex(1)
         if zoom:
@@ -877,11 +1041,42 @@ class SightingsPage(Page):
         else:
             self._center_on(spot)
 
-    def _fill_spot_drives(self, spot):
-        while self.d_drives.count():
-            item = self.d_drives.takeAt(0)
+    @staticmethod
+    def _clear(layout):
+        while layout.count():
+            item = layout.takeAt(0)
             if item.widget():
+                item.widget().hide()         # gone from sight now, not when the event loop gets round to it
                 item.widget().deleteLater()
+
+    def _fill_spot_places(self, spot):
+        """Every place it was heard from, most heard first: a click shows that place up close."""
+        self._clear(self.d_places)
+        places = spot.places or []
+        many = len(places) > 1 or spot.motion == MOVING
+        self.d_places_title.setVisible(many)
+        if not many:
+            return
+        for i, pl in enumerate(places[:PLACES_SHOWN]):
+            drives = len(pl["sessions"])
+            first = "%s  ·  %.5f, %.5f" % ("Most heard" if i == 0 else "Place %d" % (i + 1), pl["lat"], pl["lon"])
+            second = "%d time%s on %d drive%s%s · last %s" % (
+                pl["count"], "" if pl["count"] == 1 else "s", drives, "" if drives == 1 else "s",
+                " · best %d dBm" % pl["best"] if pl.get("best") is not None else "", ago(pl["last"]))
+            row = PlaceRow(first, second, lambda pl=pl: self._show_place(pl))
+            self.d_places.addWidget(row)
+        if len(places) > PLACES_SHOWN:
+            self.d_places.addWidget(label("and %d more places, all on the map" % (len(places) - PLACES_SHOWN),
+                                          "muted", 8.5))
+
+    def _show_place(self, pl):
+        self.map.follow(False)
+        self.map.center = (pl["lat"], pl["lon"])
+        self.map.set_zoom(max(17, round(self.map.zoom)))
+        self.map.update()
+
+    def _fill_spot_drives(self, spot):
+        self._clear(self.d_drives)
         per = {}
         for lat, lon, t, rssi, sid in spot.sightings:
             e = per.setdefault(sid, [0, None, t, []])
@@ -895,18 +1090,16 @@ class SightingsPage(Page):
             title = session.title if session else when(first)
             if session is not None and session.kind == "recon":
                 title = "Recon · " + title
+            if session is not None and session.archived:
+                title += "  (log deleted, kept here)"
             row = QWidget()
             rl = QHBoxLayout(row)
             rl.setContentsMargins(0, 0, 0, 0)
             rl.setSpacing(4)
-            b = QPushButton("%s\n%d time%s%s" % (title, count, "" if count == 1 else "s",
-                                                 " · best %d dBm" % best if best is not None else ""))
-            b.setObjectName("driveRow")
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-            b.setStyleSheet("QPushButton#driveRow { text-align: left; padding: 6px 10px; font-weight: 500; }")
+            b = PlaceRow(title, "%d time%s%s" % (count, "" if count == 1 else "s",
+                                                 " · best %d dBm" % best if best is not None else ""),
+                         lambda pts=pts: self.map.fit(pts, margin=70, max_zoom=17))
             b.setToolTip("Show where it was heard on this drive")
-            b.clicked.connect(lambda _=False, pts=pts: self.map.fit(pts, margin=70, max_zoom=17))
             rl.addWidget(b, 1)
             if session is not None and session.wigle_files:
                 go = button("Analyze ›", None, lambda _=False, s=session: self._analyze(s))
@@ -930,6 +1123,31 @@ class SightingsPage(Page):
         if self.picked_spot is not None and self.picked_spot.address:
             QGuiApplication.clipboard().setText(self.picked_spot.address)
             self._toast("Copied %s" % self.picked_spot.address, theme.GREEN)
+
+    def _copy_where(self):
+        s = self.picked_spot
+        if s is not None and s.lat is not None:
+            text = "%.6f, %.6f" % (s.lat, s.lon)
+            QGuiApplication.clipboard().setText(text)
+            self._toast("Copied %s" % text, theme.GREEN)
+
+    def _toggle_hidden(self):
+        s = self.picked_spot
+        if s is None or self.atlas is None:
+            return
+        hide = not s.hidden
+        try:
+            sightings.set_hidden(self.ctl.root, [s.key], hide)
+        except Exception as exc:     # a full or read-only disk: say so, keep the page as it is
+            self._toast("Could not save: %s" % exc, theme.RED)
+            return
+        for spot in self.atlas.spots:
+            if spot.key == s.key:
+                spot.hidden = hide
+        self.back()
+        self._toast(("Hid %s. The Hidden filter shows it again." if hide else "%s is back on the map.") %
+                    (s.name or s.address or s.label), theme.GOLD if hide else theme.GREEN, 5)
+        self.apply()
 
     def fit(self):
         pts = self.atlas.bounds(self.view) if self.atlas else []

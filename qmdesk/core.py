@@ -159,6 +159,9 @@ class Controller:
         self.sensor_listener = None
         self.sensor_by_drive = False
         self.sensor_note = ""
+        # Listen: rtl_fm on a free RTL-SDR stick, receive only (listen.py).
+        self.listener = None
+        self.listen_note = ""
 
     # Life
     def start(self):
@@ -190,6 +193,7 @@ class Controller:
         self._calls.append(call)
 
     def close(self):
+        self.stop_listen()
         self.stop_sensors()
         if self.sky is not None:
             self.sky.stop()
@@ -283,12 +287,37 @@ class Controller:
             return
         if self.recon_running:
             self.stop_recon()
+        if self.cfg.get("adsb", "auto") is not False:
+            self._free_first_stick()
         self.drive = self._factory()
         self.route, self.heat, self.points, self._last_total, self._heading = [], [], [], 0, None
         self.locator = Locator()
         self.drive.start()
         if self.prefs.get("sensors", "auto") == "auto" and not self.sensors_running():
             self.sensor_by_drive = self.start_sensors() == ""
+
+    def _free_first_stick(self):
+        """The wardrive logs aircraft with the first stick: what holds it now lets go before the drive starts, so the
+        drive's receiver gets it at once instead of retrying half a minute later. Done here and now, not on a thread.
+        With a second stick plugged in, Listen uses that one and both run."""
+        if self.listening() and self.listener.index == 0:
+            listener, self.listener = self.listener, None
+            listener.stop()
+            self.listen_note = "Listen stopped: the wardrive logs aircraft with this stick. Plug in a second " \
+                               "stick to do both."
+        sky = self.sky
+        if sky is not None and not self.demo:
+            try:
+                st = sky.status()
+            except Exception:
+                st = {}
+            if not st.get("shared") and getattr(sky, "proc", None) is not None:
+                # The Aircraft page's own rtl_adsb: the viewer comes back on the drive's receiver (_follow_drive_sky).
+                self.sky, self.sky_by_drive = None, None
+                try:
+                    sky.stop()
+                except Exception:
+                    pass
 
     def stop_wardrive(self, upload=True, save=True):
         """End the wardrive. save=False throws it away: its log, summary, aircraft, mesh and alert files are removed,
@@ -298,7 +327,15 @@ class Controller:
             return None
         if self.sky_by_drive is not None:
             self.sky_close()        # before the receiver it reads from goes
+        made = [] if save else self._drive_files(drive)
         drive.stop(save=save)
+        if made:
+            # Thrown away: its alerts must not stay on the Sightings map either.
+            try:
+                from . import sightings
+                sightings.forget(self.root, made)
+            except Exception:
+                pass
         if self.sensor_by_drive:
             self.stop_sensors()
         if not save:
@@ -309,6 +346,15 @@ class Controller:
         if upload and self.cfg.get("auto_upload", True) and not self.demo:
             self.uploader.kick()
         return self.last_summary
+
+    @staticmethod
+    def _drive_files(drive):
+        """The logs a wardrive wrote: its WiGLE logs and its Drive Alerts log."""
+        out = [Path(p) for p in (getattr(drive, "_made", None) or getattr(drive, "log_paths", None) or ())]
+        for watch in getattr(drive, "_watches", ()) or ():
+            if getattr(watch, "log_path", None) is not None:
+                out.append(Path(watch.log_path))
+        return out
 
     # Recon
     def start_recon(self):
@@ -566,6 +612,93 @@ class Controller:
             watch.set_networks(entries)
         return saved
 
+    # Listen: hear the radio with a free RTL-SDR stick
+    def listening(self):
+        return self.listener is not None and self.listener.state == "running"
+
+    def aircraft_on_stick(self):
+        """Whether the first stick is listening for aircraft now: a wardrive's receiver, or the Aircraft page's own."""
+        if self.wardriving and getattr(self.drive, "aircraft", None) is not None and not self.demo:
+            return True
+        sky = self.sky
+        if sky is None or self.demo:
+            return False
+        try:
+            st = sky.status()
+        except Exception:
+            return True
+        return not st.get("shared") and st.get("state") in ("running", "system")
+
+    def start_listen(self, freqs, mode="am", squelch=0, gain="auto", volume=70):
+        """Listen on freqs (rtl_fm -f values, from listen.parse_freqs). Returns "" when it started, or words saying
+        why not. Listening again while listening retunes: the stick is handed straight over."""
+        from . import listen
+        old, self.listener = self.listener, None
+        if old is not None:
+            old.stop()          # here and now: the stick must be free before rtl_fm opens it again
+        try:
+            count = len(self.sensor_dongles())
+        except OSError:
+            count = 0
+        sensor_index = self.sensor_listener.index if self.sensors_running() else None
+        aircraft = self.aircraft_on_stick()
+        index, why = listen.pick_stick(count, aircraft, sensor_index)
+        if index is None and aircraft and count == 1 and sensor_index is None and not self.wardriving and \
+                self.sky is not None:
+            # Only the Aircraft page holds the one stick: it steps aside for Listen, and comes back after.
+            self.sky_close()
+            self.listen_note = "Aircraft stopped listening so Listen could have the stick"
+            index, why = 0, ""
+        if index is None:
+            self.listen_note = why
+            return why
+        launcher, which = (listen.demo_launcher(), lambda name: name) if self.demo else (None, None)
+        kwargs = {"launcher": launcher, "which": which} if self.demo else {}
+        listener = listen.Listener(index, freqs, mode, squelch, gain, volume, **kwargs)
+        if not listener.start():
+            self.listen_note = listener.error
+            return listener.error
+        self.listener = listener
+        self.listen_note = ""
+        return ""
+
+    def stop_listen(self):
+        listener, self.listener = self.listener, None
+        if listener is not None:
+            threading.Thread(target=listener.stop, daemon=True, name="listen-stop").start()
+            return True
+        return False
+
+    def flock_ways(self):
+        """Every way a Flock camera can be heard, and whether it can be now: [(way, on, words)]. They all run side
+        by side from the same scans, so when one cannot (no Bluetooth, no spare adapter for Deep scan) the others
+        still catch it, and none of them takes an adapter away from the wardrive."""
+        from quartermaster import deepscan
+        cfg, hw = self.cfg, self.hw
+        adapters, bluetooth = list(hw.adapters or ()), list(hw.bluetooth or ())
+        ways = []
+        ways.append(("Wi-Fi", bool(adapters), "Flock network names and makers' addresses, in every scan"
+                     if adapters else "No Wi-Fi adapter found"))
+        if cfg.get("ble", True) is False:
+            ways.append(("Bluetooth", False, "Bluetooth scan is off in Settings"))
+        else:
+            ways.append(("Bluetooth", bool(bluetooth), "Flock's Bluetooth batteries and their service" if bluetooth
+                         else "No Bluetooth adapter found"))
+        if not cfg.get("deep_scan"):
+            ways.append(("Deep scan", False, "Off in Settings: turn it on to hear Flock probes"))
+        else:
+            try:
+                roles = deepscan.assign([a for a in adapters if isinstance(a, dict) and a.get("interface")],
+                                        choice=cfg.get("deep_scan_adapter", "auto"))
+            except Exception:
+                roles = {"monitor": None, "unavailable": "Could not check the adapters"}
+            spare = roles.get("monitor")
+            ways.append(("Deep scan", spare is not None,
+                         "%s listens for Flock probes on channels 1, 6 and 11" % (spare.get("label") or
+                                                                                 spare.get("interface"))
+                         if spare is not None else roles.get("unavailable") or "No spare adapter"))
+        return ways
+
     def sensor_dongles(self):
         if self.demo:
             return [{"usb_id": "0bda:2838", "label": "RTL2838 (demo)", "port": "1-2"}] * 2
@@ -582,6 +715,8 @@ class Controller:
         if self.sensor_listener is not None:
             self.stop_sensors()         # one that stopped by itself: close its log before a new one starts
         index, why = sensors.sdr_index(self.sensor_dongles(), self.cfg.get("adsb", "auto"))
+        if index is not None and self.listening() and self.listener.index == index:
+            index, why = None, "Listen is using that RTL-SDR stick. Stop Listen first, or plug in another stick."
         if index is None:
             self.sensor_note = why
             return why
@@ -832,7 +967,8 @@ class DemoPlane:
         self.lat, self.lon, self.track, self.alt_baro, self.gs = lat, lon, heading, altitude, speed
         self.baro_rate, self.points, self.pos_time = 0, [], time.monotonic()
         self.category, self.rssi = "A3", -20.0
-        self.last = self.pos_time
+        self.last = self.first = self.pos_time
+        self.messages, self.alt_geom, self.ias, self.tas, self.mag_heading = 0, None, None, None, None
 
     name = property(lambda self: self.flight)
     altitude = property(lambda self: self.alt_baro)
@@ -848,8 +984,9 @@ class DemoSky:
         lat, lon = DEMO_START
         rnd = random.Random(5)
         self.seen = {}
-        for i, flight in enumerate(("DAL1432", "SWA2218", "N172QM", "UAL587", "AAL902", "FDX3301")):
-            code = "a%05x" % rnd.randrange(1 << 20)
+        for i, flight in enumerate(("DAL1432", "SWA2218", "N172QM", "UAL587", "AAL902", "FDX3301", "RCH871")):
+            # The last one is a US Air Force C-17, in the military address block, to show how they stand out.
+            code = "ae%04x" % rnd.randrange(1 << 16) if flight.startswith("RCH") else "a%05x" % rnd.randrange(1 << 20)
             self.seen[code] = DemoPlane(code, flight, lat + rnd.uniform(-0.25, 0.25), lon + rnd.uniform(-0.3, 0.3),
                                         rnd.uniform(0, 360), rnd.choice([3500, 11000, 24000, 36000, 41000, 1800]),
                                         rnd.uniform(120, 470))
@@ -872,6 +1009,8 @@ class DemoSky:
             plane.points.append((now, plane.lat, plane.lon, plane.alt_baro))
             del plane.points[:-120]
             plane.pos_time = plane.last = now
+            plane.messages += 1
+            plane.alt_geom = plane.alt_baro + 175
 
     def status(self):
         return {"state": "running", "detail": "Demo sky", "aircraft": len(self.seen), "frames": 0,

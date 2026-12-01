@@ -1,5 +1,5 @@
 """The Recon page: a radar of what is around you, the flagged devices beside it, and the same alerts and tones as
-Quartermaster's Recon.
+Quartermaster's Recon. Its History tab sums up every past Recon session and drive from the logs (reconhistory.py).
 
 A Wi-Fi or Bluetooth radio cannot tell direction by itself. As you move, each device is heard from different places,
 and qmdesk.locate works out where it most likely is: the radar then shows its true bearing and distance from you."""
@@ -10,13 +10,15 @@ import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QConicalGradient, QFont, QPainter, QPainterPath, QPen, QRadialGradient
-from PySide6.QtWidgets import (QHBoxLayout, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QHBoxLayout, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate, QTabWidget,
+                               QVBoxLayout, QWidget)
 
 from quartermaster import recon
 
 from . import theme
+from .charts import category_color
 from .locate import rssi_distance
+from .reconhistory import HistoryView
 from .widgets import EmptyHint, Page, Reflow, StatCard, button, card, fmt_time, label, stack
 
 
@@ -35,8 +37,38 @@ def threat_color(device):
 
 
 RANGES = (25, 50, 100, 200, 400)
+# What the radar can be kept to: everything, the flagged devices alone, or one radio.
+FILTERS = (("all", "All"), ("flagged", "Flagged"), ("wifi", "Wi-Fi"), ("ble", "BT"))
+
+
+def shown_on_radar(items, only="all"):
+    """The radar items that pass the switch in its corner."""
+    if only == "flagged":
+        return [i for i in items if i["flagged"]]
+    if only in ("wifi", "ble"):
+        return [i for i in items if i["key"][0] == only]
+    return list(items)
 WEAKEST, STRONGEST = -100.0, -30.0   # dBm at the empty and the full end of a signal bar
 DEVICE = Qt.ItemDataRole.UserRole + 1
+
+
+def heading_of(readings, size=4, margin=3.0):
+    """+1 when the newest readings are stronger than the ones before them (getting closer), -1 when weaker, 0 when
+    steady or too few to tell. margin: dB of change that counts, so a jittery signal does not flicker the arrow."""
+    if len(readings) < size * 2:
+        return 0
+    new = sum(readings[-size:]) / float(size)
+    old = sum(readings[-size * 2:-size]) / float(size)
+    if new - old >= margin:
+        return 1
+    if old - new >= margin:
+        return -1
+    return 0
+
+
+def trend_of(device, points=24):
+    """The device's last readings in dBm, oldest first."""
+    return [v for _t, v in list(device.get("rssi_history") or [])[-points:] if isinstance(v, (int, float))]
 
 
 def closeness(rssi):
@@ -114,12 +146,32 @@ class SignalRow(QStyledItemDelegate):
         p.drawText(QRectF(rect.x(), rect.y(), rect.width() - 64, 17), Qt.AlignmentFlag.AlignLeft,
                    metrics.elidedText(row["title"], Qt.TextElideMode.ElideRight, int(rect.width() - 64)))
         p.setPen(QColor(theme.TEXT))
-        p.drawText(QRectF(rect.right() - 62, rect.y(), 62, 17), Qt.AlignmentFlag.AlignRight,
-                   "%d dBm" % row["signal"] if row["signal"] is not None else "?")
-        p.setPen(QColor(theme.MUTED))
+        reading = "%d dBm" % row["signal"] if row["signal"] is not None else "?"
+        p.drawText(QRectF(rect.right() - 62, rect.y(), 62, 17), Qt.AlignmentFlag.AlignRight, reading)
+        # Which way it is going: an arrow up when the last readings are stronger (closer), down when weaker.
+        trend = row.get("trend") or []
+        way = heading_of(trend)
+        if way:
+            p.setPen(QColor(theme.GREEN if way > 0 else theme.ORANGE))
+            arrow_x = rect.right() - metrics.horizontalAdvance(reading) - 14
+            p.drawText(QRectF(arrow_x, rect.y(), 12, 17), Qt.AlignmentFlag.AlignCenter, "▲" if way > 0 else "▼")
         p.setFont(theme.ui_font(8))
-        p.drawText(QRectF(rect.x(), rect.y() + 17, rect.width(), 15), Qt.AlignmentFlag.AlignLeft,
-                   p.fontMetrics().elidedText(row["detail"], Qt.TextElideMode.ElideRight, int(rect.width())))
+        spark_w = 64 if len(trend) >= 3 and rect.width() > 220 else 0
+        p.setPen(QColor(theme.MUTED))
+        room = int(rect.width() - (spark_w + 8 if spark_w else 0))
+        p.drawText(QRectF(rect.x(), rect.y() + 17, room, 15), Qt.AlignmentFlag.AlignLeft,
+                   p.fontMetrics().elidedText(row["detail"], Qt.TextElideMode.ElideRight, room))
+        if spark_w:
+            # The last minute or so of readings, so a steady climb towards a device shows at a glance.
+            box = QRectF(rect.right() - spark_w, rect.y() + 19, spark_w, 11)
+            lo, hi = min(trend + [-95]), max(trend + [-45])
+            step = box.width() / (len(trend) - 1)
+            path = QPainterPath(QPointF(box.left(), box.bottom() - box.height() * (trend[0] - lo) / (hi - lo)))
+            for i, v in enumerate(trend[1:], 1):
+                path.lineTo(QPointF(box.left() + i * step, box.bottom() - box.height() * (v - lo) / (hi - lo)))
+            p.setPen(QPen(theme.qcolor(theme.rssi_color(trend[-1]), 230), 1.4))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(path)
         bar = QRectF(rect.x(), rect.bottom() - 9, rect.width(), 8)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(theme.qcolor(theme.FAINT, 90))
@@ -142,10 +194,13 @@ class Radar(QWidget):
     signal sits on its distance ring as a hollow mark, its angle only keeping it apart from the others."""
 
     picked = Signal(object)
+    filtered = Signal(str)          # the user picked what the scope shows: one of FILTERS
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(320, 320)
+        self.show_only = "all"
+        self._buttons = []
         self.items = []
         self.heading = None
         self.range_m = 100
@@ -174,9 +229,43 @@ class Radar(QWidget):
 
     def mousePressEvent(self, event):
         pos = event.position()
+        for rect, key in self._buttons:
+            if rect.adjusted(-2, -6, 2, 6).contains(pos):
+                if key != self.show_only:
+                    self.show_only = key
+                    self.update()
+                    self.filtered.emit(key)
+                return
         near = min(self._hits, key=lambda h: (h[0].x() - pos.x()) ** 2 + (h[0].y() - pos.y()) ** 2, default=None)
         if near is not None and (near[0].x() - pos.x()) ** 2 + (near[0].y() - pos.y()) ** 2 < 18 ** 2:
             self.picked.emit(near[1])
+
+    def _paint_filter(self, p):
+        """What the scope shows, as a small switch in the top right corner. Returns where it starts."""
+        p.setFont(theme.ui_font(8, QFont.Weight.DemiBold))
+        fm = p.fontMetrics()
+        widths = [fm.horizontalAdvance(text) + 16 for _key, text in FILTERS]
+        total = sum(widths)
+        height = 22.0
+        x = self.width() - 6 - total
+        box = QRectF(x, 4, total, height)
+        p.setPen(QPen(QColor(theme.LINE), 1))
+        p.setBrush(theme.qcolor(theme.PANEL, 230))
+        p.drawRoundedRect(box, height / 2, height / 2)
+        self._buttons = []
+        for (key, text), bw in zip(FILTERS, widths):
+            rect = QRectF(x, 4, bw, height)
+            if key == self.show_only:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.qcolor(theme.GOLD, 60))
+                p.drawRoundedRect(rect.adjusted(2, 2, -2, -2), (height - 4) / 2, (height - 4) / 2)
+                p.setPen(QColor(theme.TEXT))
+            else:
+                p.setPen(QColor(theme.MUTED))
+            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+            self._buttons.append((rect, key))
+            x += bw
+        return box.left()
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -208,10 +297,15 @@ class Radar(QWidget):
         p.setFont(theme.ui_font(9, QFont.Weight.Bold))
         p.drawText(QRectF(c.x() + math.cos(north) * (r + 11) - 10, c.y() + math.sin(north) * (r + 11) - 9, 20, 18),
                    Qt.AlignmentFlag.AlignCenter, "N")
+        seg_left = self._paint_filter(p)
         p.setFont(theme.ui_font(8))
         p.setPen(theme.qcolor(theme.MUTED, 200))
-        p.drawText(QRectF(8, 6, w - 16, 16), Qt.AlignmentFlag.AlignLeft,
-                   "Heading up" if self.heading is not None else "North up (start moving to turn with you)")
+        words = "Heading up" if self.heading is not None else "North up (start moving to turn with you)"
+        room = max(0, int(seg_left - 16))
+        if p.fontMetrics().horizontalAdvance(words) > room:
+            words = "Heading up" if self.heading is not None else "North up"
+        p.drawText(QRectF(8, 6, room, 16), Qt.AlignmentFlag.AlignLeft,
+                   p.fontMetrics().elidedText(words, Qt.TextElideMode.ElideRight, room))
         if self.running:
             cone = QConicalGradient(c, -self.angle)
             cone.setColorAt(0.0, theme.qcolor(theme.GOLD, 110))
@@ -344,8 +438,17 @@ class ReconPage(Page):
 
     def __init__(self, ctl, parent=None):
         super().__init__(ctl, parent)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(16, 14, 16, 14)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 8, 16, 14)
+        outer.setSpacing(0)
+        # Live: the radar and what is flagged right now. History: every past session and drive, from the logs.
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.tabBar().setDrawBase(False)
+        live = QWidget()
+        self.live = live
+        root = QVBoxLayout(live)
+        root.setContentsMargins(0, 8, 0, 0)
         root.setSpacing(10)
         stats = Reflow(min_width=112)
         self.s_flag = StatCard("Flagged now", theme.AMBER)
@@ -364,6 +467,8 @@ class ReconPage(Page):
         body.setSpacing(12)
         radar_card, rl = card()
         self.radar = Radar()
+        self.radar.show_only = ctl.prefs.get("recon_radar", "all") if hasattr(ctl, "prefs") else "all"
+        self.radar.filtered.connect(self._radar_filter)
         rl.addWidget(self.radar, 1)
         # The key: one line on a laptop, wrapped onto two on a narrow screen, never cut off.
         legend = label("", "muted", 8.5, wrap=True)
@@ -379,8 +484,19 @@ class ReconPage(Page):
         side, sl = card()
         side.setMinimumWidth(320)
         self.side = side
-        sl.addWidget(label("FLAGGED DEVICES", "section", 9))
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        head.addWidget(label("FLAGGED DEVICES", "section", 9))
+        head.addStretch(1)
+        sl.addLayout(head)
+        # What is flagged right now, by kind: one line of coloured counts.
+        self.kinds = label("", "muted", 8.5, wrap=True)
+        self.kinds.setTextFormat(Qt.TextFormat.RichText)
+        self.kinds.hide()
+        sl.addWidget(self.kinds)
         self.flagged = SignalList()
+        self.flagged.setToolTip("Double-click a device to hunt it down on Foxhunt")
+        self.flagged.itemDoubleClicked.connect(self._hunt_row)
         sl.addWidget(self.flagged, 2)
         sl.addWidget(label("ALERTS", "section", 9))
         self.alerts = QListWidget()
@@ -388,17 +504,56 @@ class ReconPage(Page):
         sl.addWidget(self.alerts, 1)
         body.addWidget(side, 3)
         root.addLayout(body, 1)
-
+        self.tabs.addTab(live, "Live")
+        self.history = HistoryView(ctl)
+        self.tabs.addTab(self.history, "History")
+        self.tabs.currentChanged.connect(self._tab_changed)
+        outer.addWidget(self.tabs, 1)
 
     def set_shape(self, shape):
         super().set_shape(shape)
         narrow = shape == "narrow"
         stack(self.body, narrow)
         self.side.setMinimumWidth(0 if narrow else 320)
-        small = shape != "wide"
-        self.radar.setMinimumSize(220 if small else 320, 200 if small else 320)
+        self._fit_radar()
         self.body.setStretch(0, 6 if narrow else 5)
         self.body.setStretch(1, 4 if narrow else 3)
+        self.history.set_shape(shape)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_radar()
+
+    def _fit_radar(self):
+        # A laptop with a short screen (960 x 600) gives the tabs their line by letting the radar be a little smaller.
+        if self.shape == "narrow":
+            # A portrait screen: the radar keeps about a third of the height, above the lists.
+            self.radar.setMinimumSize(220, int(max(200, min(340, self.height() * 0.36))))
+            return
+        small = self.shape != "wide" or self.height() < 640
+        self.radar.setMinimumSize(220 if small else 320, 200 if small else 320)
+
+    def _tab_changed(self, index):
+        if self.tabs.widget(index) is self.history:
+            self.history.shown()
+        else:
+            self.refresh()
+
+    def show_history(self):
+        self.tabs.setCurrentWidget(self.history)
+
+    def _radar_filter(self, choice):
+        if hasattr(self.ctl, "prefs") and hasattr(self.ctl.prefs, "set"):
+            self.ctl.prefs.set("recon_radar", choice)
+        self.refresh()
+
+    def _hunt_row(self, item):
+        row = item.data(DEVICE)
+        if not row:
+            return
+        found = next((i for i in self._all_items if i["key"] == row["key"]), None)
+        if found is not None:
+            self.radar.picked.emit(found)
 
     def actions(self):
         self.b_start = button("Start Recon", "primary", self.toggle)
@@ -420,6 +575,10 @@ class ReconPage(Page):
             self.b_start.style().unpolish(self.b_start)
             self.b_start.style().polish(self.b_start)
         self.radar.running = running
+        if self.tabs.currentWidget() is self.history:
+            # The live parts are out of sight: leave them be, and only look for new logs now and then.
+            self.history.refresh()
+            return
         st = r.summary() if running or r.devices else {}
         self.s_flag.set(st.get("flagged", 0), "%d this session" % st.get("flagged_total", 0))
         self.s_strong.set(st.get("strong", 0), "Strong signature")
@@ -430,33 +589,80 @@ class ReconPage(Page):
             st.get("radios", 0), "" if st.get("radios") == 1 else "s"))
         devices = r.device_list(show_all=True) if running or r.devices else []
         ctl.tick()
-        self.radar.set_items(radar_items(ctl, devices), ctl.heading())
+        self._all_items = radar_items(ctl, devices)
+        self.radar.set_items(shown_on_radar(self._all_items, self.radar.show_only), ctl.heading())
         flagged = [d for d in devices if d.get("category")]
-        self.flagged.clear()
-        keep = set()
+        self._fill_kinds(flagged)
+        rows = []
         for d in flagged[:200]:
             key = (d["transport"], d["address"])
             steady = ctl.signal(key, d.get("rssi")) if d.get("rssi") is not None else None
-            keep.add(key)
             self.flagged.set_level(key, closeness(steady))
             title = "%s%s" % ("FOLLOWING?  " if d.get("follow") else "",
                               d.get("label") or recon.CATEGORY_LABELS.get(d["category"]))
             detail = "%s  ·  %s" % (d.get("name") or d["address"], recon.CONFIDENCE_NAMES.get(d.get("confidence"), ""))
             if steady is not None:
                 detail += "  ·  about %d m" % round(rssi_distance(steady, d["transport"]))
-            item = QListWidgetItem("%s\n%s  ·  %s dBm" % (title, detail, steady if steady is not None else "?"))
-            item.setData(DEVICE, {"key": key, "title": title, "detail": detail, "signal": steady,
-                                  "color": threat_color(d)})
-            item.setForeground(QColor(threat_color(d)))
-            self.flagged.addItem(item)
-        self.flagged.forget(keep)
-        if not flagged:
-            self.flagged.addItem(QListWidgetItem("Nothing flagged yet." if running else "Start Recon to watch."))
-        alerts = list(r.alerts)
-        self.alerts.clear()
-        for a in alerts[:50]:
-            item = QListWidgetItem("%s  %s  ·  %s" % (time.strftime("%H:%M:%S", time.localtime(a["time"])),
-                                                     a["label"], a.get("name") or a["address"]))
+            rows.append({"key": key, "title": title, "detail": detail, "signal": steady, "color": threat_color(d),
+                         "trend": trend_of(d)})
+        self.flagged.forget({row["key"] for row in rows})
+        self._fill_flagged(rows, "Nothing flagged yet." if running else "Start Recon to watch.")
+        alerts = list(r.alerts)[:50]
+        lines = []
+        for a in alerts:
             strong = a["confidence"] >= recon.STRONG or a.get("follow")
-            item.setForeground(QColor(theme.RED if strong else theme.AMBER))
-            self.alerts.addItem(item)
+            lines.append(("%s  %s  ·  %s" % (time.strftime("%H:%M:%S", time.localtime(a["time"])), a["label"],
+                                             a.get("name") or a["address"]), theme.RED if strong else theme.AMBER))
+        if lines != self._alert_lines:
+            self._alert_lines = lines
+            self.alerts.clear()
+            for text, color in lines:
+                item = QListWidgetItem(text)
+                item.setForeground(QColor(color))
+                self.alerts.addItem(item)
+
+    _all_items = ()
+    _alert_lines = None
+
+    def _fill_flagged(self, rows, empty):
+        """Updates the rows where they are, so the list keeps its place and its pick while it is read."""
+        lst = self.flagged
+        if not rows:
+            if lst.count() != 1 or lst.item(0).data(DEVICE) is not None or lst.item(0).text() != empty:
+                lst.clear()
+                lst.addItem(QListWidgetItem(empty))
+            return
+        if lst.count() and lst.item(0).data(DEVICE) is None:
+            lst.clear()
+        while lst.count() > len(rows):
+            lst.takeItem(lst.count() - 1)
+        for i, row in enumerate(rows):
+            item = lst.item(i)
+            if item is None:
+                item = QListWidgetItem()
+                lst.addItem(item)
+            item.setText("%s\n%s  ·  %s dBm" % (row["title"], row["detail"],
+                                                 row["signal"] if row["signal"] is not None else "?"))
+            item.setData(DEVICE, row)
+            item.setForeground(QColor(row["color"]))
+        lst.viewport().update()
+
+    def _fill_kinds(self, flagged):
+        counts = {}
+        for d in flagged:
+            counts[d["category"]] = counts.get(d["category"], 0) + 1
+        if not counts:
+            self.kinds.hide()
+            return
+        try:
+            from .sightings import short_of
+        except Exception:      # pragma: no cover
+            def short_of(c):
+                return recon.CATEGORY_LABELS.get(c, c)
+        text = " &nbsp; ".join(
+            '<span style="white-space:nowrap"><span style="color:%s">●</span> %s <b>%d</b></span>' % (
+                category_color(c), short_of(c), n)
+            for c, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+        if text != self.kinds.text():
+            self.kinds.setText(text)
+        self.kinds.show()

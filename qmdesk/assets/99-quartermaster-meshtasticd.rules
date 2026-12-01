@@ -1,0 +1,4 @@
+# From Quartermaster Desktop: start meshtasticd when a USB-to-SPI LoRa stick (a CH341, 1a86:5512) is plugged in.
+# meshtasticd exits when no stick is there, and systemd stops restarting it after five tries, so a stick plugged in
+# later (or again) would otherwise wait for a password.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1a86", ATTR{idProduct}=="5512", RUN+="/bin/systemctl reset-failed meshtasticd.service", RUN+="/bin/systemctl --no-block restart meshtasticd.service"

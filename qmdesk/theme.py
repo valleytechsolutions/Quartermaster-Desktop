@@ -13,7 +13,7 @@ TOKENS = ("BG", "PANEL", "RAISED", "LINE", "TEXT", "MUTED", "FAINT", "GOLD", "GO
           "GREEN", "AMBER", "RED", "BLUE", "VIOLET", "CYAN", "PINK", "ORANGE", "LIME", "YELLOW",
 
           "OK_BG", "OK_LINE", "WARN_BG", "WARN_LINE", "BAD_BG", "BAD_LINE", "DANGER_BG", "DANGER_HOVER",
-          "TOTAL", "SIG_MID", "MARK_EDGE", "PLAN", "MAP_BG", "MAP_EMPTY", "MAP_GRID", "RADAR_IN", "RADAR_OUT")
+          "TOTAL", "SIG_MID", "MARK_EDGE", "PLAN", "MAP_BG", "MAP_EMPTY", "MAP_GRID", "RADAR_IN", "RADAR_OUT", "TOP_LINE")
 MAP_KEYS = ("land", "green", "water", "waterline", "building", "path", "minor", "major", "highway", "rail",
             "boundary", "label", "place", "halo")
 
@@ -70,20 +70,22 @@ THEMES = {
                 "highway": "#7d6b3a", "rail": "#3d3e44", "boundary": "#5a5266", "label": "#a3a6ad",
                 "place": "#e2e3e6", "halo": "#111214"},
     },
-    # The territory game: near black with a green cast and a bright lime accent, like a live battle map.
+    # The WDGWars look, from the colours its maker uses in WDGoNG: blue-black glass, a teal accent, magenta and
+    # purple for the second voice, neon green for good news. Our own layout; only the colours are borrowed.
     "wdgwars": {
-        "name": "WDGWars", "dark": True, "about": "Battle-map black with a lime accent, for territory runs.",
-        "BG": "#090b09", "PANEL": "#101410", "RAISED": "#171c17", "LINE": "#233023", "TEXT": "#e3eee1",
-        "MUTED": "#8d9e8b", "FAINT": "#566453", "GOLD": "#b4f22c", "GOLD_DIM": "#5b7c14", "ON_ACCENT": "#0d1400",
-        "ACCENT_HOVER": "#c9ff52", "ACCENT_TINT": "#1d290b", "ALT": "#121812",
-        "GREEN": "#2fd27a", "AMBER": "#ffb020", "RED": "#ff4d5e", "BLUE": "#4da3ff", "VIOLET": "#a77bff",
-        "CYAN": "#33d6e0", "PINK": "#ff5ad1", "ORANGE": "#ff7a45", "LIME": "#d4e85a", "YELLOW": "#f5c518",
-        "SIG_MID": "#f5c518", "MARK_EDGE": "#0d1400", "PLAN": "#c38bff", "RADAR_IN": "#121a0e",
-        "RADAR_OUT": "#090b09", "TILE_SHADE": 135,
-        "MAP": {"land": "#0f130f", "green": "#132315", "water": "#0b1e25", "waterline": "#15363f",
-                "building": "#1b221b", "path": "#263026", "minor": "#314031", "major": "#4d5f4b",
-                "highway": "#6b7d26", "rail": "#2e352e", "boundary": "#4b5d2a", "label": "#98a896",
-                "place": "#dfe9dc", "halo": "#090b09"},
+        "name": "WDGWars", "dark": True, "about": "Blue-black with teal and magenta, the WDGWars colours.",
+        "BG": "#05070a", "PANEL": "#0d131d", "RAISED": "#141c29", "LINE": "#1c2a3e", "TEXT": "#e8f0f8",
+        "MUTED": "#9fb0c3", "FAINT": "#5c6b7d", "GOLD": "#22d3db", "GOLD_DIM": "#13757a", "ON_ACCENT": "#021417",
+        "ACCENT_HOVER": "#5fe6ec", "ACCENT_TINT": "#0b2a33", "ALT": "#0a1018",
+        "GREEN": "#39ff88", "AMBER": "#ffb020", "RED": "#ff3b30", "BLUE": "#3c78ff", "VIOLET": "#b23bd6",
+        "CYAN": "#82dcff", "PINK": "#ff2e88", "ORANGE": "#ff7a45", "LIME": "#9dff5a", "YELLOW": "#ffe650",
+        "TOP_LINE": "#b23bd6", "SIG_MID": "#ffe650", "MARK_EDGE": "#05070a", "PLAN": "#ff3df0",
+        "RADAR_IN": "#0b1a24", "RADAR_OUT": "#05070a", "TILE_SHADE": 140,
+        "MESHTASTIC": "#39ff88", "MESHCORE": "#ffb020",
+        "MAP": {"land": "#0a1018", "green": "#0c1c1d", "water": "#06182a", "waterline": "#103452",
+                "building": "#121b28", "path": "#1b2738", "minor": "#24344a", "major": "#2f4a66",
+                "highway": "#1f8f99", "rail": "#232f40", "boundary": "#6b2a6e", "label": "#7f9bb3",
+                "place": "#e8f0f8", "halo": "#05070a"},
     },
     # Field kit: olive drab and sand, the colours of a recon case.
     "tactical": {
@@ -160,10 +162,13 @@ def palette(key):
     t.setdefault("DANGER_BG", mix(t["RED"], panel, 0.17))
     t.setdefault("DANGER_HOVER", mix(t["RED"], panel, 0.25))
     t.setdefault("TOTAL", t["GOLD"])
+    t.setdefault("TOP_LINE", t["LINE"])         # the rule under the top bar
     t.setdefault("HEAT_LEVEL", 1.0)
     # The two LoRa mesh networks: Meshtastic green and MeshCore orange, darker on a light theme.
     t.setdefault("MESHTASTIC", "#67ea94" if t["dark"] else "#16834a")
     t.setdefault("MESHCORE", "#ff9a1f" if t["dark"] else "#b25c00")   # how bright the heat map is: the night theme turns it down
+    # Military and other state aircraft: one colour of their own, apart from the height colours.
+    t.setdefault("MILITARY", t["CYAN"])
     # Aircraft by height, low to high: green, lime, yellow, orange, pink, violet.
     t.setdefault("ALTITUDE", tuple(t[k] for k in ("GREEN", "LIME", "YELLOW", "ORANGE", "PINK", "VIOLET")))
     t.setdefault("MAP_BG", mix(t["MAP"]["land"], t["BG"], 0.45))
@@ -262,7 +267,7 @@ QPushButton#quit:hover { background: %(DANGER_BG)s; color: %(RED)s; }
 QPushButton#update[available="true"] { color: %(ON_ACCENT)s; background: %(GOLD)s; border-color: %(GOLD)s; }
 QPushButton#update[available="true"]:hover { background: %(ACCENT_HOVER)s; }
 
-#topbar { background: %(PANEL)s; border-bottom: 1px solid %(LINE)s; }
+#topbar { background: %(PANEL)s; border-bottom: 1px solid %(TOP_LINE)s; }
 #pageTitle { font-weight: 700; }
 #chip { background: %(RAISED)s; border: 1px solid %(LINE)s; border-radius: 11px; padding: 3px 10px;
         color: %(MUTED)s; }
@@ -329,6 +334,11 @@ QHeaderView::section {
 }
 QTableCornerButton::section { background: %(RAISED)s; border: none; }
 
+QSlider { min-height: 26px; }
+QSlider::groove:horizontal { height: 6px; background: %(LINE)s; border-radius: 3px; }
+QSlider::sub-page:horizontal { background: %(GOLD)s; border-radius: 3px; }
+QSlider::handle:horizontal { background: %(TEXT)s; border: 2px solid %(GOLD)s; width: 18px; height: 18px;
+                             margin: -8px 0; border-radius: 11px; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar::handle:vertical { background: %(LINE)s; border-radius: 4px; min-height: 30px; }
 QScrollBar::handle:vertical:hover { background: %(FAINT)s; }

@@ -61,6 +61,27 @@ def fix_command(item):
     return ""
 
 
+def gps_ports_words(likely, gps, valid=False):
+    """The receivers seen, and while there is no fix, why the GPS is not reading each one and what gpsd said: the
+    port can be busy, closed to your user, or quiet at every speed."""
+    why = dict(getattr(gps, "why", None) or {})
+    lines = []
+    for g in likely:
+        line = "%s on %s" % (g["label"], g["path"])
+        reason = why.get(g["path"])
+        if not valid and reason and reason != "reading":
+            line += ": " + reason
+        lines.append(line)
+    words = ("Receivers: " + ", ".join(lines)) if lines else "No USB GPS seen. gpsd is used if it runs."
+    state = getattr(gps, "gpsd_state", "")
+    if not valid and state and state not in ("not running", "reading"):
+        words += "\ngpsd: %s." % state
+        if likely and state.startswith("running"):
+            words += " gpsd may be holding the receiver: set GPS source to gpsd in Settings, or stop it with " \
+                     "sudo systemctl disable --now gpsd.socket gpsd"
+    return words
+
+
 class HardwarePage(Page):
     title = "Hardware"
 
@@ -205,8 +226,7 @@ class HardwarePage(Page):
             self.s_gps.set("No fix", "%d receiver%s" % (len(likely), "" if len(likely) == 1 else "s"))
             self.gps.setText("No fix yet. Source: %s. Outdoors a fix takes about a minute." % (
                 fix.get("source") or ctl.cfg.get("gps_source", "auto")))
-        self.gps_ports.setText("Receivers: " + ", ".join("%s on %s" % (g["label"], g["path"]) for g in likely)
-                               if likely else "No USB GPS seen. gpsd is used if it runs.")
+        self.gps_ports.setText(gps_ports_words(likely, ctl.gps, fix.get("valid")))
 
         bt = hw.bluetooth
         self.s_bt.set(str(len(bt)), "radio" if len(bt) == 1 else "radios" if bt else "None found")

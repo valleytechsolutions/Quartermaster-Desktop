@@ -82,7 +82,7 @@ def prepare(prefs):
     try:
         from PySide6.QtCore import QCoreApplication, Qt
         QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
-        import PySide6.QtWebEngineWidgets  # noqa: F401  (must come before the QApplication)
+        importlib.import_module("PySide6.QtWebEngineWidgets")    # must come before the QApplication
     except Exception as exc:
         ENGINE["failed"] = str(exc)
         return ENGINE["name"]

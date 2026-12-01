@@ -337,6 +337,47 @@ def test_a_stick_is_heard_through_meshtasticd(tmp_path):
     assert hardware.port_holder("tcp:127.0.0.1:4403") is None
 
 
+def test_meshtasticd_taken_by_another_app_is_not_fought_over(tmp_path, monkeypatch):
+    """meshtasticd serves one app at a time: each quick drop waits longer before connecting again."""
+    usb = sysfs_stick(tmp_path / "usb", "GLYTCH Mesh Mod")
+    hub = lora.Hub(tmp_path / "logs", gps=fix, threads=False, sys_usb=usb,
+                   tcp_factory=lambda host, port: FakePort(meshtastic_device))
+    assert lora.spi_sticks(usb)[0]["label"] == "Glytch Mesh Mod"
+    clock = [1000.0]
+    monkeypatch.setattr(lora.time, "monotonic", lambda: clock[0])
+    waits = []
+    for _ in range(7):
+        hub.scan_daemons(force=True)
+        radio = hub.radios["tcp:127.0.0.1:4403"]
+        radio.state = lora.GONE                        # meshtasticd closed it at once
+        radio.stop()
+        hub.lost(radio)
+        waits.append(hub._host_tries["tcp:127.0.0.1:4403"] - clock[0])
+        hub.scan_daemons()
+        assert "tcp:127.0.0.1:4403" not in hub.radios   # not again until the wait is over
+    assert waits == [6.0, 12.0, 24.0, 48.0, 96.0, 120.0, 120.0]
+    assert "one app at a time" in hub.status()["host_errors"]["127.0.0.1:4403"]
+    # A connection that lasted starts the count again.
+    hub.scan_daemons(force=True)
+    radio = hub.radios["tcp:127.0.0.1:4403"]
+    assert "127.0.0.1:4403" not in hub.status()["host_errors"]
+    radio.opened -= lora.DROP_RESET_SECONDS
+    radio.stop()
+    hub.lost(radio)
+    assert hub._host_tries["tcp:127.0.0.1:4403"] - clock[0] == 6.0
+
+
+def test_lora_udev_rules_are_sound():
+    assets = lora.Path(lora.__file__).parent / "assets"
+    rules = (assets / "71-quartermaster-lora.rules").read_text()
+    for vid in lora.LORA_VIDS:
+        assert 'ATTRS{idVendor}=="%s", ENV{ID_MM_DEVICE_IGNORE}="1"' % vid in rules
+    assert rules.count('GOTO="qm_lora_end"') == 2 and 'LABEL="qm_lora_end"' in rules
+    start = (assets / "99-quartermaster-meshtasticd.rules").read_text()
+    assert 'ATTR{idVendor}=="1a86", ATTR{idProduct}=="5512"' in start and "reset-failed meshtasticd" in start
+    assert "99-quartermaster-meshtasticd.rules" in (assets / "meshtasticd-setup.sh").read_text()
+
+
 def test_other_meshtasticd_hosts(tmp_path):
     tried = []
 

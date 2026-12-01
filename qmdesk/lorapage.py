@@ -341,6 +341,7 @@ class LoraPage(Page):
 
         self.keys = []
         self.packet_keys = []
+        self._packet_sig = None
         self._sig = None
         self._fitted = False
         self._layout = None
@@ -586,6 +587,11 @@ class LoraPage(Page):
             self.table.setItem(i, 7, cell(distance_words(away(r), units)))
 
     def _fill_packets(self, packets, now, st):
+        # Only when something new was heard: 300 rows built again every second would make the page drag.
+        sig = (st["packets"], len(packets), packets[0]["t"] if packets else None, st["logging"])
+        if sig == self._packet_sig:
+            return
+        self._packet_sig = sig
         self.packet_keys = []
         self.packets.setRowCount(len(packets))
         for i, pk in enumerate(packets):

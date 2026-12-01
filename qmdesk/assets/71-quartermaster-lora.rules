@@ -1,0 +1,13 @@
+# From Quartermaster Desktop: keep ModemManager from probing USB LoRa radios (Meshtastic and MeshCore boards) as
+# modems. Its probe holds a newly plugged radio's port for up to half a minute and sends it AT commands.
+ACTION!="add|change|move|bind", GOTO="qm_lora_end"
+SUBSYSTEM!="tty", SUBSYSTEM!="usb", GOTO="qm_lora_end"
+ATTRS{idVendor}=="239a", ENV{ID_MM_DEVICE_IGNORE}="1"
+ATTRS{idVendor}=="2886", ENV{ID_MM_DEVICE_IGNORE}="1"
+ATTRS{idVendor}=="303a", ENV{ID_MM_DEVICE_IGNORE}="1"
+ATTRS{idVendor}=="1915", ENV{ID_MM_DEVICE_IGNORE}="1"
+ATTRS{idVendor}=="2e8a", ENV{ID_MM_DEVICE_IGNORE}="1"
+ATTRS{idVendor}=="1a86", ENV{ID_MM_DEVICE_IGNORE}="1"
+ATTRS{idVendor}=="10c4", ENV{ID_MM_DEVICE_IGNORE}="1"
+ATTRS{idVendor}=="1209", ENV{ID_MM_DEVICE_IGNORE}="1"
+LABEL="qm_lora_end"

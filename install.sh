@@ -203,6 +203,20 @@ if [ "${QMDESK_NO_MESHTASTICD:-0}" != "1" ] && ! command -v meshtasticd >/dev/nu
     fi
 fi
 
+# meshtasticd set up before: start it whenever a stick is plugged in.
+if [ "${QMDESK_NO_MESHTASTICD:-0}" != "1" ] && command -v meshtasticd >/dev/null 2>&1 \
+        && ! cmp -s "$APP/qmdesk/assets/99-quartermaster-meshtasticd.rules" /etc/udev/rules.d/99-quartermaster-meshtasticd.rules; then
+    sudo install -m 0644 "$APP/qmdesk/assets/99-quartermaster-meshtasticd.rules" /etc/udev/rules.d/ \
+        && sudo udevadm control --reload-rules >/dev/null 2>&1
+fi
+
+# 6c. Keep ModemManager off USB LoRa radios, so a radio is found as soon as it is plugged in.
+rules=/etc/udev/rules.d/71-quartermaster-lora.rules
+if [ "${QMDESK_NO_HELPER:-0}" != "1" ] && ! cmp -s "$APP/qmdesk/assets/71-quartermaster-lora.rules" "$rules"; then
+    sudo install -m 0644 "$APP/qmdesk/assets/71-quartermaster-lora.rules" "$rules" \
+        && sudo udevadm control --reload-rules >/dev/null 2>&1
+fi
+
 # 7. Permission for radios, GPS and Bluetooth.
 me="$(id -un)"
 for grp in quartermaster-radio dialout netdev plugdev bluetooth; do

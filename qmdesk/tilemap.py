@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import time
 
-from PySide6.QtCore import QEasingCurve, QEvent, QLineF, QPointF, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
 from PySide6.QtGui import (QBrush, QColor, QEventPoint, QFont, QImage, QInputDevice, QPainter, QPainterPath, QPen,
                            QPolygonF, QRadialGradient)
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxyFactory, QNetworkReply, QNetworkRequest
@@ -19,7 +19,7 @@ import numpy as np
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QAbstractSpinBox, QApplication, QComboBox,
                                QLineEdit, QWidget)
 
-from . import theme
+from . import fastpath, theme
 
 TILE = 256
 MIN_ZOOM, MAX_ZOOM = 2, 19
@@ -585,9 +585,16 @@ class TileMap(QWidget):
             self._draw_pins(p)
         if wars is not None and wars.rabbits:
             self._draw_rabbits(p, wars.rabbits)
-        self.wars_key_rect = None
+        was, self.wars_key_rect = self.wars_key_rect, None
         if wars is not None and self.wars_legend:
+            place = self._key_place
             self._draw_wars_legend(p, wars)     # also while the squares load, or why there are none
+            now = self.wars_key_rect
+            both = [r for r in (was, now) if r is not None]
+            if self._key_place != place and both:
+                # Moved or cut short to clear a control just shown, or back after one was hidden: Qt repainted only
+                # where that control is, so where the key was and is now are painted again too.
+                self.update(both[0].united(both[-1]).toAlignedRect().adjusted(-2, -2, 2, 2))
         self._draw_position(p)              # you, over the key: never hidden while driving
         self._draw_overlay(p)
         p.end()
@@ -1118,13 +1125,14 @@ class TileMap(QWidget):
                 p.drawPath(path)
 
     def _wars_cells(self, p, index, colors, small):
-        """The territory's grid cells in view. They are laid into a small picture, one pixel a cell (a block of cells
-        far out, where a cell is under a pixel), which Qt stretches onto the layer a band of rows at a time: a few
-        calls however many cells there are, where drawing them one by one took a third of a second. Mercator stretches
-        rows further from the equator, so a band is only as tall as stays true to a quarter of a pixel. Axis-aligned
-        and on whole pixels, nothing needs smoothing: no seams between cells and no cell laid twice.
-        Zoomed in (13 and closer) each cell is edged too, a row to a band so the edges sit exactly on the fill, each
-        side once: the left and top of each cell, its right and bottom where it has no neighbour."""
+        """The territory's grid cells in view, laid down in a few calls however many there are (drawn one by one they
+        took a third of a second). They go into a small picture, one pixel a cell (a block of cells far out, where a
+        cell is under a pixel), whose columns and rows are put on whole device pixels here, each one rounded from
+        where its cells truly are: the picture is widened to the pixels each column covers and drawn a row at a time,
+        so Qt only ever repeats one row of pixels downwards. (Left to stretch a picture across, Qt slides its columns
+        sideways, by several pixels across a wide or high-resolution map: it steps through the picture in
+        1/65536ths of a pixel, cut short.) Axis-aligned and on whole pixels, nothing needs smoothing: no seams between
+        cells and no cell laid twice. Zoomed in (13 and closer) each cell is edged too, on the same pixels."""
         x0, y0, x1, y1 = self._view_bounds()
         zoom = self.zoom
         n = TILE * 2 ** zoom
@@ -1137,87 +1145,107 @@ class TileMap(QWidget):
                              & (cols >= math.floor(west / glng) - 1) & (cols <= math.floor(east / glng)))
         if not len(sel):
             return
-        rr, cc = rows[sel], cols[sel]
-        r_lo, c_lo = int(rr.min()), int(cc.min())
-        device = p.device()
-        dpr = device.devicePixelRatioF() if hasattr(device, "devicePixelRatioF") else 1.0
-        cell = n * min(glat, glng) / 360.0 * dpr        # device pixels across a cell, at the least
+        # From the layer's coordinates to its device pixels (its margin, and the screen's scale), and back.
+        t = p.deviceTransform()
+        sx, sy, dx, dy = t.m11(), t.m22(), t.dx(), t.dy()
+        cell = n * min(glat, glng) / 360.0 * min(sx, sy)      # device pixels across a cell, at the least
         k = 1 if cell >= 1.0 else int(math.ceil(1.0 / cell))
+        rr, cc = rows[sel], cols[sel]
+        r_lo, c_lo = int(rr.min()) // k * k, int(cc.min()) // k * k      # blocks keep their cells as the map pans
         br, bc = (rr - r_lo) // k, (cc - c_lo) // k
         h, w = int(br.max()) + 1, int(bc.max()) + 1
+        iy, ix = h - 1 - br, bc                         # north at the top
+        # Where each column and row of the picture begins on the layer, to the device pixel. Cells reaching past the
+        # layer are cut a few pixels beyond it.
+        lng = (c_lo + np.arange(w + 1) * k) * glng
+        _mx, my = mercator((r_lo + (h - np.arange(h + 1)) * k) * glat, np.zeros(h + 1))
+        X = np.clip(np.rint(((lng + 180.0) / 360.0 * n - left) * sx + dx),
+                    math.floor(x0 * sx + dx) - 8, math.ceil(x1 * sx + dx) + 8)
+        Y = np.clip(np.rint((my * n - top) * sy + dy), math.floor(y0 * sy + dy) - 8, math.ceil(y1 * sy + dy) + 8)
         # Each cell's colour, premultiplied as Qt keeps it: the team's colour at the fill's strength.
         base = 95 if small else 72
-        rgb = np.array([[c.red(), c.green(), c.blue()] for c in colors], dtype=np.int64)
+        rgb = np.array([[c.red(), c.green(), c.blue()] for c in colors], dtype=np.int64).reshape(-1, 3)
         style, share = index.cell_style[sel], index.cell_share[sel]
         alpha = np.full(len(sel), base, dtype=np.int64) if (share == 1).all() else (base * share).astype(np.int64)
         tint = (rgb[style] * alpha[:, None] + 127) // 255
-        argb = ((alpha << 24) | (tint[:, 0] << 16) | (tint[:, 1] << 8) | tint[:, 2]).astype(np.uint32)
-        grid = np.zeros((h, w), dtype=np.uint32)
-        iy, ix = h - 1 - br, bc                         # north at the top
-        grid[iy[::-1], ix[::-1]] = argb[::-1]           # where cells share a pixel, the first in the list shows
-        data = grid.tobytes()
-        image = QImage(data, w, h, w * 4, QImage.Format.Format_ARGB32_Premultiplied)
-        # Where the picture's rows and columns fall on the layer, on whole device pixels.
-        edges_lat = (r_lo + (h - np.arange(h + 1)) * k) * glat
-        _mx, my = mercator(edges_lat, np.zeros(h + 1))
-        ys = np.round((my * n - top) * dpr) / dpr
-        xa = round((((c_lo * glng) + 180.0) / 360.0 * n - left) * dpr) / dpr
-        xb = round((((c_lo + w * k) * glng + 180.0) / 360.0 * n - left) * dpr) / dpr
-        edged = not small and k == 1
-        if edged:
-            band = 1
+        at = iy * w + ix
+        grid = np.zeros(h * w, dtype=np.uint32)
+        if k == 1:
+            # A pixel a cell, never two to one: the Index keeps one cell a square.
+            grid[at] = ((alpha << 24) | (tint[:, 0] << 16) | (tint[:, 1] << 8) | tint[:, 2]).astype(np.uint32)
         else:
-            far = math.radians(min(85.0, max(abs(edges_lat[0]), abs(edges_lat[-1]))))
-            bend = n * dpr / (2 * math.pi) * math.tan(far) / math.cos(far)     # pixels per radian squared
-            step = math.radians(glat * k)
-            band = h if bend <= 0 else max(1, min(h, int(math.sqrt(8 * 0.25 / bend) / step)))
-        filled = np.zeros(h + 1, dtype=np.int64)
-        np.add.at(filled, iy + 1, 1)
-        filled = np.cumsum(filled)                      # cells in rows before each row, to skip empty bands
+            # A block's colour is made from all its cells, as they blended when drawn one by one: as strong as the
+            # share of it held, and the teams' colours mixed by how many cells each holds.
+            for shift, value in ((24, alpha), (16, tint[:, 0]), (8, tint[:, 1]), (0, tint[:, 2])):
+                part = np.bincount(at, weights=value, minlength=h * w) / float(k * k)
+                grid |= np.rint(part).astype(np.uint32) << np.uint32(shift)
+        grid = grid.reshape(h, w)
+        across = int(X[-1] - X[0])
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
-        for i0 in range(0, h, band):
-            i1 = min(h, i0 + band)
-            if filled[i1] == filled[i0] or ys[i1] < y0 or ys[i0] > y1:
-                continue
-            p.drawImage(QRectF(xa, ys[i0], xb - xa, ys[i1] - ys[i0]), image, QRectF(0, i0, w, i1 - i0))
-        if edged:
-            self._wars_edges(p, grid, iy, ix, style, share, colors, xa, xb, ys, dpr)
+        if across > 0:
+            wide = np.ascontiguousarray(np.repeat(grid, np.diff(X).astype(np.intp), axis=1))
+            image = QImage(wide.data, across, h, across * 4, QImage.Format.Format_ARGB32_Premultiplied)
+            held = np.zeros(h, dtype=bool)
+            held[iy] = True
+            xl, wl = (X[0] - dx) / sx, across / sx
+            for i in np.flatnonzero(held & (Y[1:] > Y[:-1])).tolist():
+                p.drawImage(QRectF(xl, (Y[i] - dy) / sy, wl, (Y[i + 1] - Y[i]) / sy), image,
+                            QRectF(0, i, across, 1))
+            del image                                   # it reads wide's pixels: gone before they are
+        if not small and k == 1:
+            self._wars_edges(p, (h, w), iy, ix, style, share, colors, X, Y, (sx, sy, dx, dy))
         p.restore()
-        del data                                        # the picture's pixels, kept until it was drawn
 
-    def _wars_edges(self, p, grid, iy, ix, style, share, colors, xa, xb, ys, dpr):
-        """Each visible cell's sides in its team's colour, a side two cells share drawn once. Thin lines with no
-        smoothing, on the pixels where the fill changes from cell to cell: smoothing axis-aligned lines only costs
-        time (three times as long, measured here)."""
-        h, w = grid.shape
+    def _wars_edges(self, p, shape, iy, ix, style, share, colors, X, Y, transform):
+        """Each cell's sides in its team's colour, on the very pixels where the fills change: a side is the band of
+        device pixels either side of that line, as wide as the 1.2 pixel pen cells were always edged with, so a fill
+        never shows past its edge. A side two cells share is drawn once (the top and left of every cell, its right and
+        bottom where it has no neighbour), and sides along a line meet without overlapping.
+        They are rectangles, which Qt fills a row of pixels at a time, unsmoothed: a line that thick goes through
+        Qt's stroker, and a rectangle over 95 pixels tall is shared out to Qt's threads, both far slower here, so a
+        tall side is drawn in pieces."""
+        h, w = shape
+        sx, sy, dx, dy = transform
         occupied = np.zeros((h + 1, w + 1), dtype=bool)
-        occupied[:h, :w] = grid != 0
-        open_right = ~occupied[iy, ix + 1]
-        open_below = ~occupied[iy + 1, ix]
-        # Where Qt puts each column of the stretched picture, so the edges sit on the fill.
-        xs = np.round(xa * dpr + np.arange(w + 1) * ((xb - xa) * dpr / w)) / dpr
-        alpha = (190 * share).astype(np.int64)     # the pen the cells were always edged with, unsmoothed
-        groups = {}
-        for i, (s, a) in enumerate(zip(style.tolist(), alpha.tolist())):
-            groups.setdefault((s, a), []).append(i)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        for (s, a), members in groups.items():
+        occupied[iy, ix] = True
+        right, below = occupied[iy, ix + 1], occupied[iy + 1, ix]
+        e = max(1, round(0.6 * min(sx, sy)))            # half a side, in device pixels
+        xl, xr, yt, yb = X[ix], X[ix + 1], Y[iy], Y[iy + 1]
+        # Along (the top, and the bottom where open): over the corners, short of where the next cell's own side
+        # along the same line begins. Across (the left, and the right where open): between them.
+        low, side = ~below, ~right
+        top_end = np.where(right, xr - e, xr + e)
+        low_end = np.where(right & ~occupied[iy + 1, ix + 1], xr - e, xr + e)
+        x_0 = np.concatenate([xl - e, xl[low] - e, xl - e, xr[side] - e])
+        x_1 = np.concatenate([top_end, low_end[low], xl + e, xr[side] + e])
+        y_0 = np.concatenate([yt - e, yb[low] - e, yt + e, yt[side] + e])
+        y_1 = np.concatenate([yt + e, yb[low] + e, yb - e, yb[side] - e])
+        kind = style.astype(np.int64) * 256 + (190 * share).astype(np.int64)    # colour, and how strongly
+        kind = np.concatenate([kind, kind[low], kind, kind[side]])
+        keep = (x_1 > x_0) & (y_1 > y_0)
+        x_0, x_1, y_0, y_1, kind = x_0[keep], x_1[keep], y_0[keep], y_1[keep], kind[keep]
+        # Pieces of no more than 64 rows.
+        pieces = np.ceil((y_1 - y_0) / 64.0).astype(np.intp)
+        if (pieces > 1).any():
+            first = np.repeat(np.cumsum(pieces) - pieces, pieces)
+            nth = np.arange(int(pieces.sum())) - first
+            x_0, x_1, kind = np.repeat(x_0, pieces), np.repeat(x_1, pieces), np.repeat(kind, pieces)
+            start = np.repeat(y_0, pieces) + 64.0 * nth
+            y_1 = np.minimum(start + 64.0, np.repeat(y_1, pieces))
+            y_0 = start
+        order = np.argsort(kind, kind="stable")
+        x_0, x_1, y_0, y_1, kind = x_0[order], x_1[order], y_0[order], y_1[order], kind[order]
+        cuts = (np.flatnonzero(np.diff(kind)) + 1).tolist()
+        p.setPen(Qt.PenStyle.NoPen)
+        for a, b in zip([0] + cuts, cuts + [len(kind)]):
+            s, strength = divmod(int(kind[a]), 256)
             edge = QColor(colors[s])
-            edge.setAlpha(a)
-            p.setPen(QPen(edge, 1.2))
-            lines = []
-            for i in members:
-                r, c = int(iy[i]), int(ix[i])
-                xl, xr, yt, yb = xs[c], xs[c + 1], ys[r], ys[r + 1]
-                lines.append(QLineF(xl, yt, xr, yt))
-                lines.append(QLineF(xl, yt, xl, yb))
-                if open_right[i]:
-                    lines.append(QLineF(xr, yt, xr, yb))
-                if open_below[i]:
-                    lines.append(QLineF(xl, yb, xr, yb))
-            p.drawLines(lines)
+            edge.setAlpha(strength)
+            p.setBrush(edge)
+            p.drawRects(fastpath.rects((x_0[a:b] - dx) / sx, (y_0[a:b] - dy) / sy, (x_1[a:b] - dx) / sx,
+                                       (y_1[a:b] - dy) / sy))
 
     def _wars_rows(self, wars, bounds):
         """The key's rows, and when the squares on screen were last heard of: counted again only when they can have
@@ -1257,20 +1285,22 @@ class TileMap(QWidget):
             if team == mine:
                 text = "★ " + text
             chips.append((text, color, fm.horizontalAdvance(text) + 24))
-        # As many as fit on one line, then "+N", then the note: the note always shows, the chips make room for it.
-        note_w = fm.horizontalAdvance(note) + (16 if chips else 12) if note else 0
-        shown, used = [], 0
-        for i, chip in enumerate(chips):
-            extra = (0 if i == len(chips) - 1 else fm.horizontalAdvance("+%d" % (len(chips) - i - 1)) + 14) + note_w
-            if used + chip[2] + extra > room and shown:
-                break
-            shown.append(chip)
-            used += chip[2] + 4
-        more = len(chips) - len(shown)
-        more_w = fm.horizontalAdvance("+%d" % more) + 14 if more else 0
         h = fm.height() + 8
         x, y = 8.0, self.height() - h - 8 - self.legend_lift - lift
-        width = used + more_w + note_w + 4
+        shown, more, more_w, note, note_w, width = self._key_fit(fm, chips, note, room)
+        top = self._key_top(QRectF(x - 2, y - 2, width, h + 4))
+        self._key_place = None if top == y - 2 else top
+        if top is None:
+            # No room clear of the controls above it either (a short map): it keeps its row and ends before the
+            # first of them, with fewer teams and its words cut short. With no room even for that, it waits for
+            # them to go (the Follow me pill goes by itself).
+            room = min(room, self._key_room(QRectF(x - 2, y - 2, width, h + 4)) - 8)
+            shown, more, more_w, note, note_w, width = self._key_fit(fm, chips, note, room, squeeze=True)
+            self._key_place = ("short", room)
+            if width > room + 8:
+                return
+            top = y - 2
+        y = top + 2
         self.wars_key_rect = QRectF(x - 2, y - 2, width, h + 4)
         p.setPen(QPen(theme.qcolor(theme.LINE, 200), 1))
         p.setBrush(theme.qcolor(theme.BG, 215))
@@ -1296,6 +1326,58 @@ class TileMap(QWidget):
                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, note)
 
     legend_lift = 0               # pages move the key up when something else sits in the bottom corner
+    _key_place = None             # what moved the key last time it was laid out (None: nothing did)
+
+    @staticmethod
+    def _key_fit(fm, chips, note, room, squeeze=False):
+        """What of the key fits in room px: (chips shown, how many not, the room "+N" takes, the note, the room it
+        takes, the key's width, at most room + 8). As many chips as fit on one line, then "+N", then the note: the
+        note always shows, the chips make room for it. Squeezed (beside a control on a short map), the note is cut
+        short with "…" to make room for the first chip, or to fit at all; with no room for a team, or for a few
+        words when no team is on screen, the key is wider than that."""
+        note_w = fm.horizontalAdvance(note) + (16 if chips else 12) if note else 0
+        shown, used = [], 0
+        for i, chip in enumerate(chips):
+            plus = 0 if i == len(chips) - 1 else fm.horizontalAdvance("+%d" % (len(chips) - i - 1)) + 14
+            if shown and used + chip[2] + plus + note_w > room or squeeze and chip[2] + plus > room:
+                break
+            shown.append(chip)
+            used += chip[2] + 4
+        more = len(chips) - len(shown)
+        more_w = fm.horizontalAdvance("+%d" % more) + 14 if more else 0
+        if squeeze and note and used + more_w + note_w > room + 4:
+            pad = 16 if chips else 12
+            note = fm.elidedText(note, Qt.TextElideMode.ElideRight, int(room + 4 - used - more_w - pad))
+            if len(note) < 6:               # a letter or four and "…" say nothing
+                note = ""
+            note_w = fm.horizontalAdvance(note) + pad if note else 0
+        if squeeze and not (shown if chips else note):
+            return [], len(chips), 0, "", 0, room + 9
+        return shown, more, more_w, note, note_w, used + more_w + note_w + 4
+
+    def _controls(self):
+        """Where the controls lying on the map are (the Wardrive page's Follow me and Guide me pills, its readout,
+        zoom buttons and the rest), with a little room around each."""
+        return [QRectF(c.geometry()).adjusted(-2, -2, 2, 2) for c in self.children()
+                if isinstance(c, QWidget) and not c.isWindow() and c.isVisibleTo(self)]
+
+    def _key_top(self, rect):
+        """Where the top of the key goes: where it was laid out (rect), or, when it would cover a control on the map,
+        just above it. None: there is no room clear of them all on the map."""
+        controls = self._controls()
+        top = rect.top()
+        while True:
+            hit = [c.top() for c in controls if c.intersects(rect.translated(0, top - rect.top()))]
+            if not hit:
+                return top
+            top = min(hit) - rect.height()
+            if top < 0:
+                return None
+
+    def _key_room(self, rect):
+        """How wide the key can be in its row (rect) before the first control in it."""
+        row = QRectF(rect.left(), rect.top(), self.width() - rect.left(), rect.height())
+        return min([c.left() for c in self._controls() if c.intersects(row)] + [self.width()]) - rect.left()
 
     def _draw_rabbits(self, p, rabbits):
         """WDGWars White Rabbit targets: a ring and a dot, named when the map is close in."""

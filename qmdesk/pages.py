@@ -779,6 +779,9 @@ def system_text(ctl, plain=False):
              ("System", release or platform.platform(terse=True)), ("Machine", platform.machine()),
              ("Python", platform.python_version()), ("Qt", "%s (PySide6 %s)" % (qVersion(), PySide6.__version__)),
              ("Theme", getattr(theme, "NAME", "default"))]
+    from . import hackberry
+    if hackberry.detect() or hackberry.is_cm5():
+        parts.insert(3, ("Device", hackberry.NAME if hackberry.detect() else "Raspberry Pi Compute Module 5"))
     sep = "\n" if plain else "  ·  "
     return sep.join("%s %s" % (k, v) for k, v in parts if v)
 

@@ -6,7 +6,7 @@ import time
 import html
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
                                QMainWindow,
                                QGraphicsOpacityEffect, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpacerItem, QStackedWidget,
@@ -28,7 +28,7 @@ from .settingspage import SettingsPage
 from .sightingspage import SightingsPage
 from .statspage import StatsPage
 from .wardrive import WardrivePage
-from .widgets import Banner, BatteryChip, Chip, ElideLabel, fmt_time, label, shape_of
+from .widgets import Banner, BatteryChip, Chip, ElideLabel, fmt_time, is_square, label, shape_of
 
 NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "✛", FoxhuntPage),
        (SDR, "✈", SdrPage), ("LoRa", "⌇", LoraPage), ("Plan", "⤳", PlanPage),
@@ -40,6 +40,7 @@ SIDE_WIDE, SIDE_RAIL = 212, 62
 TOAST_ICONS = {"GREEN": "✓", "AMBER": "!", "RED": "✕", "GOLD": "●"}   # looked up in the theme in use
 SIDE_AUTO = 1100            # narrower windows start with the side bar folded to icons
 KEYS = (("Anywhere", (("F5", "Start or stop the wardrive"), ("Alt+1 … Alt+0", "Go to a page"),
+                      ("Alt+N  /  Alt+P", "The next or the last page"),
                       ("Ctrl+B", "Narrow or wide side bar"), ("F11", "Full screen or window"),
                       ("Ctrl+Shift+R", "Turn the screen a quarter, clockwise"),
                       ("F1", "These shortcuts"), ("Ctrl+Q", "Quit"))),
@@ -232,6 +233,11 @@ class MainWindow(QMainWindow):
         self.chip_battery = BatteryChip()
         self.chip_battery.hide()
         self._battery_read = 0.0
+        from . import hackberry
+        screen = QGuiApplication.primaryScreen()
+        size = screen.size() if screen is not None else None
+        self.hackberry = (not getattr(ctl, "demo", False) and
+                          hackberry.detect((size.width(), size.height()) if size is not None else None))
         self._battery_percent = None
         self._battery_shown = False
         for chip in (self.chip_gps, self.chip_scan, self.chip_up, self.chip_battery, self.chip_clock):
@@ -274,6 +280,9 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+B"), self, activated=self.toggle_sidebar)
         QShortcut(QKeySequence("F5"), self, activated=self.pages["Wardrive"].toggle)
         QShortcut(QKeySequence("F1"), self, activated=self.show_keys)
+        # The next and the last page, for keyboards with no number row (the HackberryPi's BlackBerry keyboard).
+        QShortcut(QKeySequence("Alt+N"), self, activated=lambda: self.step_page(1))
+        QShortcut(QKeySequence("Alt+P"), self, activated=lambda: self.step_page(-1))
         # Turning the screen: Settings > Display, Ctrl+Shift+R, or Automatic with the device's own sensor.
         from .rotation import Rotation
         self.rotation = Rotation(self, ctl.prefs)
@@ -445,7 +454,9 @@ class MainWindow(QMainWindow):
         title = self.title.fontMetrics().horizontalAdvance(self.title.text()) + 24
         now_two = self.chip_row.indexOf(self.chips) >= 0
         slack = 40 if now_two else 0        # so a chip changing its words does not flip the header every second
-        two = title + chips + actions > self.topbar.width() - 34 - slack and self.height() >= 640
+        # A small square screen keeps to one row and lets the least needed chips step aside: its height is worth more.
+        two = (title + chips + actions > self.topbar.width() - 34 - slack and self.height() >= 640
+               and not is_square(self.width(), self.height()))
         if two != now_two:
             if two:
                 self.top.removeWidget(self.chips)
@@ -529,6 +540,23 @@ class MainWindow(QMainWindow):
         if color and self.rec.styleSheet() != "color: %s;" % color:
             self.rec.setStyleSheet("color: %s;" % color)     # a style sheet pass only when the colour changes
 
+    def step_page(self, step):
+        names = [name for name in self.navs if not self.navs[name].isHidden()] or list(self.navs)
+        current = next((n for n in names if self.pages.get(n) is self.stack.currentWidget()), None)
+        if current is None:
+            # A tab of the ADS-B page: step from the page it belongs to.
+            current = next((n for n in names if self.navs[n].isChecked()), names[0])
+        self.open_page(names[(names.index(current) + step) % len(names)])
+
+    def normal_size(self):
+        """The size of the window when it leaves full screen: 1280 x 800, or the whole screen when it is smaller
+        (the HackberryPi's is 720 x 720)."""
+        screen = self.screen()
+        room = screen.availableGeometry() if screen is not None else None
+        if room is None or room.width() <= 0:
+            return 1280, 800
+        return min(1280, room.width()), min(800, room.height())
+
     def show_keys(self):
         """Every keyboard shortcut on one card (F1)."""
         if getattr(self, "_keys", None) is None:
@@ -560,7 +588,7 @@ class MainWindow(QMainWindow):
         elif self.isFullScreen() and not self._map_was & Qt.WindowState.WindowFullScreen:
             self.setWindowState(self._map_was)
             if not self._map_was & Qt.WindowState.WindowMaximized and self.width() < 400:
-                self.resize(1280, 800)
+                self.resize(*self.normal_size())
 
     def toggle_full_screen(self):
         if self._map_full:
@@ -569,7 +597,7 @@ class MainWindow(QMainWindow):
         if self.isFullScreen():
             self.showNormal()
             if self.width() < 400:
-                self.resize(1280, 800)
+                self.resize(*self.normal_size())
         else:
             self.showFullScreen()
 
@@ -764,6 +792,9 @@ class MainWindow(QMainWindow):
         self._battery_read = now
         from . import battery
         state = battery.read(self.battery_root or battery.ROOT)
+        if state is None and self.hackberry and self.battery_root is None:
+            from . import hackberry
+            state = hackberry.read_gauge()       # its fuel gauge, read straight from the I2C bus
         if state is None:
             self.chip_battery.hide()
             self._battery_shown = False

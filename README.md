@@ -21,6 +21,17 @@ curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-D
 It asks for your password, installs everything, and puts **Quartermaster Desktop** in your apps menu and on your
 desktop. Log out and back in once if it says so, so the app can use your radios, GPS and Bluetooth.
 
+### Hackberry app (HackberryPi CM5)
+
+On a HackberryPi CM5 with the 64-bit Raspberry Pi OS, Debian or Kali, use this line instead. It installs the same
+app laid out for the 720 x 720 screen, with the battery gauge and the BlackBerry keyboard set up:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/hackberry.sh | bash
+```
+
+More in the [HackberryPi page of the wiki](docs/HackberryPi.md).
+
 ## Update
 
 Press **Update** at the bottom of the side bar, just above Quit. It turns gold when a new version is out, installs it

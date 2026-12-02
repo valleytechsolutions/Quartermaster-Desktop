@@ -98,9 +98,10 @@ def main(argv=None):
     if args.windowed:
         try:
             x, y, w, h = (int(v) for v in args.geometry.split(","))
-            window.setGeometry(x, y, max(w, 960), max(h, 600))
+            room = window.normal_size()     # a small screen (the HackberryPi's 720 x 720) holds no bigger window
+            window.setGeometry(x, y, min(max(w, 960), room[0]), min(max(h, 600), room[1]))
         except ValueError:
-            window.resize(1280, 800)
+            window.resize(*window.normal_size())
         window.show()
     else:
         window.showFullScreen()

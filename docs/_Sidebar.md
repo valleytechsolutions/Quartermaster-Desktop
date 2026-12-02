@@ -2,6 +2,7 @@
 
 - [Home](Home.md)
 - [Install](Install.md)
+  - [HackberryPi CM5](HackberryPi.md)
 - [Getting started](Getting-started.md)
 - [Wardrive](Wardrive.md)
 - [Recon and Foxhunt](Recon-and-Foxhunt.md)

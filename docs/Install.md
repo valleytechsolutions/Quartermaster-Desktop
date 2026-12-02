@@ -4,6 +4,8 @@ Quartermaster Desktop runs on **Parrot OS, Kali, Debian 12 and 13 (trixie), Ubun
 Armbian and Fedora (44 and later)**, on x86-64 (Intel N100 and up) and 64-bit ARM (Raspberry Pi 4 and 5, most Armbian
 boards). The same line installs it on all of them: it uses `apt` on the Debian family and `dnf` on Fedora.
 
+On a **HackberryPi CM5**, use the [Hackberry app](HackberryPi.md) line instead.
+
 ## The short way
 
 Open a terminal, paste this line and press Enter. In a Linux terminal, paste with **Ctrl+Shift+V**.

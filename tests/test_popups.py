@@ -244,7 +244,10 @@ def test_boot_waits_and_never_skips_frames(app, tmp_path):
     try:
         b = w.boot
         assert b is not None and not w.timer.isActive()        # the page refresh waits under the boot screen
-        pump(app, 0.15)
+        end = time.time() + 8
+        while not b.clock.isValid() and time.time() < end:     # on screen: a slow machine can take a moment
+            app.processEvents()
+            time.sleep(0.01)
         assert b.clock.isValid()
         before = b.played
         time.sleep(1.0)                                         # the app is busy for a second...

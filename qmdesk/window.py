@@ -315,6 +315,7 @@ class MainWindow(QMainWindow):
             # The once-a-second refresh of every chip and page waits under the boot screen (nothing it draws can be
             # seen yet), so the animation has the screen to itself. Scanning itself is not held up.
             self.timer.stop()
+            self._held_for_boot = True
             QTimer.singleShot(0, self.boot.start)
         else:
             QTimer.singleShot(0, self._booted)
@@ -369,9 +370,11 @@ class MainWindow(QMainWindow):
 
     def _booted(self):
         self.boot = None
-        if not self.timer.isActive():
-            self.refresh()
-            self.timer.start(1000)
+        if getattr(self, "_held_for_boot", False):
+            self._held_for_boot = False
+            if self.isVisible():        # not when the app was closed while the boot screen played
+                self.refresh()
+                self.timer.start(1000)
         if self.pages["Wardrive"].resume_guidance():
             self.toast("Directions picked up where you left the plan")
         if self.ctl.cfg.get("auto_start") and not self.ctl.wardriving:

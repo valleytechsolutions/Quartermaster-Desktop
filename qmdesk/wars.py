@@ -1290,8 +1290,13 @@ class Wars(QObject):
             return LOADING, False
         if self.territory_failed:
             return {"offline": "WDGWars offline", "busy": "WDGWars busy"}.get(self.note, "WDGWars not answering"), True
-        if not self.territory_when or (bounds is not None and not covers(self.territory_area, area(bounds))):
-            return LOADING, False           # asked as soon as the map rests
+        if not self.territory_when:
+            return LOADING, False
+        # Not asked about here yet: asked as soon as the map rests. A view wider than MAX_SPAN is never asked about
+        # whole (only around where you are), so what was asked is all there is to wait for.
+        if bounds is not None and bounds[2] - bounds[0] <= MAX_SPAN and bounds[3] - bounds[1] <= MAX_SPAN and \
+                not covers(self.territory_area, area(bounds)):
+            return LOADING, False
         return "No WDGWars squares here", False
 
     def stop(self):

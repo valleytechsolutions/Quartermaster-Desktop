@@ -676,6 +676,8 @@ def test_the_key_says_loading_updating_or_how_old_and_fits_a_small_screen(app, t
     assert seen == int(two_pm) and layer.key_words(False, view, seen) == ("", False)
     assert layer.key_words(True, view) == ("No WDGWars squares here", False)
     assert layer.key_words(True, (45.0, -100.0, 45.1, -99.9)) == (wars.LOADING, False)    # not asked about yet
+    # Zoomed out wider than MAX_SPAN only the ground around you is asked about: there is nothing more to wait for.
+    assert layer.key_words(True, (0.0, 0.0, 40.0, 50.0)) == ("No WDGWars squares here", False)
     # Asked again: updating.
     layer.asking = True
     assert layer.key_words(False, view, seen) == ("updating…", False) and "updating…" in layer.words()

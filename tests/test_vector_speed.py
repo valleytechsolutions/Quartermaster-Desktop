@@ -277,6 +277,26 @@ def edge_tile():
             + layer("places", [(1, {"kind": "town", "name": "Edgeton"}, [[(1536, 1536)]])]))
 
 
+def coast_tile(n):
+    """A stretch of coast: the sea and the wood on the land each a ring of n points along a wavy shore right across
+    the tile (the wood's shore a little off the sea's, as in real data), and on the land a lake with two islands and
+    a wood with a clearing: rings inside rings, which stay holes."""
+    def shore(seed):
+        rnd = random.Random(seed)
+        return [(-64 + i * 4224 // (n - 1), 2048 + int(600 * math.sin(i * 40 / (n - 1))) + rnd.randrange(-40, 40))
+                for i in range(n)]
+
+    def circle(cx, cy, r, count):
+        return [(int(cx + r * math.cos(a * 2 * math.pi / count)), int(cy + r * math.sin(a * 2 * math.pi / count)))
+                for a in range(count)]
+    sea = shore(1) + [(4160, 4160), (-64, 4160)]
+    wood = shore(2)[::-1] + [(-64, -64), (4160, -64)]
+    lake = [circle(1200, 800, 600, n // 4), circle(1000, 700, 150, 200), circle(1500, 950, 120, 200)]
+    copse = [circle(3000, 900, 500, n // 8), circle(3050, 850, 200, 300)]
+    return (layer("landcover", [(3, {"class": "wood"}, [wood]), (3, {"class": "wood"}, copse)])
+            + layer("water", [(3, {"class": "ocean"}, [sea]), (3, {"class": "lake"}, lake)]))
+
+
 def pixels(image):
     image = image.convertToFormat(QImage.Format.Format_ARGB32)
     a = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(image.height(), image.bytesPerLine())
@@ -328,6 +348,71 @@ def test_a_busy_tile_drawn_as_before(tiles):
                                    (17, 8, 3, 4, 1.0), (17, 8, 5, 6, 2.0)):
         assert_same_look(old_render(layers, zoom, dx, dy, k, scale), vector.draw(prepared, zoom, dx, dy, k, scale),
                          "dense z%d (%d, %d) x%g" % (zoom, dx, dy, scale))
+
+
+def test_a_coast_drawn_as_before(app, monkeypatch):
+    """Big shapes of many points (the sea, a wood, a lake with islands) are drawn strip by strip, each strip given
+    only the stretch of a ring near it: the view tiles along the shore look as they did, holes and all."""
+    blob = coast_tile(6000)
+    layers, prepared = vector.decode(blob), vector.prepare_tile(blob)
+    strips = []
+    real = vector._bands
+    monkeypatch.setattr(vector, "_bands", lambda v, sizes, cuts, margin: strips.append(len(cuts) > 2)
+                        or real(v, sizes, cuts, margin))
+    for zoom, k in ((14, 1), (15, 2), (16, 4), (17, 8)):
+        for dy in sorted({y * k // 4096 for y in (1500, 2048, 2600)}):          # the view tiles the shore crosses
+            for dx in sorted({0, k // 2, k - 1}):
+                for scale in (1.0, 2.0):
+                    assert_same_look(old_render(layers, zoom, dx, dy, k, scale),
+                                     vector.draw(prepared, zoom, dx, dy, k, scale),
+                                     "coast z%d (%d, %d) x%g" % (zoom, dx, dy, scale))
+    assert any(strips)
+
+
+def inside(xs, ys, sizes, px, py):
+    """Whether each point (px, py) is inside the rings, even-odd (as the map fills them): how many edges a line from
+    it to the right crosses."""
+    starts = np.cumsum(sizes) - sizes
+    after = np.arange(len(xs)) + 1
+    after[starts + sizes - 1] = starts
+    ax, ay, bx, by = xs[None, :], ys[None, :], xs[after][None, :], ys[after][None, :]
+    px, py = px[:, None], py[:, None]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cross = ((ay > py) != (by > py)) & (ax + (py - ay) * (bx - ax) / (by - ay) > px)
+    return cross.sum(axis=1) % 2 == 1
+
+
+def test_rings_cut_to_bands_cover_the_same(app):
+    """Each band (a strip, or the view tile) gets only the points of a ring that it needs: inside it, every ring
+    covers just what it did, holes and crossings and all, and a big ring gives each band about its own share."""
+    rnd = np.random.default_rng(3)
+    rings = []
+    t = np.linspace(0, 1, 3000)
+    rings.append(np.c_[-100 + 456 * t, 128 + 120 * np.sin(t * 60) + rnd.uniform(-8, 8, 3000)])     # a shore ...
+    rings[-1] = np.r_[rings[-1], [[356, 400], [-100, 400]]]                                         # ... and the sea
+    a = np.linspace(0, 2 * np.pi, 800, endpoint=False)
+    rings.append(np.c_[128 + 300 * np.cos(a), 128 + 300 * np.sin(5 * a) * np.cos(a)])               # crosses itself
+    rings.append(np.c_[100 + 30 * np.cos(a[::8]), 60 + 30 * np.sin(a[::8])])                        # a small one
+    rings.append(np.c_[100 + 10 * np.cos(a[::16]), 60 + 10 * np.sin(a[::16])])                      # its hole
+    rings.append(np.array([[-900.0, -900], [900, -900], [900, 900], [-900, 900]]))                  # far around
+    rings.append(np.array([[300.0, 600], [310, 650], [290, 640]]))                                  # all below
+    xs = np.concatenate([r[:, 0] for r in rings])
+    ys = np.concatenate([r[:, 1] for r in rings])
+    sizes = np.array([len(r) for r in rings])
+    px, py = rnd.uniform(-20, 276, 600), rnd.uniform(-20, 276, 600)
+    for margin in (0.0, 2.0):
+        cuts = np.array([0.0, 64, 128, 192, 256])
+        first, last = vector._bands(ys, sizes, cuts, margin)
+        for i in range(4):
+            kx, ky, ks = vector._kept(xs, ys, sizes, (first <= i) & (last >= i))
+            here = (py >= cuts[i] - margin) & (py <= cuts[i + 1] + margin)
+            assert np.array_equal(inside(kx, ky, ks, px[here], py[here]), inside(xs, ys, sizes, px[here], py[here]))
+            assert len(kx) < len(xs) / 2 and ks.min() >= 3 and not ((ky >= 600) & (ky <= 650)).any()
+    cx, cy, cs = vector._crop(xs, ys, sizes, -2, -2, 258, 258)
+    assert len(cx) < len(xs) * 0.6 and cs.min() >= 3 and not ((cy >= 600) & (cy <= 650)).any()
+    here = (px >= -2) & (px <= 258) & (py >= -2) & (py <= 258)
+    assert np.array_equal(inside(cx, cy, cs, px[here], py[here]), inside(xs, ys, sizes, px[here], py[here]))
+    assert vector._crop(xs, ys, sizes, -1000, -1000, 1000, 1000)[0] is xs        # all inside: nothing to leave out
 
 
 def test_what_reaches_over_an_edge_is_drawn(tiles):
@@ -552,6 +637,38 @@ def test_overzoomed_view_tiles_are_fast(tiles):
         old.append(time.perf_counter() - start)
     assert first_s < 0.6 and each < 0.2, (first_s, each)
     assert each < min(old) / 2, (each, old)
+
+
+def test_big_detailed_shapes_are_not_drawn_over_and_over(app, monkeypatch):
+    """The sea and a wood of 20,000 points each along a shore, at z16 scale 2: a view tile on the shore hands Qt about
+    the points that reach into it, not every point once for each of its 64 blocks (over two million points, nearly
+    half a second a view tile; the old way of drawing took about 45 ms, this about 10). Generous: other work may share
+    the machine."""
+    blob = coast_tile(20000)
+    layers, prepared = vector.decode(blob), vector.prepare_tile(blob)
+    drawn = []
+    real = fastpath.path
+    monkeypatch.setattr(fastpath, "path", lambda xs, ys, starts, *rest, **kw: drawn.append(len(xs))
+                        or real(xs, ys, starts, *rest, **kw))
+    for dx, dy in ((1, 2), (2, 1)):
+        near = 0
+        for chunks in prepared.styles.values():
+            for chunk in chunks:
+                f = 1024 / chunk.extent
+                x, y = chunk.xs * f - dx * 256, chunk.ys * f - dy * 256
+                near += int(((x >= -2) & (x <= 258) & (y >= -2) & (y <= 258)).sum())
+        drawn.clear()
+        vector.draw(prepared, 16, dx, dy, 4, 2.0)
+        assert near <= sum(drawn) < 2 * near, (dx, dy, sum(drawn), near)
+    new, old = [], []
+    for _ in range(2):
+        start = time.perf_counter()
+        vector.draw(prepared, 16, 1, 2, 4, 2.0)
+        new.append(time.perf_counter() - start)
+        start = time.perf_counter()
+        old_render(layers, 16, 1, 2, 4, 2.0)
+        old.append(time.perf_counter() - start)
+    assert min(new) < 0.15 and min(new) < min(old) / 1.5, (new, old)
 
 
 class Source:

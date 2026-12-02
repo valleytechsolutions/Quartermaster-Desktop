@@ -161,6 +161,13 @@ def main():
     run(1.5)
     shot("Wardrive", "wardrive-portrait")
     shot("Recon", "recon-portrait")
+    # And on the HackberryPi CM5's 720 x 720 square screen.
+    w.resize(720, 720)
+    run(1.5)
+    shot("Wardrive", "hackberry-wardrive")
+    shot("Recon", "hackberry-recon")
+    w.resize(600, 960)
+    run(1.0)
     w.rotation.display = PictureDisplay()
     ctl.prefs["rotation"] = "90"
     w.rotation.read()

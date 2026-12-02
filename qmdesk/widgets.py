@@ -514,8 +514,11 @@ class Page(QWidget):
         super().resizeEvent(event)
         if self.counters is not None:
             # A short screen (800 x 480) keeps the counters to one row so what is under them has room.
-            tight = event.size().height() < 520
-            self.counters.set_min_width(88 if tight else 112)
+            # So does a small square one (the HackberryPi's 720 x 720), where the rows of cards would leave the
+            # map or radar under them a strip.
+            square = is_square(event.size().width(), event.size().height())
+            tight = event.size().height() < 520 or square
+            self.counters.set_min_width(80 if square else 88 if tight else 112)
             self.counters.set_compact(tight)
 
     def __init__(self, ctl, parent=None):
@@ -537,13 +540,22 @@ class Page(QWidget):
 
 
 NARROW = 640        # page width under which side-by-side parts always stack
+SQUARE = 800        # page width under which a near-square page is laid out as portrait
 SHORT = 500         # page height under which a landscape page keeps to the essentials
+
+
+def is_square(width, height):
+    """A small, near-square screen, such as the HackberryPi CM5's 720 x 720: too small to put things side by side,
+    and too short to stack as much as a portrait screen does."""
+    return width < SQUARE and height < SQUARE and height >= width * 0.85 and width >= height * 0.85
 
 
 def shape_of(width, height):
     """The shape a page has to fill. A portrait screen is narrow: its side-by-side parts go under each other.
-    A short landscape one (800 x 480) keeps them side by side, since stacking would leave each a sliver."""
-    if width < NARROW or (height > width and width < 1000):
+    A short landscape one (800 x 480) keeps them side by side, since stacking would leave each a sliver. A small
+    square one (the HackberryPi's 720 x 720) is laid out as portrait: side by side, a map beside a panel would be
+    too thin to read."""
+    if width < NARROW or (height > width and width < 1000) or (width < SQUARE and height >= width * 0.85):
         return "narrow"
     if height < SHORT:
         return "short"

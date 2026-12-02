@@ -288,7 +288,7 @@ def test_automatic_follows_the_sensor(app, tmp_path, monkeypatch):
 # Every page on every shape
 # 960x600 and 1280x800 are both wide, but a tab of the ADS-B page is short in the first: the tabs must follow a
 # window that only changed its height, so the two come one after the other, each way.
-SIZES = ((600, 960), (960, 600), (1280, 800), (960, 600), (480, 800), (800, 480), (800, 1280))
+SIZES = ((720, 720), (720, 684), (600, 960), (960, 600), (1280, 800), (960, 600), (480, 800), (800, 480), (800, 1280))
 
 
 def overflow(page):

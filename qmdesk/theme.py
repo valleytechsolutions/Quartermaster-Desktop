@@ -264,8 +264,11 @@ def rssi_color(rssi):
 
 STYLE_TEMPLATE = """
 * { color: %(TEXT)s; }
-QMainWindow, QWidget#root, QDialog, QMessageBox { background: %(BG)s; }
 QWidget { background: transparent; }
+/* After the QWidget rule on purpose: both are type selectors, so the later one wins. With them the other way round
+   every dialog and message box was a see-through window, and the compositor showed whatever was last behind it
+   (it flickered between the app and the desktop). */
+QMainWindow, QWidget#root, QDialog, QMessageBox { background: %(BG)s; }
 QToolTip { background: %(RAISED)s; color: %(TEXT)s; border: 1px solid %(LINE)s; padding: 4px 6px; }
 
 #sidebar { background: %(PANEL)s; border-right: 1px solid %(LINE)s; }

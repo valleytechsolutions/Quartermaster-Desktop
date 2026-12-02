@@ -2,14 +2,63 @@
 
 ![Plan a drive](screenshots/plan.png)
 
-Optional: nothing changes unless you turn a plan on.
+The Plan page is made for taking ground on WDGWars: pick the squares you want, and the app plans **one drive down
+every street in them**, then gives you spoken turn-by-turn directions while you wardrive it.
 
-1. Open **Plan**. Click the map along the streets you want to cover. **Undo** takes back the last stop.
-2. Name it and press **Save**. Plans are saved as GeoJSON in `~/quartermaster/plans`, which other map apps open too.
-3. Press **Use on Wardrive**. The plan shows on the Wardrive map as a dashed purple line, and the **Plan** button
-   there shows how much of it you have driven, such as **Plan 64%**. The button turns the plan on and off.
+## Take whole squares
 
-**Export GPX** saves the plan as a GPX route for a phone or car navigator.
+1. Open **Plan**. The map shows the WDGWars square grid (0.02°, about 2 km across). Press **Wars** to see who holds
+   each square.
+2. With **Squares** chosen at the top of the map, **tap one or more squares**. Tap a square again to take it out.
+   A moment after the last tap the drive is planned and drawn, with arrows the way you drive it when you zoom in.
+3. Optional: press **Start** and tap where you will set off (else the drive starts from where you are), then tap
+   where it should end (**End**). Under **How it goes**, choose to finish back at the start, at the end pin, or
+   anywhere (the shortest).
+4. Press **▶ Start drive**. The plan is saved, the wardrive starts and the Wardrive map gives the directions.
+
+The panel says how long the drive is, about how long it takes at a wardriving pace, how many streets it covers, and
+how much of the driving goes over a street a second time to link the streets up.
+
+### How the drive is planned
+
+It is not the quickest way anywhere: it is the shortest drive that goes down **every street** of the squares, a
+"route inspection" (Chinese postman) tour. The streets of the squares become a map of junctions; parts that do not
+touch are linked by the shortest way; dead ends and odd junctions get the shortest possible repeats; then one
+unbroken drive is read off, turning as little as it can. One-way streets are only ever driven their own way, and
+motorways are used to get somewhere but never swept. On a city grid, typically 5 to 15% of the driving repeats a
+street. Up to 25 squares fit in one plan.
+
+The streets come from your offline maps (Settings > Offline maps), so a plan works with no signal. Where there is no
+offline map and the online map is allowed, the streets are read from the online map and kept on disk, so a plan made
+at home drives fine on the road.
+
+## Sweep between two pins
+
+With no squares picked, set a **Start** and an **End** pin: the drive goes down every street within the **sweep**
+either side of the line between them (narrow 200 m, medium 400 m or wide 800 m), from the start to the end.
+
+## Stops
+
+Choose **Stops** and tap the places to pass: the drive takes the quickest streets through them, in order (straight
+lines where there is no street map).
+
+## Driving it
+
+The Wardrive map shows the next turn in a banner over the map: the turn arrow, how far, the street, the turn after
+it, what is left and when you arrive. Directions are spoken through Speech Dispatcher or eSpeak (**Voice** turns
+them off; install `speech-dispatcher` or `espeak-ng` if the button is greyed out). If you leave the plan, the way
+back along the streets is found; a missed street is not skipped over to a later part of the plan.
+
+The part of the plan you have driven is dimmed, the way ahead is bright, and each square fills in with the share of
+its streets driven, such as **64%**, turning green when it is done. The **Plan** button shows the share of the whole
+plan. **End** stops the directions; **▶ Guide me** on the map starts them again. If the app is closed in the middle
+of a plan, the directions come back when it starts.
+
+## Your plans
+
+Plans are saved as GeoJSON in `~/quartermaster/plans` (with their squares, pins and turns), which other map apps open
+too. Tap one in **Your plans** to open it; **Show on Wardrive** shows it on the Wardrive map without directions;
+**GPX** saves the drive with each turn's direction for a phone or car navigator, with your pins as waypoints.
 
 ## WDGWars on the map
 

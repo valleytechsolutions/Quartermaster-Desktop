@@ -167,6 +167,10 @@ class Controller:
         self._ticked = 0.0
         self.locator = Locator()
         self._lock = threading.Lock()
+        self.nav = None           # guidance.Navigator while a plan is driven with turn-by-turn directions
+        self.nav_path = ""        # the plan file being driven
+        self.roads = None         # roads.RoadNetwork the way back to a plan is found on
+        self.voice = None
         # Sub-GHz sensors through rtl_433, as Kismet takes them in: one hub for the whole run of the app.
         self.sensor_hub = sensors.SensorHub(mine=self.prefs.get("my_sensors", []), on_follow=self._sensor_follow)
         self.sensor_listener = None
@@ -414,6 +418,7 @@ class Controller:
             self._heading = float(track)
         self._trail.append((time.time(), here[0], here[1]))
         self._feed_locator(here)
+        self._guide(here, speed, track)
         if not self.wardriving:
             return
         total = self.drive.tracker.summary()["total"]
@@ -442,6 +447,64 @@ class Controller:
                         lat, lon = spot["lat"], spot["lon"]
                 points.append((lat, lon, d.kind, d.band or ""))
             self.points = points
+
+    # Turn-by-turn
+    def start_guidance(self, plan, roads=None, path=""):
+        """Directions along a guidance.Plan. roads (a roads.RoadNetwork) finds the way back after leaving it."""
+        from . import units
+        from .guidance import Navigator
+        from .speech import Voice
+        if self.voice is None:
+            self.voice = Voice(command=[] if self.demo else None)
+        self.roads = roads
+        self.nav = Navigator(plan, units.imperial(self.cfg, self.prefs),
+                             reroute=self._reroute if roads is not None else None)
+        self.nav_path = str(path or "")
+        self.prefs.set("guiding", self.nav_path)
+        if self.demo and hasattr(self.gps, "drive_along"):
+            self.gps.drive_along(plan.points)
+        return self.nav
+
+    def stop_guidance(self):
+        self.nav = None
+        self.nav_path = ""
+        self.prefs.set("guiding", "")
+        if self.demo and hasattr(self.gps, "drive_along"):
+            self.gps.drive_along(None)
+
+    def _guide(self, here, speed, track):
+        nav = self.nav
+        if nav is None:
+            return
+        nav.update(here[0], here[1], speed if isinstance(speed, (int, float)) else None,
+                   track if isinstance(track, (int, float)) else self._heading)
+        lines = nav.say()
+        if lines and self.voice is not None:
+            text = ". ".join(lines)          # said together: the start, and the first turn when it is close
+            if self.prefs.get("voice", True):
+                self.voice.say(text)
+            else:
+                self.voice.spoken.append(text)
+
+    def _reroute(self, here, plan, along):
+        """Finds, in the background, the way along the streets from here back to the plan a little ahead of where
+        it was left, and hands it to the navigator."""
+        nav, roads = self.nav, self.roads
+
+        def work():
+            from .guidance import point_at
+            new = None
+            try:
+                join_at = min(plan.length, along + 60.0)
+                target = point_at(plan.points, plan.dist, join_at)
+                detour = roads.route(here, target)
+                if detour is not None and len(detour[0]) >= 2:
+                    new = plan.spliced(detour, join_at)
+            except Exception:
+                new = None
+            self.later(lambda: nav.rerouted(new) if self.nav is nav else None)
+
+        threading.Thread(target=work, daemon=True, name="reroute").start()
 
     def place_at(self, when):
         """Where you were at a moment of the last minute: between the two fixes around it."""
@@ -920,9 +983,16 @@ class DemoGps:
                      (lat + 2 * dlat, lon + 2 * dlon), (lat + 2 * dlat, lon + dlon), (lat + 3 * dlat, lon + dlon),
                      (lat + 3 * dlat, lon), (lat + 2 * dlat, lon), (lat + 2 * dlat, lon - dlon),
                      (lat + dlat, lon - dlon), (lat + dlat, lon), (lat, lon)]
+        self._blocks = list(self.path)
         self.legs = [distance_m(a, b) for a, b in zip(self.path, self.path[1:])]
         self.source = "Demo GPS"
         self.mode = "auto"
+
+    def drive_along(self, points):
+        """Drives a planned line instead of the blocks, to show guidance in the demo. None goes back."""
+        self.path = list(points) if points and len(points) >= 2 else list(self._blocks)
+        self.legs = [max(0.01, distance_m(a, b)) for a, b in zip(self.path, self.path[1:])]
+        self.t0 = self.clock()
 
     def where(self):
         travelled = ((self.clock() - self.t0) * self.speed) % sum(self.legs)

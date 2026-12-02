@@ -364,6 +364,8 @@ class MainWindow(QMainWindow):
 
     def _booted(self):
         self.boot = None
+        if self.pages["Wardrive"].resume_guidance():
+            self.toast("Directions picked up where you left the plan")
         if self.ctl.cfg.get("auto_start") and not self.ctl.wardriving:
             self.pages["Wardrive"].toggle()
 

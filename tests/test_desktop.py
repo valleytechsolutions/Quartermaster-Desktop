@@ -204,8 +204,17 @@ def test_plan_a_drive(app, tmp_path):
     window.show()
     window.open_page("Plan")
     page = window.pages["Plan"]
+    from qmdesk.offline import Library
+    from qmdesk.roads import RoadNetwork
+    page.planner.net = RoadNetwork(Library(tmp_path / "no-maps"), online=None)
+    page.set_mode("stops")
     for lat, lon in plan:
-        page._add(lat, lon)
+        page._tap(lat, lon)
+    end = time.time() + 10
+    while (page.pending or page._soon.isActive()) and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    assert page.points == plan          # no street map here: straight between the stops
     page.name.setText("Test drive")
     page._save()
     page._use()

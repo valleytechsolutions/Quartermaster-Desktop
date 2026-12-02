@@ -13,7 +13,7 @@ import time
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
 from PySide6.QtGui import (QBrush, QColor, QEventPoint, QFont, QImage, QInputDevice, QPainter, QPainterPath, QPen,
-                           QRadialGradient)
+                           QPolygonF, QRadialGradient)
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxyFactory, QNetworkReply, QNetworkRequest
 import numpy as np
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QAbstractSpinBox, QApplication, QComboBox,
@@ -145,7 +145,13 @@ class TileMap(QWidget):
         self.points = []          # [(lat, lon, color, radius)]: every network and device found
         self.show_points = True
         self.circle = None        # (lat, lon, metres): how sure an estimate is
-        self.overlays = []        # [(points [(lat, lon)], color, dashed)]: a planned drive, and the like
+        # [(points [(lat, lon)], color, dashed[, dots[, arrows]])]: a planned drive, and the like. dots: the points
+        # to mark (None: every point of a short line); arrows: chevrons along the line in its direction. Drawn into
+        # a cached picture: assign a new list when they change.
+        self.overlays = []
+        # [{"box": (south, west, north, east), "color", "fill" (alpha), "width", "label"}]: squares of ground, such
+        # as the WDGWars squares a plan sweeps. Under the overlays; a new list when they change.
+        self.squares = []
         self.position = None      # (lat, lon, heading or None): the latest fix
         self.shown = None         # where the arrow is drawn: the latest fix, or on its way there while gliding
         # Opt-in, for a map you drive with (Wardrive): the arrow glides from fix to fix instead of jumping once a
@@ -888,23 +894,110 @@ class TileMap(QWidget):
         p.drawEllipse(pt, r, r)
 
     def _draw_overlays(self, p):
-        for points, color, dashed in self.overlays:
-            if len(points) < 2:
+        if not self.overlays and not self.squares:
+            return
+        self._draw_layer(p, "overlays", self._paint_overlays,
+                         (id(self.overlays), len(self.overlays), id(self.squares), len(self.squares)))
+
+    def _paint_overlays(self, p):
+        view = self._view_bounds(30)
+        for sq in self.squares:
+            s_, w, n, e = sq["box"]
+            a, b = self.to_screen(n, w), self.to_screen(s_, e)
+            rect = QRectF(a, b).normalized()
+            if rect.right() < view[0] or rect.left() > view[2] or rect.bottom() < view[1] or rect.top() > view[3]:
                 continue
-            path = QPainterPath(self.to_screen(*points[0]))
-            for lat, lon in points[1:]:
-                path.lineTo(self.to_screen(lat, lon))
+            color = QColor(sq.get("color") or theme.GOLD)
+            fill = QColor(color)
+            fill.setAlpha(int(sq.get("fill", 40)))
+            p.setBrush(fill)
+            p.setPen(QPen(QColor(0, 0, 0, 150), sq.get("width", 2.0) + 2.5))
+            p.drawRect(rect)
+            p.setPen(QPen(color, sq.get("width", 2.0), Qt.PenStyle.DashLine if sq.get("dashed") else
+                          Qt.PenStyle.SolidLine))
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor(0, 0, 0, 160), 7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
-                          Qt.PenJoinStyle.RoundJoin))
-            p.drawPath(path)
-            p.setPen(QPen(QColor(color), 4, Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine,
-                          Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-            p.drawPath(path)
-            p.setPen(QPen(QColor(0, 0, 0, 200), 2))
-            p.setBrush(QColor(color))
-            for lat, lon in points:
-                p.drawEllipse(self.to_screen(lat, lon), 5, 5)
+            p.drawRect(rect)
+            text = sq.get("label")
+            if text and rect.width() > 46 and rect.height() > 24:
+                p.setFont(theme.ui_font(9 if rect.width() > 90 else 7.5, QFont.Weight.Bold))
+                fm = p.fontMetrics()
+                box = QRectF(rect.left() + 5, rect.top() + 5, fm.horizontalAdvance(text) + 12, fm.height() + 4)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(0, 0, 0, 175))
+                p.drawRoundedRect(box, 6, 6)
+                p.setPen(color.lighter(130))
+                p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        for n, overlay in enumerate(self.overlays):
+            points, color, dashed = overlay[:3]
+            dots = overlay[3] if len(overlay) > 3 and overlay[3] is not None else (
+                points if len(points) <= 80 else ())
+            arrows = len(overlay) > 4 and bool(overlay[4])
+            if len(points) >= 2:
+                self._overlay_line(p, "ov%d" % n, points, QColor(color), dashed, arrows, view)
+            if dots:
+                p.setPen(QPen(QColor(0, 0, 0, 200), 2))
+                p.setBrush(QColor(color))
+                for lat, lon in dots:
+                    pt = self.to_screen(lat, lon)
+                    if view[0] < pt.x() < view[2] and view[1] < pt.y() < view[3]:
+                        p.drawEllipse(pt, 5, 5)
+
+    def _overlay_line(self, p, name, points, color, dashed, arrows, view):
+        """A long line (a plan over every street of a few squares runs to thousands of points): only the parts in
+        view, with points closer than a pixel and a half merged."""
+        xs, ys = self._screen_xy(name, points)
+        inside = (xs > view[0]) & (xs < view[2]) & (ys > view[1]) & (ys < view[3])
+        seg = inside[:-1] | inside[1:] | ((np.abs(np.diff(xs)) + np.abs(np.diff(ys))) > 40)
+        if not seg.any():
+            return
+        xs, ys, seg = xs.tolist(), ys.tolist(), seg.tolist()
+        lines, cur = [], None
+        for i, on in enumerate(seg):
+            if not on:
+                if cur:
+                    lines.append(cur)
+                cur = None
+                continue
+            if cur is None:
+                cur = [QPointF(xs[i], ys[i])]
+            nxt = QPointF(xs[i + 1], ys[i + 1])
+            last = cur[-1]
+            if abs(nxt.x() - last.x()) + abs(nxt.y() - last.y()) >= 1.5 or i + 1 == len(xs) - 1:
+                cur.append(nxt)
+        if cur:
+            lines.append(cur)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(0, 0, 0, 160), 7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                      Qt.PenJoinStyle.RoundJoin))
+        for line in lines:
+            p.drawPolyline(line)
+        p.setPen(QPen(color, 4, Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                      Qt.PenJoinStyle.RoundJoin))
+        for line in lines:
+            p.drawPolyline(line)
+        if not arrows or self.zoom < 15:      # further out the streets are too close for arrows to help
+            return
+        # Chevrons every so often along the line, pointing the way it is driven.
+        p.setPen(QPen(QColor(0, 0, 0, 200), 1.2))
+        p.setBrush(color.lighter(135))
+        gap = 0.0
+        for line in lines:
+            for a, b in zip(line, line[1:]):
+                dx, dy = b.x() - a.x(), b.y() - a.y()
+                length = math.hypot(dx, dy)
+                if length <= 0:
+                    continue
+                at = 90.0 - gap
+                while at <= length:
+                    k = at / length
+                    c = QPointF(a.x() + dx * k, a.y() + dy * k)
+                    ux, uy = dx / length, dy / length
+                    head = QPolygonF([QPointF(c.x() + ux * 6, c.y() + uy * 6),
+                                      QPointF(c.x() - ux * 4 - uy * 5, c.y() - uy * 4 + ux * 5),
+                                      QPointF(c.x() - ux * 4 + uy * 5, c.y() - uy * 4 - ux * 5)])
+                    p.drawPolygon(head)
+                    at += 90.0
+                gap = (gap + length) % 90.0
 
     def _wars_path(self, tile, view):
         x0, y0, x1, y1 = view

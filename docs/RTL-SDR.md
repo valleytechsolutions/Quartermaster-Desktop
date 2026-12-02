@@ -128,7 +128,7 @@ needs none. It is a rough measure: good enough to put a narrow channel where it 
 | Setting | What it does |
 | --- | --- |
 | Frequency correction | The stick's error in ppm, from -200 to 200. Aircraft, Radio, Spectrum and Sensors all tune that much the other way. |
-| Gain for aircraft | How much the stick amplifies while it listens for aircraft: Automatic, Maximum (49.6 dB) or one of the stick's own steps. Maximum hears the furthest planes with a small antenna; less helps when a strong signal nearby drowns the rest. Radio and Spectrum have a gain of their own. |
+| Gain for aircraft | How much the stick amplifies while it listens for aircraft: Maximum (49.6 dB, the default), Automatic or one of the stick's own steps. Maximum hears the furthest planes with a small antenna; less helps when a strong signal nearby drowns the rest. Radio and Spectrum have a gain of their own. |
 | Bias tee | Puts 4.5 V on the antenna lead to feed an amplifier (LNA) at the antenna. Off unless you turn it on. |
 
 A change is used the next time a tool starts: stop what is running and start it again. A wardrive's aircraft receiver

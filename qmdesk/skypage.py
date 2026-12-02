@@ -21,7 +21,7 @@ from .widgets import EmptyHint, Chip, ElideLabel, Page, button, card, label
 def feet_words(feet):
     if feet == "ground":
         return "on the ground"
-    if feet is None:
+    if not isinstance(feet, (int, float)) or not math.isfinite(feet):
         return ""
     return "{:,} ft".format(int(feet))
 
@@ -112,6 +112,7 @@ class SkyMap(TileMap):
         self.motion = {}
         self.clock = time.monotonic
         self.reach = []             # the outline of the stick's reach, [(lat, lon)]
+        self.hint = ""              # why no plane is on the map, shown at its foot while none is
         self._flying = QTimer(self)
         self._flying.setInterval(FRAME_MS)
         self._flying.timeout.connect(self._fly)
@@ -202,39 +203,73 @@ class SkyMap(TileMap):
         view = QRectF(self.rect()).adjusted(-14, -14, 14, 14)
         from .drivefeeds import draw_military_mark
         now = self.clock()
-        for code, lat, lon, heading, feet, name, trail, *rest in self.planes:
-            military = bool(rest and rest[0])
-            color = QColor(theme.MILITARY if military else altitude_color(feet))
-            lat, lon = self.spot(code, lat, lon, now)
-            if len(trail) > 1:
-                pts = [self.to_screen(a, b) for a, b in trail]
-                path = QPainterPath(pts[0])
-                for pt in pts[1:]:
-                    path.lineTo(pt)
-                path.lineTo(self.to_screen(lat, lon))    # the trail reaches the plane where it is drawn
-                trail_color = QColor(color)
-                trail_color.setAlpha(150 if code == self.selected else 90)
-                p.setPen(QPen(trail_color, 2.5 if code == self.selected else 1.6))
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawPath(path)
-            pt = self.to_screen(lat, lon)
-            if not view.contains(pt):
-                off.append((code, pt, heading, name, color))
-                continue
-            p.save()
-            p.translate(pt)
-            p.rotate(heading or 0)
-            p.setPen(QPen(QColor(0, 0, 0, 220), 1.4))
-            p.setBrush(color)
-            p.drawPath(self.icon)
-            p.restore()
-            if military:
-                draw_military_mark(p, pt)
-            if code == self.selected:
-                p.setPen(QPen(QColor(theme.TEXT), 2))
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawEllipse(pt, 20, 20)
-            labels.append((code == self.selected, pt, name, feet, color, len(rest) > 1 and bool(rest[1])))
+        for plane in self.planes:
+            # One plane that cannot be drawn (a garbled number) is left out, never the whole sky with it.
+            try:
+                self._draw_plane(p, plane, now, view, labels, off, draw_military_mark)
+            except Exception:
+                self._bad_plane()
+        self._draw_labels(p, labels)
+        self._draw_edges(p, off)
+        self._draw_hint(p)
+
+    def _bad_plane(self):
+        if not getattr(self, "_told_bad", False):
+            self._told_bad = True
+            from quartermaster import faults
+            faults.note("Drawing an aircraft")
+
+    def _draw_hint(self, p):
+        """Why there is no plane to see, in words, at the foot of the map."""
+        if not self.hint or any(True for _ in self.planes):
+            return
+        p.setFont(theme.ui_font(9))
+        box = QRectF(16, 0, max(40, self.width() - 32), self.height() - 34)
+        flags = int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom | Qt.TextFlag.TextWordWrap)
+        need = p.fontMetrics().boundingRect(box.toRect(), flags, self.hint)
+        back = QRectF(need).adjusted(-10, -6, 10, 6)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.qcolor(theme.PANEL, 225))
+        p.drawRoundedRect(back, 6, 6)
+        p.setPen(QColor(theme.TEXT))
+        p.drawText(box, flags, self.hint)
+
+    def _draw_plane(self, p, plane, now, view, labels, off, draw_military_mark):
+        code, lat, lon, heading, feet, name, trail, *rest = plane
+        military = bool(rest and rest[0])
+        color = QColor(theme.MILITARY if military else altitude_color(feet))
+        lat, lon = self.spot(code, lat, lon, now)
+        if len(trail) > 1:
+            pts = [self.to_screen(a, b) for a, b in trail]
+            path = QPainterPath(pts[0])
+            for pt in pts[1:]:
+                path.lineTo(pt)
+            path.lineTo(self.to_screen(lat, lon))    # the trail reaches the plane where it is drawn
+            trail_color = QColor(color)
+            trail_color.setAlpha(150 if code == self.selected else 90)
+            p.setPen(QPen(trail_color, 2.5 if code == self.selected else 1.6))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(path)
+        pt = self.to_screen(lat, lon)
+        if not view.contains(pt):
+            off.append((code, pt, heading, name, color))
+            return
+        p.save()
+        p.translate(pt)
+        p.rotate(heading or 0)
+        p.setPen(QPen(QColor(0, 0, 0, 220), 1.4))
+        p.setBrush(color)
+        p.drawPath(self.icon)
+        p.restore()
+        if military:
+            draw_military_mark(p, pt)
+        if code == self.selected:
+            p.setPen(QPen(QColor(theme.TEXT), 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(pt, 20, 20)
+        labels.append((code == self.selected, pt, name, feet, color, len(rest) > 1 and bool(rest[1])))
+
+    def _draw_labels(self, p, labels):
         # Labels last, the chosen plane's first, and never one over another.
         drawn = []
         for chosen, pt, name, feet, color, ground in sorted(labels, key=lambda item: not item[0]):
@@ -254,8 +289,7 @@ class SkyMap(TileMap):
             if feet is not None:
                 p.setFont(theme.ui_font(7.5))
                 p.setPen(color)
-                p.drawText(QPointF(x, pt.y() + 5), "on the ground" if ground else "%s ft" % "{:,}".format(int(feet)))
-        self._draw_edges(p, off)
+                p.drawText(QPointF(x, pt.y() + 5), "on the ground" if ground else feet_words(feet))
 
     def _draw_edges(self, p, off):
         """Planes beyond the map, at its edge where they are: a small plane pointing its way, and its name. The
@@ -314,6 +348,50 @@ class SkyMap(TileMap):
 
 COLUMNS = ("Flight", "Type", "Operator", "Altitude", "Speed", "Climb", "Away", "Heading", "Squawk", "Reg", "Heard")
 FILTERS = (("all", "All aircraft"), ("military", "Military only"), ("civil", "Civil only"))
+
+
+QUIET_SECONDS = 20          # listening this long with no aircraft message heard: the map says what to check
+
+
+class Pulse:
+    """How many aircraft messages the stick heard lately, from the listen's running count, to tell an empty sky
+    from a stick that hears nothing."""
+
+    def __init__(self, window=QUIET_SECONDS):
+        self.window, self.marks, self.of = window, [], None
+
+    def add(self, sky, frames, now):
+        if sky is not self.of:
+            self.of, self.marks = sky, []      # a new listen counts from its own start
+        self.marks.append((now, frames))
+        while len(self.marks) > 2 and now - self.marks[1][0] >= self.window:
+            self.marks.pop(0)
+
+    def quiet(self):
+        """True once a whole window has passed with no message heard."""
+        if len(self.marks) < 2:
+            return False
+        (first, a), (last, b) = self.marks[0], self.marks[-1]
+        return last - first >= self.window and b <= a
+
+
+def empty_map_words(status, quiet, heard, placed, shown, here):
+    """Why no plane is on the map, in a sentence, or "" when there is nothing to explain.
+    heard: aircraft heard; placed: of them with a position; shown: placed planes the list's filter lets through."""
+    if not status.get("listening") or shown:
+        return ""
+    if placed:
+        return "%d aircraft on the map are hidden by the filter above the list." % placed
+    if heard:
+        words = "%d aircraft heard, none has sent its position yet. Each shows on the map as soon as it does: " \
+                "a few seconds for a strong signal, longer for a weak or distant one." % heard
+        if here is None:
+            words += " The map centres on you once the GPS has a fix."
+        return words
+    if quiet and status.get("raw", True):
+        return "No aircraft message heard yet. Check the antenna is screwed onto the stick and stands upright " \
+               "with a clear view of the sky: by a window, or outdoors. Gain is on the Stick tab (Max hears most)."
+    return "Listening for aircraft. Planes show here as soon as they are heard."
 
 
 def _ago(seconds):
@@ -575,6 +653,7 @@ class AircraftPage(Page):
         self._detail_code = None
         self.reach = Reach()
         self._reach_of = None
+        self.pulse = Pulse()
 
     def _hint(self):
         if self.ctl.sky is None:
@@ -760,6 +839,8 @@ class AircraftPage(Page):
                 self.map.set_motion([])
                 self.map.update()
             self._reach_of = None
+            self.map.hint = ""
+            self.table_hint.check()     # an empty list that stays empty is not told again by itself
             self._log_line()
             return
         st = sky.status()
@@ -802,6 +883,9 @@ class AircraftPage(Page):
             planes.append((r["code"], r["lat"], r["lon"], r["heading"], r["feet"] if r["feet"] != "ground" else 0,
                            name, r["trail"][-200:], bool(r["info"]["military"]), r["feet"] == "ground"))
         self.map.planes = planes
+        self.pulse.add(sky, st.get("frames", 0), now if now is not None else time.monotonic())
+        self.map.hint = empty_map_words(st, self.pulse.quiet(), len(every),
+                                        sum(1 for r in every if r["lat"] is not None), len(planes), here)
         self.map.set_motion([r for r in rows if r["lat"] is not None], clock if callable(clock) else None)
         if self.map.selected is not None and not any(p[0] == self.map.selected for p in planes):
             # The chosen plane is gone (or has no place now): the map goes back to showing every plane.
@@ -837,6 +921,8 @@ class AircraftPage(Page):
                     self.table.setItem(i, col, item)
         if hasattr(self.table, "_fitter"):
             self.table._fitter.fit()
+        if not rows:
+            self.table_hint.check()     # listening now, or the filter changed: the empty list says so
         self._auto_types()
         chosen = next((r for r in every if r["code"] == self.map.selected), None)
         if chosen is not None:

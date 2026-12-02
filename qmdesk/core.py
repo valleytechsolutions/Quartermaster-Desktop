@@ -156,6 +156,7 @@ class Controller:
         self.sky = None
         self.sky_by_drive = None   # the wardrive the aircraft viewer was opened for, to show planes on its map
         self._sky_declined = None  # the wardrive whose planes were turned off on the Aircraft page
+        self._sky_resume = False   # the RTL-SDR tab was listening when a wardrive took its stick: back after it
         self.last_summary = None
         self.route = []           # [(lat, lon, found_here)]
         self.heat = []            # [(lat, lon, weight)]
@@ -182,6 +183,8 @@ class Controller:
         # The other tools of the RTL-SDR tab (sdrtools.py): the spectrum scan, the stick's own check, and lines about
         # a stick that changed hands. What the Stick tab sets is used by every tool, the engine's rtl_adsb too.
         self.spectrum, self.spectrum_note, self.stick_job, self.stick_notes = None, "", None, []
+        if not demo:
+            self._sdr_defaults()
         sdrset.load(self.prefs)
         # The aircraft the RTL-SDR tab hears outside a wardrive, saved for WDGWars and Wardrift (airlog.py). A
         # wardrive logs its own.
@@ -340,8 +343,10 @@ class Controller:
             except Exception:
                 st = {}
             if not st.get("shared") and getattr(sky, "proc", None) is not None:
-                # The Aircraft page's own rtl_adsb: the viewer comes back on the drive's receiver (_follow_drive_sky).
+                # The Aircraft page's own rtl_adsb: the viewer comes back on the drive's receiver (_follow_drive_sky),
+                # and listening on its own stick comes back when the drive ends (stop_wardrive).
                 self.sky, self.sky_by_drive = None, None
+                self._sky_resume = True
                 try:
                     sky.stop()
                 except Exception:
@@ -358,6 +363,7 @@ class Controller:
             self.sky_close()        # before the receiver it reads from goes
         made = [] if save else self._drive_files(drive)
         drive.stop(save=save)
+        self._resume_sky()
         if made:
             # Thrown away: its alerts must not stay on the Sightings map either.
             try:
@@ -594,6 +600,18 @@ class Controller:
             self.sky_by_drive = None    # asked for on the Aircraft page: it stays after the drive
         return self.sky
 
+    SDR_DEFAULTS = 1
+
+    def _sdr_defaults(self):
+        """Once per install: aircraft are heard at the most gain. Left on the tuner's own (automatic), rtl_adsb
+        hears a fraction of the planes, and many never send a position it can decode. A gain picked on the Stick
+        tab after this stays as it is."""
+        if (self.prefs.get("sdr_defaults", 0) or 0) >= self.SDR_DEFAULTS:
+            return
+        if sdrset.clean_gain(self.prefs.get("adsb_gain", "max")) == "auto":
+            self.prefs.set("adsb_gain", "max")
+        self.prefs.set("sdr_defaults", self.SDR_DEFAULTS)
+
     def _sky_to_log(self):
         """The viewer whose aircraft the RTL-SDR tab keeps itself: its own, never one a wardrive opened or one
         reading a wardrive's receiver (that wardrive logs them)."""
@@ -604,8 +622,21 @@ class Controller:
             return None
         return sky
 
+    def _resume_sky(self):
+        """The RTL-SDR tab listened before the wardrive took the stick: it listens again, on its own stick, and its
+        planes are saved for WDGWars and Wardrift again (AirLog). The receiver retries until the drive's lets go."""
+        resume, self._sky_resume = self._sky_resume, False
+        if resume and self.sky is None and not self.demo and self.cfg.get("adsb", "auto") is not False:
+            try:
+                self.sky_open()
+            except Exception:
+                from quartermaster import faults
+                faults.note("Listening for aircraft again after the wardrive")
+
     def sky_close(self, by_user=False):
         sky, self.sky = self.sky, None
+        if by_user:
+            self._sky_resume = False
         if by_user and self.wardriving:
             self._sky_declined = self.drive     # not opened again for this drive's map
         self.sky_by_drive = None

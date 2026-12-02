@@ -843,6 +843,10 @@ def test_a_bias_tee_is_only_switched_on_by_a_program_that_has_it():
 
 def test_the_settings_reach_the_engines_rtl_adsb(ctl):
     assert adsb.rtl_command is enginefit.rtl_command
+    # Aircraft are heard at the most gain unless another is picked (rtl_adsb hears little on the tuner's own).
+    assert ctl.prefs["adsb_gain"] == "max"
+    assert adsb.rtl_command("/usr/bin/rtl_adsb") == ["/usr/bin/rtl_adsb", "-d", "0", "-S", "-g", "49.6"]
+    ctl.set_sdr("adsb_gain", "auto")
     assert adsb.rtl_command("/usr/bin/rtl_adsb") == ["/usr/bin/rtl_adsb", "-d", "0", "-S"]     # as the engine has it
     ctl.set_sdr("sdr_ppm", 38)
     ctl.set_sdr("adsb_gain", "max")

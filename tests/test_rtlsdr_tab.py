@@ -258,6 +258,91 @@ def test_the_aircraft_tab_draws_gliding_planes_and_says_where_they_are_saved(ctl
     assert not page.map.motion
 
 
+# Planes not on the map: why, said on it; a bad plane; listening back after a wardrive
+
+def test_the_map_says_why_no_plane_is_on_it():
+    from qmdesk.skypage import Pulse, QUIET_SECONDS, empty_map_words
+    on = {"listening": True, "raw": True}
+    assert empty_map_words({"listening": False}, True, 0, 0, 0, HERE) == ""
+    assert empty_map_words(on, True, 5, 3, 3, HERE) == ""                     # planes shown: nothing to say
+    assert "filter" in empty_map_words(on, False, 5, 3, 0, HERE)
+    assert empty_map_words(on, False, 4, 0, 0, HERE).startswith("4 aircraft heard, none has sent its position")
+    assert "GPS" in empty_map_words(on, False, 4, 0, 0, None)
+    assert empty_map_words(on, False, 0, 0, 0, HERE).startswith("Listening for aircraft")
+    assert "antenna" in empty_map_words(on, True, 0, 0, 0, HERE)
+    # A stick that hears nothing for QUIET_SECONDS is quiet; one message in that time is not.
+    pulse, sky = Pulse(), object()
+    for t in range(0, QUIET_SECONDS + 2, 2):
+        pulse.add(sky, 7, 100.0 + t)
+    assert pulse.quiet()
+    pulse.add(sky, 8, 100.0 + QUIET_SECONDS + 3)
+    assert not pulse.quiet()
+    pulse.add(object(), 0, 200.0)                                               # a new listen starts again
+    assert not pulse.quiet() and len(pulse.marks) == 1
+
+
+def test_one_plane_that_cannot_be_drawn_leaves_the_others_on_the_map(app, monkeypatch):
+    from quartermaster import faults
+    from qmdesk.skypage import SkyMap
+    told = []
+    monkeypatch.setattr(faults, "note", lambda *a, **k: told.append(a))
+    m = SkyMap()
+    m.resize(400, 300)
+    m.set_position(HERE[0], HERE[1], 0, center=True)
+    drawn = []
+    real = m._draw_plane
+
+    def draw(p, plane, *rest):
+        if plane[0] == "bad":
+            raise ValueError("garbled")
+        drawn.append(plane[0])
+        return real(p, plane, *rest)
+    monkeypatch.setattr(m, "_draw_plane", draw)
+    m.planes = [("bad", 40.0, -105.0, 90, 1000, "BAD", []),
+                ("a1b2c3", 40.01, -105.0, 90, 31000, "UAL123", [(40.0, -105.1), (40.005, -105.05)])]
+    m.grab()
+    m.grab()
+    assert drawn and set(drawn) == {"a1b2c3"} and len(told) == 1
+    m.planes, m.hint = [], "Listening for aircraft."
+    m.grab()                                                                    # the hint draws on an empty map
+
+
+def test_listening_comes_back_after_the_wardrive_that_took_the_stick(ctl, monkeypatch):
+    class Own:
+        proc = object()
+        stopped = False
+
+        def status(self):
+            return {"shared": False}
+
+        def stop(self):
+            self.stopped = True
+    own = Own()
+    ctl.demo, ctl.sky = False, own
+    ctl.cfg["adsb"] = "auto"                        # as installed (the demo turns it off for its own drives)
+    monkeypatch.setattr(ctl, "sky_open", lambda for_drive=None: setattr(ctl, "sky", "reopened"))
+    ctl._free_first_stick()
+    assert own.stopped and ctl.sky is None and ctl._sky_resume
+    ctl._resume_sky()
+    assert ctl.sky == "reopened" and not ctl._sky_resume
+    # Stop listening pressed during the drive: it stays stopped.
+    ctl.sky, ctl._sky_resume = None, True
+    ctl.sky_close(by_user=True)
+    ctl._resume_sky()
+    assert ctl.sky is None
+    ctl.demo = True
+
+
+def test_aircraft_are_heard_at_the_most_gain_once_and_a_gain_picked_later_stays(ctl):
+    ctl.prefs.set("sdr_defaults", 0)
+    ctl.prefs.set("adsb_gain", "auto")
+    ctl._sdr_defaults()
+    assert ctl.prefs["adsb_gain"] == "max"
+    ctl.prefs.set("adsb_gain", "auto")                                          # picked on the Stick tab
+    ctl._sdr_defaults()
+    assert ctl.prefs["adsb_gain"] == "auto"
+
+
 # Routes and photos
 
 ROUTE = json.dumps({"response": {"flightroute": {

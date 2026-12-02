@@ -15,7 +15,10 @@ waits and does not take it; pressing **Listen** takes it, and what was using it 
 [one stick does one thing at a time](RTL-SDR.md#one-stick-does-one-thing-at-a-time).
 
 The gain the stick listens for aircraft with, its frequency correction and the bias tee are set on the
-[Stick](RTL-SDR.md#stick) tab.
+[Stick](RTL-SDR.md#stick) tab. Aircraft are heard at the most gain unless you pick another there.
+
+When a wardrive takes the stick, the tab shows the wardrive's planes, and when the drive ends it listens on its own
+again, unless you pressed **Stop listening** in between.
 
 The list gives each plane's flight, exact type, operator, altitude, speed, climb rate, distance, heading, squawk,
 registration and when it was last heard. Tap a flight in the list, or a plane on the map, to follow it: the map
@@ -71,6 +74,10 @@ plane on the ground is drawn once both of its halves give the same place.
 
 The line above the list counts the rest as "with no position yet". Many military and older aircraft never send a
 position: they are listed with their altitude and speed, and never reach the map.
+
+While no plane is on the map, a line at its foot says why: none heard yet, planes heard that have not sent a position
+yet, planes hidden by the list's filter, or, after 20 seconds with not a single aircraft message, a reminder to check
+the antenna (screwed on, upright, with a view of the sky) and the gain.
 
 ### Military aircraft
 

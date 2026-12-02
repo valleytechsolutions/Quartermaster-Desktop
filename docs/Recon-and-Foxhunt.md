@@ -18,7 +18,12 @@ GPS cannot tell which way you face when you are not moving. You are in the middl
 - A **hollow mark** is a device known only by its signal: its distance is right, but its angle on the radar only keeps
   it apart from the others. Flagged ones also get a dotted ring at that distance.
 - Orange is flagged, red is a strong signature or something following you, blue is Wi-Fi, purple is Bluetooth.
-- The range sets itself from 25 m to 400 m so every flagged device fits.
+- The range sets itself from 25 m to 400 m so every flagged device fits. It zooms out at once and back in only after
+  everything has stayed closer for a few seconds, so the scope does not jump. Devices past the range wait in the band
+  round the edge. Each ring's distance sits on a small plate, and ticks round the rim mark every 10°.
+- Flagged devices **ping** as the sweep passes over them and fade until it comes round again. Their names sit on small
+  plates placed where they hide neither you, north nor each other.
+- Hover a mark for what it is, its signal, how far it is and how sure that is.
 
 Beside the radar, every **flagged device** has a signal bar. It climbs to the right as you get closer and falls back to
 the left as you move away, gliding between readings, with the signal in dBm and the distance it suggests.
@@ -30,7 +35,16 @@ right now by kind (Flock 3, Axon 1 and so on).
 The switch in the radar's top right corner keeps it to **All**, only the **Flagged** devices, only **Wi-Fi** or only
 **BT**, so a busy street does not bury what matters. The choice is remembered.
 
-Click a device on the radar, or double-click it in the list, to hunt it with Foxhunt.
+The list keeps a steady order while you read it: what is still around first, then anything that may be following
+you, then the surest finds, then the newest. A device unheard for 15 seconds fades in place and says how long ago it
+was heard. Hover a row for everything known about it: why it was flagged, its maker, channel, how often and since when
+it has been heard, and its best signal.
+
+Tap a device in the list, or an alert, to ring it on the radar. Click a device on the radar, or double-click it in the
+list, to hunt it with Foxhunt. Right-click a row to hunt it, copy its address or name, or open History.
+
+The radar is drawn in layers, so its sweep stays smooth with thousands of devices around: only the flagged devices
+are drawn again each frame. On a square screen such as the HackberryPi's, the radar sits beside the lists.
 
 ## History
 
@@ -53,7 +67,8 @@ counts, so Recon run at a desk shows up too.
 - **How close they came**: the flagged devices by their best signal.
 
 Pick **every log**, only Recon sessions, only drives, or one session from the list at the top. The logs are read in
-the background and kept in a small cache, so opening History again only reads what is new.
+the background and kept in a small cache, so opening History again only reads what is new. Months of logs are summed
+up in the background as well, so picking a kind or a session never freezes the window.
 
 ### How sure the places are
 

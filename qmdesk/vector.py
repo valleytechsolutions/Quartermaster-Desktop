@@ -5,8 +5,11 @@ Both common vector schemas are understood: Protomaps (what the region download m
 
 A source tile is read once into a prepared form, numpy arrays of every shape sorted by how it is drawn, and each view
 tile drawn from it reuses that. Past a file's last zoom level one source tile makes 4, 16 or 64 view tiles, and each
-draws only the shapes that reach into it, handed to Qt as one path per style (fastpath). Python's lock is held only
-for short numpy steps, so the window stays smooth while tiles are drawn.
+draws only the shapes that reach into it, built into Qt paths with numpy (fastpath).
+
+Qt keeps Python's lock while it paints (PySide6 does not let go of it in QPainter calls), so the window cannot run
+until the call a drawing thread is in returns. A view tile is therefore drawn in many short calls, block by block,
+rather than a few long ones: the window is kept waiting for milliseconds, not tenths of a second.
 """
 
 from collections import OrderedDict
@@ -738,23 +741,83 @@ def prepare_tile(data):
 def _runs(xs, ys, sizes, x0, y0, x1, y1):
     """The runs of segments of the lines whose box meets the rectangle, as (xs, ys, starts), or None. A round-capped,
     round-joined pen covers the same ground whether a line is drawn whole or as such runs (each segment with a disc
-    at both ends), so the parts outside need not be stroked at all."""
-    if len(xs) < 2:
+    at both ends), so the parts outside need not be stroked at all. A run is only cut where the segment that would go
+    on is outside the rectangle, so the cap there does not reach in either."""
+    n = len(xs)
+    if n < 2:
         return None
-    last = np.zeros(len(xs), dtype=bool)
-    last[np.cumsum(sizes) - 1] = True
+    ends = np.cumsum(sizes) - 1
+    last = np.zeros(n, dtype=bool)
+    last[ends] = True
     ax, bx, ay, by = xs[:-1], xs[1:], ys[:-1], ys[1:]
-    seg = (~last[:-1] & (np.maximum(ax, bx) >= x0) & (np.minimum(ax, bx) <= x1)
-           & (np.maximum(ay, by) >= y0) & (np.minimum(ay, by) <= y1))
+    seg = np.zeros(n, dtype=bool)           # seg[i]: the segment from point i to the next one is drawn
+    seg[:-1] = (~last[:-1] & (np.maximum(ax, bx) >= x0) & (np.minimum(ax, bx) <= x1)
+                & (np.maximum(ay, by) >= y0) & (np.minimum(ay, by) <= y1))
     if not seg.any():
         return None
-    point = np.zeros(len(xs), dtype=bool)
-    point[:-1] = seg
-    point[1:] |= seg
+    point = seg.copy()
+    point[1:] |= seg[:-1]
     begins = point.copy()
-    begins[1:] &= ~seg                      # a point that the segment before does not reach begins a run
+    begins[1:] &= ~seg[:-1]                 # a point that the segment before does not reach begins a run
     idx = np.flatnonzero(point)
-    return xs[idx], ys[idx], np.flatnonzero(begins[idx])
+    flags = begins[idx]
+    # A ring drawn as a line (a roundabout: its last point is its first) is joined where it meets itself when drawn
+    # whole, not capped. When it is cut, the run that comes back to that point goes on into the run that starts
+    # there, so the join stays.
+    starts = ends - sizes + 1
+    ring = ((sizes > 2) & seg[starts] & seg[np.maximum(ends - 1, 0)] & (xs[starts] == xs[ends])
+            & (ys[starts] == ys[ends]))
+    if ring.any():
+        drawn = np.add.reduceat(seg.astype(np.int64), starts)
+        ring &= drawn < sizes - 1                       # cut somewhere (drawn whole, Qt joins it itself)
+    if ring.any():
+        order, pieces, done = np.arange(len(idx)), [], 0
+        flags = flags.copy()
+        for s, e in zip(starts[ring].tolist(), ends[ring].tolist()):
+            ps, pe = np.searchsorted(idx, (s, e)).tolist()
+            pr = ps + int(np.flatnonzero(flags[ps:pe + 1])[-1])     # where the last run of the ring begins
+            flags[ps] = False
+            # ... the last run without its last point (the ring's first), then the first run and any between.
+            pieces += [order[done:ps], order[pr:pe], order[ps:pr]]
+            done = pe + 1
+        pieces.append(order[done:])
+        order = np.concatenate(pieces)
+        idx, flags = idx[order], flags[order]
+    return xs[idx], ys[idx], np.flatnonzero(flags)
+
+
+def _apart(xs, ys, sizes, margin, most=500, batch=32):
+    """The lines in sets (xs, ys, sizes) that may be drawn one after another and look as when drawn all at once: lines
+    whose boxes, grown by margin, meet stay in one set. (Qt adds up the coverage of the shapes of one drawPath, and
+    blends separate ones, so only lines that touch need to go together.) Qt draws a dashed pen's many small shapes far
+    faster a few lines at a time. Sets of a few points are drawn together, about batch points at a time."""
+    n = len(sizes)
+    if n < 2 or n > most:                    # the boxes are compared two by two
+        return [(xs, ys, sizes)]
+    starts = np.cumsum(sizes) - sizes
+    x0, x1 = np.minimum.reduceat(xs, starts) - margin, np.maximum.reduceat(xs, starts) + margin
+    y0, y1 = np.minimum.reduceat(ys, starts) - margin, np.maximum.reduceat(ys, starts) + margin
+    meet = ((x0[:, None] <= x1[None, :]) & (x0[None, :] <= x1[:, None])
+            & (y0[:, None] <= y1[None, :]) & (y0[None, :] <= y1[:, None]))
+    label = np.arange(n)                      # each line ends up labelled with the first line of its set
+    while True:
+        new = np.where(meet, label[None, :], n).min(axis=1)
+        new = new[new]
+        if np.array_equal(new, label):
+            break
+        label = new
+    order = np.argsort(label, kind="stable")
+    label, size = label[order], sizes[order]
+    first = np.ones(n, dtype=bool)
+    first[1:] = label[1:] != label[:-1]
+    batches = np.maximum.accumulate(np.where(first, (np.cumsum(size) - size) // batch, 0))
+    # Every point of the lines in their new order, then cut where a batch begins.
+    idx = np.repeat(starts[order] - (np.cumsum(size) - size), size) + np.arange(int(size.sum()))
+    gx, gy = xs[idx], ys[idx]
+    cuts = np.flatnonzero(np.diff(batches)) + 1
+    lines = np.split(np.arange(n), cuts)
+    points = np.split(np.arange(len(idx)), (np.cumsum(size) - size)[cuts])
+    return [(gx[p], gy[p], size[part]) for part, p in zip(lines, points)]
 
 
 class _Canvas:
@@ -796,13 +859,15 @@ class _Canvas:
             block[0] = (p, view)
         return block[0][0]
 
-    def draw(self, parts, margin, paint, size, lines=False, whole=False):
+    def draw(self, parts, margin, paint, size, lines=False, whole=False, apart=False):
         """Draws parts (xs, ys, sizes in view pixels) with paint(painter, path). lines: solid lines, which may be cut
-        to the runs of segments that reach in. whole: drawn on the whole tile as they are, for dashes (the pattern
-        starts again at each part and at the image's edge) and Qt's one-pixel pens (clipped point by point)."""
+        to the runs of segments that reach in. whole: drawn on the whole tile as they are, for dashes (where each dash
+        falls depends on the image's edges) and Qt's one-pixel pens (clipped point by point); apart: a few lines at a
+        time, those that touch together (_apart)."""
         xs, ys, sizes = parts
         if whole:
-            paint(self.painter, fastpath.path(xs, ys, np.cumsum(sizes) - sizes))
+            for got in (_apart(xs, ys, sizes, margin) if apart else [parts]):
+                paint(self.painter, fastpath.path(got[0], got[1], np.cumsum(got[2]) - got[2]))
             return
         if len(xs) < BLOCK_POINTS or not self.blocks:
             if lines:
@@ -863,8 +928,9 @@ def draw(tile, zoom, dx, dy, k, scale=1.0, size=TILE):
                 q.setPen(pen)
                 q.drawPath(path)
             # Qt draws pens up to one pixel wide (on the device) its own way, clipped point by point.
-            whole = dash is not None or w * scale <= 1.05
-            canvas.draw(parts, w / 2 + PAD, stroke, size, lines=not whole, whole=whole)
+            thin = w * scale <= 1.05
+            whole = dash is not None or thin
+            canvas.draw(parts, w / 2 + PAD, stroke, size, lines=not whole, whole=whole, apart=whole and not thin)
         canvas.finish()
         taken = []
         _road_labels(p, tile.road_labels(zoom, span, ox, oy, size), taken, size)
@@ -1014,7 +1080,8 @@ class TileRenderer(QObject):
         self._queued = set()
         self._lock = threading.Lock()
         self._wake = threading.Condition(self._lock)
-        # Two drawing threads: Qt draws with Python's lock let go, so a second core draws the next tile meanwhile.
+        # Two drawing threads: while one reads a map file or works in numpy, which let go of Python's lock, the other
+        # paints (Qt keeps the lock while it paints).
         self._threads = [threading.Thread(target=self._run, daemon=True, name="map-render-%d" % i)
                          for i in range(RENDER_THREADS)]
         for thread in self._threads:

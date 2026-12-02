@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, 
 
 from quartermaster import config, hardware
 
-from . import theme
+from . import distro, theme
 import os
 
 from .devices import (BOOT_HELP, CHIP_LABELS, FLASH_BOARDS, board_choices_for, board_name, bundled_firmware,
@@ -55,10 +55,31 @@ def scroll_body(page):
 def fix_command(item):
     """A command that fixes a dongle that cannot start, or ""."""
     if item.get("package"):
-        return "sudo apt install %s" % item["package"]
+        return distro.install(item["package"])
     if item.get("why") == hardware.SETUP:
         return "sudo usb_modeswitch -KW -v %s -p %s" % tuple(item["usb_id"].split(":"))
     return ""
+
+
+def gps_ports_words(likely, gps, valid=False):
+    """The receivers seen, and while there is no fix, why the GPS is not reading each one and what gpsd said: the
+    port can be busy, closed to your user, or quiet at every speed."""
+    why = dict(getattr(gps, "why", None) or {})
+    lines = []
+    for g in likely:
+        line = "%s on %s" % (g["label"], g["path"])
+        reason = why.get(g["path"])
+        if not valid and reason and reason != "reading":
+            line += ": " + reason
+        lines.append(line)
+    words = ("Receivers: " + ", ".join(lines)) if lines else "No USB GPS seen. gpsd is used if it runs."
+    state = getattr(gps, "gpsd_state", "")
+    if not valid and state and state not in ("not running", "reading"):
+        words += "\ngpsd: %s." % state
+        if likely and state.startswith("running"):
+            words += " gpsd may be holding the receiver: set GPS source to gpsd in Settings, or stop it with " \
+                     "sudo systemctl disable --now gpsd.socket gpsd"
+    return words
 
 
 class HardwarePage(Page):
@@ -205,8 +226,7 @@ class HardwarePage(Page):
             self.s_gps.set("No fix", "%d receiver%s" % (len(likely), "" if len(likely) == 1 else "s"))
             self.gps.setText("No fix yet. Source: %s. Outdoors a fix takes about a minute." % (
                 fix.get("source") or ctl.cfg.get("gps_source", "auto")))
-        self.gps_ports.setText("Receivers: " + ", ".join("%s on %s" % (g["label"], g["path"]) for g in likely)
-                               if likely else "No USB GPS seen. gpsd is used if it runs.")
+        self.gps_ports.setText(gps_ports_words(likely, ctl.gps, fix.get("valid")))
 
         bt = hw.bluetooth
         self.s_bt.set(str(len(bt)), "radio" if len(bt) == 1 else "radios" if bt else "None found")
@@ -217,8 +237,8 @@ class HardwarePage(Page):
         if sdr and hw.decoder:
             words = "%s, heard with %s. Planes show on Aircraft." % (", ".join(s["label"] for s in sdr), hw.decoder)
         elif sdr:
-            words = "%s plugged in, but no ADS-B decoder is installed: sudo apt install readsb (or dump1090-fa)." % (
-                ", ".join(s["label"] for s in sdr))
+            words = "%s plugged in, but no ADS-B decoder is installed: %s." % (
+                ", ".join(s["label"] for s in sdr), distro.install("readsb"))
         else:
             words = "No RTL-SDR stick. Plug one in for the ADS-B page."
         self.sdr.setText("Aircraft radio: " + words)

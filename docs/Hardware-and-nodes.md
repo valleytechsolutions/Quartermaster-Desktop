@@ -25,7 +25,7 @@ The **Hardware** page shows:
 Some USB adapters need firmware or a driver that is not installed, or they start as a "CD drive" with the driver on
 it. When an adapter has been plugged in for a few seconds and still has not started, the page shows it under **Needs
 attention**, says why, and gives the command that fixes it, with a **Copy** button. For example, an RTL8812AU (ALFA
-AWUS036ACH) without its firmware gets `sudo apt install firmware-realtek`.
+AWUS036ACH) without its firmware gets `sudo apt install firmware-realtek` (`sudo dnf install realtek-firmware` on Fedora).
 
 ## Quartermaster Nodes
 

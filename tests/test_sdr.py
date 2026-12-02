@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication
 
 from quartermaster import adsb, config
 
-from qmdesk import enginefit, listen, sdrcheck, sdrset, sdrtools, sensors, spectrum, theme
+from qmdesk import distro, enginefit, listen, sdrcheck, sdrset, sdrtools, sensors, spectrum, theme
 from qmdesk.core import Controller
 
 enginefit.apply()
@@ -516,7 +516,7 @@ def test_a_scan_through_a_stand_in_for_rtl_power(tmp_path):
 
 def test_a_scan_says_why_it_could_not_run():
     gone = spectrum.Scan(0, *FM, which=lambda name: None)
-    assert not gone.start() and gone.state == "missing" and "sudo apt install rtl-sdr" in gone.error
+    assert not gone.start() and gone.state == "missing" and distro.install("rtl-sdr") in gone.error
 
     def refused(args, **kwargs):
         raise OSError(13, "Permission denied")
@@ -716,7 +716,7 @@ def test_a_check_runs_four_seconds_and_is_then_ended():
     assert status["level"] == "ok" and status["tuner"] == "Rafael Micro R820T" and len(status["gains"]) == 29
     assert status["left"] == 0.0 and status["index"] == 1
     missing = sdrcheck.Job(0, which=lambda name: None)
-    assert not missing.start() and missing.status()["level"] == "bad" and "sudo apt install" in missing.status()["words"]
+    assert not missing.start() and missing.status()["level"] == "bad" and distro.install("rtl-sdr") in missing.status()["words"]
     lossy = sdrcheck.Job(0, launcher=sdrcheck.demo_launcher(finite=True, lost=(148,)),
                          which=lambda name: None if name == "stdbuf" else name)
     assert lossy.start() and until(lambda: lossy.state == "done")
@@ -804,7 +804,7 @@ def test_the_programs_installed_are_told():
     assert sdrcheck.missing(rows) == ["rtl_adsb", "rtl_power", "rtl_433"]
     assert sdrcheck.missing(sdrcheck.programs(lambda name: None)) == ["rtl_adsb", "rtl_fm", "rtl_power", "rtl_433",
                                                                      "rtl_test"]       # the optional one never
-    assert sdrcheck.INSTALL_LINE == "sudo apt install rtl-sdr rtl-433"
+    assert sdrcheck.INSTALL_LINE == distro.install("rtl-sdr", "rtl-433")
 
 
 def runner_for(texts, asked=None):
@@ -1023,10 +1023,10 @@ def test_the_bias_tee_is_hidden_when_no_program_has_it(app, ctl):
         sdrcheck.forget()
         page.which = lambda name: "/usr/bin/" + name if name in ("rtl_fm", "rtl_test") else None
         page.probe()
-        assert page.install_row.isVisible() and "sudo apt install rtl-sdr rtl-433" in page.install_words.text()
+        assert page.install_row.isVisible() and sdrcheck.INSTALL_LINE in page.install_words.text()
         assert "rtl_adsb, rtl_power, rtl_433" in page.install_words.text()
         page.copy_install()
-        assert QApplication.clipboard().text() == "sudo apt install rtl-sdr rtl-433"
+        assert QApplication.clipboard().text() == sdrcheck.INSTALL_LINE
         assert StickPage.which is None and StickPage.runner is None
     finally:
         w.close()

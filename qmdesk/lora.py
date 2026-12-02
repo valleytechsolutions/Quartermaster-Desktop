@@ -39,6 +39,7 @@ import math
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import socket
 import struct
@@ -66,6 +67,7 @@ GONE_AFTER = 3600.0
 # Makers of the USB parts LoRa boards use: Adafruit/nRF52 bootloaders (RAK4631, T-Echo, many DIY), Seeed (T1000-E,
 # Wio Tracker), Espressif's own USB (Station G2, Heltec V3/V4, T-Deck, T3-S3), Nordic, Raspberry Pi RP2040, and
 # the CP210x and CH34x bridges of the older ESP32 boards (Heltec V2/V3, T-Beam, T-LoRa).
+GPS_NAME = re.compile(r"gps|gnss|u-blox|quectel|lc29|nmea", re.I)   # a USB product name that says GPS
 LORA_VIDS = frozenset({"239a", "2886", "303a", "1915", "2e8a", "10c4", "1a86", "1209"})
 
 MESHTASTIC, MESHCORE = "meshtastic", "meshcore"
@@ -1713,6 +1715,8 @@ class Hub:
                 self.reports.pop(real, None)
                 self._ask.discard(real)
         gps = self.gps_source()
+        # Only in Auto does the GPS try every port; a GPS on gpsd, off, or on one chosen port never gets to the rest.
+        gps_tries_all = gps in (None, "auto")
         gps = os.path.realpath(gps) if isinstance(gps, str) and gps.startswith("/") else None
         for name, path, real, usb_id, product in found:
             self._seen.setdefault(real, now)
@@ -1737,6 +1741,12 @@ class Hub:
             if holder is not None:
                 self._report(real, name, usb_id, product, "Being checked by the %s" % (
                     "GPS" if holder == "gps" else "node finder" if holder == "node" else holder), "wait")
+                continue
+            if not asked and mark != "checked" and gps_tries_all and GPS_NAME.search(product or ""):
+                # A port whose USB name says GPS is the GPS's to try first, however long the GPS takes to get round
+                # to it: asking it for a radio meanwhile would keep the GPS out. A plain CP210x or CH340 bridge is a
+                # LoRa board as often as a GPS, so it only waits the usual few seconds.
+                self._report(real, name, usb_id, product, "Looks like a GPS: left to the GPS first", "wait")
                 continue
             if not asked and now - self._seen[real] < SETTLE_SECONDS:
                 self._report(real, name, usb_id, product, "Just plugged in: the GPS and node finder look first",

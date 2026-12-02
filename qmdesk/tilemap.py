@@ -585,6 +585,7 @@ class TileMap(QWidget):
             self._draw_pins(p)
         if wars is not None and wars.rabbits:
             self._draw_rabbits(p, wars.rabbits)
+        self.wars_key_rect = None
         if wars is not None and self.wars_legend:
             self._draw_wars_legend(p, wars)     # also while the squares load, or why there are none
         self._draw_position(p)              # you, over the key: never hidden while driving
@@ -1219,27 +1220,27 @@ class TileMap(QWidget):
             p.drawLines(lines)
 
     def _wars_rows(self, wars, bounds):
-        """The key's rows, counted again only when what they count can have changed: another territory or list of
-        your own cells, your team, the theme, or an edge of the map crossing into another row or column of squares.
-        A still frame costs nothing; a moving one about a millisecond."""
+        """The key's rows, and when the squares on screen were last heard of: counted again only when they can have
+        changed (another territory or list of your own cells, your team, the theme, or an edge of the map reaching
+        another row or column of squares or another outline). A still frame costs nothing, a moving one about a
+        millisecond."""
         index, own = wars.index(), wars.own_index()
-        glat, glng = index.glat, index.glng
-        key = (index.serial, own.serial, wars.me.get("team"), theme.NAME,
-               math.floor(bounds[0] / glat), math.floor(bounds[1] / glng), math.floor(bounds[2] / glat),
-               math.floor(bounds[3] / glng))
+        key = (index.serial, own.serial, wars.me.get("team"), theme.NAME, index.view_key(bounds),
+               own.view_key(bounds))
         held = self._wars_key
         if held is None or held[0] != key:
-            held = self._wars_key = (key, wars.legend(bounds))
-        return held[1]
+            held = self._wars_key = (key, wars.legend(bounds), index.latest(bounds))
+        return held[1], held[2]
 
     _wars_key = None
+    wars_key_rect = None          # where the key was drawn last (None: it was not)
 
     def _draw_wars_legend(self, p, wars):
         """Which colour is which team, and how many cells each holds on screen: the key to the territory. It says too
         when the squares are loading, being updated, how old they are, or why there are none (Wars.key_words)."""
         bounds = self.geo_bounds()
-        rows = self._wars_rows(wars, bounds)
-        note, warn = wars.key_words(not rows, bounds)
+        rows, seen = self._wars_rows(wars, bounds)
+        note, warn = wars.key_words(not rows, bounds, seen)
         if not rows and not note:
             return
         font = theme.ui_font(8, QFont.Weight.DemiBold)
@@ -1270,9 +1271,10 @@ class TileMap(QWidget):
         h = fm.height() + 8
         x, y = 8.0, self.height() - h - 8 - self.legend_lift - lift
         width = used + more_w + note_w + 4
+        self.wars_key_rect = QRectF(x - 2, y - 2, width, h + 4)
         p.setPen(QPen(theme.qcolor(theme.LINE, 200), 1))
         p.setBrush(theme.qcolor(theme.BG, 215))
-        p.drawRoundedRect(QRectF(x - 2, y - 2, width, h + 4), 8, 8)
+        p.drawRoundedRect(self.wars_key_rect, 8, 8)
         for text, color, w in shown:
             sw = QRectF(x + 6, y + h / 2 - 5, 10, 10)
             fill = QColor(color)

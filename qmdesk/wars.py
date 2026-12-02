@@ -691,7 +691,8 @@ class Index:
         self.cell_share = self.share[self.cells]
         self._at = dict(zip(self.keys.tolist(), self.cells.tolist()))
         # Everything else: team outlines and boxes off the grid, looked through in list order. Few.
-        self.others = np.flatnonzero((kinds > 0) & ~on).tolist()
+        self._apart = np.flatnonzero((kinds > 0) & ~on)
+        self.others = self._apart.tolist()
 
     def first_at(self, lat, lon):
         """Where in tiles the first tile holding (lat, lon) is, or None: what a look through every tile in order
@@ -719,6 +720,31 @@ class Index:
         pos = self._at.get(int(key[0]) * KEY + int(key[1]))
         return self.tiles[pos] if pos is not None else None
 
+    def _touching(self, bounds, at=None):
+        """Which tiles (or the tiles at some places) touch bounds (south, west, north, east): a numpy mask."""
+        s, w, n, e = bounds
+        if at is None:
+            return (self.n >= s) & (self.s <= n) & (self.e >= w) & (self.w <= e)
+        return (self.n[at] >= s) & (self.s[at] <= n) & (self.e[at] >= w) & (self.w[at] <= e)
+
+    def view_key(self, bounds):
+        """What decides which tiles touch bounds: the rows and columns of the grid they reach, and which of the
+        other shapes they touch. Two bounds with the same key touch the same tiles, so what is counted for one holds
+        for the other: the map's key is counted again when this changes, not for every pixel of a pan."""
+        s, w, n, e = bounds
+        key = (math.ceil(s / self.glat), math.floor(n / self.glat), math.ceil(w / self.glng),
+               math.floor(e / self.glng))
+        if self.others:
+            key += (np.packbits(self._touching(bounds, self._apart)).tobytes(),)
+        return key
+
+    def latest(self, bounds):
+        """When the tiles touching bounds were last heard of (the newest of their times), or 0 when none says (team
+        outlines carry no time). A place not asked about since yesterday is as of yesterday, even when today's
+        answer about somewhere else came a minute ago."""
+        seen = self.seen[self._touching(bounds)]
+        return float(seen.max()) if seen.size else 0.0
+
     def count(self, bounds=None):
         """[(team, the site's colour or "", tiles)] for the tiles touching bounds (south, west, north, east), or
         all of them, teams in the order first met in the list. A team's colour is the first one given for it."""
@@ -727,8 +753,7 @@ class Index:
         if bounds is None:
             styles = self.style
         else:
-            s, w, n, e = bounds
-            styles = self.style[(self.n >= s) & (self.s <= n) & (self.e >= w) & (self.w <= e)]
+            styles = self.style[self._touching(bounds)]
         if not styles.size:
             return []
         counts = np.bincount(styles, minlength=len(self.styles))
@@ -826,34 +851,44 @@ def _json(value):
     return json.dumps(value, separators=(",", ":"))
 
 
+_SAVING = threading.Lock()
+_written = {}                   # territory.json path: the serial of the territory last written there
+
+
 def save_cells(path, tiles, area_=None, when=0.0, index=None):
     """Keep the territory on disk, compactly. Run in the background: tens of thousands of cells take a while, and
-    they are written in slices so the window is never held up for long."""
+    they are written in slices so the window is never held up for long. One write at a time, and never an older
+    territory over a newer one (each Index's serial is newer than the last's)."""
     index = index if index is not None and index.tiles is tiles else Index(tiles)
-    glat, glng = index.glat, index.glng
-    teams, cells, other = {}, [], []
-    for i, t in enumerate(tiles):
-        box = t.get("box")
-        if (box and len(box) == 4 and not t.get("ring") and t.get("strength") is None and not t.get("owner")
-                and not t.get("state") and box[2] == box[0] + glat and box[3] == box[1] + glng):
-            team = teams.setdefault((t.get("team") or "", t.get("color") or ""), len(teams))
-            cells.append([box[0], box[1], team, t.get("aps"), t.get("users"), t.get("towers"), t.get("seen") or 0])
-        else:
-            other.append([i, dict(t, box=list(box) if box else None)])
-    head = {"version": CELLS_VERSION, "grid": [glat, glng], "area": list(area_) if area_ else None, "when": when,
-            "teams": [list(k) for k in teams], "other": other}
-    parts = [_json(head)[:-1], ',"cells":[']
-    for start in range(0, len(cells), 4000):
-        parts.append(("," if start else "") + _json(cells[start:start + 4000])[1:-1])
-    parts.append("]}")
     path = Path(path)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".part")
-        tmp.write_text("".join(parts))
-        os.replace(tmp, path)
-    except OSError:
-        pass
+    with _SAVING:
+        if _written.get(str(path), 0) > index.serial:
+            return
+        try:
+            glat, glng = index.glat, index.glng
+            teams, cells, other = {}, [], []
+            for i, t in enumerate(tiles):
+                box = t.get("box")
+                if (box and len(box) == 4 and not t.get("ring") and t.get("strength") is None and not t.get("owner")
+                        and not t.get("state") and box[2] == box[0] + glat and box[3] == box[1] + glng):
+                    team = teams.setdefault((t.get("team") or "", t.get("color") or ""), len(teams))
+                    cells.append([box[0], box[1], team, t.get("aps"), t.get("users"), t.get("towers"),
+                                  t.get("seen") or 0])
+                else:
+                    other.append([i, dict(t, box=list(box) if box else None)])
+            head = {"version": CELLS_VERSION, "grid": [glat, glng], "area": list(area_) if area_ else None,
+                    "when": when, "teams": [list(k) for k in teams], "other": other}
+            parts = [_json(head)[:-1], ',"cells":[']
+            for start in range(0, len(cells), 4000):
+                parts.append(("," if start else "") + _json(cells[start:start + 4000])[1:-1])
+            parts.append("]}")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".part")
+            tmp.write_text("".join(parts))
+            os.replace(tmp, path)
+            _written[str(path)] = index.serial
+        except (OSError, TypeError, ValueError):
+            pass                # kept in memory all the same; written with the next answer
 
 
 def load_cells(path):
@@ -1221,10 +1256,11 @@ class Wars(QObject):
             bits.append("asking…")
         return "WDGWars  ·  " + "  ·  ".join(bits)
 
-    def as_of(self, full=False):
+    def as_of(self, full=False, when=None):
         """"as of 14:05" while the territory shown is older than STALE_S or the last question about it came to
-        nothing; "" while it is fresh. Another day's says the day ("as of 03 Dec"; full: and the time)."""
-        when = self.territory_when
+        nothing; "" while it is fresh. when: when what is shown was last heard of (the squares on the map), else
+        the last answer. Another day's says the day ("as of 03 Dec"; full: and the time)."""
+        when = when or self.territory_when
         if not self.territory or not when:
             return ""
         now = self.clock()
@@ -1235,13 +1271,15 @@ class Wars(QObject):
             return "as of " + time.strftime("%H:%M", then)
         return "as of " + time.strftime("%d %b %H:%M" if full else "%d %b", then)
 
-    def key_words(self, empty, bounds=None):
+    def key_words(self, empty, bounds=None, seen=None):
         """What the map's key says besides the teams' colours, or instead of them when no square on screen is held
-        (empty): (words, warn), words "" for nothing. Short, so that the key fits a small screen."""
+        (empty): (words, warn), words "" for nothing. Short, so that the key fits a small screen. seen: when the
+        squares on screen were last heard of (Index.latest): squares kept from another day say so until they are
+        asked about again, even just after a fresh answer about somewhere else."""
         if not empty:
             if self.asking:
                 return "updating…", False
-            return self.as_of(), self.territory_failed
+            return self.as_of(when=seen), self.territory_failed
         if self.note == "no key":
             return "WDGWars: no API key", True
         if self.note == "key refused" or self.territory_note == "refused":

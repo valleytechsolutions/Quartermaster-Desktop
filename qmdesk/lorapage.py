@@ -704,9 +704,11 @@ class LoraPage(Page):
                 self.packets.setItem(i, 6, cell(where, theme.MUTED if pk.get("kind") != "encrypted" else theme.FAINT))
                 if pk is self.inspected:
                     self.packets.selectRow(i)
-        self.log_note.setText("Every packet is logged to %s.lora.jsonl in the logs folder, without message text "
-                              "(the logs can be uploaded)." % st["logging"] if st["logging"] else
+        # The log's name goes in the tool tip: a long file name cannot wrap, and would widen a narrow side panel.
+        self.log_note.setText("Every packet is logged in the logs folder, without message text (the logs can be "
+                              "uploaded)." if st["logging"] else
                               "Packets are logged once one is heard, without message text.")
+        self.log_note.setToolTip("%s.lora.jsonl" % st["logging"] if st["logging"] else "")
 
     def _inspect(self, pk, now):
         """One packet, the way LORA Tunnel's inspector shows it: what it is, where it came in, every field the decoder

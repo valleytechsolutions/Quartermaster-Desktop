@@ -183,7 +183,7 @@ class RadioTab(QWidget):
         # Settings of one radio
         self.settings, sl = card(margins=(10, 8, 10, 10), spacing=6)
         head = QHBoxLayout()
-        head.addWidget(label("RADIO SETTINGS", "section", 8.5, QFont.Weight.Bold))
+        head.addWidget(label("RADIO SETTINGS", "section", 8.5, QFont.Weight.Bold, wrap=True))
         head.addStretch(1)
         self.which = QComboBox()
         self.which.setToolTip("Which radio to set")
@@ -249,7 +249,7 @@ class RadioTab(QWidget):
 
         # Sticks meshtasticd runs
         self.sticks, kl = card(margins=(10, 8, 10, 10), spacing=6)
-        kl.addWidget(label("USB LORA STICKS (MESHTASTICD)", "section", 8.5, QFont.Weight.Bold))
+        kl.addWidget(label("USB LORA STICKS (MESHTASTICD)", "section", 8.5, QFont.Weight.Bold, wrap=True))
         self.stick_text = label("", None, 9, wrap=True)
         self.stick_text.setTextFormat(Qt.TextFormat.RichText)
         kl.addWidget(self.stick_text)
@@ -262,12 +262,12 @@ class RadioTab(QWidget):
 
         # Ports, and other meshtasticd
         ports, pl = card(margins=(10, 8, 10, 10), spacing=6)
-        pl.addWidget(label("USB SERIAL PORTS", "section", 8.5, QFont.Weight.Bold))
+        pl.addWidget(label("USB SERIAL PORTS", "section", 8.5, QFont.Weight.Bold, wrap=True))
         self.port_text = label("", None, 9, wrap=True)
         self.port_text.setTextFormat(Qt.TextFormat.RichText)
         self.port_text.linkActivated.connect(self._ask)
         pl.addWidget(self.port_text)
-        pl.addWidget(label("MESHTASTICD ON YOUR NETWORK", "section", 8.5, QFont.Weight.Bold))
+        pl.addWidget(label("MESHTASTICD ELSEWHERE", "section", 8.5, QFont.Weight.Bold, wrap=True))
         hrow = QHBoxLayout()
         self.host = QLineEdit()
         self.host.setPlaceholderText("host or host:port")

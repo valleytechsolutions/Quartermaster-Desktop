@@ -947,7 +947,7 @@ class PlanPage(Page):
             self.b_wars.setChecked(on)
             self._wars_changed()
         if on:
-            self.wars.poll(self.map.center, self.map.geo_bounds(), self.map.zoom)
+            self.wars.poll(self.map.center, self.map.geo_bounds(), self.map.zoom, moving=self.map.moving())
         if self.map.pins is not self.pins.items or self._pins_seen != len(self.pins.items):
             self.map.pins = self.pins.items
             self._pins_seen = len(self.pins.items)

@@ -796,7 +796,7 @@ class WardrivePage(Page):
             return
         fix = self.ctl.gps_fix()
         place = (fix["latitude"], fix["longitude"]) if fix.get("valid") else self.map.center
-        self.wars.poll(place, self.map.geo_bounds(), self.map.zoom)
+        self.wars.poll(place, self.map.geo_bounds(), self.map.zoom, moving=self.map.moving())
         self._ground_note(fix)
 
     def _wars_changed(self):

@@ -924,6 +924,7 @@ class TileMap(QWidget):
 
     def _paint_overlays(self, p):
         view = self._view_bounds(30)
+        labels = []
         for sq in self.squares:
             s_, w, n, e = sq["box"]
             a, b = self.to_screen(n, w), self.to_screen(s_, e)
@@ -942,14 +943,7 @@ class TileMap(QWidget):
             p.drawRect(rect)
             text = sq.get("label")
             if text and rect.width() > 46 and rect.height() > 24:
-                p.setFont(theme.ui_font(9 if rect.width() > 90 else 7.5, QFont.Weight.Bold))
-                fm = p.fontMetrics()
-                box = QRectF(rect.left() + 5, rect.top() + 5, fm.horizontalAdvance(text) + 12, fm.height() + 4)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(0, 0, 0, 175))
-                p.drawRoundedRect(box, 6, 6)
-                p.setPen(color.lighter(130))
-                p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+                labels.append((rect, color, text))
         for n, overlay in enumerate(self.overlays):
             points, color, dashed = overlay[:3]
             dots = overlay[3] if len(overlay) > 3 and overlay[3] is not None else (
@@ -964,6 +958,23 @@ class TileMap(QWidget):
                     pt = self.to_screen(lat, lon)
                     if view[0] < pt.x() < view[2] and view[1] < pt.y() < view[3]:
                         p.drawEllipse(pt, 5, 5)
+        # The squares' labels over the lines: a drive over every street of a square covers most of it.
+        for rect, color, text in labels:
+            # One line, or a few ("\n"): as many as fit in the square, each cut short to its width.
+            p.setFont(theme.ui_font(9 if rect.width() > 90 else 7.5, QFont.Weight.Bold))
+            fm = p.fontMetrics()
+            room = max(1, int((rect.height() - 14) // fm.height()))
+            wide = int(rect.width() - 22)
+            lines = [fm.elidedText(t, Qt.TextElideMode.ElideRight, wide) for t in text.split("\n")[:room]]
+            box = QRectF(rect.left() + 5, rect.top() + 5, max(fm.horizontalAdvance(t) for t in lines) + 12,
+                         fm.height() * len(lines) + 4)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 0, 0, 175))
+            p.drawRoundedRect(box, 6, 6)
+            for i, line in enumerate(lines):
+                p.setPen(color.lighter(130) if i == 0 else QColor(235, 235, 235))
+                p.drawText(QRectF(box.left(), box.top() + 2 + i * fm.height(), box.width(), fm.height()),
+                           Qt.AlignmentFlag.AlignCenter, line)
 
     def _overlay_line(self, p, name, points, color, dashed, arrows, view):
         """A long line (a plan over every street of a few squares runs to thousands of points): only the parts in

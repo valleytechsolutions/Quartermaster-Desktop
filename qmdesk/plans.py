@@ -1,27 +1,35 @@
 """Plan a drive, then drive it with turn-by-turn directions.
 
-Made for taking ground on WDGWars: tap one or more territory squares and the app plans one drive down every street
-in them (a route-inspection tour on the streets of the map, roads.Coverage), from a start pin to an end pin, or back
-to where it began. With no squares, a start and an end pin plan a sweep of every street along the way between them.
-Stops tapped on the map plan the quickest drive through them instead.
+Made for taking ground on WDGWars: tap one or more territory squares, or a team's whole territory at once
+(Territory), and the app plans one drive down every street in them (a route-inspection tour on the streets of the
+map, roads.Coverage), from a start pin to an end pin, or back to where it began. With no squares, a start and an end
+pin plan a sweep of every street along the way between them. Stops tapped on the map plan the quickest drive through
+them instead.
 
 "Start drive" saves the plan, starts the wardrive and gives spoken turn-by-turn directions on the Wardrive map,
-where the plan's squares fill in as their streets are driven. Streets come from the offline map files (and from
-the online street map where there is none and it is allowed), so a plan made at home drives with no signal.
-Plans save as GeoJSON with their turns, and export as GPX for other apps.
+where the plan's squares fill in as their streets are driven. What was driven is kept beside the plan file
+("<plan>.progress.json"), so a plan driven over a few days knows where it got to, and "Plan the rest" plans a drive
+over only the streets still to drive. Streets come from the offline map files (and from the online street map where
+there is none and it is allowed), so a plan made at home drives with no signal. Plans save as GeoJSON with their
+turns, and export as GPX for other apps.
 """
 
+from collections import Counter, deque
+import hashlib
 import json
 import math
+import os
 import re
 import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainterPath, QPen
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
-                               QScrollArea, QVBoxLayout, QWidget)
+import numpy as np
+from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLineEdit, QListView,
+                               QListWidget, QListWidgetItem, QScrollArea, QStyle, QStyledItemDelegate, QVBoxLayout,
+                               QWidget)
 
 from . import pins, roads, theme, wars
 from .core import distance_m
@@ -34,12 +42,22 @@ PLAN_COLOR = theme.PLAN
 COVERED_M = 40.0
 CELL_LAT, CELL_LON = 0.0004, 0.0016     # covered() grid cells: each wider than COVERED_M up to 77° north or south
 WARDRIVE_SPEED = 25 / 3.6               # m/s: a steady wardriving pace through town, for the time a plan takes
+DONE_SHARE = 0.98       # a plan driven this much is done: below it, the rest of it can be planned
+SAVE_EVERY = 30.0       # seconds: what was driven of a plan is written down at most this often while it grows
+FLOOD_MOST = 5000       # squares a Territory tap looks through at most: far more than one plan holds
+BULK = 200              # route points fed at once from which Progress looks for what they pass all at once
+CELL_ROW = 1 << 20      # covered() grid cells as one number: row * CELL_ROW + column (columns are within +-112,500)
 SWEEPS = ((200, "Narrow sweep"), (400, "Medium sweep"), (800, "Wide sweep"))
 FINISHES = (("start", "Finish back at the start"), ("end", "Finish at the end pin"), ("anywhere", "Finish anywhere"))
+# The hints show one at a time in a chip at the top left of the map: short enough for a portrait screen and the
+# HackberryPi's 720 x 720.
 MODES = (("squares", "Squares", "Tap squares to drive every street in them"),
+         ("territory", "Territory", "Tap a team's square for all its ground"),
          ("start", "Start", "Tap where the drive starts"),
          ("end", "End", "Tap where the drive ends"),
          ("stops", "Stops", "Tap stops to pass, in order"))
+PATH_ROLE = 256         # Qt.ItemDataRole.UserRole: a plan's file, in the list of plans
+DETAIL_ROLE = 257       # the second, smaller line of a list row
 
 
 # Files
@@ -50,7 +68,7 @@ def plans_dir(root):
 
 
 def safe_name(name):
-    return re.sub(r"[^A-Za-z0-9 _.-]", "", name).strip()[:60] or time.strftime("Plan %Y-%m-%d %H%M")
+    return re.sub(r"[^A-Za-z0-9 _.()-]", "", name).strip()[:60] or time.strftime("Plan %Y-%m-%d %H%M")
 
 
 def save_plan(root, name, points, plan=None, extra=None):
@@ -75,13 +93,83 @@ def save_plan(root, name, points, plan=None, extra=None):
     return path
 
 
+def plan_extra(result, squares=(), finish="start", start=None, end=None, stops=(), sweep=None, rest_of=None,
+               corridor=None):
+    """What a plan file keeps besides its line and turns: what the plan was made for (its squares, pins and how it
+    ends, the sweep with no squares), the street it drives in all and square by square (square_m, in the order of
+    squares), how long it is, and the plan it is the rest of. corridor: the sweep (a, b, half width) when it is not
+    the one between the pins (the rest of a sweep starts where you are). result: run_job's answer with "kind" and
+    "plan"."""
+    extra = {"kind": result["kind"], "finish": finish, "squares": [list(square_corner(k)) for k in squares]}
+    for key, pin in (("start", start), ("end", end)):
+        if pin is not None:
+            extra[key] = [pin[1], pin[0]]
+    if stops:
+        extra["stops"] = [[lon, lat] for lat, lon in stops]
+    facts = result["facts"]
+    if "street_m" in facts:
+        extra.update(street_m=round(facts["street_m"]), streets=facts["streets"])
+        per = facts.get("per_square") or {}
+        if squares and per:
+            extra["square_m"] = [round(per.get(tuple(k), 0.0)) for k in squares]
+        if not squares and sweep:
+            extra["sweep"] = int(sweep)
+        if not squares and corridor is not None:
+            (alat, alon), (blat, blon), half = corridor
+            extra["corridor"] = [[alon, alat], [blon, blat], float(half)]
+    if result.get("plan") is not None:
+        extra["length_m"] = round(result["plan"].length)
+    if rest_of:
+        extra["rest_of"] = rest_of
+    return extra
+
+
 def load_plan(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     return [(lat, lon) for lon, lat in data["geometry"]["coordinates"]]
 
 
+def _squares_of(props):
+    """([(row, col)], {(row, col): metres of street}) from a plan file's properties."""
+    raw = props.get("squares") or ()
+    metres = props.get("square_m")
+    if not (isinstance(metres, list) and len(metres) == len(raw)):
+        metres = None
+    squares, per = [], {}
+    for i, corner in enumerate(raw):
+        try:
+            key = square_key(float(corner[0]) + SQUARE / 2, float(corner[1]) + SQUARE / 2)
+        except (TypeError, ValueError, IndexError):
+            continue
+        squares.append(key)
+        if metres is not None and isinstance(metres[i], (int, float)):
+            per[key] = float(metres[i])
+    return squares, per
+
+
+def _pin(props, key):
+    """A pin of a plan file ([lon, lat]) as (lat, lon), or None."""
+    v = props.get(key)
+    try:
+        return (float(v[1]), float(v[0])) if isinstance(v, list) and len(v) == 2 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _corridor(props):
+    """The sweep a plan file keeps ([[lon, lat], [lon, lat], half width]) as ((lat, lon), (lat, lon), metres), or
+    None."""
+    v = props.get("corridor")
+    try:
+        a, b, half = v
+        return (float(a[1]), float(a[0])), (float(b[1]), float(b[0])), float(half)
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
 def load_plan_full(path):
-    """{"points", "plan" (guidance.Plan), "props", "squares" [(row, col)]} of a saved plan."""
+    """{"points", "plan" (guidance.Plan), "props", "squares" [(row, col)], "per_square" {(row, col): metres}} of a
+    saved plan."""
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     points = [(lat, lon) for lon, lat in data["geometry"]["coordinates"]]
     props = data.get("properties") or {}
@@ -100,14 +188,26 @@ def load_plan_full(path):
         stop_index = [i for i in props["stop_index"] if 0 < i < len(points)]
     else:   # a plan from before turn-by-turn: every point was a stop
         stop_index = list(range(1, len(points) - 1))
-    squares = []
-    for corner in props.get("squares") or ():
-        try:
-            squares.append(square_key(float(corner[0]) + SQUARE / 2, float(corner[1]) + SQUARE / 2))
-        except (TypeError, ValueError, IndexError):
-            continue
-    return {"points": points, "props": props, "squares": squares,
+    squares, per_square = _squares_of(props)
+    return {"points": points, "props": props, "squares": squares, "per_square": per_square,
             "plan": Plan(points, names, junctions, stop_index, props.get("name") or Path(path).stem)}
+
+
+def kind_of(props):
+    """"cover" (every street of squares, or of a sweep between two pins) or "route" (stops)."""
+    return props.get("kind") or ("cover" if "street_m" in props else "route")
+
+
+def rest_name(root, name):
+    """The name of a plan of the streets `name` left: "<name> (rest)", or "(rest 2)" and on when that is taken,
+    so a plan is never saved over (the plan being driven may be one of them)."""
+    base = re.sub(r"\s*\(rest(?: \d+)?\)$", "", name or "").strip() or "Plan"
+    folder = plans_dir(root)
+    for n in range(1, 100):
+        candidate = "%s (rest%s)" % (base, "" if n == 1 else " %d" % n)
+        if not (folder / (safe_name(candidate) + ".geojson")).exists():
+            return candidate
+    return "%s (rest %s)" % (base, time.strftime("%H%M%S"))
 
 
 def _esc(text):
@@ -138,6 +238,40 @@ def densify(points, step=20.0):
     return out + points[-1:]
 
 
+def _metres(a, b):
+    """distance_m() between the rows of two (n, 2) arrays of (lat, lon), all at once."""
+    lat1, lon1, lat2, lon2 = np.radians(a[:, 0]), np.radians(a[:, 1]), np.radians(b[:, 0]), np.radians(b[:, 1])
+    h = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+    return 2 * 6371000 * np.arcsin(np.minimum(1.0, np.sqrt(h)))
+
+
+def _samples(points, size=SQUARE, step=20.0):
+    """densify()'s points, once each place (about 13 m: a street the plan drives twice is one street to drive),
+    as (lats, lons, the metres of plan each stands for up to the next one, square rows, square columns).
+
+    numpy, all at once: a plan of a full 25 squares has some 30,000 of them, made on the GUI thread when the plan is
+    opened or its drive starts, and one at a time in Python that took a tenth of a second."""
+    pts = np.asarray(points, dtype=np.float64).reshape(-1, 2)
+    pts = pts[np.isfinite(pts).all(axis=1)]         # a damaged file's point that is no place: the rest still counts
+    if len(pts) == 0:
+        empty = np.empty(0)
+        return empty, empty, empty, empty.astype(np.int64), empty.astype(np.int64)
+    a, b = pts[:-1], pts[1:]
+    d = _metres(a, b)
+    n = np.maximum(1, np.floor_divide(d, step)).astype(np.int64)
+    seg = np.repeat(np.arange(len(a)), n)
+    i = np.arange(len(seg)) - np.repeat(np.cumsum(n) - n, n)
+    lat = np.append(a[seg, 0] + (b[seg, 0] - a[seg, 0]) * i / n[seg], pts[-1, 0])
+    lon = np.append(a[seg, 1] + (b[seg, 1] - a[seg, 1]) * i / n[seg], pts[-1, 1])
+    metres = np.append(d[seg] / n[seg], 0.0)
+    place = np.rint(lat / 0.00012).astype(np.int64) * 4_000_000 + np.rint(lon / 0.00016).astype(np.int64)
+    keep = np.sort(np.unique(place, return_index=True)[1])                # the first time past each place
+    lat, lon, metres = lat[keep], lon[keep], metres[keep]
+    rows = np.floor(lat / size + 1e-9).astype(np.int64)                    # as square_key() does
+    cols = np.floor(lon / size + 1e-9).astype(np.int64)
+    return lat, lon, metres, rows, cols
+
+
 def covered(plan, route):
     """Share of the plan driven: its points that have a route point within COVERED_M.
 
@@ -159,54 +293,145 @@ def covered(plan, route):
     return near / len(dense)
 
 
+def progress_path(plan_path):
+    """Where what was driven of a plan is kept: beside it, as "<plan>.progress.json". Never in the plan file
+    itself, which the Wardrive page reads again whenever it changes."""
+    path = Path(plan_path)
+    return path.with_name(path.stem + ".progress.json")
+
+
+def fingerprint(points):
+    """(how many, a hash) of a plan's points, to 7 decimals as its file keeps them: the progress kept for a plan
+    is only read back for those very points, so a plan saved again with other streets starts afresh."""
+    if not points:
+        return 0, ""
+    with np.errstate(invalid="ignore", over="ignore"):      # a damaged file's point that is no place: no warning
+        whole = np.round(np.asarray(points, dtype=np.float64) * 1e7).astype(np.int64)
+    return len(points), hashlib.sha1(whole.tobytes()).hexdigest()[:20]
+
+
 class Progress:
     """How much of a plan's streets is driven, as a whole and square by square, fed the drive's route as it grows.
 
     The plan is cut into points every 20 m, once each place (a street driven twice by the plan counts once); a
     point is done when the route passes within COVERED_M. Each new route point only looks at the plan points near
     it, so this stays cheap however long the drive. What was driven stays done when a wardrive is stopped and
-    another started on the same plan."""
+    another started on the same plan, and once attach()ed to a plan file it is kept beside it (save(), load()), so
+    it is still there after a restart, days later.
+
+    also: the progress of the plans this one is the rest of, fed and kept along with it, so driving the rest of a
+    plan counts for that plan too."""
 
     def __init__(self, points, squares=(), size=SQUARE):
         self.size = size
         self.squares = list(squares)
         keys = set(self.squares)
-        seen, self.samples, self.square_of = set(), [], []
-        for p in densify(points):
-            k = (round(p[0] / 0.00012), round(p[1] / 0.00016))    # about 13 m: the same place, passed again
-            if k in seen:
-                continue
-            seen.add(k)
-            sq = square_key(p[0], p[1], size)
-            if keys and sq not in keys:
-                sq = None           # the way to and between the squares: not what the squares need
-            self.samples.append(p)
-            self.square_of.append(sq)
+        lat, lon, metres, rows, cols = _samples(points, size)
+        self.samples = list(zip(lat.tolist(), lon.tolist()))
+        self.weight = metres.tolist()
+        self.square_of = list(zip(rows.tolist(), cols.tolist()))
+        if keys:
+            # The way to and between the squares: not what the squares need
+            self.square_of = [sq if sq in keys else None for sq in self.square_of]
         self.grid = {}
-        for i, p in enumerate(self.samples):
-            self.grid.setdefault((int(p[0] // CELL_LAT), int(p[1] // CELL_LON)), []).append(i)
+        gy = np.floor_divide(lat, CELL_LAT).astype(np.int64)
+        gx = np.floor_divide(lon, CELL_LON).astype(np.int64)
+        for i, cell in enumerate(zip(gy.tolist(), gx.tolist())):
+            self.grid.setdefault(cell, []).append(i)
+        self._xy = np.column_stack((lat, lon))
+        self._cells = gy * CELL_ROW + gx          # the grid's cells as numbers, for _passed()
         self.done = set()
-        self.total = {}
-        for sq in self.square_of:
-            self.total[sq] = self.total.get(sq, 0) + 1
+        self.total = dict(Counter(self.square_of))
         self.got = {sq: 0 for sq in self.total}
         self._route = None
         self._fed = 0
+        self.drive = set()          # points done by the route being fed: taken back if that drive is thrown away
+        self.also = []
+        self.file = None            # where it is kept (progress_path), once attached
+        self.key = None             # fingerprint() of the points it was made for
+        self.dirty = False          # more was driven since it was last written
+        self.saved_at = -1e9
+        self.changes = 0            # goes up whenever what is done changes: for a screen that shows it
+        self._stamp = None          # the file's time when it was last read or written
 
     def feed(self, route):
         if route is not self._route or len(route) < self._fed:
             self._route, self._fed = route, 0
+            self.drive = set()
         if self._fed:
             self._fed -= 1        # the last point may have moved on since
-        for r in route[self._fed:]:
-            gy, gx = int(r[0] // CELL_LAT), int(r[1] // CELL_LON)
+        new = route[self._fed:]
+        if len(new) > BULK:
+            self._mark(self._passed(new))
+        else:
+            for r in new:
+                gy, gx = int(r[0] // CELL_LAT), int(r[1] // CELL_LON)
+                for dy in (-1, 0, 1):
+                    for dx in (-1, 0, 1):
+                        for i in self.grid.get((gy + dy, gx + dx), ()):
+                            if i not in self.done and distance_m(self.samples[i], r[:2]) < COVERED_M:
+                                self._mark((i,))
+        self._fed = len(route)
+        for other in self.also:
+            other.feed(route)
+
+    def _mark(self, points):
+        for i in points:
+            if i not in self.done:
+                self.done.add(i)
+                self.drive.add(i)
+                self.got[self.square_of[i]] += 1
+                self.dirty = True
+                self.changes += 1
+
+    def _passed(self, route, chunk=4096):
+        """The plan points not done yet that the route passes within COVERED_M, for a long route all at once: numpy,
+        where a point at a time took a fifth of a second for a few hours' drive. That is fed in one go when a plan is
+        chosen part way through a drive, and when the streets missed at the end of a plan are planned (the new plan,
+        and the one it is the rest of, each starting afresh). In chunks, to keep the pairs looked at few."""
+        left = np.ones(len(self.samples), dtype=bool)
+        if self.done:
+            left[np.fromiter(self.done, np.int64, len(self.done))] = False
+        left = np.flatnonzero(left)
+        left = left[np.argsort(self._cells[left], kind="stable")]
+        cells = self._cells[left]
+        hit = np.zeros(len(self.samples), dtype=bool)
+        for first in range(0, len(route) if len(left) else 0, chunk):
+            r = np.array([p[:2] for p in route[first:first + chunk]], dtype=np.float64).reshape(-1, 2)
+            gy = np.floor_divide(r[:, 0], CELL_LAT).astype(np.int64)
+            gx = np.floor_divide(r[:, 1], CELL_LON).astype(np.int64)
             for dy in (-1, 0, 1):
                 for dx in (-1, 0, 1):
-                    for i in self.grid.get((gy + dy, gx + dx), ()):
-                        if i not in self.done and distance_m(self.samples[i], r[:2]) < COVERED_M:
-                            self.done.add(i)
-                            self.got[self.square_of[i]] += 1
-        self._fed = len(route)
+                    want = (gy + dy) * CELL_ROW + (gx + dx)
+                    lo = np.searchsorted(cells, want, "left")
+                    n = np.searchsorted(cells, want, "right") - lo
+                    pairs = int(n.sum())
+                    if not pairs:
+                        continue
+                    # Pair by pair, a route point and a plan point in the cell next to it
+                    which = np.repeat(np.arange(len(r)), n)
+                    at = np.repeat(lo - (np.cumsum(n) - n), n) + np.arange(pairs)
+                    near = _metres(self._xy[left[at]], r[which]) < COVERED_M
+                    hit[left[at[near]]] = True
+        return np.flatnonzero(hit).tolist()
+
+    def fed_by(self, route):
+        """True when route is the one it is being fed (the drive now, or the last one)."""
+        return route is self._route and route is not None
+
+    def forget_drive(self):
+        """Takes back what the route being fed had done: its drive was thrown away, and its networks with it, so
+        those streets are not taken."""
+        for i in self.drive:
+            if i in self.done:
+                self.done.discard(i)
+                self.got[self.square_of[i]] -= 1
+        if self.drive:
+            self.dirty = True
+            self.changes += 1
+        self.drive = set()
+        for other in self.also:
+            other.forget_drive()
 
     def share(self):
         """Share of what the plan is for that is driven: the squares' streets when it has squares, else all of it."""
@@ -219,47 +444,355 @@ class Progress:
         """{square: share driven} of each square the plan sweeps."""
         return {sq: self.got.get(sq, 0) / self.total[sq] if self.total.get(sq) else 1.0 for sq in self.squares}
 
+    def _left(self):
+        whole = not self.squares
+        return (i for i in range(len(self.samples)) if i not in self.done and (whole or self.square_of[i] is not None))
+
+    def todo(self):
+        """The points still to drive: of the squares' streets when the plan has squares, else of all of it."""
+        return [self.samples[i] for i in self._left()]
+
+    def missed_m(self):
+        """About how many metres of street are still to drive, counted as todo() is. A street not driven at all
+        counts a little short: its first and last COVERED_M are done by driving the streets it meets."""
+        return sum(self.weight[i] for i in self._left())
+
+    # Kept on disk
+    def attach(self, plan_path, points):
+        """Keeps this progress in the plan's progress file, and reads back what that file says was driven, when it
+        was written for these very points. Returns itself."""
+        self.file = progress_path(plan_path)
+        self.key = fingerprint(points)
+        self.load()
+        return self
+
+    def runs(self):
+        """The points done, as [first, last + 1] runs: a drive goes along the plan, so they come in long runs."""
+        out = []
+        for i in sorted(self.done):
+            if out and out[-1][1] == i:
+                out[-1][1] = i + 1
+            else:
+                out.append([i, i + 1])
+        return out
+
+    def load(self):
+        """What the file says was driven. False, and nothing changed, when there is no file or it was written for
+        other points."""
+        if self.file is None:
+            return False
+        try:
+            stamp = self.file.stat().st_mtime_ns
+            data = json.loads(self.file.read_text(encoding="utf-8"))
+            self._stamp = stamp
+            if not isinstance(data, dict) or [data.get("points"), data.get("hash")] != list(self.key) or \
+                    data.get("samples") != len(self.samples):
+                return False
+            done, n = set(), len(self.samples)
+            for a, b in data.get("done") or ():
+                done.update(range(max(0, int(a)), min(n, int(b))))
+        except (OSError, ValueError, TypeError):
+            return False
+        self.done = done
+        self.got = {sq: 0 for sq in self.total}
+        for i in done:
+            self.got[self.square_of[i]] += 1
+        self.drive = set()
+        self.dirty = False
+        self.changes += 1
+        return True
+
+    def reload(self):
+        """Reads the file again when it was written since (by the Wardrive page, during a drive). True when it
+        brought something."""
+        if self.file is None:
+            return False
+        try:
+            stamp = self.file.stat().st_mtime_ns
+        except OSError:
+            return False
+        return stamp != self._stamp and self.load()
+
+    def save(self, now=None, every=SAVE_EVERY):
+        """Writes what was driven to the file when more was driven since, at most every `every` seconds (0: now),
+        and the same for the plans this one is the rest of. True when this one was written."""
+        now = time.monotonic() if now is None else now
+        wrote = False
+        for prog in [self] + self.also:
+            if prog.file is None or not prog.dirty or now - prog.saved_at < every:
+                continue
+            data = {"version": 1, "points": prog.key[0], "hash": prog.key[1], "samples": len(prog.samples),
+                    "done": prog.runs(), "share": round(prog.share(), 4), "left_m": round(prog.missed_m()),
+                    "when": int(time.time())}
+            tmp = prog.file.with_name(prog.file.name + ".part")
+            try:
+                tmp.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+                os.replace(tmp, prog.file)
+                prog._stamp = prog.file.stat().st_mtime_ns
+            except OSError:
+                continue
+            prog.dirty, prog.saved_at = False, now
+            wrote = wrote or prog is self
+        return wrote
+
+
+def load_progress(path, full, chain=True):
+    """The Progress of a saved plan (load_plan_full's answer), with what its file says was driven. chain: a plan of
+    the streets another plan left ("rest_of") feeds that plan's progress too, and that one's, up the line."""
+    prog = Progress(full["points"], full["squares"]).attach(path, full["points"])
+    folder = Path(path).parent
+    seen, parent = {Path(path).name}, full["props"].get("rest_of")
+    while chain and isinstance(parent, str) and Path(parent).name not in seen and len(seen) < 6:
+        parent = Path(parent).name          # a file beside this one, never anywhere else
+        seen.add(parent)
+        try:
+            data = json.loads((folder / parent).read_text(encoding="utf-8"))
+            props = data.get("properties") or {}
+            points = [(lat, lon) for lon, lat in data["geometry"]["coordinates"]]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            break
+        if len(points) < 2:
+            break
+        prog.also.append(Progress(points, _squares_of(props)[0]).attach(folder / parent, points))
+        parent = props.get("rest_of")
+    return prog
+
+
+def rest_job(full, progress, here=None):
+    """The job (run_job) for the streets of a saved plan not driven yet: a cover drive over the squares (or the
+    sweep between the pins) it was made for, of only the streets where progress has points still to drive. From
+    `here` (where you are), or else where the plan starts; it finishes as the plan does, so a plan back to its start
+    still ends there. None for a plan of stops, or when nothing is left."""
+    props, points = full["props"], full["points"]
+    if kind_of(props) != "cover" or progress is None or len(points) < 2:
+        return None
+    todo = progress.todo()
+    if not todo:
+        return None
+    origin = _pin(props, "start") or points[0]
+    last = _pin(props, "end") or points[-1]
+    finish = props.get("finish") if props.get("finish") in dict(FINISHES) else "start"
+    start, end = here or origin, None
+    if finish == "end":
+        end = last
+    elif finish == "start" and here is not None and distance_m(here, origin) > 50:
+        end, finish = origin, "end"         # back where the plan began, as it would have
+    job = {"kind": "cover", "squares": list(full["squares"]), "start": start, "end": end, "finish": finish,
+           "todo": todo}
+    if not full["squares"]:
+        job["corridor"] = _corridor(props) or (origin, last, float(props.get("sweep") or 400))
+    return job
+
+
+# The list of plans
+def plan_facts(path):
+    """What the list of plans says about a saved plan: {"squares", "length_m", "share" (None when it was never
+    driven), "when"}. Reads the whole file and its progress, so it runs away from the window (PlanFacts)."""
+    path = Path(path)
+    when = path.stat().st_mtime
+    data = json.loads(path.read_text(encoding="utf-8"))
+    props = data.get("properties") or {}
+    points = [(lat, lon) for lon, lat in data["geometry"]["coordinates"]]
+    length = props.get("length_m")
+    if not isinstance(length, (int, float)):
+        length = sum(distance_m(a, b) for a, b in zip(points, points[1:]))
+    share = None
+    try:
+        kept = json.loads(progress_path(path).read_text(encoding="utf-8"))
+        if [kept.get("points"), kept.get("hash")] == list(fingerprint(points)):
+            share = max(0.0, min(1.0, float(kept.get("share") or 0.0)))
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return {"squares": len(_squares_of(props)[0]), "length_m": float(length), "share": share, "when": when}
+
+
+def facts_line(facts, miles=False, now=None):
+    """The line under a plan's name in the list: "2 squares · 48 mi · 37% driven · 1 Dec"."""
+    bits = []
+    n = facts.get("squares") or 0
+    if n:
+        bits.append("%d square%s" % (n, "" if n == 1 else "s"))
+    bits.append(fmt_distance(facts.get("length_m") or 0.0, miles))
+    if facts.get("share") is not None:
+        bits.append("%d%% driven" % int(facts["share"] * 100))
+    if facts.get("when"):
+        day = time.localtime(facts["when"])
+        same_year = day.tm_year == time.localtime(now if now is not None else time.time()).tm_year
+        bits.append("%d %s" % (day.tm_mday, time.strftime("%b" if same_year else "%b %Y", day)))
+    return " · ".join(bits)
+
+
+class PlanFacts(QObject):
+    """Reads what the list of plans says about each plan in a thread of its own, and keeps it by the times of the
+    plan file and of its progress file: the list shows the names at once and their details a moment later, and a
+    file is read again only when it changed (a progress file does, every half minute of a drive)."""
+
+    ready = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.known = {}             # path: (stamp, facts or None)
+        self._todo = []
+        self._lock = threading.Lock()
+        self._wake = threading.Condition(self._lock)
+        self._thread = None
+
+    @staticmethod
+    def stamp(path):
+        try:
+            plan = Path(path).stat().st_mtime_ns
+        except OSError:
+            return None
+        try:
+            kept = progress_path(path).stat().st_mtime_ns
+        except OSError:
+            kept = 0
+        return plan, kept
+
+    def get(self, path):
+        held = self.known.get(str(path))
+        return held[1] if held else None
+
+    def want(self, paths):
+        """Asks for the facts of the plans that changed since they were read: two file times each, no reading."""
+        stale = []
+        for path in paths:
+            stamp = self.stamp(path)
+            held = self.known.get(str(path))
+            if stamp is not None and (held is None or held[0] != stamp):
+                stale.append((str(path), stamp))
+                self.known[str(path)] = (stamp, held[1] if held else None)    # asked: not again until it changes
+        if not stale:
+            return False
+        with self._lock:
+            self._todo += stale
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, daemon=True, name="plan-facts")
+                self._thread.start()
+            self._wake.notify()
+        return True
+
+    def _run(self):
+        while True:
+            with self._lock:
+                while not self._todo:
+                    self._wake.wait()
+                path, stamp = self._todo.pop(0)
+                more = bool(self._todo)
+            try:
+                facts = plan_facts(path)
+            except Exception:       # a damaged file: no details, never a crash
+                facts = None
+            held = self.known.get(path)
+            if held is not None and held[0] == stamp:
+                self.known[path] = (stamp, facts)
+            if not more:
+                self.ready.emit()
+
 
 def length_km(points):
     return sum(distance_m(a, b) for a, b in zip(points, points[1:])) / 1000.0
 
 
-def square_overlays(squares, progress=None, picked=(), wars_layer=None):
-    """TileMap.squares entries for a plan's squares: each edged in the plan's colour, filled as it is driven,
-    labelled with its share done (or its holder, while planning)."""
+# Squares, and who holds them
+def _covers(area_, box, eps=1e-9):
+    return (area_ is not None and area_[0] <= box[0] + eps and area_[1] <= box[1] + eps and
+            area_[2] >= box[2] - eps and area_[3] >= box[3] - eps)
+
+
+def holder_words(wars_layer, key, mine=None):
+    """Who holds a square, for its label: "Yours", the team's name or "Free", with how many networks it holds
+    when the territory says; "" while that is not known (the territory there not asked about yet)."""
+    s, w, n, e = square_box(key)
+    tile = wars_layer.tile_at((s + n) / 2, (w + e) / 2)
+    team = (tile or {}).get("team") or ""
+    if not team:
+        return "Free" if wars_layer.territory_when and _covers(wars_layer.territory_area, (s, w, n, e)) else ""
+    words = "Yours" if mine and team == mine else team
+    if tile.get("aps"):
+        words += " · %d nets" % tile["aps"]
+    return words
+
+
+def square_overlays(squares, progress=None, picked=(), wars_layer=None, metres=None, miles=False):
+    """TileMap.squares entries for a plan's squares: each edged in the plan's colour and filled as it is driven
+    (progress: {square: share driven}). On the Wardrive map (no metres) each says its share driven. On the Plan page
+    (metres: {square: metres of street}) each says who holds it (with wars_layer) over its street and the time that
+    takes, and the share driven when it has one."""
     out = []
     mine = wars_layer.me.get("team") if wars_layer is not None else None
     for key in squares:
         s, w, n, e = square_box(key)
-        label_text = ""
+        lines = []
         color = theme.PLAN
         fill = 45
-        if progress is not None:
-            share = progress.get(key, 0.0)
-            label_text = "%d%%" % int(share * 100)
+        share = progress.get(key, 0.0) if progress is not None else None
+        if share is not None:
             color = theme.GREEN if share >= 0.95 else theme.PLAN
             fill = 25 + int(70 * share)
-        elif wars_layer is not None:
-            held = wars_layer.tile_at((s + n) / 2, (w + e) / 2)
-            team = (held or {}).get("team") or ""
-            if team:
-                label_text = "Yours" if mine and team == mine else team
+        if progress is not None and metres is None:
+            lines.append("%d%%" % int(share * 100))
+        else:
+            if wars_layer is not None:
+                lines.append(holder_words(wars_layer, key, mine))
+            street = (metres or {}).get(key)
+            if street is not None:
+                lines.append("%s · %s%s" % (fmt_distance(street, miles), fmt_duration(street / WARDRIVE_SPEED),
+                                            " · %d%%" % int(share * 100) if share else ""))
         out.append({"box": (s, w, n, e), "color": color, "fill": fill, "width": 3.0 if key in picked else 2.2,
-                    "label": label_text})
+                    "label": "\n".join(t for t in lines if t)})
     return out
+
+
+def flood(held, key, most=FLOOD_MOST):
+    """The squares held by the team that holds `key`, joined to it side by side through each other, nearest first:
+    breadth first from key, so the first n are the n nearest in steps across the grid. held((row, col)) is the
+    tile there or None (wars.Wars.held). (squares, team), or ([], "") when no team holds key."""
+    first = held(key)
+    team = (first or {}).get("team") or ""
+    if not team:
+        return [], ""
+    order, seen, queue = [key], {key}, deque([key])
+    while queue and len(order) < most:
+        r, c = queue.popleft()
+        for nb in ((r - 1, c), (r, c + 1), (r + 1, c), (r, c - 1)):
+            if nb not in seen:
+                seen.add(nb)
+                tile = held(nb)
+                if tile is not None and (tile.get("team") or "") == team:
+                    order.append(nb)
+                    queue.append(nb)
+    return order[:most], team
+
+
+def connected(squares, key):
+    """The squares of `squares` joined to key side by side through each other, key among them, in their order."""
+    pool = set(squares)
+    if key not in pool:
+        return []
+    group, queue = {key}, deque([key])
+    while queue:
+        r, c = queue.popleft()
+        for nb in ((r - 1, c), (r, c + 1), (r + 1, c), (r, c - 1)):
+            if nb in pool and nb not in group:
+                group.add(nb)
+                queue.append(nb)
+    return [k for k in squares if k in group]
 
 
 # Planning, away from the window
 def run_job(job, net, progress=None):
-    """Plans one drive. job: {"kind": "cover", "squares", "start", "end", "finish", "sweep"} or
-    {"kind": "route", "stops"}. Returns {"ok", "why", "points", "names", "junctions", "stops", "facts"}."""
+    """Plans one drive. job: {"kind": "cover", "squares", "start", "end", "finish", "sweep"[, "todo", "corridor"]}
+    or {"kind": "route", "stops"}. todo: only the streets near these points (the rest of a plan); corridor: the
+    sweep (a, b, half width) when it is not the one between start and end. Returns {"ok", "why", "points",
+    "names", "junctions", "stops", "facts"}."""
     if job["kind"] == "cover":
-        corridor = None
-        if not job["squares"] and job.get("start") and job.get("end"):
+        corridor = job.get("corridor")
+        if corridor is None and not job["squares"] and job.get("start") and job.get("end"):
             corridor = (job["start"], job["end"], float(job.get("sweep") or 400))
         area = Area(job["squares"], corridor)
         points, names, junctions, facts = net.cover(area, job.get("start"), job.get("end"), job.get("finish", "start"),
-                                                    progress=progress)
+                                                    progress=progress, todo=job.get("todo"))
         if points is None:
             return {"ok": False, "why": facts}
         return {"ok": True, "points": points, "names": names, "junctions": junctions, "stops": [], "facts": facts}
@@ -333,6 +866,92 @@ class Planner(QObject):
             self.done.emit(number, answer)
 
 
+# Lists
+class TwoLines(QStyledItemDelegate):
+    """A list row of two lines, tall enough for a finger: what it is, and smaller under it its details; with an
+    icon before them when it has one (Qt.DecorationRole, a QPixmap)."""
+
+    def __init__(self, parent=None, height=44):
+        super().__init__(parent)
+        self.height = height
+
+    def sizeHint(self, option, index):
+        return QSize(max(40, option.rect.width()), self.height)
+
+    def paint(self, p, option, index):
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(option.rect).adjusted(2, 1, -2, -1)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        if selected:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(theme.ACCENT_TINT))
+            p.drawRoundedRect(r, 6, 6)
+        x = r.left() + 8
+        icon = index.data(Qt.ItemDataRole.DecorationRole)
+        if isinstance(icon, QPixmap) and not icon.isNull():
+            size = icon.deviceIndependentSize()
+            p.drawPixmap(QPointF(x, r.center().y() - size.height() / 2), icon)
+            x += size.width() + 8
+        width = max(10.0, r.right() - 6 - x)
+        title = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        detail = index.data(DETAIL_ROLE) or ""
+        p.setFont(theme.ui_font(9.5, QFont.Weight.DemiBold))
+        top_fm = p.fontMetrics()
+        p.setFont(theme.ui_font(8.5))
+        low_fm = p.fontMetrics()
+        high = top_fm.height() + (low_fm.height() if detail else 0)
+        y = r.top() + (r.height() - high) / 2
+        p.setFont(theme.ui_font(9.5, QFont.Weight.DemiBold))
+        p.setPen(QColor(theme.GOLD if selected else theme.TEXT))
+        p.drawText(QRectF(x, y, width, top_fm.height()), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                   top_fm.elidedText(title, Qt.TextElideMode.ElideRight, int(width)))
+        if detail:
+            p.setFont(theme.ui_font(8.5))
+            p.setPen(QColor(theme.MUTED))
+            p.drawText(QRectF(x, y + top_fm.height(), width, low_fm.height()),
+                       int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                       low_fm.elidedText(detail, Qt.TextElideMode.ElideRight, int(width)))
+        p.restore()
+
+
+class TurnModel(QAbstractListModel):
+    """The turns of the plan shown, a row each made only when it comes into view: a plan over every street of a
+    few squares has thousands of turns."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.turns = []
+        self.miles = False
+        self._icons = {}
+
+    def set_turns(self, turns, miles=False):
+        self.beginResetModel()
+        self.turns, self.miles = list(turns), miles
+        self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.turns)
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid() or not 0 <= index.row() < len(self.turns):
+            return None
+        m = self.turns[index.row()]
+        if role == Qt.ItemDataRole.DisplayRole:
+            return m.instruction()
+        if role == DETAIL_ROLE:
+            return "Start" if m.kind == "depart" else "at %s" % fmt_distance(m.at, self.miles)
+        if role == Qt.ItemDataRole.DecorationRole:
+            key = (m.kind, m.side, theme.NAME)
+            if key not in self._icons:
+                from .navview import turn_pixmap
+                self._icons[key] = turn_pixmap(m.kind, m.side, 22, theme.TEXT)
+            return self._icons[key]
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return m.instruction()
+        return None
+
+
 class PlanMap(TileMap):
     """The planning map: the squares picked, the drive, and its start, end and stops."""
 
@@ -342,6 +961,7 @@ class PlanMap(TileMap):
         self.end_pin = None
         self.stops = []
         self.grid = False           # the WDGWars square grid, while squares are being picked
+        self.turn = None            # (lat, lon, kind, side): the turn picked in the list of turns
 
     def _draw_overlays(self, p):
         if self.grid and self.zoom >= 11:
@@ -370,6 +990,15 @@ class PlanMap(TileMap):
         p.setFont(font)
         for n, (lat, lon) in enumerate(self.stops, 1):
             self._badge(p, self.to_screen(lat, lon), str(n), QColor(theme.PLAN), 9)
+        if self.turn is not None:
+            from .navview import draw_turn
+            lat, lon, kind, side = self.turn
+            at = self.to_screen(lat, lon)
+            r = 17.0
+            p.setPen(QPen(QColor(0, 0, 0, 210), 2))
+            p.setBrush(QColor(theme.GOLD))
+            p.drawEllipse(at, r, r)
+            draw_turn(p, QRectF(at.x() - r * 0.8, at.y() - r * 0.8, r * 1.6, r * 1.6), kind, side, theme.ON_ACCENT)
         if self.start_pin is not None:
             self._flag(p, self.to_screen(*self.start_pin), "S", QColor(theme.GREEN))
         if self.end_pin is not None:
@@ -410,11 +1039,16 @@ class PlanPage(Page):
         self.stops = []
         self.result = None          # the planned drive: run_job's answer, plus "plan" (guidance.Plan)
         self.points = []            # its line
+        self.opened = None          # {"path", "full", "progress"}: the saved plan shown, as opened from the list
+        self.todo = None            # with "Plan the rest": the points of that plan not driven yet
+        self.corridor = None        # and the sweep it was made for, when it had no squares
+        self.rest_of = None         # and its file's name
         self._asked = 0
         self.pending = False        # a plan is asked for and not back yet
         self._listed = None
         self._centered = False
         self._pins_seen = 0
+        self._progress_seen = None
         self.planner = Planner(parent=self)
         self.planner.done.connect(self._planned)
         self.planner.step.connect(self._step)
@@ -422,13 +1056,15 @@ class PlanPage(Page):
         self._soon.setSingleShot(True)
         self._soon.setInterval(650)
         self._soon.timeout.connect(self._plan)
+        self.facts_reader = PlanFacts(self)
+        self.facts_reader.ready.connect(self._facts_ready)
 
         root = QHBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
         root.setSpacing(12)
         self.root = root
 
-        # The panel: the plan made, how it ends, and the plans kept
+        # The panel: the plan made, how it ends, its turns, and the plans kept
         side = QFrame()
         side.setObjectName("card")
         side.setFixedWidth(300)
@@ -444,6 +1080,7 @@ class PlanPage(Page):
         body.setStyleSheet("#planPanel { background: transparent; }")
         scroll.setWidget(body)
         outer.addWidget(scroll)
+        self.scroll = scroll
         sl = QVBoxLayout(body)
         sl.setContentsMargins(14, 12, 14, 12)
         sl.setSpacing(8)
@@ -464,6 +1101,11 @@ class PlanPage(Page):
         self.b_go.setMinimumHeight(40)
         self.b_go.setEnabled(False)
         sl.addWidget(self.b_go)
+        self.b_rest = button("Plan the rest", None, self._plan_rest)
+        self.b_rest.setToolTip("Plan a drive over only the streets of this plan not driven yet, from where you are")
+        self.b_rest.setMinimumHeight(40)
+        self.b_rest.hide()
+        sl.addWidget(self.b_rest)
         row = QHBoxLayout()
         row.setSpacing(6)
         self.b_save = button("Save", None, self._save)
@@ -471,6 +1113,7 @@ class PlanPage(Page):
         self.b_gpx.setToolTip("Export the drive and its turns as GPX for other apps")
         for b in (self.b_save, self.b_gpx):
             b.setEnabled(False)
+            b.setMinimumHeight(38)
             row.addWidget(b)
         sl.addLayout(row)
         self.name = QLineEdit()
@@ -497,17 +1140,40 @@ class PlanPage(Page):
         self.sweep.setToolTip("With no squares picked: how far either side of the line from start to end every "
                               "street is swept")
         self.sweep.currentIndexChanged.connect(self._sweep_changed)
+        self.sweep.hide()                   # until a start and an end pin are set with no squares
         sl.addWidget(self.sweep)
         row = QHBoxLayout()
         row.setSpacing(6)
-        row.addWidget(button("Undo", None, self._undo))
-        row.addWidget(button("Clear", None, self._clear))
+        for b in (button("Undo", None, self._undo), button("Clear", None, self._clear)):
+            b.setMinimumHeight(38)
+            row.addWidget(b)
         sl.addLayout(row)
+
+        # Every turn of the drive: tap one to see it on the map
+        sl.addSpacing(4)
+        self.turns_title = label("TURNS", "section", 9)
+        sl.addWidget(self.turns_title)
+        self.turn_model = TurnModel(self)
+        self.turns = QListView()
+        self.turns.setModel(self.turn_model)
+        self.turns.setItemDelegate(TwoLines(self.turns, 38))
+        self.turns.setUniformItemSizes(True)
+        self.turns.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.turns.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.turns.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.turns.setToolTip("Tap a turn to see it on the map")
+        self.turns.clicked.connect(self._turn_picked)
+        sl.addWidget(self.turns)
+        for w in (self.turns_title, self.turns):
+            w.hide()
 
         sl.addSpacing(4)
         sl.addWidget(label("YOUR PLANS", "section", 9))
         self.list = QListWidget()
-        self.list.setMinimumHeight(110)
+        self.list.setItemDelegate(TwoLines(self.list, 46))
+        self.list.setUniformItemSizes(True)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list.setMinimumHeight(150)
         self.list_hint = EmptyHint(self.list, "No plans yet. Plan a drive and press Save or Start drive.")
         self.list.itemClicked.connect(self._open)
         sl.addWidget(self.list)
@@ -515,8 +1181,10 @@ class PlanPage(Page):
         row.setSpacing(6)
         self.b_use = button("Show on Wardrive", None, self._use)
         self.b_use.setToolTip("Show this plan on the Wardrive map without directions")
-        row.addWidget(self.b_use)
-        row.addWidget(button("Delete", "danger", self._delete))
+        b_delete = button("Delete", "danger", self._delete)
+        for b in (self.b_use, b_delete):
+            b.setMinimumHeight(38)
+            row.addWidget(b)
         sl.addLayout(row)
         sl.addStretch(1)
         root.addWidget(side)
@@ -537,22 +1205,37 @@ class PlanPage(Page):
         for key, text, tip in MODES:
             b = button(text, "mapTool", lambda _=False, k=key: self.set_mode(k), checkable=True)
             b.setToolTip(tip)
+            b.setMinimumHeight(36)
             group.addButton(b)
             self.modes[key] = b
             bar.addWidget(b)
         self.modes["squares"].setChecked(True)
+        self.modes["territory"].setToolTip("Tap a square held by a team: every square of that team's ground joined "
+                                           "to it, nearest first. Tap a picked square to take its group out.")
         bar.addSpacing(6)
         self.b_wars = button("Wars", "mapTool", self._wars_toggle, checkable=True)
         self.b_wars.setToolTip("WDGWars: who holds each square, and the White Rabbit targets")
+        self.b_wars.setMinimumHeight(36)
         bar.addWidget(self.b_wars)
         bar.addStretch(1)
+        self.tools_row = bar
+        self.tools_more = QHBoxLayout()     # Wars moves down here when the map is too narrow for one line
+        self.tools_more.setSpacing(6)
+        self.tools_more.addStretch(1)
         tools.addLayout(bar)
+        tools.addLayout(self.tools_more)
+        # The hint and the WDGWars line each in a row of their own with room after them: a label set to the left
+        # by alignment is measured for the whole width, so a wrapped line was given the height of one and cut off.
         self.hint = label(MODES[0][2], None, 8.5)
-        tools.addWidget(self.hint, 0, Qt.AlignmentFlag.AlignLeft)
         self.wars_note = label("", None, 8.5)
         self.wars_note.setWordWrap(True)
         self.wars_note.hide()
-        tools.addWidget(self.wars_note, 0, Qt.AlignmentFlag.AlignLeft)
+        for w in (self.hint, self.wars_note):
+            line = QHBoxLayout()
+            line.setSpacing(0)
+            line.addWidget(w)
+            line.addStretch(1)
+            tools.addLayout(line)
         tools.addStretch(1)
         self.wars = wars.for_controller(ctl)
         self.map.wars = self.wars
@@ -561,6 +1244,7 @@ class PlanPage(Page):
         self.map.show_wars = bool(ctl.prefs.get("wars_layer"))
         self.b_wars.setChecked(self.map.show_wars)
         self.wars.changed.connect(self._wars_changed)
+        self.map.installEventFilter(self)
         root.addWidget(self.map, 1)
         self._glass()
         self._describe()
@@ -569,6 +1253,37 @@ class PlanPage(Page):
         """Portrait: the map on top and the panel under it."""
         super().set_shape(shape)
         side_by_side(self.root, self.side, shape, 300, 330)
+        self._size_turns()
+
+    def eventFilter(self, watched, event):
+        if watched is self.map and event.type() == QEvent.Type.Resize:
+            self._fit_tools()
+        return super().eventFilter(watched, event)
+
+    def _fit_tools(self):
+        """The mode buttons and Wars on one line when they fit, else Wars on a line of its own under them, so no
+        button ever cuts its own name; and the WDGWars line no wider than the map."""
+        buttons = list(self.modes.values()) + [self.b_wars]
+        need = sum(b.sizeHint().width() for b in buttons) + 6 * len(buttons) + 6 + 16
+        down = need > self.map.width()
+        self.hint.setMaximumWidth(max(120, self.map.width() - 16))
+        self._fit_note()
+        if down == (self.tools_more.indexOf(self.b_wars) >= 0):
+            return
+        (self.tools_row if down else self.tools_more).removeWidget(self.b_wars)
+        if down:
+            self.tools_more.insertWidget(0, self.b_wars)
+        else:
+            self.tools_row.insertWidget(len(self.modes) + 1, self.b_wars)
+
+    def _fit_note(self):
+        """The WDGWars line on one line when the map has room for it, else wrapped to the room there is. (A label
+        that wraps is otherwise laid out far narrower than it could be.)"""
+        note = self.wars_note
+        room = max(120, min(460, self.map.width() - 16))
+        need = note.fontMetrics().horizontalAdvance(note.text()) + 20      # its padding and edge
+        note.setMaximumWidth(room)
+        note.setMinimumWidth(min(need, room))
 
     def _glass(self):
         style = ("background: rgba(%s,215); border: 1px solid %s; border-radius: 8px; padding: 4px 9px; color: %s;"
@@ -582,11 +1297,19 @@ class PlanPage(Page):
         if not self.modes[mode].isChecked():
             self.modes[mode].setChecked(True)
         self.hint.setText(dict((k, tip) for k, _t, tip in MODES)[mode])
-        self.map.grid = mode == "squares"
+        self.map.grid = mode in ("squares", "territory")
+        if mode == "territory" and not self.map.show_wars:
+            self.b_wars.setChecked(True)        # a team's ground is picked off the WDGWars layer
+            self._wars_toggle(True)
         self.map.update()
 
     def _tap(self, lat, lon):
-        if self.mode == "squares":
+        if self.mode == "territory":
+            if not self._tap_territory(square_key(lat, lon)):
+                return
+            self.stops = []
+            self._drop_rest()
+        elif self.mode == "squares":
             key = square_key(lat, lon)
             if key in self.squares:
                 self.squares.remove(key)
@@ -598,6 +1321,7 @@ class PlanPage(Page):
                 if held is not None:
                     self._toast(wars.detail(held, self.wars.me.get("team")).split("\n")[0], None, 2.5)
             self.stops = []
+            self._drop_rest()
         elif self.mode == "start":
             self.start = (lat, lon)
             self.stops = []
@@ -612,6 +1336,64 @@ class PlanPage(Page):
             self.stops.append((lat, lon))
         self._changed()
 
+    def _territory_known(self, key):
+        """True when who holds this square is known: the territory around it was asked about."""
+        return bool(self.wars.territory_when) and _covers(self.wars.territory_area, square_box(key))
+
+    def _tap_territory(self, key):
+        """Territory: a tap on a team's square picks every square of that team's ground joined to it, nearest first,
+        as many as one plan holds; a tap on a picked square takes its group out. True when the squares changed."""
+        if key in self.squares:
+            group = set(connected(self.squares, key))
+            self.squares = [k for k in self.squares if k not in group]
+            self._toast("Took out %d square%s" % (len(group), "" if len(group) == 1 else "s"), None, 2.5)
+            return True
+        if not self.map.show_wars:
+            self.b_wars.setChecked(True)
+            self._wars_toggle(True)
+        if not self.wars.has_key():
+            self._toast("Add your WDGWars API key in Settings > API Keys to pick a team's ground", theme.AMBER, 6)
+            return False
+        order, team = flood(self.wars.held, key)
+        if not team:
+            if not self._territory_known(key):
+                self._toast("The WDGWars squares are still loading. Tap again in a moment.", theme.AMBER)
+            else:
+                self._toast("No team holds this square", theme.AMBER)
+            return False
+        room = roads.MAX_SQUARES - len(self.squares)
+        if room <= 0:
+            self._toast("At most %d squares in one plan" % roads.MAX_SQUARES, theme.AMBER)
+            return False
+        picked = set(self.squares)
+        new = [k for k in order if k not in picked]
+        if not new:
+            self._toast("Every square of that ground is picked already", None, 3)
+            return False
+        mine = self.wars.me.get("team")
+        if team == wars.SOLO:
+            noun = lambda n: "%d square%s held by solo players" % (n, "" if n == 1 else "s")
+        elif mine and team == mine:
+            noun = lambda n: "%d of your team's squares" % n
+        else:
+            noun = lambda n: "%d %s square%s" % (n, team, "" if n == 1 else "s")
+        self.squares += new[:room]
+        if len(new) <= room:
+            self._toast("Picked %s" % noun(len(new)), theme.GOLD, 3.5)
+            return True
+        # Squares past the edge of what was asked about may be the same team's too: "at least".
+        ground = set(order)
+        edge = len(order) >= FLOOD_MOST or any(
+            nb not in ground and not self._territory_known(nb) for r, c in order
+            for nb in ((r - 1, c), (r, c + 1), (r + 1, c), (r, c - 1)))
+        self._toast("Picked the %d nearest of %s%s (the most one plan holds)" % (
+            room, "at least " if edge else "", noun(len(new))), theme.GOLD, 5)
+        return True
+
+    def _drop_rest(self):
+        """The squares changed: the plan is made of every street again, not only of those another plan left."""
+        self.todo = self.corridor = self.rest_of = None
+
     def _undo(self):
         if self.mode == "stops" and self.stops:
             self.stops.pop()
@@ -621,12 +1403,14 @@ class PlanPage(Page):
             self.start = None
         elif self.squares:
             self.squares.pop()
+            self._drop_rest()
         elif self.stops:
             self.stops.pop()
         self._changed()
 
     def _clear(self):
         self.squares, self.stops, self.start, self.end = [], [], None, None
+        self._drop_rest()
         self.name.clear()
         self._changed()
 
@@ -642,7 +1426,7 @@ class PlanPage(Page):
         if self.mode == "stops" or (self.stops and not self.squares):
             stops = ([self.start] if self.start else []) + self.stops + ([self.end] if self.end else [])
             return {"kind": "route", "stops": stops} if len(stops) >= 2 else None
-        if self.squares or (self.start and self.end):
+        if self.squares or (self.start and self.end) or self.corridor:
             finish = self.finish.currentData()
             if finish == "end" and self.end is None:
                 finish = "start"
@@ -651,18 +1435,21 @@ class PlanPage(Page):
                 fix = self.ctl.gps_fix()
                 if fix.get("valid"):
                     start = (fix["latitude"], fix["longitude"])
-            return {"kind": "cover", "squares": list(self.squares), "start": start, "end": self.end,
-                    "finish": finish, "sweep": int(self.sweep.currentData())}
+            job = {"kind": "cover", "squares": list(self.squares), "start": start, "end": self.end,
+                   "finish": finish, "sweep": int(self.sweep.currentData())}
+            if self.todo is not None:
+                job["todo"] = self.todo
+                if self.corridor is not None and not self.squares:
+                    job["corridor"] = self.corridor
+            return job
         return None
 
     def _changed(self):
         """Something picked changed: show it, and plan again in a moment."""
+        self.opened = None               # what is shown is no longer the plan opened from the list
         self.map.start_pin, self.map.end_pin, self.map.stops = self.start, self.end, list(self.stops)
-        self.map.squares = square_overlays(self.squares, None, self.squares[-1:],
-                                           self.wars if self.map.show_wars else None)
-        self.sweep.setVisible(not self.squares and self.start is not None and self.end is not None)
+        self._show_sweep()
         self._describe()
-        self.map.update()
         if self._job() is None:
             self._soon.stop()
             self._asked = self.planner.number + 1      # whatever is being planned now is no longer wanted
@@ -673,8 +1460,15 @@ class PlanPage(Page):
         self.pending = True
         for b in (self.b_go, self.b_save, self.b_gpx):
             b.setEnabled(False)          # the drive shown is for the old choice until the new one is planned
+        self.b_rest.hide()
+        self._show_squares()
+        self.map.update()
         self._busy("Planning…")
         self._soon.start()
+
+    def _show_sweep(self):
+        """How wide a sweep is: only for a sweep between two pins, with no squares."""
+        self.sweep.setVisible(not self.squares and self.start is not None and self.end is not None)
 
     def _describe(self):
         bits = []
@@ -728,11 +1522,23 @@ class PlanPage(Page):
         for b in (self.b_go, self.b_save, self.b_gpx):
             b.setEnabled(on)
         self.map.overlays = [(self.points, theme.PLAN, False, [], True)] if on else []
+        self.map.turn = None
+        self.turn_model.set_turns(answer["plan"].turns if on else (), self._miles())
+        for w in (self.turns_title, self.turns):
+            w.setVisible(on and bool(self.turn_model.turns))
+        self._size_turns()
+        self._show_squares()
+        self._describe_result()
         self.map.update()
-        if not on:
+
+    def _describe_result(self):
+        """The headline and the facts of the drive shown, and Plan the rest when it is a plan part driven."""
+        answer = self.result
+        self._show_rest()
+        if answer is None:
             self.headline.setText("Nothing planned yet")
             self.facts.setText("Tap one or more squares on the map. Every street in them is planned into one drive, "
-                               "to take the whole square." if self.mode == "squares" else
+                               "to take the whole square." if self.mode in ("squares", "territory") else
                                "Set a start and an end pin to sweep every street between them, or tap stops.")
             return
         miles = self._miles()
@@ -742,6 +1548,9 @@ class PlanPage(Page):
         facts = answer["facts"]
         lines = []
         if answer["kind"] == "cover":
+            if self.todo is not None:
+                lines.append("The rest of %s: only its streets not driven yet" % (
+                    Path(self.rest_of).stem if self.rest_of else "the plan"))
             street = facts["street_m"]
             lines.append("%d streets (%s) %s" % (facts["streets"], fmt_distance(street, miles),
                                                  "in %d square%s" % (len(self.squares), "" if len(self.squares) == 1
@@ -759,9 +1568,52 @@ class PlanPage(Page):
         elif facts.get("straight"):
             lines.append("%d of %d legs are straight lines: there is no street map there." % (
                 facts["straight"], facts["legs"]))
+        prog = self.opened["progress"] if self.opened else None
+        if prog is not None and prog.done:
+            share = prog.share()
+            lines.append("%d%% driven%s" % (int(share * 100), ", about %s of street left" % fmt_distance(
+                prog.missed_m(), miles) if share < DONE_SHARE else ": every street of it"))
         turns = describe(plan, miles).split("  ·  ")[-1]
         lines.append(turns)
         self.facts.setText("\n".join(t for t in lines if t))
+
+    def _show_rest(self):
+        """Plan the rest: offered while the plan opened from the list is part driven."""
+        prog = self.opened["progress"] if self.opened else None
+        share = prog.share() if prog is not None else 0.0
+        offer = (prog is not None and not self.pending and 0.0 < share < DONE_SHARE and
+                 kind_of(self.opened["full"]["props"]) == "cover")
+        if offer:
+            self.b_rest.setText("Plan the rest (%d%% left)" % max(1, 100 - int(share * 100)))
+        self.b_rest.setVisible(offer)
+
+    def _show_squares(self):
+        """The squares picked, on the map: who holds each while planning and, once the drive is planned, the
+        street in each and the time it takes (with how much is driven, for a plan opened from the list)."""
+        metres = {}
+        if self.result is not None and not self.pending:
+            metres = self.result["facts"].get("per_square") or {}
+        prog = self.opened["progress"] if self.opened else None
+        shares = prog.by_square() if prog is not None and prog.done else None
+        self.map.squares = square_overlays(self.squares, shares, () if self.opened else self.squares[-1:],
+                                           self.wars if self.map.show_wars else None, metres, self._miles())
+        self.map.update()
+
+    def _size_turns(self):
+        """About eight turns in view on a laptop, five under the map of a portrait screen; then the list scrolls."""
+        rows = min(len(self.turn_model.turns), 5 if self.shape == "narrow" else 8)
+        self.turns.setFixedHeight(max(1, rows) * 38 + 12)
+
+    def _turn_picked(self, index):
+        """A turn tapped in the list: the map goes to it, close enough to see the streets, and marks it."""
+        if not index.isValid() or not 0 <= index.row() < len(self.turn_model.turns):
+            return
+        m = self.turn_model.turns[index.row()]
+        self.map.follow(False)
+        self.map.zoom = 16
+        self.map.center = (m.lat, m.lon)
+        self.map.turn = (m.lat, m.lon, m.kind, m.side)
+        self.map.update()
 
     def _miles(self):
         from . import units
@@ -781,16 +1633,8 @@ class PlanPage(Page):
         if self.result is None:
             return self._toast("Plan a drive first", theme.AMBER)
         name = self.name.text().strip() or self._default_name()
-        extra = {"kind": self.result["kind"], "finish": self.finish.currentData(),
-                 "squares": [list(square_corner(k)) for k in self.squares]}
-        for key, pin in (("start", self.start), ("end", self.end)):
-            if pin is not None:
-                extra[key] = [pin[1], pin[0]]
-        if self.stops:
-            extra["stops"] = [[lon, lat] for lat, lon in self.stops]
-        facts = self.result["facts"]
-        if "street_m" in facts:
-            extra.update(street_m=round(facts["street_m"]), streets=facts["streets"])
+        extra = plan_extra(self.result, self.squares, self.finish.currentData(), self.start, self.end, self.stops,
+                           int(self.sweep.currentData()), self.rest_of, self.corridor)
         path = save_plan(self.ctl.root, name, self.points, self.result["plan"], extra)
         self.name.setText(path.stem)
         self._listed = None
@@ -802,7 +1646,7 @@ class PlanPage(Page):
 
     def _select(self, path):
         for i in range(self.list.count()):
-            if self.list.item(i).data(256) == str(path):
+            if self.list.item(i).data(PATH_ROLE) == str(path):
                 self.list.setCurrentRow(i)
 
     def _start_drive(self):
@@ -824,6 +1668,31 @@ class PlanPage(Page):
             win.toast("Plan started: follow the directions. %s" % (
                 "Squares fill in as their streets are driven." if self.squares else ""), theme.GREEN, 5)
 
+    def _plan_rest(self):
+        """A new plan over only the streets of the opened plan not driven yet, from where you are (or where it
+        starts), shown as any plan is: "<name> (rest)"."""
+        opened = self.opened
+        if not opened or opened["progress"] is None:
+            return
+        fix = self.ctl.gps_fix()
+        here = (fix["latitude"], fix["longitude"]) if fix.get("valid") else None
+        job = rest_job(opened["full"], opened["progress"], here)
+        if job is None:
+            return self._toast("Every street of this plan is driven", theme.GREEN)
+        full = opened["full"]
+        self.squares = list(job["squares"])
+        self.start, self.end, self.stops = job["start"], job["end"], []
+        self.finish.blockSignals(True)
+        self.finish.setCurrentIndex([k for k, _ in FINISHES].index(job["finish"]))
+        self.finish.blockSignals(False)
+        self.todo, self.corridor = job["todo"], job.get("corridor")
+        self.rest_of = Path(opened["path"]).name
+        self.name.setText(rest_name(self.ctl.root, full["props"].get("name") or Path(opened["path"]).stem))
+        if self.mode not in ("squares", "territory"):
+            self.set_mode("squares")
+        self._changed()
+        self._toast("Planning the streets of %s not driven yet" % Path(opened["path"]).stem, None, 3)
+
     def _paths(self):
         return sorted(plans_dir(self.ctl.root).glob("*.geojson"), key=lambda p: -p.stat().st_mtime)
 
@@ -832,50 +1701,80 @@ class PlanPage(Page):
             paths = self._paths()
         except OSError:
             paths = []
-        if paths == self._listed:
-            return
-        self._listed = paths
-        current = self._current_path()
-        self.list.clear()
-        active = self.ctl.prefs.get("plan")
-        for path in paths:
-            item = QListWidgetItem(("● " if str(path) == active else "") + path.stem)
-            item.setData(256, str(path))
-            item.setToolTip("Shown on the Wardrive map" if str(path) == active else "Tap to open")
-            self.list.addItem(item)
-        if current:
-            self._select(current)
+        if paths != self._listed:
+            self._listed = paths
+            current = self._current_path()
+            self.list.clear()
+            active = self.ctl.prefs.get("plan")
+            for path in paths:
+                item = QListWidgetItem(("● " if str(path) == active else "") + path.stem)
+                item.setData(PATH_ROLE, str(path))
+                item.setToolTip("Shown on the Wardrive map" if str(path) == active else "Tap to open")
+                self.list.addItem(item)
+            if current:
+                self._select(current)
+            self._facts_ready()
+        self.facts_reader.want(paths)
+
+    def _facts_ready(self):
+        """The line under each plan's name: its squares, length, how much is driven and when it was saved."""
+        miles = self._miles()
+        for i in range(self.list.count()):
+            item = self.list.item(i)
+            facts = self.facts_reader.get(item.data(PATH_ROLE))
+            text = facts_line(facts, miles) if facts else ""
+            if item.data(DETAIL_ROLE) != text:
+                item.setData(DETAIL_ROLE, text)
+
+    def _progress_for(self, path, full):
+        """What was driven of a saved plan: the Wardrive page's own while it shows that plan (the very one it feeds),
+        else read from its file."""
+        if len(full["points"]) < 2:
+            return None
+        live = getattr(self.ctl, "progress", None)
+        want, key = progress_path(path), fingerprint(full["points"])
+        for prog in ([live] + live.also) if live is not None else ():
+            if prog.file == want and prog.key == key:
+                return prog
+        return load_progress(path, full, chain=False)
 
     def _open(self, item):
-        path = item.data(256)
+        path = item.data(PATH_ROLE)
         try:
             full = load_plan_full(path)
         except (OSError, ValueError, KeyError, TypeError):
             return self._toast("That plan could not be read", theme.RED)
         props = full["props"]
+        self._drop_rest()
         self.squares = full["squares"]
-
-        def pin(key):
-            v = props.get(key)
-            return (float(v[1]), float(v[0])) if isinstance(v, list) and len(v) == 2 else None
-        self.start, self.end = pin("start"), pin("end")
+        self.start, self.end = _pin(props, "start"), _pin(props, "end")
         self.stops = [(lat, lon) for lon, lat in props.get("stops") or []]
         finish = props.get("finish")
         if finish in dict(FINISHES):
             self.finish.blockSignals(True)
             self.finish.setCurrentIndex([k for k, _ in FINISHES].index(finish))
             self.finish.blockSignals(False)
+        width = next((i for i, (m, _) in enumerate(SWEEPS) if m == props.get("sweep")), None)
+        if width is not None:
+            self.sweep.blockSignals(True)
+            self.sweep.setCurrentIndex(width)
+            self.sweep.blockSignals(False)
         self._soon.stop()
         self._asked = self.planner.number + 1
         self.pending = False
         self.map.start_pin, self.map.end_pin, self.map.stops = self.start, self.end, list(self.stops)
-        self.map.squares = square_overlays(self.squares, None, (), self.wars if self.map.show_wars else None)
+        self._show_sweep()
         self._describe()
         plan = full["plan"]
-        facts = {"street_m": props["street_m"], "streets": props.get("streets", 0)} if "street_m" in props else {}
+        facts = {}
+        if "street_m" in props:
+            facts = {"street_m": props["street_m"], "streets": props.get("streets", 0),
+                     "per_square": full["per_square"]}
+        progress = self._progress_for(path, full)
+        self.opened = {"path": str(path), "full": full, "progress": progress}
+        self._progress_seen = progress.changes if progress is not None else None
         self._set_result({"ok": True, "points": plan.points, "names": plan.names, "junctions": plan.junctions,
-                          "stops": plan.stops, "facts": facts, "plan": plan,
-                          "kind": props.get("kind") or ("cover" if facts else "route")})
+                          "stops": plan.stops, "facts": facts, "plan": plan, "kind": kind_of(props)})
         self.status.hide()
         self.name.setText(Path(path).stem)
         if plan.points:
@@ -883,7 +1782,7 @@ class PlanPage(Page):
 
     def _current_path(self):
         item = self.list.currentItem()
-        return item.data(256) if item is not None else None
+        return item.data(PATH_ROLE) if item is not None else None
 
     def _use(self):
         path = self._current_path()
@@ -910,8 +1809,12 @@ class PlanPage(Page):
         if path is None:
             return
         Path(path).unlink(missing_ok=True)
+        progress_path(path).unlink(missing_ok=True)
         if self.ctl.prefs.get("plan") == path:
             self.ctl.prefs.set("plan", "")
+        if self.opened and self.opened["path"] == path:
+            self.opened = None
+            self._describe_result()
         self._listed = None
         self._fill()
 
@@ -932,11 +1835,13 @@ class PlanPage(Page):
 
     def _wars_changed(self):
         self.wars_note.setVisible(self.map.show_wars)
-        self.wars_note.setText(self.wars.words())
+        words = self.wars.words()
+        if words != self.wars_note.text():
+            self.wars_note.setText(words)
+            self._fit_note()
         self._glass()
         if self.squares:
-            self.map.squares = square_overlays(self.squares, None, self.squares[-1:],
-                                               self.wars if self.map.show_wars else None)
+            self._show_squares()
         self.map.update()
 
     def refresh(self):
@@ -952,6 +1857,13 @@ class PlanPage(Page):
             self.map.pins = self.pins.items
             self._pins_seen = len(self.pins.items)
             self.map.update()
+        prog = self.opened["progress"] if self.opened else None
+        if prog is not None:
+            prog.reload()                       # written by the Wardrive page during a drive
+            if prog.changes != self._progress_seen:
+                self._progress_seen = prog.changes
+                self._show_squares()
+                self._describe_result()
         fix = self.ctl.gps_fix()
         if fix.get("valid"):
             self.map.set_position(fix["latitude"], fix["longitude"], self.ctl.heading(), center=False)
@@ -961,5 +1873,6 @@ class PlanPage(Page):
                 self.map.zoom = 14
 
 
-__all__ = ["PlanPage", "Planner", "Progress", "covered", "densify", "export_gpx", "load_plan", "load_plan_full",
-           "run_job", "save_plan", "square_overlays"]
+__all__ = ["PlanFacts", "PlanPage", "Planner", "Progress", "connected", "covered", "densify", "export_gpx", "facts_line",
+           "fingerprint", "flood", "holder_words", "load_plan", "load_plan_full", "load_progress", "plan_extra",
+           "plan_facts", "progress_path", "rest_job", "rest_name", "run_job", "save_plan", "square_overlays"]

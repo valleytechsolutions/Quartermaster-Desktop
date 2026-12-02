@@ -116,6 +116,7 @@ class NavBanner(QFrame):
 
     ended = Signal()
     voice_toggled = Signal(bool)
+    rest = Signal()             # Drive the missed: at the end of a plan, its streets not driven yet
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -135,6 +136,13 @@ class NavBanner(QFrame):
         self.then.setSpacing(6)
         self.then_icon = TurnIcon(18)
         self.then_text = label("", "muted", 10)
+        # At the end of a plan with streets missed, in the place of the turn after: the banner keeps its height on
+        # a small screen, where the map has little to give it.
+        self.b_rest = button("Drive the missed", "primary", self.rest.emit)
+        self.b_rest.setToolTip("Plan a drive over the streets of this plan not driven yet, and follow it")
+        self.b_rest.setMinimumHeight(38)
+        self.b_rest.hide()
+        self.then.addWidget(self.b_rest)
         self.then.addWidget(self.then_icon)
         self.then.addWidget(self.then_text, 1)
         text.addWidget(self.distance)
@@ -203,11 +211,23 @@ class NavBanner(QFrame):
         self.arrive.setText("Arrive about %s  ·  %d%% done" % (time.strftime("%H:%M", time.localtime(time.time() + eta)),
                                                                round(st["done"] * 100)))
         self.bar.setValue(int(st["done"] * 1000))
+        missed = st.get("missed") if st["arrived"] else None
+        if missed:
+            busy = bool(st.get("rest_busy"))
+            self._offer("Planning the streets missed…" if busy else "Drive the %s missed" % fmt_distance(
+                missed, imperial), not busy)
+        else:
+            self._offer(None)
         if st["arrived"]:
             self._tone(DONE)
             self.icon.show_turn("arrive", "", DONE)
-            self.distance.setText("Plan complete")
-            self.what.setText("Every street of this plan is driven. End the directions, or keep driving.")
+            if missed:
+                self.distance.setText("End of the plan")
+                self.what.setText("About %s of its streets were missed (%d%% driven)." % (
+                    fmt_distance(missed, imperial), int(st.get("share", 0.0) * 100)))
+            else:
+                self.distance.setText("Plan complete")
+                self.what.setText("Every street of this plan is driven. End the directions, or keep driving.")
             self._then(None)
             self.left.setText("%s driven" % fmt_distance(st["length"], imperial))
             return
@@ -243,6 +263,18 @@ class NavBanner(QFrame):
         self.distance.setText(fmt_distance(max(0.0, st["to_next"]), imperial))
         self.what.setText(m.instruction())
         self._then(st["then"])
+
+    def _offer(self, text, enabled=True):
+        """The Drive the missed button: shown with text, hidden with None. Changed only when it changes."""
+        if text is None:
+            if not self.b_rest.isHidden():
+                self.b_rest.hide()
+            return
+        if self.b_rest.text() != text:
+            self.b_rest.setText(text)
+        self.b_rest.setEnabled(enabled)
+        if self.b_rest.isHidden():
+            self.b_rest.show()
 
     def _then(self, m, text=None):
         if m is None:

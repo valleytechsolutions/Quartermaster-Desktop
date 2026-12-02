@@ -652,16 +652,18 @@ class YouPanel(_Scroller):
                                  "bytes" % lora.MC_NAME_BYTES)
             form.addRow("Name", c["long"])
         lay.addLayout(form)
-        row = QHBoxLayout()
+        # The note takes the full width above the buttons, so that two buttons still fit a narrow side panel.
         c["name_note"] = label("", "muted", 8.5, wrap=True)
-        row.addWidget(c["name_note"], 1)
+        lay.addWidget(c["name_note"])
+        row = QHBoxLayout()
+        row.addStretch(1)
         if ident["kind"] == lora.MESHCORE:
             c["b_announce"] = button("Announce me", None, lambda _=0, c=c: self.announce(c))
             c["b_announce"].setToolTip("Send your advert now (over the air), so that nodes in reach learn your name "
                                        "and key and can message you")
-            row.addWidget(c["b_announce"], 0, Qt.AlignmentFlag.AlignTop)
+            row.addWidget(c["b_announce"])
         c["b_name"] = button("Save name", "primary", lambda _=0, c=c: self.save_name(c))
-        row.addWidget(c["b_name"], 0, Qt.AlignmentFlag.AlignTop)
+        row.addWidget(c["b_name"])
         lay.addLayout(row)
 
         lay.addWidget(label("REGION AND PRESET", "section", 8, QFont.Weight.Bold))

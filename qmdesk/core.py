@@ -179,10 +179,14 @@ class Controller:
         # Listen: rtl_fm on a free RTL-SDR stick, receive only (listen.py).
         self.listener = None
         self.listen_note = ""
-        # The other tools of the ADS-B tab (sdrtools.py): the spectrum scan, the stick's own check, and lines about
+        # The other tools of the RTL-SDR tab (sdrtools.py): the spectrum scan, the stick's own check, and lines about
         # a stick that changed hands. What the Stick tab sets is used by every tool, the engine's rtl_adsb too.
         self.spectrum, self.spectrum_note, self.stick_job, self.stick_notes = None, "", None, []
         sdrset.load(self.prefs)
+        # The aircraft the RTL-SDR tab hears outside a wardrive, saved for WDGWars and Wardrift (airlog.py). A
+        # wardrive logs its own.
+        from .airlog import AirLog
+        self.airlog = None if demo else AirLog(self.logs_dir, self._sky_to_log, self.gps_fix)
 
     # Life
     def start(self):
@@ -195,6 +199,8 @@ class Controller:
             self.nodes.start()
         if not self.demo:
             self.uploader.start()
+        if self.airlog is not None:
+            self.airlog.start()
         if self.lora is not None:
             self.lora.start()
         if self.demo_lora is not None:
@@ -220,6 +226,8 @@ class Controller:
         if self.sky is not None:
             self.sky.stop()
             self.sky = None
+        if self.airlog is not None:
+            self.airlog.stop()      # the aircraft heard so far become a file, uploaded on the next run
         self.stop_wardrive(upload=False)
         self.stop_recon()
         if self.demo_lora is not None:
@@ -311,6 +319,9 @@ class Controller:
             self.stop_recon()
         if self.cfg.get("adsb", "auto") is not False:
             self._free_first_stick()
+            if self.airlog is not None:
+                # Before the drive starts: it finishes every aircraft journal it finds, and logs the planes now.
+                self.airlog.finish()
         self.drive = self._factory()
         self.route, self.heat, self.points, self._last_total, self._heading = [], [], [], 0, None
         self.locator = Locator()
@@ -582,6 +593,16 @@ class Controller:
         elif for_drive is None:
             self.sky_by_drive = None    # asked for on the Aircraft page: it stays after the drive
         return self.sky
+
+    def _sky_to_log(self):
+        """The viewer whose aircraft the RTL-SDR tab keeps itself: its own, never one a wardrive opened or one
+        reading a wardrive's receiver (that wardrive logs them)."""
+        sky = self.sky
+        if sky is None or self.sky_by_drive is not None or not self.prefs.get("sky_log", True):
+            return None
+        if self.wardriving and getattr(self.drive, "aircraft", None) is not None:
+            return None
+        return sky
 
     def sky_close(self, by_user=False):
         sky, self.sky = self.sky, None

@@ -6,8 +6,9 @@ on the CardputerZero."""
 import html
 import math
 import threading
+import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QScrollArea, QSplitter, QVBoxLayout
 
@@ -56,6 +57,36 @@ def plane_path(size):
 FIT_AGAIN = 15              # seconds after the map was last dragged, pinched or zoomed before it shows every plane again
 EDGE_PLANES = 6             # planes beyond the map shown at its edge, nearest first
 TAP_PX = 28                 # how near a tap must land to a plane to pick it
+PHOTO_WIDTH = 240           # the aircraft's photo in its details
+REACH_BINS = 36             # the outline of how far the stick hears: the furthest plane in each 10° around you
+
+
+class Reach:
+    """How far the stick has heard planes, all the way around: the furthest position in each slice of the compass
+    since listening began. Drawn on the map as the outline of the stick's reach, the way a receiver's coverage is
+    shown, so an antenna's blind side or a hill in the way can be seen at a glance."""
+
+    def __init__(self, bins=REACH_BINS):
+        self.bins = bins
+        self.far = {}               # slice -> (km, lat, lon)
+
+    def add(self, bearing, km, lat, lon):
+        if bearing is None or km is None or lat is None or lon is None:
+            return
+        key = int((bearing % 360.0) / (360.0 / self.bins))
+        if key not in self.far or km > self.far[key][0]:
+            self.far[key] = (km, lat, lon)
+
+    def furthest(self):
+        return max((v[0] for v in self.far.values()), default=None)
+
+    def outline(self):
+        """The furthest points around, clockwise from north: an outline needs at least three."""
+        points = [self.far[key][1:] for key in sorted(self.far)]
+        return points if len(points) >= 3 else []
+
+    def clear(self):
+        self.far.clear()
 
 
 class SkyMap(TileMap):
@@ -74,6 +105,50 @@ class SkyMap(TileMap):
         self.edge_icon = plane_path(15)
         self.resume_after = FIT_AGAIN
         self.clicked.connect(self._tapped)
+        # Planes glide between positions as on the Wardrive map (drivefeeds.Glide), at ten frames a second while one
+        # moves on screen. motion holds each plane's row (code -> sky_planes row), clock the viewer's own.
+        from .drivefeeds import FRAME_MS, Glide
+        self.flights = Glide()
+        self.motion = {}
+        self.clock = time.monotonic
+        self.reach = []             # the outline of the stick's reach, [(lat, lon)]
+        self._flying = QTimer(self)
+        self._flying.setInterval(FRAME_MS)
+        self._flying.timeout.connect(self._fly)
+
+    def set_motion(self, rows, clock=None):
+        """The rows the planes are drawn from, so each glides along its track between positions."""
+        self.motion = {r["code"]: r for r in rows if r.get("lat") is not None}
+        if clock is not None:
+            self.clock = clock
+        self.flights.keep(set(self.motion))
+        self._fly_or_rest()
+
+    def _fly_or_rest(self):
+        moving = self.isVisible() and any(r.get("gs") for r in self.motion.values())
+        if moving and not self._flying.isActive():
+            self._flying.start()
+        elif not moving:
+            self._flying.stop()
+
+    def _fly(self):
+        if self.isVisible():
+            self.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._fly_or_rest()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._flying.stop()
+
+    def spot(self, code, lat, lon, now=None):
+        """Where a plane is drawn now: carried along its track since its last position, never hopping."""
+        row = self.motion.get(code)
+        if row is None:
+            return lat, lon
+        return self.flights.spot(row, self.clock() if now is None else now) or (lat, lon)
 
     def user_moved(self):
         """Moved by hand: the map stops fitting itself, and fits every plane again FIT_AGAIN seconds after the last
@@ -93,7 +168,7 @@ class SkyMap(TileMap):
         tap = self.to_screen(lat, lon)
         best, code = TAP_PX * TAP_PX, None
         for plane in self.planes:
-            pt = self.to_screen(plane[1], plane[2])
+            pt = self.to_screen(*self.spot(plane[0], plane[1], plane[2]))
             far = (pt.x() - tap.x()) ** 2 + (pt.y() - tap.y()) ** 2
             if far <= best:
                 best, code = far, plane[0]
@@ -108,19 +183,35 @@ class SkyMap(TileMap):
         finally:
             p.end()
 
+    def _draw_reach(self, p):
+        if len(self.reach) < 3:
+            return
+        pts = [self.to_screen(lat, lon) for lat, lon in self.reach]
+        path = QPainterPath(pts[0])
+        for pt in pts[1:]:
+            path.lineTo(pt)
+        path.closeSubpath()
+        p.setPen(QPen(theme.qcolor(theme.BLUE, 160), 1.4, Qt.PenStyle.DashLine))
+        p.setBrush(theme.qcolor(theme.BLUE, 16))
+        p.drawPath(path)
+
     def _draw_planes(self, p):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self._draw_reach(p)
         labels, off = [], []
         view = QRectF(self.rect()).adjusted(-14, -14, 14, 14)
         from .drivefeeds import draw_military_mark
+        now = self.clock()
         for code, lat, lon, heading, feet, name, trail, *rest in self.planes:
             military = bool(rest and rest[0])
             color = QColor(theme.MILITARY if military else altitude_color(feet))
+            lat, lon = self.spot(code, lat, lon, now)
             if len(trail) > 1:
                 pts = [self.to_screen(a, b) for a, b in trail]
                 path = QPainterPath(pts[0])
                 for pt in pts[1:]:
                     path.lineTo(pt)
+                path.lineTo(self.to_screen(lat, lon))    # the trail reaches the plane where it is drawn
                 trail_color = QColor(color)
                 trail_color.setAlpha(150 if code == self.selected else 90)
                 p.setPen(QPen(trail_color, 2.5 if code == self.selected else 1.6))
@@ -262,9 +353,27 @@ def elevation(feet, km):
     return math.degrees(math.atan2(metres, max(1.0, km * 1000.0)))
 
 
-def plane_facts(r, miles, now=None):
-    """Everything known of one aircraft, in groups: [(title, [(name, value, colour or None)])], empty ones left out."""
-    info = r["info"]
+def with_online(info, aircraft):
+    """The aircraft list's words for a plane, with the gaps filled from what was looked up online (airinfo.py)."""
+    if not aircraft:
+        return info
+    info = dict(info)
+    model = aircraft.get("type") or ""
+    if model and aircraft.get("maker") and not model.upper().startswith(aircraft["maker"].upper().split()[0]):
+        model = "%s %s" % (aircraft["maker"], model)
+    for key, value in (("registration", aircraft.get("registration")), ("model", model),
+                       ("type_code", aircraft.get("type_code")), ("owner", aircraft.get("owner")),
+                       ("country", aircraft.get("country"))):
+        if value and not info.get(key):
+            info[key] = value
+    return info
+
+
+def plane_facts(r, miles, now=None, online=None):
+    """Everything known of one aircraft, in groups: [(title, [(name, value, colour or None)])], empty ones left out.
+    online: (route, aircraft, photo) looked up for it (airinfo.py), or None."""
+    route, aircraft, _photo = online or (None, None, None)
+    info = with_online(r["info"], aircraft)
     kind = info["kind"]
     if r.get("category"):
         kind = "%s (%s)" % (kind, r["category"]) if kind else r["category"]
@@ -319,13 +428,30 @@ def plane_facts(r, miles, now=None):
         heard.append(("First heard", _ago(now - r["first"]), None))
     if now is not None and r.get("last") is not None:
         heard.append(("Last heard", _ago(now - r["last"]), None))
-    groups = (("WHO", who), ("FLYING", flying), ("WHERE", where), ("HEARD", heard))
+    flight = []
+    if route:
+        from .airinfo import route_words
+
+        def place(item):
+            if not item:
+                return ""
+            words = item.get("name") or ""
+            if item.get("city") and item["city"].lower() not in words.lower():
+                words += ", " + item["city"]
+            if item.get("country"):
+                words += ", " + item["country"]
+            return ("%s  %s" % (item.get("code") or "", words)).strip()
+        flight = [("Route", route_words(route), theme.GOLD), ("From", place(route.get("origin")), None),
+                  ("Via", place(route.get("via")), None), ("To", place(route.get("destination")), None),
+                  ("Airline", route.get("airline") or "", None)]
+    groups = (("WHO", who), ("FLIGHT", flight), ("FLYING", flying), ("WHERE", where), ("HEARD", heard))
     return [(title, [row for row in rows if row[1]]) for title, rows in groups if any(row[1] for row in rows)]
 
 
-def facts_html(r, miles, now=None):
-    """plane_facts as a small two-column table per group."""
-    info = r["info"]
+def facts_html(r, miles, now=None, online=None):
+    """plane_facts as a small two-column table per group, under the plane's photo when one was found."""
+    info = with_online(r["info"], (online or (None, None, None))[1])
+    photo = (online or (None, None, None))[2]
     title = html.escape(info["name"])
     if info["military"]:
         title = '<span style="color:%s">★ %s</span>' % (theme.MILITARY, title)
@@ -335,7 +461,18 @@ def facts_html(r, miles, now=None):
     out = ['<div style="font-size:11pt; font-weight:600">%s</div>' % title]
     if what:
         out.append('<div style="color:%s">%s</div>' % (theme.MUTED, what))
-    for group, rows in plane_facts(r, miles, now):
+    if photo and photo.get("file"):
+        from pathlib import Path
+        out.append('<div style="margin-top:6px"><img src="%s" width="%d"></div>' % (
+            html.escape(Path(photo["file"]).as_uri()), PHOTO_WIDTH))
+        credit = "Photo: %s, planespotters.net" % (photo.get("by") or "planespotters.net")
+        if photo.get("link", "").startswith("https://"):
+            credit = '<a href="%s" style="color:%s">%s</a>' % (html.escape(photo["link"]), theme.MUTED,
+                                                                html.escape(credit))
+        else:
+            credit = html.escape(credit)
+        out.append('<div style="color:%s; font-size:7.5pt">%s</div>' % (theme.MUTED, credit))
+    for group, rows in plane_facts(r, miles, now, online):
         out.append('<div style="color:%s; font-size:8pt; font-weight:700; margin-top:8px">%s</div>' % (
             theme.GOLD, group))
         out.append('<table cellspacing="0" cellpadding="1">')
@@ -398,7 +535,9 @@ class AircraftPage(Page):
         self.detail = label("Tap a plane to follow it and see everything it says.", "help", 9.5, wrap=True)
         self.detail.setTextFormat(Qt.TextFormat.RichText)
         self.detail.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self.detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse |
+                                            Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        self.detail.setOpenExternalLinks(True)     # the photo's credit links to its page
         self.detail_box = QScrollArea()
         self.detail_box.setWidgetResizable(True)
         self.detail_box.setFrameShape(QFrame.Shape.NoFrame)
@@ -416,6 +555,12 @@ class AircraftPage(Page):
                                 "exact type, registration, owner and year. Works offline after.")
         types.addWidget(self.types_note, 1)
         types.addWidget(self.b_types)
+        # What is kept of the planes heard: a wardrive logs them itself; without one, this tab does (airlog.py), and
+        # the uploader sends the file to WDGWars and Wardrift as it does a wardrive's.
+        self.log_note = ElideLabel("")
+        self.log_note.setObjectName("muted")
+        self.log_note.setFont(theme.ui_font(8.5))
+        sl.addWidget(self.log_note)
         sl.addLayout(types)
         self.types_ready.connect(self._types_done)
         self._show_types()
@@ -428,6 +573,8 @@ class AircraftPage(Page):
         root.addWidget(split, 1)
         self.codes = []
         self._detail_code = None
+        self.reach = Reach()
+        self._reach_of = None
 
     def _hint(self):
         if self.ctl.sky is None:
@@ -477,6 +624,7 @@ class AircraftPage(Page):
             self.ctl.sky_close(by_user=True)
             self.stopped = True
             self.map.planes = []
+            self.map.set_motion([])
             self.map.update()
         self.refresh()
 
@@ -500,6 +648,49 @@ class AircraftPage(Page):
             self.refresh()
             return True
         return False
+
+    def _log_line(self):
+        """Where the planes heard go: the wardrive's log, or this tab's own file for WDGWars and Wardrift."""
+        ctl = self.ctl
+        log = getattr(ctl, "airlog", None)
+        st = log.status() if log is not None else {}
+        if ctl.sky is not None and ctl.wardriving and getattr(ctl.drive, "aircraft", None) is not None:
+            words = "Logged by the wardrive, for WDGWars and Wardrift"
+        elif st.get("logging"):
+            words = "Saving %d aircraft for WDGWars and Wardrift" % st["aircraft"]
+            if st.get("saved"):
+                words += "  ·  %d file%s saved" % (st["saved"], "" if st["saved"] == 1 else "s")
+        elif st.get("saved"):
+            words = "Saved for WDGWars and Wardrift: %s" % st["last"]
+        elif ctl.sky is not None and log is not None:
+            words = "Every plane heard is saved for WDGWars and Wardrift"
+        else:
+            words = ""
+        if words != self.log_note.text():
+            self.log_note.setText(words)
+            self.log_note.setToolTip("Aircraft heard here are kept like a wardrive's and saved in the logs folder "
+                                     "when you stop listening (and every hour while you listen). Uploads sends them "
+                                     "to WDGWars and Wardrift. WiGLE takes no aircraft.")
+
+    def _auto_types(self):
+        """The aircraft list, fetched by itself the first time planes are heard without it, so each plane shows its
+        exact type from the start. Tried once a day at most; Get aircraft types does it by hand."""
+        if self._types_asked or not self.b_types.isEnabled():
+            return
+        self._types_asked = True
+        from . import airinfo
+        from .acdb import AIRCRAFT
+        prefs = self.ctl.prefs
+        if AIRCRAFT.available() or self.ctl.demo or not airinfo.allowed(prefs) or \
+                not prefs.get("sky_types_auto", True):
+            return
+        last = prefs.get("sky_types_tried", 0) or 0
+        if time.time() - last < 86400:
+            return
+        prefs.set("sky_types_tried", int(time.time()))
+        self.get_types()
+
+    _types_asked = False
 
     # The aircraft list
     def _show_types(self):
@@ -566,7 +757,10 @@ class AircraftPage(Page):
             if self.map.planes:
                 # It stopped without Stop being pressed here (another tool took the stick): no planes left behind.
                 self.map.planes = []
+                self.map.set_motion([])
                 self.map.update()
+            self._reach_of = None
+            self._log_line()
             return
         st = sky.status()
         self.state.set(st.get("detail") or st.get("state", ""), "ok" if st.get("listening") else "warn")
@@ -575,6 +769,13 @@ class AircraftPage(Page):
         clock = getattr(sky, "mono", None)
         now = clock() if callable(clock) else None
         every = sky_planes(sky, here, now)
+        if self._reach_of is not sky:
+            self._reach_of = sky
+            self.reach.clear()      # the reach of this listen, from its start
+        for r in every:
+            if r["lat"] is not None:
+                self.reach.add(r.get("bearing"), r["km"], r["lat"], r["lon"])
+        self.map.reach = self.reach.outline() if self.ctl.prefs.get("sky_reach", True) else []
         military = sum(1 for r in every if r["info"]["military"])
         shown = self.filter.currentData()
         rows = [r for r in every if shown == "all" or (shown == "military") == bool(r["info"]["military"])]
@@ -586,7 +787,11 @@ class AircraftPage(Page):
             words += "  ·  %d military" % military
         if shown != "all":
             words += "  ·  showing %d" % len(rows)
+        furthest = self.reach.furthest()
+        if furthest:
+            words += "  ·  furthest %s" % units.distance(furthest * 1000.0, miles)
         self.count.setText(words)
+        self._log_line()
         planes = []
         for r in rows:
             if r["lat"] is None:
@@ -597,6 +802,7 @@ class AircraftPage(Page):
             planes.append((r["code"], r["lat"], r["lon"], r["heading"], r["feet"] if r["feet"] != "ground" else 0,
                            name, r["trail"][-200:], bool(r["info"]["military"]), r["feet"] == "ground"))
         self.map.planes = planes
+        self.map.set_motion([r for r in rows if r["lat"] is not None], clock if callable(clock) else None)
         if self.map.selected is not None and not any(p[0] == self.map.selected for p in planes):
             # The chosen plane is gone (or has no place now): the map goes back to showing every plane.
             self.map.selected = None
@@ -606,7 +812,6 @@ class AircraftPage(Page):
         self.table.setRowCount(len(rows))
         mono_now = now
         if mono_now is None:
-            import time
             mono_now = time.monotonic()
         with filling(self.table):       # every second, with every plane in the sky: see pages.filling
             for i, r in enumerate(rows):
@@ -632,9 +837,14 @@ class AircraftPage(Page):
                     self.table.setItem(i, col, item)
         if hasattr(self.table, "_fitter"):
             self.table._fitter.fit()
+        self._auto_types()
         chosen = next((r for r in every if r["code"] == self.map.selected), None)
         if chosen is not None:
-            self.detail.setText(facts_html(chosen, miles, mono_now))
+            online = None
+            from . import airinfo
+            if airinfo.allowed(ctl.prefs):
+                online = airinfo.LOOKUP.get(chosen["code"], chosen["info"].get("callsign") or "")
+            self.detail.setText(facts_html(chosen, miles, mono_now, online))
             if self._detail_code != chosen["code"]:
                 self._detail_code = chosen["code"]
                 self.detail_box.verticalScrollBar().setValue(0)

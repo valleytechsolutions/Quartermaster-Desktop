@@ -25,6 +25,9 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             "touch_drag": "touch",      # what scrolls a list by dragging: "touch" (a finger) or "mouse" (a finger or
                                         # the mouse, for touch screens that reach Linux as a mouse)
             "sky_filter": "all",        # the Aircraft list: "all", "military" or "civil"
+            # The Aircraft tab (stickpage.AIR_OPTIONS): save its planes for uploads, look up routes and photos, get
+            # the aircraft list by itself (and when that was last tried), draw the stick's reach.
+            "sky_log": True, "sky_online": True, "sky_types_auto": True, "sky_types_tried": 0, "sky_reach": True,
             # Listen (rtl_fm): what was tuned last
             "listen_preset": "air_guard", "listen_freq": "", "listen_mode": "am", "listen_squelch": 0,
             "listen_gain": "auto", "listen_volume": 70,

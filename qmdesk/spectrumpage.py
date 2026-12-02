@@ -3,6 +3,7 @@ held above it, a waterfall of the last two minutes, and the signals that stand o
 rtl_power does the measuring (spectrum.py). Receive only."""
 
 import math
+import time
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
@@ -50,6 +51,7 @@ class SpectrumChart(QWidget):
         self.current = self.peak = None
         self.floor = None
         self.marker = None
+        self.clean = None       # the sweep of the place marked clean, drawn as a green dashed line
         self.range = None       # (lowest, highest) dB drawn, kept steady while the sweeps come
         self.hint = ""
         self.setMinimumHeight(96)
@@ -147,6 +149,9 @@ class SpectrumChart(QWidget):
         if self.peak is not None:
             p.setPen(QPen(theme.qcolor(theme.GOLD, 215), 1.0))
             p.drawPolyline(QPolygonF([QPointF(float(x), y_of(float(v))) for x, v in zip(xs, self.peak)]))
+        if self.clean is not None and len(self.clean) == count:
+            p.setPen(QPen(QColor(theme.GREEN), 1.2, Qt.PenStyle.DashLine))
+            p.drawPolyline(QPolygonF([QPointF(float(x), y_of(float(v))) for x, v in zip(xs, self.clean)]))
         if self.floor is not None:
             y = y_of(self.floor)
             p.setPen(QPen(QColor(theme.FAINT), 1, Qt.PenStyle.DashLine))
@@ -233,6 +238,13 @@ class Waterfall(QWidget):
         p.end()
 
 
+CLEAN_SWEEPS = 3            # sweeps a place is watched before it can be marked clean
+
+
+def fmt_day(epoch):
+    return time.strftime("%d %b %H:%M", time.localtime(epoch))
+
+
 class SpectrumPage(Page):
     title = "Spectrum"
 
@@ -310,7 +322,8 @@ class SpectrumPage(Page):
         self.body.addLayout(pictures, 1)
         self.side, sl = card(margins=(10, 8, 10, 10), spacing=6)
         head = QHBoxLayout()
-        head.addWidget(label("STRONGEST", "section", 9))
+        self.list_title = label("STRONGEST", "section", 9)
+        head.addWidget(self.list_title)
         head.addStretch(1)
         self.floor_note = label("", "muted", 8.5)
         self.floor_note.setToolTip("The noise floor: the level most of the band sits at")
@@ -327,11 +340,21 @@ class SpectrumPage(Page):
         self.b_hear = button("Listen here", "primary", self.listen_here)
         self.b_hear.setMinimumHeight(36)
         sl.addWidget(self.b_hear)
+        # Counter-surveillance: remember a place you trust, then whatever is new elsewhere stands out.
+        self.b_clean = button("Mark clean", None, self.toggle_clean)
+        self.b_clean.setToolTip("In a place you trust, after a few sweeps: remember what is on the air here. Then "
+                                "sweep anywhere else on the same band, and every signal that was not here is "
+                                "listed in red as new. A bug sweep band covers 500 MHz at a time.")
+        self.b_clean.setMinimumHeight(34)
+        sl.addWidget(self.b_clean)
         self.body.addWidget(self.side)
         lay.addLayout(self.body, 1)
 
         self.b_scan = button("Scan", "primary", self.toggle)
         self.marker = None          # Hz: the signal tapped, in the list or on the chart
+        self.clean = spectrum.Clean(None if ctl.demo else ctl.root / "spectrum" / "clean.json")
+        self._clean_now = None      # the clean sweep the scan is compared with, or None
+        self._new = 0               # signals that were not in the clean place
         self._peaks = []
         self._drawn = (None, -1)    # the scan and the sweep last drawn
         # Sweeps come once a second; looked for a few times a second while the tab is on screen and scanning.
@@ -434,6 +457,32 @@ class SpectrumPage(Page):
         self.saved = path
 
     saved = None
+
+    def _clean_for(self, scan):
+        data = scan.data
+        return self.clean.get(data.lo, data.hi, data.bin, data.count)
+
+    def toggle_clean(self):
+        """Mark the place clean with what the scan has held so far, or forget the place marked for this band."""
+        scan = self.ctl.spectrum
+        if scan is None:
+            self.window().toast("Scan first: a place is marked clean from its sweeps", theme.AMBER)
+            return
+        data = scan.data
+        clean, _when = self._clean_for(scan)
+        if clean is not None:
+            self.clean.forget(data.lo, data.hi, data.bin, data.count)
+            self.window().toast("Forgot the clean place for this band")
+        else:
+            current, peak, _history, count = data.snapshot()
+            if current is None or count < CLEAN_SWEEPS:
+                self.window().toast("Let it sweep %d times first, so whatever comes and goes here is caught" %
+                                    CLEAN_SWEEPS, theme.AMBER, 6)
+                return
+            self.clean.mark(data.lo, data.hi, data.bin, peak if peak is not None else current)
+            self.window().toast("Marked clean. Sweep the place to check on the same band: what is new shows red.")
+        self._drawn = (None, -1)
+        self.refresh()
 
     # A signal, and hearing it
     def mark(self, hz):
@@ -562,12 +611,35 @@ class SpectrumPage(Page):
         # A little above the floor is still the quietest colour, so the noise does not sparkle.
         self.fall.set(history, (floor + 3.0, max(self.chart.range[1], floor + 13.0)))
         self.floor_note.setText("floor %.0f dB" % floor)
-        self._peaks = scan.data.peaks()
+        clean, when = self._clean_for(scan)
+        self._clean_now = clean
+        self.chart.clean = clean
+        if clean is not None:
+            where = scan.data.where if scan.data.where is not None else scan.data.freqs
+            self._peaks = spectrum.new_signals(current, clean, where)
+            self._new = len(self._peaks)
+            self.list_title.setText("NEW HERE")
+            self.list_title.setToolTip("Signals at least %d dB stronger than in the place marked clean%s" % (
+                spectrum.NEW_OVER_DB, " on %s" % fmt_day(when) if when else ""))
+            self.list_hint.source = "Nothing new: everything on the air here was in the place marked clean."
+        else:
+            self._peaks = scan.data.peaks()
+            self._new = 0
+            self.list_title.setText("STRONGEST")
+            self.list_title.setToolTip("")
+            self.list_hint.source = "Signals that stand 6 dB or more above the noise show here."
         self.list.blockSignals(True)
         self.list.clear()
         for found in self._peaks:
-            item = QListWidgetItem("%9s MHz  %3s dB" % (spectrum.mhz_text(found["hz"]), "+%.0f" % found["over"]))
-            item.setToolTip("%.1f dB, %.0f dB above the noise floor" % (found["db"], found["over"]))
+            if clean is not None:
+                item = QListWidgetItem("%9s MHz  %3s new" % (spectrum.mhz_text(found["hz"]), "+%.0f" % found["over"]))
+                item.setForeground(QColor(theme.RED))
+                item.setToolTip("%.1f dB now, %.0f dB stronger than in the place marked clean. Tap it and press "
+                                "Listen to hear it; walk around with the scan running and watch it rise as you "
+                                "get closer." % (found["db"], found["over"]))
+            else:
+                item = QListWidgetItem("%9s MHz  %3s dB" % (spectrum.mhz_text(found["hz"]), "+%.0f" % found["over"]))
+                item.setToolTip("%.1f dB, %.0f dB above the noise floor" % (found["db"], found["over"]))
             self.list.addItem(item)
         self.list.blockSignals(False)
         self._select_marker()
@@ -584,6 +656,7 @@ class SpectrumPage(Page):
         if on and self.isVisible() and not self.timer.isActive():
             self.timer.start()
         if scan is None:
+            self.b_clean.setText("Mark clean")
             self.state.set("Not scanning")
             self.note.setText(ctl.spectrum_note or "Pick a band and press Scan.")
             if self.chart.current is None:
@@ -595,11 +668,16 @@ class SpectrumPage(Page):
         span = "%s–%s MHz in %s slices" % (spectrum.mhz_text(st["lo"]), spectrum.mhz_text(st["hi"]),
                                            "%g kHz" % (st["bin"] / 1000.0) if st["bin"] < 10**6 else
                                            "%g MHz" % (st["bin"] / 1e6))
+        clean, _when = self._clean_for(scan)
+        self.b_clean.setText("Forget clean" if clean is not None else "Mark clean")
         if on:
-            self.state.set("Scanning", "ok")
+            new = clean is not None and self._new
+            self.state.set("%d new" % self._new if new else "Scanning", "bad" if new else "ok")
             words = ["Stick %d" % (st["index"] + 1), span]
             words.append("sweep %d" % st["sweeps"] if st["sweeps"] else
                          "first sweep %d%%" % round(st["progress"] * 100))
+            if clean is not None:
+                words.append("compared with the place marked clean")
             self.note.setText("  ·  ".join(words))
         elif st["state"] in ("failed", "missing"):
             self.state.set("Stopped", "bad")

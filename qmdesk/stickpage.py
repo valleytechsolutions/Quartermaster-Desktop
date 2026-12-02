@@ -26,6 +26,22 @@ def _gone(widget):
         widget.deleteLater()
 
 
+AIR_OPTIONS = (
+    ("sky_log", "Save aircraft for WDGWars and Wardrift",
+     "Planes heard on the Aircraft tab without a wardrive are kept like a wardrive's and saved in the logs folder "
+     "when you stop listening, and every hour while you listen. Uploads sends them on. A wardrive logs its own."),
+    ("sky_online", "Look up routes and photos online",
+     "For the plane you tap: where its flight comes from and goes (adsbdb.com) and a photo of it "
+     "(planespotters.net). Only its address and callsign are sent, never where you are. Kept for later, so it "
+     "works offline once seen."),
+    ("sky_types_auto", "Get the aircraft list by itself",
+     "The free list of registered aircraft (about 10 MB) is fetched the first time planes are heard without it, "
+     "so each one shows its exact type, registration and owner."),
+    ("sky_reach", "Show how far the stick hears",
+     "A dashed outline on the Aircraft map around the furthest planes heard in each direction: an antenna's "
+     "blind side, or a hill in the way, shows at a glance."))
+
+
 class StickPage(Page):
     title = "Stick"
     which = None                # a test's stand-ins for finding a program and asking for its help
@@ -161,6 +177,20 @@ class StickPage(Page):
         g.addWidget(self.settings_note, 4, 0, 1, 3)
         lay.addWidget(settings)
         self.grid = Regrid(g)
+
+        # Aircraft: what is kept and looked up for the planes the Aircraft tab hears.
+        air, al = card(spacing=6)
+        al.addWidget(label("AIRCRAFT", "section", 9))
+        self.air_boxes = {}
+        for key, text, about in AIR_OPTIONS:
+            box = QCheckBox(text)
+            box.setMinimumHeight(30)
+            box.setChecked(bool(ctl.prefs.get(key, True)))
+            box.toggled.connect(lambda on, k=key: self.ctl.prefs.set(k, bool(on)))
+            al.addWidget(box)
+            al.addWidget(label(about, "help", 9, wrap=True))
+            self.air_boxes[key] = box
+        lay.addWidget(air)
 
         # The programs behind the tools.
         programs, self.programs_box = card(spacing=6)

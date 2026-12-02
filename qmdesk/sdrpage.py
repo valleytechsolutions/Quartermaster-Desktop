@@ -1,6 +1,7 @@
-"""ADS-B and everything else an RTL-SDR stick does, in one page: Aircraft, Radio, Spectrum, Sensors and the Stick
-itself, each a tab. A line under the tabs says what the stick, or each of the sticks, is doing right now, since one
-stick does one thing at a time (sdrtools.py has the rules). Receive only, all of it.
+"""RTL-SDR: everything an RTL-SDR stick does, in one page: Aircraft (ADS-B), Radio, Spectrum, Sensors and the Stick
+itself, each a tab. The side bar item was called ADS-B until 0.2.39, and that name still opens it. A line under the
+tabs says what the stick, or each of the sticks, is doing right now, since one stick does one thing at a time
+(sdrtools.py has the rules). Receive only, all of it.
 
 The tabs are the pages that used to be side bar items of their own (AircraftPage, ListenPage, SensorsPage) and two
 new ones; each keeps its own buttons in the header, shown only while its tab is open.
@@ -18,7 +19,8 @@ from .spectrumpage import SpectrumPage
 from .stickpage import StickPage
 from .widgets import SHORT, ElideLabel, Page
 
-NAME = "ADS-B"              # the side bar item
+NAME = "RTL-SDR"            # the side bar item
+ALIASES = ("ADS-B",)        # what the side bar item was called before: --page and old code still find it
 TABS = (("Aircraft", AircraftPage), ("Radio", ListenPage), ("Spectrum", SpectrumPage), ("Sensors", SensorsPage),
         ("Stick", StickPage))
 BEFORE = {"Listen": "Radio"}    # what a tab was called as a page of its own
@@ -64,7 +66,7 @@ class TabButton(QPushButton):
 
 
 class SdrPage(Page):
-    title = "ADS-B  ·  RTL-SDR"
+    title = "RTL-SDR"
 
     def __init__(self, ctl, parent=None):
         super().__init__(ctl, parent)

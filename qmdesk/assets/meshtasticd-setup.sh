@@ -9,7 +9,8 @@
 #   Without one, meshtasticd finds the stick by itself from the name it gives over USB (its "autoconf").
 #
 # It installs meshtasticd from Meshtastic's own package repository when it is missing (Debian, Parrot, Kali,
-# Raspberry Pi OS and Armbian through openSUSE's build service; Ubuntu through its Launchpad PPA), turns on the
+# Raspberry Pi OS and Armbian through openSUSE's build service; Ubuntu through its Launchpad PPA; Fedora through
+# Meshtastic's COPR), turns on the
 # stick's config, reloads the USB permissions and starts the service. Run again, it only puts right what is missing.
 
 set -euo pipefail
@@ -18,7 +19,8 @@ say() { printf '\n==> %s\n' "$*"; }
 fail() { printf '\nSetup stopped: %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" = "0" ] || fail "this needs root. Run it with sudo or pkexec."
-command -v apt-get >/dev/null || fail "this needs a Debian based system (Debian, Parrot, Kali, Ubuntu, Raspberry Pi OS)."
+command -v apt-get >/dev/null || command -v dnf >/dev/null \
+    || fail "this needs a Debian or Fedora based system (Debian, Parrot, Kali, Ubuntu, Raspberry Pi OS, Fedora)."
 case "$CONFIG" in
     "" ) ;;
     *[!A-Za-z0-9._-]* | *..* ) fail "that is not a meshtasticd config file name: $CONFIG" ;;
@@ -53,10 +55,19 @@ repo_name() {
 
 if ! command -v meshtasticd >/dev/null 2>&1 && [ ! -x /usr/bin/meshtasticd ] && [ ! -x /usr/sbin/meshtasticd ]; then
     . /etc/os-release
-    if [ "${ID:-}" = "ubuntu" ] || { [ "${ID:-}" != "debian" ] && printf '%s' "${ID_LIKE:-}" | grep -qw ubuntu; }; then
+    if ! command -v apt-get >/dev/null; then
+        say "Adding Meshtastic's package repository for Fedora (copr @meshtastic/beta)"
+        dnf install -y -q 'dnf-command(copr)' >/dev/null 2>&1 || true
+        dnf copr enable -y @meshtastic/beta || fail "could not add Meshtastic's COPR repository."
+        say "Installing meshtasticd"
+        dnf install -y -q meshtasticd
+    elif [ "${ID:-}" = "ubuntu" ] || { [ "${ID:-}" != "debian" ] && printf '%s' "${ID_LIKE:-}" | grep -qw ubuntu; }; then
         say "Adding Meshtastic's package archive for Ubuntu (ppa:meshtastic/beta)"
         apt-get install -y -q software-properties-common
         add-apt-repository -y ppa:meshtastic/beta
+        say "Installing meshtasticd"
+        apt-get update -q
+        apt-get install -y -q meshtasticd
     else
         repo="$(repo_name)"
         say "Adding Meshtastic's package repository ($repo)"
@@ -66,10 +77,10 @@ if ! command -v meshtasticd >/dev/null 2>&1 && [ ! -x /usr/bin/meshtasticd ] && 
         echo "deb $url /" > /etc/apt/sources.list.d/network:Meshtastic:beta.list
         curl -fsSL "https://download.opensuse.org/repositories/network:Meshtastic:beta/$repo/Release.key" \
             | gpg --dearmor --yes -o /etc/apt/trusted.gpg.d/network_Meshtastic_beta.gpg
+        say "Installing meshtasticd"
+        apt-get update -q
+        apt-get install -y -q meshtasticd
     fi
-    say "Installing meshtasticd"
-    apt-get update -q
-    apt-get install -y -q meshtasticd
 fi
 command -v meshtasticd >/dev/null 2>&1 || [ -x /usr/bin/meshtasticd ] || [ -x /usr/sbin/meshtasticd ] \
     || fail "meshtasticd did not install."
@@ -94,6 +105,8 @@ say "Letting meshtasticd use the stick"
 # A stick plugged in later (or again) starts meshtasticd afresh, with no password.
 rule="$(dirname "$0")/99-quartermaster-meshtasticd.rules"
 [ -f "$rule" ] && install -m 0644 "$rule" /etc/udev/rules.d/99-quartermaster-meshtasticd.rules
+# Fedora (SELinux): give the new rule file its proper label.
+command -v restorecon >/dev/null 2>&1 && restorecon /etc/udev/rules.d/99-quartermaster-meshtasticd.rules 2>/dev/null || true
 udevadm control --reload-rules >/dev/null 2>&1 || true
 udevadm trigger --subsystem-match=usb >/dev/null 2>&1 || true
 

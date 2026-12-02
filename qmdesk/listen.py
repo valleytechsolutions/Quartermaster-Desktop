@@ -14,9 +14,11 @@ import threading
 import time
 import wave
 
+from . import distro
+
 BINARY = "rtl_fm"
-INSTALL_HINT = "rtl_fm is missing. Install it with: sudo apt install rtl-sdr"
-NO_SPEAKER = "No sound player found. Install one with: sudo apt install alsa-utils"
+INSTALL_HINT = "rtl_fm is missing. Install it with: " + distro.install("rtl-sdr")
+NO_SPEAKER = "No sound player found. Install one with: " + distro.install("alsa-utils")
 CHUNK = 4096
 STOP_WAIT = 2.0
 LEVEL_FLOOR_DB = -60.0

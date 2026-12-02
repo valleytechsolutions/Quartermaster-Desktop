@@ -512,8 +512,21 @@ def power_trouble(port, runner=subprocess.run, hwmon=Path("/sys/class/hwmon"), p
     return None
 
 
-def package_installed(package, dpkg_info=Path("/var/lib/dpkg/info")):
-    return any((Path(dpkg_info) / (package + suffix)).is_file() for suffix in (".list", ":arm64.list"))
+# The firmware packages above by their Fedora names, for a computer that installs packages with rpm.
+RPM_FIRMWARE = {"firmware-realtek": "realtek-firmware", "firmware-atheros": "atheros-firmware",
+                "firmware-mediatek": "mt7xxx-firmware", "firmware-misc-nonfree": "linux-firmware"}
+
+
+def package_installed(package, dpkg_info=Path("/var/lib/dpkg/info"), runner=subprocess.run):
+    """Whether a (Debian named) package is installed: through dpkg, or through rpm on Fedora and its kin."""
+    if Path(dpkg_info).is_dir():
+        return any((Path(dpkg_info) / (package + suffix)).is_file() for suffix in (".list", ":arm64.list"))
+    name = RPM_FIRMWARE.get(package, package)
+    try:
+        result = runner(["rpm", "-q", "--quiet", name], capture_output=True, timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
 
 
 def explain(item, modules=Path("/lib/modules"), firmware=Path("/lib/firmware"), release=None,
@@ -534,7 +547,8 @@ def explain(item, modules=Path("/lib/modules"), firmware=Path("/lib/firmware"), 
             return dict(item, why=NO_DRIVER, needs="%d.%d" % first if too_old else "")
         return dict(item, why=TOO_NEW)
     if chip is not None and chip[2] and not has_firmware(chip[2], firmware):
-        return dict(item, why=FIRMWARE, package="" if package_installed(chip[3], dpkg_info) else chip[3])
+        return dict(item, why=FIRMWARE, package="" if package_installed(chip[3], dpkg_info, runner) else
+                    chip[3] if Path(dpkg_info).is_dir() else RPM_FIRMWARE.get(chip[3], chip[3]))
     if power_trouble(item["port"], runner, hwmon, item.get("plugged", "")):
         return dict(item, why=POWER)
     return dict(item, why=STALLED)

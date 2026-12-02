@@ -13,6 +13,9 @@ from . import __version__, theme
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 SECONDS = 3.6
+STEP = 0.05         # the most one frame moves the animation on, so a busy start pauses it and never skips any of it
+NO_SKIP = 0.8       # seconds after it shows when a click or key can skip it: not the click that opened the app
+WAIT = 5.0          # starts anyway if the window manager never says the window is on screen
 # When the sweep reaches each mark, as a share of the animation, and where it sits on the scope (degrees).
 MARKS = (("bwm-logo.png", 0.18, 215), ("icon.png", 0.34, 0), ("vts-logo.png", 0.50, 145))
 
@@ -23,7 +26,12 @@ def ease_out(t):
 
 
 class BootScreen(QWidget):
-    """Covers its parent window, plays once and emits finished. A click or a key skips it."""
+    """Covers its parent window, plays once and emits finished. A click or a key skips it.
+
+    It plays in full every time: its clock starts when the window is really on screen (not when the app asks
+    for it, which can be a second or more earlier while a full-screen window is mapped), and it moves on by
+    the time between frames, at most STEP a frame, so a busy moment (pages built, the screen turned) holds it
+    still instead of jumping over the part that would have played meanwhile."""
 
     finished = Signal()
 
@@ -37,7 +45,11 @@ class BootScreen(QWidget):
             pix = QPixmap(str(ASSETS / name))
             self.marks.append((pix, at, angle))
         self.clock = QElapsedTimer()
+        self.waited = QElapsedTimer()
+        self.played = 0.0           # seconds of the animation shown so far
+        self._scaled = {}
         self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.timeout.connect(self._step)
         self.done = False
 
@@ -47,19 +59,32 @@ class BootScreen(QWidget):
         self.raise_()
         self.show()
         self.setFocus()
-        self.clock.start()
+        self.waited.start()
         self.timer.start(16)
 
+    def on_screen(self):
+        handle = self.window().windowHandle()
+        return handle is not None and handle.isExposed() and self.isVisible()
+
     def progress(self):
-        return min(1.0, self.clock.elapsed() / 1000.0 / self.seconds) if self.clock.isValid() else 0.0
+        return min(1.0, self.played / self.seconds)
 
     def _step(self):
+        if not self.clock.isValid():
+            if not self.on_screen() and self.waited.elapsed() < WAIT * 1000:
+                return
+            self.clock.start()      # the first frame anyone can see is the first frame of the animation
+        else:
+            self.played += min(STEP, self.clock.restart() / 1000.0)
         if self.progress() >= 1.0:
-            self.skip()
+            self.skip(force=True)
+            return
         self.update()
 
-    def skip(self):
+    def skip(self, force=False):
         if self.done:
+            return
+        if not force and self.played < NO_SKIP:
             return
         self.done = True
         self.timer.stop()
@@ -71,10 +96,23 @@ class BootScreen(QWidget):
         self.skip()
 
     def keyPressEvent(self, event):
+        if event.isAutoRepeat():
+            return
         self.skip()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+
+    def _scaled_mark(self, i, pix, side):
+        """Each mark scaled once per size, not every frame: smooth scaling a logo 60 times a second costs frames."""
+        key = (i, max(1, side))
+        got = self._scaled.get(key)
+        if got is None:
+            if len(self._scaled) > 240:
+                self._scaled.clear()
+            got = self._scaled[key] = pix.scaled(key[1], key[1], Qt.AspectRatioMode.KeepAspectRatio,
+                                                 Qt.TransformationMode.SmoothTransformation)
+        return got
 
     def paintEvent(self, event):
         self.render_frame(QPainter(self), self.progress())
@@ -132,8 +170,7 @@ class BootScreen(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(glow)
             p.drawEllipse(pos, size * 0.8, size * 0.8)
-            scaled = pix.scaled(int(size * (0.7 + 0.3 * lock)), int(size * (0.7 + 0.3 * lock)),
-                                Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            scaled = self._scaled_mark(i, pix, int(size * (0.7 + 0.3 * lock)))
             p.setOpacity(fade_out * lock)
             p.drawPixmap(QPointF(pos.x() - scaled.width() / 2, pos.y() - scaled.height() / 2), scaled)
             p.setOpacity(fade_out)

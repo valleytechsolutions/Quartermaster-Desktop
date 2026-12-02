@@ -1,7 +1,8 @@
 # Install
 
-Quartermaster Desktop runs on **Parrot OS, Kali, Debian 12 and 13 (trixie), Ubuntu 22.04 and later, Raspberry Pi OS
-and Armbian**, on x86-64 (Intel N100 and up) and 64-bit ARM (Raspberry Pi 4 and 5, most Armbian boards).
+Quartermaster Desktop runs on **Parrot OS, Kali, Debian 12 and 13 (trixie), Ubuntu 22.04 and later, Raspberry Pi OS,
+Armbian and Fedora (44 and later)**, on x86-64 (Intel N100 and up) and 64-bit ARM (Raspberry Pi 4 and 5, most Armbian
+boards). The same line installs it on all of them: it uses `apt` on the Debian family and `dnf` on Fedora.
 
 On a **HackberryPi CM5**, use the [Hackberry app](HackberryPi.md) line instead.
 
@@ -19,17 +20,35 @@ It asks for your password once, then:
    clicks), `rtl-sdr` (aircraft), `gpsd-clients` and the Qt libraries. A package your system does not have is skipped
    and named at the end; it never stops the install.
 2. Sets up Qt for Python (PySide6) from your system's packages, or from PyPI where there are none (Parrot 6 and other
-   Debian 12 based releases).
+   Debian 12 based releases). On Fedora that is `python3-pyside6`.
 3. Copies the app to `~/.local/share/quartermaster-desktop/app`, so nothing depends on the folder you downloaded.
 4. Checks that the app starts.
 5. Puts **Quartermaster Desktop** in your apps menu (Internet or Utilities) and on your desktop.
 6. Installs the **radio helper**: a small root-owned service with only the network capabilities, which Maximum
    coverage, Deep scan and radio tuning use. The app reaches it through a socket only your user's group can open.
-7. Adds you to the `quartermaster-radio`, `dialout`, `netdev`, `plugdev` and `bluetooth` groups where they exist.
+7. Adds you to the `quartermaster-radio`, `dialout`, `netdev`, `plugdev`, `bluetooth` and `rtlsdr` groups where they
+   exist. Fedora has `dialout` (serial GPS and LoRa radios) and gives the rest to whoever is at the screen.
 
 When it finishes, **log out and back in once** if it says so. Then open the app from the menu or the desktop.
 
 Run it as your own user, not with `sudo`: it asks for your password when it needs it.
+
+### Fedora
+
+The one line above works on Fedora Workstation, the KDE edition and the other spins. What is different:
+
+- Packages come from `dnf` under Fedora's names: `usb_modeswitch`, `python3-pyserial`, `python3-pyside6`,
+  `realtek-firmware`, `mt7xxx-firmware` and so on. Every install hint in the app says the `dnf` line on Fedora.
+- **SELinux** stays on. The installer gives the radio helper and the udev rules their proper labels (`restorecon`),
+  and the helper runs under systemd like any other service, so nothing needs to be switched to permissive.
+- **rtl_433** (the Sensors page) is not packaged for Fedora. Build it from
+  [its source](https://github.com/merbanan/rtl_433); the installer reminds you.
+- **ADS-B** uses `rtl_adsb`, which comes with `rtl-sdr`. Fedora has no `readsb` package, and none is needed.
+- **USB LoRa sticks** that need `meshtasticd` (MeshStick, MeshToad) get it from Meshtastic's COPR
+  (`@meshtastic/beta`). The LoRa page's Radio tab, or the installer with the stick plugged in, sets it up.
+- **Update** opens Fedora's own terminal (Ptyxis on Workstation, Konsole on KDE) to install the new version.
+- Some USB Wi-Fi adapters need drivers Fedora does not ship (it has no out-of-tree drivers such as the old 8812au).
+  The Hardware page names the firmware package to install when only firmware is missing.
 
 ### From a copy of the repository
 

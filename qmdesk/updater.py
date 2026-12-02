@@ -25,7 +25,7 @@ EVERY = 6 * 3600.0           # seconds between checks while the app is open
 FIRST = 15.0                 # the first check waits until the app has settled
 
 # Terminal windows, each with the word that comes before the command it should run.
-TERMINALS = (("x-terminal-emulator", "-e"), ("konsole", "-e"), ("gnome-terminal", "--"), ("kgx", "--"),
+TERMINALS = (("x-terminal-emulator", "-e"), ("konsole", "-e"), ("ptyxis", "--"), ("gnome-terminal", "--"), ("kgx", "--"),
              ("xfce4-terminal", "-x"), ("mate-terminal", "-x"), ("qterminal", "-e"), ("lxterminal", "-e"),
              ("terminator", "-x"), ("tilix", "-e"), ("kitty", ""), ("alacritty", "-e"), ("foot", ""),
              ("xterm", "-e"))

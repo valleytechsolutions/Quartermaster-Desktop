@@ -127,6 +127,18 @@ def _mark_gpsd(message):
             hardware.mark_port(path, "gps")
 
 
+def port_error(exc):
+    """Why a serial port could not be read, in words for the Hardware page."""
+    text = str(exc)
+    if isinstance(exc, PermissionError) or getattr(exc, "errno", None) == 13 or "ermission denied" in text:
+        return "permission denied: your user is not in the dialout group yet (log out and back in once)"
+    if "exclusively lock" in text or getattr(exc, "errno", None) == 16 or "multiple access" in text:
+        return "held by another program (gpsd, ModemManager or a serial terminal)"
+    if getattr(exc, "errno", None) == 2 or "No such file" in text:
+        return "gone: unplugged"
+    return "could not be read: %s" % (getattr(exc, "strerror", None) or text)[:120]
+
+
 class GPS:
     """Thread-safe latest fix with explicit freshness."""
 
@@ -145,6 +157,9 @@ class GPS:
         self._updated = 0.0
         self._told = None
         self._lock = threading.Lock()
+        # Why the GPS is not reading a port, for the Hardware page: {path: words}, and what gpsd said.
+        self.why = {}
+        self.gpsd_state = ""
 
     def update(self, value, now=None):
         if value.get("class") != "TPV":
@@ -235,7 +250,13 @@ class GPS:
     def _gpsd(self, stopped):
         """Return True after a working gpsd session ends, False when unavailable."""
         try:
-            with socket.create_connection(("127.0.0.1", 2947), 1) as sock:
+            sock = socket.create_connection(("127.0.0.1", 2947), 1)
+        except OSError:
+            self.gpsd_state = "not running"
+            return False
+        self.gpsd_state = "running, waiting for its report"
+        try:
+            with sock:
                 sock.settimeout(1)
                 sock.sendall(b'?WATCH={"enable":true,"json":true};\n')
                 buffer, deadline, working, mode = b"", time.monotonic() + 5, False, self.mode
@@ -244,6 +265,7 @@ class GPS:
                         part = sock.recv(8192)
                     except socket.timeout:
                         if not working and time.monotonic() >= deadline:
+                            self.gpsd_state = "running, but sent no position report in 5 seconds"
                             return False
                         continue
                     if not part:
@@ -260,6 +282,7 @@ class GPS:
                         if not isinstance(message, dict):
                             continue
                         if message.get("class") == "DEVICES" and message.get("devices") == []:
+                            self.gpsd_state = "running, with no receiver"
                             return False
                         if message.get("class") in ("DEVICES", "DEVICE", "TPV"):
                             _mark_gpsd(message)
@@ -269,6 +292,7 @@ class GPS:
                                 self._extra["satellites"] = len(used)
                         if message.get("class") == "TPV":
                             working = True
+                            self.gpsd_state = "reading"
                             self.source = "gpsd"
                             self.update(message)
         except OSError:
@@ -284,9 +308,20 @@ class GPS:
         except ImportError:
             return
         mode = self.mode
-        for candidate in self._ports():
+        ports = self._ports()
+        paths = {c["path"] for c in ports}
+        for gone in [p for p in self.why if p not in paths]:
+            self.why.pop(gone, None)
+        for candidate in ports:
             path = candidate["path"]
-            if hardware.port_mark(path) == "node" or not hardware.hold_port(path, "gps"):
+            if hardware.port_mark(path) in ("node", "lora", "dragon"):
+                self.why[path] = "a %s answered on it" % {"node": "Quartermaster node", "lora": "LoRa radio",
+                                                           "dragon": "Dragon Detector"}[hardware.port_mark(path)]
+                continue
+            if not hardware.hold_port(path, "gps"):
+                holder = hardware.port_holder(path)
+                self.why[path] = "busy: the %s is using it" % {"lora": "LoRa radio search", "node": "node finder",
+                                                                "flash": "firmware flasher"}.get(holder, holder)
                 continue
             try:
                 if self._try(serial, candidate, mode, stopped):
@@ -318,6 +353,7 @@ class GPS:
                                 if usb:
                                     self.unpower()
                             seen = True
+                            self.why[path] = "reading"
                             self.source = "%s (%s)" % (candidate.get("label", "GPS"), path)
                             self.port = path
                             self.update(report)
@@ -329,8 +365,10 @@ class GPS:
                     if seen:
                         self.port, self.source = None, "none"
                         return True
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                self.why[path] = port_error(exc)
                 return False  # port busy or gone: next candidate
         if hardware.port_mark(path) is None:
             hardware.mark_port(path, "checked")
+        self.why[path] = "no GPS data at %s baud" % "/".join(str(b) for b in UART_BAUDS)
         return False

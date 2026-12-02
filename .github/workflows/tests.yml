@@ -26,3 +26,41 @@ jobs:
         run: python -m pyflakes qmdesk tests
       - name: Test
         run: python -m pytest -q tests
+
+  # Fedora: the one-line installer run as a normal user (dnf packages, Qt for Python, the menu entry, the start
+  # check), then the whole test suite on the Python and Qt that installer set up.
+  fedora:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['fedora:44', 'fedora:latest']
+    container: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Tools the checkout needs
+        run: dnf install -y -q git sudo tar findutils which procps-ng util-linux shadow-utils
+      - uses: actions/checkout@v4
+      - name: Install as a user
+        run: |
+          useradd -m tester
+          echo 'tester ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tester
+          cp -r "$GITHUB_WORKSPACE" /home/tester/src
+          chown -R tester: /home/tester/src
+          su - tester -c 'cd ~/src && QMDESK_NO_DESKTOP_ICON=1 ./install.sh' 2>&1 | tee /tmp/install.log
+          grep -q "is installed" /tmp/install.log
+          # The packages the app leans on must not be among the skipped ones.
+          if grep "Not available on this system" /tmp/install.log | grep -wE "iw|bluez|rtl-sdr|python3-pyserial"; then
+              exit 1
+          fi
+          su - tester -c 'QT_QPA_PLATFORM=offscreen ~/.local/bin/quartermaster-desktop --check'
+          test -f /home/tester/.local/share/applications/quartermaster-desktop.desktop
+          test -f /usr/lib/quartermaster/radiod.py
+          id -nG tester | grep -qw dialout
+      - name: Test
+        run: |
+          VENV=/home/tester/.local/share/quartermaster-desktop/venv
+          su - tester -c "$VENV/bin/python3 -m pip install -q pytest pyflakes"
+          su - tester -c "cd ~/src && QMDESK_DISTRO= $VENV/bin/python3 -m pytest -q tests"

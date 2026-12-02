@@ -19,8 +19,11 @@ import subprocess
 import threading
 import time
 
+from . import distro
+
 BINARY = "rtl_433"
-INSTALL_HINT = "rtl_433 is not installed. Install it with: sudo apt install rtl-433"
+INSTALL_HINT = ("rtl_433 is not installed. Install it with: " + distro.install("rtl-433") if distro.package("rtl-433")
+                else "rtl_433 is not installed. This system has no package for it: build it from " + distro.RTL433_SOURCE)
 LIMIT = 2000                 # sensors remembered at once
 PLACE_STEP_M = 150.0         # a new place for a sensor once you have moved this far
 PLACES = 64                  # places kept per sensor

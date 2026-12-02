@@ -50,7 +50,7 @@ line, the dots, planes, LoRa nodes, the WDGWars territory, pins, the key and the
 
 MapLibre needs Qt's web engine, which the base install leaves out to stay small. Choose MapLibre, press
 **Install MapLibre** (about 150 MB, once), then **Restart now**. On a system that uses the distribution's own Qt for
-Python, the card shows the `apt` line to run instead.
+Python, the card shows the `apt` line (or `dnf` on Fedora) to run instead.
 
 MapLibre reads the same maps as the built-in engine, through a small server of the app's own on `127.0.0.1`: your
 offline map files first, then the online map from the same disk cache (so a place seen with either engine works offline

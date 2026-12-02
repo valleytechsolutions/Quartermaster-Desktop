@@ -12,7 +12,7 @@ Every feature of Quartermaster, on a full screen made for daily use.
 
 ## Install
 
-On Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS or Armbian, open a terminal, paste this line and press Enter:
+On Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS, Armbian or Fedora, open a terminal, paste this line and press Enter:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/install.sh | bash
@@ -120,8 +120,8 @@ of it sits a desktop app.
 
 ## Runs on
 
-Parrot OS, Kali, Debian 12 and 13 (trixie), Ubuntu 22.04 and later, Raspberry Pi OS and Armbian, on x86-64 and 64-bit
-ARM. It is tuned for small screens from 8 inches up and for low-power CPUs such as the Intel N100: the maps, radar and
+Parrot OS, Kali, Debian 12 and 13 (trixie), Ubuntu 22.04 and later, Raspberry Pi OS, Armbian and Fedora 44 and later,
+on x86-64 and 64-bit ARM. It is tuned for small screens from 8 inches up and for low-power CPUs such as the Intel N100: the maps, radar and
 plane views are drawn without a browser engine.
 
 ## The wiki

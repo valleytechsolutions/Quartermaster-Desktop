@@ -22,7 +22,12 @@ for kde in kbuildsycoca6 kbuildsycoca5; do
 done
 
 # The radio helper, unless a Quartermaster package owns it.
-if [ -e /etc/systemd/system/quartermaster-radio.socket ] && ! dpkg -S /usr/lib/quartermaster/radiod.py >/dev/null 2>&1; then
+owned() {
+    if command -v dpkg >/dev/null 2>&1; then dpkg -S "$1" >/dev/null 2>&1
+    elif command -v rpm >/dev/null 2>&1; then rpm -qf "$1" >/dev/null 2>&1
+    else return 1; fi
+}
+if [ -e /etc/systemd/system/quartermaster-radio.socket ] && ! owned /usr/lib/quartermaster/radiod.py; then
     echo "Removing the radio helper (asks for your password)..."
     sudo systemctl disable --now quartermaster-radio.socket quartermaster-radio.service >/dev/null 2>&1
     sudo rm -f /etc/systemd/system/quartermaster-radio.socket /etc/systemd/system/quartermaster-radio.service \

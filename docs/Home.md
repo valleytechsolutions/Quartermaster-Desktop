@@ -6,7 +6,7 @@ Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles, 
 
 ## Start here
 
-1. [Install](Install.md): one line on Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS and Armbian, and the
+1. [Install](Install.md): one line on Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS, Armbian and Fedora, and the
    [Hackberry app](HackberryPi.md) for the HackberryPi CM5.
 2. [Getting started](Getting-started.md): what hardware you need and your first drive.
 

@@ -1,8 +1,15 @@
 # Troubleshooting
 
-**The GPS chip stays red.** Check the Hardware page. A USB GPS needs your user in the `dialout` group: log out and
-back in after installing. If you use `gpsd`, set **GPS source** to gpsd in Settings. Indoors a GPS can take minutes to
-get a fix.
+**The GPS chip stays red.** Check the GPS card on the Hardware page: while there is no fix, it says next to each
+receiver why it is not being read, and what gpsd said.
+
+- *permission denied*: your user is not in the `dialout` group yet. Log out and back in once after installing.
+- *held by another program*: gpsd, ModemManager or a serial terminal has the port. If gpsd runs, set **GPS source**
+  to gpsd in Settings, or stop it: `sudo systemctl disable --now gpsd.socket gpsd`.
+- *busy: the LoRa radio search / node finder is using it*: it lets go within seconds.
+- *no GPS data at any speed*: the port is not a GPS, or the receiver is not sending.
+
+With the receiver being read, indoors a GPS can take minutes to get a fix.
 
 **No Wi-Fi networks.** Make sure Wi-Fi is not switched off (`nmcli radio wifi on`) and that no other tool has the
 adapter in monitor mode. The Hardware page lists every adapter and its bands.
@@ -20,7 +27,7 @@ starting its own, so nothing is missed; the word only shows while it waits.
 
 **No Bluetooth devices.** `sudo systemctl enable --now bluetooth`, and check `bluetoothctl show` says *Powered: yes*.
 
-**No sound.** Tones and Foxhunt clicks need `alsa-utils` (`sudo apt install alsa-utils`) and a working sound output.
+**No sound.** Tones and Foxhunt clicks need `alsa-utils` (`sudo apt install alsa-utils`, or `sudo dnf install alsa-utils` on Fedora) and a working sound output.
 
 **No planes.** Press **Check** on the [Stick](RTL-SDR.md#stick) tab of the ADS-B page: it says whether the stick is
 seen, which tuner it has and whether another program (such as `dump1090`) holds it. Check that the antenna is for
@@ -31,7 +38,7 @@ stick and the one before stops, and a wardrive keeps its sticks until it ends. A
 [ADS-B and the RTL-SDR toolkit](RTL-SDR.md#one-stick-does-one-thing-at-a-time).
 
 **No sensors.** While you wardrive with Aircraft on, sensors need their own RTL-SDR stick: plug in a second stick, or
-turn Aircraft off. Check `rtl_433` is installed (`sudo apt install rtl-433`) and hears something on its own
+turn Aircraft off. Check `rtl_433` is installed (`sudo apt install rtl-433`; on Fedora build it from https://github.com/merbanan/rtl_433) and hears something on its own
 (`rtl_433 -d 0`). Tyre sensors send only while a car drives, about once a minute, and reach a few tens of metres; a
 315 or 433 MHz antenna helps more than the one for planes.
 
@@ -44,7 +51,7 @@ your car's tyre sensors with **Mine**.
 **The window does not start on ARM.** On 64-bit ARM systems based on Debian 12, PySide6 from PyPI may need a newer
 system. Debian 13 (trixie) based Raspberry Pi OS and Armbian have it as a package.
 
-**Errors about Qt "xcb".** `sudo apt install libxcb-cursor0 libxkbcommon-x11-0`.
+**Errors about Qt "xcb".** `sudo apt install libxcb-cursor0 libxkbcommon-x11-0` (Fedora: `sudo dnf install xcb-util-cursor libxkbcommon-x11`).
 
 **It is not in the apps menu, or the menu says it cannot find it.** Run the install line again (see
 [Install](Install.md)). The menu entry it writes names the app by its full path, which every menu (Plasma, MATE,

@@ -138,7 +138,7 @@ The last card says which programs are installed and what each is for:
 
 The installer adds them. If one is missing, the card shows the line that installs them, with a **Copy** button:
 
-    sudo apt install rtl-sdr rtl-433
+    sudo apt install rtl-sdr rtl-433      # Fedora: sudo dnf install rtl-sdr (rtl_433 is built from source)
 
 ## What is written to disk
 

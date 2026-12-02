@@ -17,10 +17,13 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QHeaderView, QLineEdit, Q
 
 from . import theme, units
 from .locate import bearing_distance
+from .meshdecode import mt_apps
 from .pages import cell, filling, fit_columns, table
 from .tilemap import TileMap
-from .loratabs import MessagesTab, RadioTab
-from .widgets import EmptyHint, Chip, Page, button, card, label
+from .loracapture import CaptureTab
+from .loramessages import MessagesTab
+from .loratabs import RadioTab
+from .widgets import EmptyHint, Chip, ElideLabel, Page, button, card, label
 
 MESHTASTIC_COLOR, MESHCORE_COLOR = theme.MESHTASTIC, theme.MESHCORE
 NETWORK_COLORS = theme.Tokens({"meshtastic": "MESHTASTIC", "meshcore": "MESHCORE"})
@@ -40,11 +43,21 @@ KIND_WORDS = {"nodeinfo": "Node info", "position": "Position", "text": "Text mes
               "group_text": "Channel message", "group_data": "Channel data", "request": "Request",
               "response": "Response", "trace": "Trace", "multipart": "Multipart", "detection": "Detection sensor",
               "alert": "Alert", "paxcounter": "People counter", "serial": "Serial", "reply": "Reply",
+              "direct_text": "Direct message", "login": "Login", "discover": "Discover", "custom": "Custom",
+              "malformed": "Malformed", "lora": "LoRa frame", "atak": "ATAK", "private": "Private app",
+              "audio": "Audio", "key_verification": "Key verification", "remote_hardware": "Remote hardware",
               "other": "Other"}
 NODE_COLUMNS = ("Name", "Net", "Role", "Signal", "SNR", "Hops", "Heard", "Away")
 NODE_PRIORITY = (0, 3, 6, 1, 5, 2, 7, 4)       # which columns stay as the list narrows, first to last
-PACKET_COLUMNS = ("Time", "From", "Type", "Signal", "SNR", "Hops")
-PACKET_PRIORITY = (1, 2, 3, 0, 4, 5)
+PACKET_COLUMNS = ("Time", "From", "Type", "Signal", "SNR", "Hops", "Channel")
+PACKET_PRIORITY = (1, 2, 3, 0, 4, 5, 6)
+PACKET_SHOW = (("all", "Every packet"), ("decoded", "Decoded"), ("encrypted", "Not decoded"), ("text", "Messages"),
+               ("position", "Positions"), ("nodeinfo", "Node info"), ("telemetry", "Telemetry"),
+               ("advert", "Adverts"), ("routing", "Routing and acks"))
+ROUTING = {"routing", "ack", "path", "trace", "traceroute"}
+# Telemetry readings by name: (what to call it, its unit), as LORA Tunnel reads them
+TELEMETRY_WORDS = {name: (words, unit) for _, (_, fields) in mt_apps._TELEMETRY.items()
+                   for _, name, _, unit, words in fields}
 
 
 def signal_color(rssi):
@@ -251,7 +264,9 @@ class LoraPage(Page):
         top.setSpacing(10)
         self.state = Chip("Looking for a LoRa radio")
         top.addWidget(self.state)
-        self.counts = label("", "muted", 9.5)
+        self.counts = ElideLabel("")          # gives way on a narrow screen rather than widen the page
+        self.counts.setObjectName("muted")
+        self.counts.setFont(theme.ui_font(9.5))
         top.addWidget(self.counts, 1)
         self.legend = QWidget()
         legend = QHBoxLayout(self.legend)
@@ -274,6 +289,9 @@ class LoraPage(Page):
         side, sl = card(margins=(10, 8, 10, 8), spacing=6)
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
+        # Five tabs on a narrow side panel: they give way (shortened) rather than scroll behind arrows.
+        self.tabs.tabBar().setUsesScrollButtons(False)
+        self.tabs.tabBar().setElideMode(Qt.TextElideMode.ElideRight)
 
         nodes = QWidget()
         nl = QVBoxLayout(nodes)
@@ -314,6 +332,29 @@ class LoraPage(Page):
         packets = QWidget()
         pl = QVBoxLayout(packets)
         pl.setContentsMargins(0, 6, 0, 0)
+        pl.setSpacing(6)
+        pfilters = QHBoxLayout()
+        pfilters.setSpacing(6)
+        self.packet_network = QComboBox()
+        self.packet_network.addItems(["All", "Meshtastic", "MeshCore"])
+        self.packet_network.setToolTip("Which mesh network to list")
+        self.packet_show = QComboBox()
+        for code, words in PACKET_SHOW:
+            self.packet_show.addItem(words, code)
+        self.packet_show.setToolTip("Which packets to list")
+        for combo in (self.packet_network, self.packet_show):
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(6)
+            combo.currentIndexChanged.connect(lambda _: self._refill_packets())
+            pfilters.addWidget(combo)
+        self.packet_find = QLineEdit()
+        self.packet_find.setPlaceholderText("Find")
+        self.packet_find.setClearButtonEnabled(True)
+        self.packet_find.setToolTip("A node's name or id, a type or a channel")
+        self.packet_find.setMinimumWidth(50)
+        self.packet_find.textChanged.connect(lambda _: self._refill_packets())
+        pfilters.addWidget(self.packet_find, 1)
+        pl.addLayout(pfilters)
         self.packets = table(PACKET_COLUMNS, stretch=1)
         self.packets_hint = EmptyHint(self.packets, "Every LoRa packet heard shows here, newest first.")
         self.packets.cellClicked.connect(self._packet_picked)
@@ -324,6 +365,8 @@ class LoraPage(Page):
 
         self.messages = MessagesTab(ctl)
         self.tabs.addTab(self.messages, "Messages")
+        self.capture = CaptureTab(ctl)
+        self.tabs.addTab(self.capture, "Capture")
         self.radios_tab = RadioTab(ctl)
         self.radio_text = self.radios_tab.radio_text
         self.tabs.addTab(self.radios_tab, "Radio")
@@ -344,6 +387,8 @@ class LoraPage(Page):
 
         self.keys = []
         self.packet_keys = []
+        self.packet_rows = []         # the packets listed, newest first, for the inspector
+        self.inspected = None         # the packet the inspector shows
         self._packet_sig = None
         self._sig = None
         self._fitted = False
@@ -432,8 +477,17 @@ class LoraPage(Page):
         super().keyPressEvent(event)
 
     def _packet_picked(self, row, _col):
-        if 0 <= row < len(self.packet_keys) and self.packet_keys[row] is not None:
+        if not 0 <= row < len(self.packet_rows):
+            return
+        self.inspected = self.packet_rows[row]
+        if self.packet_keys[row] is not None:
             self.select(self.packet_keys[row], center=True)
+        else:
+            self._fill(force=True)
+
+    def _refill_packets(self):
+        self._packet_sig = None
+        self._fill(force=True)
 
     def select(self, key, center=False):
         self.map.selected = tuple(key)
@@ -500,15 +554,19 @@ class LoraPage(Page):
             self._fill_packets(hub.recent(300), now, st)
         if tab == 2:
             self.messages.refresh()
-        if tab == 3 or force:
+        if tab == 3:
+            self.capture.refresh(st)
+        if tab == 4 or force:
             self.radios_tab.refresh(st)
         self.detail.setVisible(tab in (0, 1))
         unread = st["unread"] if tab != 2 else 0
-        self.tabs.setTabText(2, "Messages  ● %d" % unread if unread else "Messages")
+        self.tabs.setTabText(2, "Messages %d" % unread if unread else "Messages")
+        self.tabs.setTabToolTip(2, "%d new message%s" % (unread, "" if unread == 1 else "s") if unread else
+                                "Chat over Meshtastic and MeshCore")
         self._detail(hub, here, now, unit)
 
     def reading_messages(self):
-        return self.isVisible() and self.tabs.currentIndex() == 2
+        return self.isVisible() and self.tabs.currentIndex() == 2 and self.messages.chat_open()
 
     def message(self, key):
         """Open the conversation with one node, from its detail's Message link."""
@@ -519,8 +577,8 @@ class LoraPage(Page):
         if conv is None:
             self.detail.setText(_html(why))
             return None
-        self.messages.choose(conv)
         self.tabs.setCurrentIndex(2)
+        self.messages.choose(conv)
         self.messages.entry.setFocus()
         return conv
 
@@ -590,12 +648,38 @@ class LoraPage(Page):
                 self.table.setItem(i, 6, cell(ago(now - when) if when else "—", None if r["live"] else theme.FAINT))
                 self.table.setItem(i, 7, cell(distance_words(away(r), units)))
 
+    def _packet_wanted(self, pk):
+        network = (None, "meshtastic", "meshcore")[self.packet_network.currentIndex()]
+        if network and pk.get("network") != network:
+            return False
+        show = self.packet_show.currentData()
+        kind = pk.get("kind") or ""
+        undecoded = kind in ("encrypted", "malformed", "lora") or pk.get("dec") not in (None, "decoded")
+        if show == "decoded" and undecoded:
+            return False
+        if show == "encrypted" and not undecoded:
+            return False
+        if show == "text" and kind not in ("text", "group_text", "direct_text", "detection", "alert", "range_test"):
+            return False
+        if show == "routing" and kind not in ROUTING:
+            return False
+        if show in ("position", "nodeinfo", "telemetry", "advert") and kind != show:
+            return False
+        words = self.packet_find.text().strip().lower()
+        if words:
+            text = " ".join(str(pk.get(k) or "") for k in ("name", "short", "node", "kind", "ch", "channel_name", "to"))
+            if words not in (text + " " + KIND_WORDS.get(kind, "")).lower():
+                return False
+        return True
+
     def _fill_packets(self, packets, now, st):
         # Only when something new was heard: 300 rows built again every second would make the page drag.
         sig = (st["packets"], len(packets), packets[0]["t"] if packets else None, st["logging"])
         if sig == self._packet_sig:
             return
         self._packet_sig = sig
+        packets = [pk for pk in packets if self._packet_wanted(pk)]
+        self.packet_rows = packets
         self.packet_keys = []
         self.packets.setRowCount(len(packets))
         with filling(self.packets):
@@ -616,11 +700,65 @@ class LoraPage(Page):
                 self.packets.setItem(i, 4, cell("%.1f" % pk["snr"] if pk.get("snr") is not None else "—"))
                 hops = pk.get("hops")
                 self.packets.setItem(i, 5, cell("direct" if hops == 0 else (str(hops) if hops is not None else "—")))
+                where = pk.get("channel_name") or pk.get("ch") or ""
+                self.packets.setItem(i, 6, cell(where, theme.MUTED if pk.get("kind") != "encrypted" else theme.FAINT))
+                if pk is self.inspected:
+                    self.packets.selectRow(i)
         self.log_note.setText("Every packet is logged to %s.lora.jsonl in the logs folder, without message text "
                               "(the logs can be uploaded)." % st["logging"] if st["logging"] else
                               "Packets are logged once one is heard, without message text.")
 
+    def _inspect(self, pk, now):
+        """One packet, the way LORA Tunnel's inspector shows it: what it is, where it came in, every field the decoder
+        read, and the frame itself."""
+        color = NETWORK_COLORS.get(pk.get("network"), theme.TEXT)
+        node = pk.get("node") or ""
+        who = pk.get("name") or pk.get("short") or (node and ("!" + node if pk.get("network") == "meshtastic"
+                                                              else node[:12])) or "unknown"
+        kind = KIND_WORDS.get(pk.get("kind"), pk.get("kind") or "Packet")
+        head = "<b style='color:%s'>%s</b> · from %s" % (color, _html(kind), _html(who))
+        if pk.get("to") not in ("broadcast", "", None):
+            head += " to %s" % _html("!" + pk["to"] if pk.get("network") == "meshtastic" else pk["to"])
+        lines = [head]
+        bits = [time.strftime("%H:%M:%S", time.localtime(pk["t"])), "%d dBm" % pk["rssi"]]
+        if pk.get("snr") is not None:
+            bits.append("SNR %.1f dB" % pk["snr"])
+        hops = pk.get("hops")
+        if hops is not None:
+            bits.append("direct" if hops == 0 else "%d hop%s" % (hops, "" if hops == 1 else "s"))
+        if pk.get("channel_name"):
+            bits.append("channel %s" % pk["channel_name"])
+        lines.append(" · ".join(_html(b) for b in bits))
+        settings = pk.get("settings")
+        if settings:
+            lines.append("<span style='color:%s'>Heard on %s · %.4f MHz · %g kHz · SF%d · CR4/%d · sync 0x%02x</span>"
+                         % (theme.MUTED, _html(settings.get("id", "")), settings["frequency_hz"] / 1e6,
+                            settings["bandwidth_hz"] / 1e3, settings["spreading_factor"], settings["coding_rate"],
+                            settings["sync_word"]))
+        if pk.get("bad_signature"):
+            lines.append("<b style='color:%s'>Forged: the advert's signature does not match its key</b>" % theme.RED)
+        details = [d for d in pk.get("details") or () if isinstance(d, (list, tuple)) and len(d) == 2]
+        if details:
+            lines.append("<br>".join("<span style='color:%s'>%s</span> %s" % (theme.MUTED, _html(k), _html(v))
+                                     for k, v in details[:14]))
+        if pk.get("raw"):
+            raw = pk["raw"]
+            shown = " ".join(raw[i:i + 2] for i in range(0, min(len(raw), 96), 2))
+            more = " … (%d bytes)" % (len(raw) // 2) if len(raw) > 96 else " (%d bytes)" % (len(raw) // 2)
+            lines.append("<span style='font-family:monospace; color:%s'>%s</span><span style='color:%s'>%s</span>"
+                         % (theme.MUTED, shown, theme.FAINT, more))
+        elif node:
+            lines.append("<span style='color:%s'>Decoded by the radio itself, which passes on the packet but not the "
+                         "frame. A LoRaPipe radio gives every frame.</span>" % theme.MUTED)
+        self.detail.setText("<br>".join(lines))
+
     def _detail(self, hub, here, now, units):
+        if self.tabs.currentIndex() == 1:
+            if self.inspected is not None:
+                self._inspect(self.inspected, now)
+            else:
+                self.detail.setText("Pick a packet to see what is in it.")
+            return
         key = self.map.selected
         row = hub.node(key) if key is not None else None
         if row is None:
@@ -655,11 +793,33 @@ class LoraPage(Page):
             extra.append("%.2f V" % row["voltage"])
         if row["temperature"] is not None:
             extra.append("%.1f °C" % row["temperature"])
-        if row["kinds"]:
-            extra.append(", ".join("%s %d" % (KIND_WORDS.get(k, k).lower(), n)
-                                   for k, n in sorted(row["kinds"].items(), key=lambda kv: -kv[1])[:4]))
+        for name, value in row["telemetry"].items():
+            if name in ("battery_percent", "voltage", "temperature_c") or not isinstance(value, (int, float)):
+                continue
+            words, unit = TELEMETRY_WORDS.get(name, (name.replace("_", " "), ""))
+            if name == "uptime_seconds":
+                extra.append("up %s" % ago(value))
+            elif len(extra) < 7:
+                number = ("%.1f" % value).rstrip("0").rstrip(".") if isinstance(value, float) else str(value)
+                extra.append("%s %s%s" % (words.lower(), number, unit))
         if extra:
             bits.append(" · ".join(extra))
+        about = [x for x in (row["firmware"] and "firmware " + row["firmware"], row["region"], row["preset"]) if x]
+        if row["relayed"]:
+            about.append("passed on %d packet%s to you" % (row["relayed"], "" if row["relayed"] == 1 else "s"))
+        if row["neighbors"]:
+            names = []
+            for n in row["neighbors"][:5]:
+                other = hub.node((row["network"], n))
+                names.append(display_name(other) if other else "!" + n)
+            more = " +%d" % (len(row["neighbors"]) - 5) if len(row["neighbors"]) > 5 else ""
+            about.append("hears %s%s" % (", ".join(names), more))
+        if about:
+            bits.append(_html(" · ".join(about)))
+        if row["kinds"]:
+            bits.append("<span style='color:%s'>%s</span>" % (theme.MUTED, ", ".join(
+                "%s %d" % (KIND_WORDS.get(k, k).lower(), n)
+                for k, n in sorted(row["kinds"].items(), key=lambda kv: -kv[1])[:4])))
         if row["heard"]:
             bits.append("Heard from %d place%s (dots on the map, coloured by signal)" % (
                 len(row["heard"]), "" if len(row["heard"]) == 1 else "s"))

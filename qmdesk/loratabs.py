@@ -1,21 +1,20 @@
-"""The LoRa page's Messages and Radio tabs.
+"""The LoRa page's chat bubbles (for the Messages tab, loramessages.py) and its Radio tab.
 
-Messages: every channel of each radio plugged in, and the nodes you message directly, as a chat. What you send goes
-over the air from your radio; each message says what became of it (sent, passed on by the mesh, delivered, or why
-not). Radio: what each radio is and how it is set, its region, preset and transmit (Meshtastic) or its frequency,
+ChatView: messages as bubbles, each saying what became of it (sent, passed on by the mesh, delivered, or why not).
+Radio: what each radio is and how it is set, its region, preset and transmit (Meshtastic) or its frequency,
 bandwidth, spreading factor and coding rate (MeshCore), the USB-to-SPI sticks meshtasticd runs, and why each USB
 serial port is or is not a radio.
 """
 
 import time
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLineEdit,
-                               QMessageBox, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+                               QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from . import lora, theme
-from .widgets import button, card, label
+from .widgets import ConfirmButton, button, card, label
 
 STATUS_WORDS = {"sending": ("Sending…", "MUTED"), "sent": ("✓ Sent", "MUTED"),
                 "relayed": ("✓ Passed on by the mesh", "MUTED"), "heard": ("✓✓ Heard by the mesh", "GREEN"),
@@ -39,6 +38,7 @@ class ChatView(QWidget):
     """Messages as bubbles: theirs on the left with who sent them, yours on the right with what became of them."""
 
     PAD, GAP, SIDE = 10, 8, 10
+    menu_wanted = Signal(dict, QPoint)      # a message, and where on the screen its menu goes
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -100,6 +100,17 @@ class ChatView(QWidget):
     def sizeHint(self):
         return QSize(300, self._height)
 
+    def message_at(self, pos):
+        for m, (rect, _, _) in zip(self.messages, self._rects):
+            if rect.contains(pos):
+                return m
+        return None
+
+    def contextMenuEvent(self, event):
+        m = self.message_at(event.pos())
+        if m is not None:
+            self.menu_wanted.emit(m, event.globalPos())
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if event.size().width() != event.oldSize().width():
@@ -146,161 +157,6 @@ class ChatView(QWidget):
         p.end()
 
 
-class MessagesTab(QWidget):
-    """Pick a conversation, read it, write in it."""
-
-    opened = Signal()
-
-    def __init__(self, ctl, parent=None):
-        super().__init__(parent)
-        self.ctl = ctl
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 6, 0, 0)
-        lay.setSpacing(6)
-        top = QHBoxLayout()
-        top.setSpacing(6)
-        self.convs = QComboBox()
-        self.convs.setToolTip("A channel of your radio, or a node you message directly. Pick a node on the Nodes "
-                              "tab and press Message to start one.")
-        self.convs.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.convs.setMinimumContentsLength(12)
-        self.convs.currentIndexChanged.connect(lambda _: self._picked())
-        top.addWidget(self.convs, 1)
-        lay.addLayout(top)
-
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        self.chat = ChatView()
-        self.scroll.setWidget(self.chat)
-        lay.addWidget(self.scroll, 1)
-
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        self.entry = QLineEdit()
-        self.entry.setPlaceholderText("Write a message")
-        self.entry.setClearButtonEnabled(True)
-        self.entry.textChanged.connect(lambda _: self._count())
-        self.entry.returnPressed.connect(self.send)
-        row.addWidget(self.entry, 1)
-        self.counter = label("0/200", "muted", 8.5)
-        self.counter.setMinimumWidth(self.counter.fontMetrics().horizontalAdvance("000/000") + 4)
-        self.counter.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        row.addWidget(self.counter)
-        self.b_send = button("Send", "primary", self.send)
-        row.addWidget(self.b_send)
-        lay.addLayout(row)
-        self.note = label("", "muted", 8.5, wrap=True)
-        lay.addWidget(self.note)
-        self.conv = None
-        self._sig = None
-        self._list_sig = None
-        self._info = {}
-        self._error = ""
-
-    # The conversation
-    def current(self):
-        return self.conv
-
-    def choose(self, conv):
-        """Show one conversation (from the Nodes tab's Message)."""
-        self.conv = conv
-        self._list_sig = None
-        self.refresh()
-
-    def _picked(self):
-        conv = self.convs.currentData()
-        if conv and conv != self.conv:
-            self.conv = conv
-            self._error = ""
-            self._sig = None
-            self.refresh()
-
-    def refresh(self):
-        hub = self.ctl.lora
-        if hub is None:
-            return
-        convs = hub.conversations()
-        if self.conv is None or all(c["id"] != self.conv for c in convs):
-            self.conv = convs[0]["id"] if convs else None
-        self._info = next((c for c in convs if c["id"] == self.conv), {})
-        sig = tuple((c["id"], c["label"], c["radio"], c["unread"] if c["id"] != self.conv else 0) for c in convs)
-        if sig != self._list_sig:
-            self._list_sig = sig
-            self.convs.blockSignals(True)
-            self.convs.clear()
-            for c in convs:
-                text = "%s  ·  %s" % (c["label"], c["radio"])
-                if c["unread"] and c["id"] != self.conv:
-                    text += "  ● %d" % c["unread"]
-                self.convs.addItem(text, c["id"])
-                if not c["live"]:
-                    self.convs.setItemData(self.convs.count() - 1, QColor(theme.FAINT),
-                                           Qt.ItemDataRole.ForegroundRole)
-            if self.conv is not None:
-                self.convs.setCurrentIndex(max(0, self.convs.findData(self.conv)))
-            self.convs.blockSignals(False)
-        self.convs.setVisible(bool(convs))
-        if self.conv is not None and self.isVisible():
-            hub.mark_read(self.conv)
-        messages = hub.thread(self.conv) if self.conv else []
-        st = hub.status()
-        thread_sig = (self.conv, tuple((m["id"], m["status"], m["detail"]) for m in messages))
-        if thread_sig != self._sig:
-            bar = self.scroll.verticalScrollBar()
-            at_end = bar.value() >= bar.maximum() - 8
-            self._sig = thread_sig
-            if not st["radios"] and not messages:
-                empty = "Plug in a Meshtastic or MeshCore radio to message over LoRa."
-            elif self._info.get("kind") == "direct":
-                empty = "No messages with %s yet." % self._info.get("label", "this node")[2:]
-            else:
-                empty = "No messages on %s yet. Say hello." % self._info.get("label", "this channel")
-            self.chat.set_messages(messages, empty, self._info.get("network", "meshtastic"))
-            if at_end or messages and messages[-1]["dir"] == "out":
-                QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
-        self._count()
-
-    def _room(self):
-        return self._info.get("room") or lora.MT_TEXT_BYTES
-
-    def _count(self):
-        size, room = len(self.entry.text().strip().encode("utf-8")), self._room()
-        self.counter.setText("%d/%d" % (size, room))
-        self.counter.setStyleSheet("color: %s;" % (theme.RED if size > room else theme.MUTED))
-        ok = bool(self._info.get("can_send"))
-        self.entry.setEnabled(bool(self._info) and ok)
-        self.b_send.setEnabled(ok and 0 < size <= room)
-        why = self._info.get("why") if self._info else "Pick a channel or a node to message."
-        self.b_send.setToolTip(why or "Send it over the air from your radio (Enter)")
-        label_ = self._info.get("label", "")
-        self.entry.setPlaceholderText("Message %s" % label_ if ok and label_ else (why or "Write a message"))
-        if self._error:
-            self.note.setText(self._error)
-            self.note.setStyleSheet("color: %s;" % theme.RED)
-        elif self._info:
-            where = "Goes out from your %s." % self._info.get("radio", "radio") if ok else (why or "")
-            self.note.setText(where + " Your messages stay on this computer and are never uploaded.")
-            self.note.setStyleSheet("")
-        else:
-            self.note.setText("")
-
-    def send(self):
-        hub = self.ctl.lora
-        text = self.entry.text()
-        if hub is None or not text.strip() or self.conv is None:
-            return
-        ok, why = hub.send(self.conv, text)
-        if ok:
-            self.entry.clear()
-            self._error = ""
-        else:
-            self._error = why
-        self._sig = None
-        self.refresh()
-
-
 class RadioTab(QWidget):
     """What each radio is, its settings, the sticks meshtasticd runs, and what each USB serial port is."""
 
@@ -332,10 +188,10 @@ class RadioTab(QWidget):
         self.which = QComboBox()
         self.which.setToolTip("Which radio to set")
         self.which.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.which.setMinimumContentsLength(10)
+        self.which.setMinimumContentsLength(8)
         self.which.currentIndexChanged.connect(lambda _: self._load(force=True))
-        head.addWidget(self.which)
         sl.addLayout(head)
+        sl.addWidget(self.which)            # a row of its own: a narrow side panel has no room beside the heading
         self.mt_box = QWidget()
         mf = QFormLayout(self.mt_box)
         mf.setContentsMargins(0, 0, 0, 0)
@@ -386,7 +242,7 @@ class RadioTab(QWidget):
         row = QHBoxLayout()
         self.notice = label("", "muted", 8.5, wrap=True)
         row.addWidget(self.notice, 1)
-        self.b_apply = button("Apply", "primary", lambda: self.apply())
+        self.b_apply = ConfirmButton("Apply", "Apply: the radio may restart", lambda: self.apply(), "primary")
         row.addWidget(self.b_apply, 0, Qt.AlignmentFlag.AlignTop)
         sl.addLayout(row)
         lay.addWidget(self.settings)
@@ -514,8 +370,13 @@ class RadioTab(QWidget):
             return
         self._loaded = key
         meshtastic = radio.kind == lora.MESHTASTIC
+        settable = radio.kind in (lora.MESHTASTIC, lora.MESHCORE)
         self.mt_box.setVisible(meshtastic)
-        self.mc_box.setVisible(not meshtastic)
+        self.mc_box.setVisible(radio.kind == lora.MESHCORE)
+        self.b_apply.setVisible(settable)
+        if not settable:
+            self.notice.setText("A LoRaPipe radio listens wherever the Capture tab says, and never transmits.")
+            return
         if meshtastic:
             cfg = getattr(radio, "lora", None)
             ready = cfg is not None
@@ -545,7 +406,8 @@ class RadioTab(QWidget):
             about = "The radio uses custom LoRa settings now. Picking a preset replaces them."
         self.preset_about.setText(about + " Every node you want to talk to must be on the same preset.")
 
-    def apply(self, confirm=True):
+    def apply(self, confirm=False):
+        """Send the settings shown to the radio. The Apply button asks first, on itself."""
         hub, radio = self.ctl.lora, self._current()
         if hub is None or radio is None:
             return False
@@ -561,25 +423,9 @@ class RadioTab(QWidget):
             if not settings:
                 self.notice.setText("Nothing changed.")
                 return False
-            words = []
-            if "region" in settings:
-                words.append("region %s" % lora.REGIONS[settings["region"]])
-            if "preset" in settings:
-                words.append("preset %s" % lora.PRESETS[settings["preset"]])
-            if "transmit" in settings:
-                words.append("transmit %s" % ("on" if settings["transmit"] else "off"))
-            question = ("Set the %s to %s?\n\nThe radio may restart, and it then talks only with nodes on the "
-                        "same region and preset." % (radio.label, ", ".join(words)))
         else:
             settings = {"freq": self.freq.value(), "bw": self.bw.currentData(), "sf": self.sf.value(),
                         "cr": self.cr.value()}
-            question = ("Set the %s to %.3f MHz, %g kHz, SF%d, CR4/%d?\n\nIt then talks only with radios on the "
-                        "same values." % (radio.label, settings["freq"], settings["bw"], settings["sf"],
-                                          settings["cr"]))
-        if confirm:
-            answer = QMessageBox.question(self, "Change radio settings", question)
-            if answer != QMessageBox.StandardButton.Yes:
-                return False
         ok, why = hub.apply(radio.real, **settings)
         self.notice.setText(radio.notice if ok else why)
         self.notice.setStyleSheet("" if ok else "color: %s;" % theme.RED)

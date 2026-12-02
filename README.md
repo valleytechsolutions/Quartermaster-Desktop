@@ -82,8 +82,9 @@ of it sits a desktop app.
     and corrected, the gain for aircraft and the bias tee.
 - **[LoRa](docs/LoRa.md)**: plug in a Meshtastic or MeshCore radio, or a USB LoRa stick such as the Elecrow
   MeshStick or Glytch Mesh Mod, and every node it hears is mapped, listed and logged packet by packet, ready for
-  WDGWars and Wardrift. Message over the mesh on its channels or node to node, and pick its preset (LongFast,
-  LongTurbo and the rest).
+  WDGWars and Wardrift. Chat over the mesh on its channels or node to node with your own name and short name, add
+  and share channels, and pick your region and preset. With a LoRaPipe radio, capture raw LoRa the way Kismet does:
+  hop every Meshtastic and MeshCore channel of your region, decode with your keys, and save a PCAP for Wireshark.
 - **[Plan a drive](docs/Plan-a-drive.md)**: draw the streets you mean to cover and see how much you have done, with
   WDGWars territory and White Rabbit targets over the map (also on the Wardrive map).
 - **[Analyze](docs/Analyze.md)**: after a drive, the route, security, most seen networks, vendors (OUI) and every

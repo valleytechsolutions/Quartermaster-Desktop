@@ -204,6 +204,12 @@ def test_delete_logs_takes_the_summaries_and_spares_the_recording(tmp_path):
     deleted, failed = logbook.delete_logs([air, wigle], active=wigle)
     assert not air.exists() and not csv.exists() and wigle.exists()
     assert failed and failed[0][0] == wigle
+    # A LoRa packet log takes its capture of the same frames with it.
+    packets, pcap = logs / ("%s.lora.jsonl" % STEM), logs / ("%s.lora.pcap" % STEM)
+    packets.write_text('{"rec":"header"}\n')
+    pcap.write_bytes(b"\xd4\xc3\xb2\xa1")
+    deleted, failed = logbook.delete_logs([packets])
+    assert not packets.exists() and not pcap.exists() and pcap in deleted and not failed
 
 
 def _controller(tmp_path):

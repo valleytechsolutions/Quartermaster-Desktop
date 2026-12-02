@@ -69,9 +69,11 @@ def test_lora_page_maps_and_lists_the_mesh_at_960x600(app, tmp_path):
     first, heard = page.packets.item(0, 0), ctl.lora.total
     window.refresh()
     assert page.packets.item(0, 0) is first or ctl.lora.total != heard   # the demo may have heard one just now
-    page.tabs.setCurrentIndex(3)
+    page.tabs.setCurrentIndex(4)
     window.refresh()
     assert "Heltec V3" in page.radio_text.text() and "LongFast" in page.radio_text.text()
+    page.radios_tab.which.setCurrentIndex(page.radios_tab.which.findData(ctl.demo_lora.radio.real))
+    window.refresh()
     assert page.radios_tab.preset.currentText() == "LongFast" and page.radios_tab.transmit.isChecked()
     window.open_page("Hardware")
     window.refresh()
@@ -129,13 +131,17 @@ def test_messages_and_radio_settings_from_the_lora_page(app, tmp_path):
     drive(ctl, 60)
     page = LoraPage(ctl)
     page.actions()
-    page.resize(960, 560)
+    page.resize(900, 1100)                  # stacked: the list and the chat side by side under the map
     page.show()
     page.tabs.setCurrentIndex(2)
     pump(app)
     page.refresh()
     msgs = page.messages
-    assert msgs.convs.count() == 2 and msgs.convs.currentText().startswith("# LongFast")
+    assert msgs.list_pane.isVisible() and msgs.chat_pane.isVisible() and not msgs.b_back.isVisible()
+    convs = ctl.lora.conversations()
+    longfast = next(c["id"] for c in convs if c["label"] == "# LongFast")
+    msgs.choose(longfast)
+    assert msgs.title.text() == "# LongFast" and "default key" in msgs.subtitle.text()
     assert len(msgs.chat.messages) >= 3 and msgs.chat.height() > 100
     assert not msgs.b_send.isEnabled()                      # nothing typed yet
     msgs.entry.setText("Heading to the water tower")
@@ -156,21 +162,23 @@ def test_messages_and_radio_settings_from_the_lora_page(app, tmp_path):
     page._detail_link("message")
     assert page.tabs.currentIndex() == 2 and msgs.current().endswith(":direct:" + key[1])
     page.refresh()
-    assert msgs.convs.currentText().startswith("@ ")
+    assert msgs.title.text().startswith("@ ") and msgs.b_forget.isVisible()
     # The radio's preset, from the Radio tab.
-    page.tabs.setCurrentIndex(3)
+    page.tabs.setCurrentIndex(4)
     page.refresh()
     radio_tab = page.radios_tab
+    radio_tab.which.setCurrentIndex(radio_tab.which.findData(ctl.demo_lora.radio.real))
+    page.refresh()
     radio_tab.preset.setCurrentIndex(radio_tab.preset.findData(9))
-    assert radio_tab.apply(confirm=False)
+    assert radio_tab.apply()
     page.refresh()
     assert ctl.demo_lora.radio.channels[0]["name"] == "LongTurbo" and "LongTurbo" in page.radio_text.text()
     assert radio_tab.scroll.horizontalScrollBar().maximum() == 0
     # Turning transmit off stops sending, and says why.
     radio_tab.transmit.setChecked(False)
-    assert radio_tab.apply(confirm=False)
+    assert radio_tab.apply()
     page.tabs.setCurrentIndex(2)
-    page.refresh()
+    msgs.choose(longfast)
     assert not msgs.entry.isEnabled() and "Transmit is off" in msgs.b_send.toolTip()
     page.close()
     ctl.close()

@@ -18,6 +18,10 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             "map_focus": False,         # the Wardrive map over the whole page
             "lora": True,               # listen with a LoRa radio when one is plugged in
             "lora_hosts": [],           # other meshtasticd to listen to, "host:port"
+            # LoRaPipe capture (the LoRa page's Capture tab): region ("" until picked; the first guess is from the
+            # country), "hop", "lock", "meshtastic" or "meshcore", the channel to stay on, seconds on each channel
+            "lorapipe_region": "", "lorapipe_mode": "hop", "lorapipe_channel": "", "lorapipe_dwell": 30,
+            "lora_keys": [],            # channel keys to decode with: {"protocol", "name", "key" or "hashtag"}
             "rotation": "system",       # "system", "auto" or 0, 90, 180, 270 (display.py)
             "recon_radar": "all",       # what the Recon radar shows: "all", "flagged", "wifi" or "ble"
             # Kismet-style extras: your own networks (spoof alerts), sub-GHz sensors and your car's tyre sensors.

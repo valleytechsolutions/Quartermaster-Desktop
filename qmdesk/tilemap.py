@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import time
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QLineF, QPointF, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
 from PySide6.QtGui import (QBrush, QColor, QEventPoint, QFont, QImage, QInputDevice, QPainter, QPainterPath, QPen,
                            QPolygonF, QRadialGradient)
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxyFactory, QNetworkReply, QNetworkRequest
@@ -71,6 +71,7 @@ DRAG_SLOP = 6           # pixels a mouse press may move and still be a click (to
 GLIDE_FAR = 400.0       # metres: a fix further than this from the last one jumps there instead of gliding
 FRAME_MS = 33
 LAYER_MARGIN = 192      # pixels drawn past each edge of a cached layer, so a slow pan reuses it
+STILL_S = 0.8           # seconds a map rests after a drag, pinch or zoom before it counts as still (moving())
 HEAT_LEVELS = 64        # steps of the heat map's colour, each one a spot drawn once
 ROUTE_LEVELS = 48       # colours the heat line is drawn in: runs of one colour go down as one line
 # Cold to hot, for the heat line and the heat map.
@@ -257,6 +258,24 @@ class TileMap(QWidget):
         """Called whenever the person drags or zooms the map, by mouse, wheel, finger or touchpad. A map that
         keeps fitting itself to what it shows stops doing so here."""
 
+    _moved_at = 0.0             # when the person last moved the map (time.monotonic())
+
+    def _user_moving(self):
+        self._moved_at = time.monotonic()
+        self.user_moved()
+
+    def moving(self):
+        """True while the person moves the map (a drag, a pinch, the wheel), while its zoom glides to a whole level
+        or slides back onto you, and for STILL_S after. What the map shows is not worth asking a server about until
+        it rests: WDGWars asks once it does, not for every place a pan passes through. Following the GPS is not
+        moving it: the map glides with you all the time you drive."""
+        touch = self._touch
+        if (touch is not None and touch.get("moved")) or (self._drag is not None and self._drag[2]):
+            return True
+        if self._gesture_end.isActive() or QVariantAnimation.State.Running in (self._snap.state(), self._back.state()):
+            return True
+        return time.monotonic() - self._moved_at < STILL_S
+
     def hold(self):
         """You are looking around the map: follow again only after resume_after seconds without a touch."""
         if self.resume_after and not self.following:
@@ -352,6 +371,7 @@ class TileMap(QWidget):
         """One or more whole levels in or out. On screen it glides there (a quick wheel spin adds up); a hidden
         map jumps."""
         gliding = self._snap.state() == QVariantAnimation.State.Running
+        self._moved_at = time.monotonic()           # buttons and keys zoom by hand too (moving())
         base = self._snap_to[0] if gliding else round(self.zoom)
         new = max(MIN_ZOOM, min(MAX_ZOOM, base + step))
         if not (self.smooth_zoom and self.isVisible()):
@@ -544,8 +564,10 @@ class TileMap(QWidget):
             self._draw_tiles(p)
         wars = self.wars if self.show_wars else None
         if wars is not None and (wars.tiles or wars.territory):
-            self._draw_layer(p, "wars", self._draw_wars_tiles, (id(wars.tiles), len(wars.tiles), id(wars.territory),
-                                                                 len(wars.territory), wars.me.get("team"),
+            # Each territory and each list of your own cells has an Index with its own serial: drawn again only
+            # when one of them is replaced, or your team or the tapped cell changes.
+            self._draw_layer(p, "wars", self._draw_wars_tiles, (wars.index().serial, wars.own_index().serial,
+                                                                 wars.me.get("team"),
                                                                  id(getattr(self, "wars_pick", None))))
         if self.show_heat and self.heat:
             self._draw_layer(p, "heat", self._draw_heat, (id(self.heat), len(self.heat), theme.HEAT_LEVEL))
@@ -563,8 +585,8 @@ class TileMap(QWidget):
             self._draw_pins(p)
         if wars is not None and wars.rabbits:
             self._draw_rabbits(p, wars.rabbits)
-        if wars is not None and self.wars_legend and (wars.territory or wars.tiles):
-            self._draw_wars_legend(p, wars)
+        if wars is not None and self.wars_legend:
+            self._draw_wars_legend(p, wars)     # also while the squares load, or why there are none
         self._draw_position(p)              # you, over the key: never hidden while driving
         self._draw_overlay(p)
         p.end()
@@ -1000,15 +1022,23 @@ class TileMap(QWidget):
                 gap = (gap + length) % 90.0
 
     def _wars_path(self, tile, view):
+        """A tile's outline on screen, or None when it is out of view: looked at before the outline is made."""
         x0, y0, x1, y1 = view
-        if tile.get("ring"):
-            corners = [self.to_screen(lat, lon) for lat, lon in tile["ring"]]
+        box, ring = tile.get("box"), tile.get("ring")
+        if box:
+            s, w, n, e = box
+        elif ring and len(ring) >= 3:
+            lats, lons = [c[0] for c in ring], [c[1] for c in ring]
+            s, w, n, e = min(lats), min(lons), max(lats), max(lons)
         else:
-            s, w, n, e = tile["box"]
-            corners = [self.to_screen(n, w), self.to_screen(n, e), self.to_screen(s, e), self.to_screen(s, w)]
-        xs, ys = [c.x() for c in corners], [c.y() for c in corners]
-        if max(xs) < x0 or min(xs) > x1 or max(ys) < y0 or min(ys) > y1:
             return None
+        a, b = self.to_screen(n, w), self.to_screen(s, e)
+        if b.x() < x0 or a.x() > x1 or b.y() < y0 or a.y() > y1:
+            return None
+        if box:
+            corners = [a, QPointF(b.x(), a.y()), b, QPointF(a.x(), b.y())]
+        else:
+            corners = [self.to_screen(c[0], c[1]) for c in ring]
         path = QPainterPath(corners[0])
         for c in corners[1:]:
             path.lineTo(c)
@@ -1017,29 +1047,38 @@ class TileMap(QWidget):
 
     def _draw_wars_tiles(self, p):
         """WDGWars: every team's cells in its own colour (as on the portal), then your own cells that are wearing
-        off, edged amber (critical) or red (vulnerable) with a hatch, so ground about to be lost stands out."""
+        off, edged amber (critical) or red (vulnerable) with a hatch, so ground about to be lost stands out.
+        Tens of thousands of cells can be kept: only those in view are looked at, and the grid cells are laid down
+        a band of rows at a time (_wars_cells), not one by one."""
         from .wars import team_color
         wars = self.wars
+        index = wars.index()
         view = self._view_bounds()
         mine = wars.me.get("team")
         small = self.zoom < 13           # cells only a few pixels wide: fill, no edges
-        for tile in wars.territory:
-            path = self._wars_path(tile, view)
-            if path is None:
-                continue
-            color = QColor(team_color(tile.get("team", ""), mine, tile.get("color", "")))
-            strength = tile.get("strength")
-            share = 1.0 if strength is None else 0.4 + 0.6 * strength
-            fill = QColor(color)
-            fill.setAlpha(int((95 if small else 72) * share))
-            p.setBrush(fill)
-            if small:
-                p.setPen(Qt.PenStyle.NoPen)
-            else:
-                edge = QColor(color)
-                edge.setAlpha(int(190 * share))
-                p.setPen(QPen(edge, 1.2))
-            p.drawPath(path)
+        colors = [QColor(team_color(team, mine, color)) for team, color in index.styles]
+        if len(index.cells):
+            self._wars_cells(p, index, colors, small)
+        if index.others:
+            # Team outlines (zoomed far out) and boxes off the grid: few, each drawn as before once it is in view.
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            for pos in index.others:
+                path = self._wars_path(index.tiles[pos], view)
+                if path is None:
+                    continue
+                color = colors[int(index.style[pos])]
+                share = float(index.share[pos])
+                fill = QColor(color)
+                fill.setAlpha(int((95 if small else 72) * share))
+                p.setBrush(fill)
+                if small:
+                    p.setPen(Qt.PenStyle.NoPen)
+                else:
+                    edge = QColor(color)
+                    edge.setAlpha(int(190 * share))
+                    p.setPen(QPen(edge, 1.2))
+                p.drawPath(path)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         own = bool(wars.territory)
         for tile in wars.tiles:
             path = self._wars_path(tile, view)
@@ -1077,10 +1116,131 @@ class TileMap(QWidget):
                 p.setPen(QPen(QColor(theme.TEXT), 2.5))
                 p.drawPath(path)
 
+    def _wars_cells(self, p, index, colors, small):
+        """The territory's grid cells in view. They are laid into a small picture, one pixel a cell (a block of cells
+        far out, where a cell is under a pixel), which Qt stretches onto the layer a band of rows at a time: a few
+        calls however many cells there are, where drawing them one by one took a third of a second. Mercator stretches
+        rows further from the equator, so a band is only as tall as stays true to a quarter of a pixel. Axis-aligned
+        and on whole pixels, nothing needs smoothing: no seams between cells and no cell laid twice.
+        Zoomed in (13 and closer) each cell is edged too, a row to a band so the edges sit exactly on the fill, each
+        side once: the left and top of each cell, its right and bottom where it has no neighbour."""
+        x0, y0, x1, y1 = self._view_bounds()
+        zoom = self.zoom
+        n = TILE * 2 ** zoom
+        left, top = self._origin()
+        glat, glng = index.glat, index.glng
+        north, west = latlon(left + x0, top + y0, zoom)
+        south, east = latlon(left + x1, top + y1, zoom)
+        rows, cols = index.row, index.col
+        sel = np.flatnonzero((rows >= math.floor(south / glat) - 1) & (rows <= math.floor(north / glat))
+                             & (cols >= math.floor(west / glng) - 1) & (cols <= math.floor(east / glng)))
+        if not len(sel):
+            return
+        rr, cc = rows[sel], cols[sel]
+        r_lo, c_lo = int(rr.min()), int(cc.min())
+        device = p.device()
+        dpr = device.devicePixelRatioF() if hasattr(device, "devicePixelRatioF") else 1.0
+        cell = n * min(glat, glng) / 360.0 * dpr        # device pixels across a cell, at the least
+        k = 1 if cell >= 1.0 else int(math.ceil(1.0 / cell))
+        br, bc = (rr - r_lo) // k, (cc - c_lo) // k
+        h, w = int(br.max()) + 1, int(bc.max()) + 1
+        # Each cell's colour, premultiplied as Qt keeps it: the team's colour at the fill's strength.
+        base = 95 if small else 72
+        rgb = np.array([[c.red(), c.green(), c.blue()] for c in colors], dtype=np.int64)
+        style, share = index.cell_style[sel], index.cell_share[sel]
+        alpha = np.full(len(sel), base, dtype=np.int64) if (share == 1).all() else (base * share).astype(np.int64)
+        tint = (rgb[style] * alpha[:, None] + 127) // 255
+        argb = ((alpha << 24) | (tint[:, 0] << 16) | (tint[:, 1] << 8) | tint[:, 2]).astype(np.uint32)
+        grid = np.zeros((h, w), dtype=np.uint32)
+        iy, ix = h - 1 - br, bc                         # north at the top
+        grid[iy[::-1], ix[::-1]] = argb[::-1]           # where cells share a pixel, the first in the list shows
+        data = grid.tobytes()
+        image = QImage(data, w, h, w * 4, QImage.Format.Format_ARGB32_Premultiplied)
+        # Where the picture's rows and columns fall on the layer, on whole device pixels.
+        edges_lat = (r_lo + (h - np.arange(h + 1)) * k) * glat
+        _mx, my = mercator(edges_lat, np.zeros(h + 1))
+        ys = np.round((my * n - top) * dpr) / dpr
+        xa = round((((c_lo * glng) + 180.0) / 360.0 * n - left) * dpr) / dpr
+        xb = round((((c_lo + w * k) * glng + 180.0) / 360.0 * n - left) * dpr) / dpr
+        edged = not small and k == 1
+        if edged:
+            band = 1
+        else:
+            far = math.radians(min(85.0, max(abs(edges_lat[0]), abs(edges_lat[-1]))))
+            bend = n * dpr / (2 * math.pi) * math.tan(far) / math.cos(far)     # pixels per radian squared
+            step = math.radians(glat * k)
+            band = h if bend <= 0 else max(1, min(h, int(math.sqrt(8 * 0.25 / bend) / step)))
+        filled = np.zeros(h + 1, dtype=np.int64)
+        np.add.at(filled, iy + 1, 1)
+        filled = np.cumsum(filled)                      # cells in rows before each row, to skip empty bands
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        for i0 in range(0, h, band):
+            i1 = min(h, i0 + band)
+            if filled[i1] == filled[i0] or ys[i1] < y0 or ys[i0] > y1:
+                continue
+            p.drawImage(QRectF(xa, ys[i0], xb - xa, ys[i1] - ys[i0]), image, QRectF(0, i0, w, i1 - i0))
+        if edged:
+            self._wars_edges(p, grid, iy, ix, style, share, colors, xa, xb, ys, dpr)
+        p.restore()
+        del data                                        # the picture's pixels, kept until it was drawn
+
+    def _wars_edges(self, p, grid, iy, ix, style, share, colors, xa, xb, ys, dpr):
+        """Each visible cell's sides in its team's colour, a side two cells share drawn once. Thin lines with no
+        smoothing, on the pixels where the fill changes from cell to cell: smoothing axis-aligned lines only costs
+        time (three times as long, measured here)."""
+        h, w = grid.shape
+        occupied = np.zeros((h + 1, w + 1), dtype=bool)
+        occupied[:h, :w] = grid != 0
+        open_right = ~occupied[iy, ix + 1]
+        open_below = ~occupied[iy + 1, ix]
+        # Where Qt puts each column of the stretched picture, so the edges sit on the fill.
+        xs = np.round(xa * dpr + np.arange(w + 1) * ((xb - xa) * dpr / w)) / dpr
+        alpha = (190 * share).astype(np.int64)     # the pen the cells were always edged with, unsmoothed
+        groups = {}
+        for i, (s, a) in enumerate(zip(style.tolist(), alpha.tolist())):
+            groups.setdefault((s, a), []).append(i)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for (s, a), members in groups.items():
+            edge = QColor(colors[s])
+            edge.setAlpha(a)
+            p.setPen(QPen(edge, 1.2))
+            lines = []
+            for i in members:
+                r, c = int(iy[i]), int(ix[i])
+                xl, xr, yt, yb = xs[c], xs[c + 1], ys[r], ys[r + 1]
+                lines.append(QLineF(xl, yt, xr, yt))
+                lines.append(QLineF(xl, yt, xl, yb))
+                if open_right[i]:
+                    lines.append(QLineF(xr, yt, xr, yb))
+                if open_below[i]:
+                    lines.append(QLineF(xl, yb, xr, yb))
+            p.drawLines(lines)
+
+    def _wars_rows(self, wars, bounds):
+        """The key's rows, counted again only when what they count can have changed: another territory or list of
+        your own cells, your team, the theme, or an edge of the map crossing into another row or column of squares.
+        A still frame costs nothing; a moving one about a millisecond."""
+        index, own = wars.index(), wars.own_index()
+        glat, glng = index.glat, index.glng
+        key = (index.serial, own.serial, wars.me.get("team"), theme.NAME,
+               math.floor(bounds[0] / glat), math.floor(bounds[1] / glng), math.floor(bounds[2] / glat),
+               math.floor(bounds[3] / glng))
+        held = self._wars_key
+        if held is None or held[0] != key:
+            held = self._wars_key = (key, wars.legend(bounds))
+        return held[1]
+
+    _wars_key = None
+
     def _draw_wars_legend(self, p, wars):
-        """Which colour is which team, and how many cells each holds on screen: the key to the territory."""
-        rows = wars.legend(self.geo_bounds())
-        if not rows:
+        """Which colour is which team, and how many cells each holds on screen: the key to the territory. It says too
+        when the squares are loading, being updated, how old they are, or why there are none (Wars.key_words)."""
+        bounds = self.geo_bounds()
+        rows = self._wars_rows(wars, bounds)
+        note, warn = wars.key_words(not rows, bounds)
+        if not rows and not note:
             return
         font = theme.ui_font(8, QFont.Weight.DemiBold)
         p.setFont(font)
@@ -1096,18 +1256,20 @@ class TileMap(QWidget):
             if team == mine:
                 text = "★ " + text
             chips.append((text, color, fm.horizontalAdvance(text) + 24))
-        # As many as fit on one line, then "+N".
+        # As many as fit on one line, then "+N", then the note: the note always shows, the chips make room for it.
+        note_w = fm.horizontalAdvance(note) + (16 if chips else 12) if note else 0
         shown, used = [], 0
         for i, chip in enumerate(chips):
-            extra = 0 if i == len(chips) - 1 else fm.horizontalAdvance("+%d" % (len(chips) - i - 1)) + 14
+            extra = (0 if i == len(chips) - 1 else fm.horizontalAdvance("+%d" % (len(chips) - i - 1)) + 14) + note_w
             if used + chip[2] + extra > room and shown:
                 break
             shown.append(chip)
             used += chip[2] + 4
         more = len(chips) - len(shown)
+        more_w = fm.horizontalAdvance("+%d" % more) + 14 if more else 0
         h = fm.height() + 8
         x, y = 8.0, self.height() - h - 8 - self.legend_lift - lift
-        width = used + (fm.horizontalAdvance("+%d" % more) + 14 if more else 0) + 4
+        width = used + more_w + note_w + 4
         p.setPen(QPen(theme.qcolor(theme.LINE, 200), 1))
         p.setBrush(theme.qcolor(theme.BG, 215))
         p.drawRoundedRect(QRectF(x - 2, y - 2, width, h + 4), 8, 8)
@@ -1123,8 +1285,13 @@ class TileMap(QWidget):
             x += w + 4
         if more:
             p.setPen(QColor(theme.MUTED))
-            p.drawText(QRectF(x + 2, y, 200, h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            p.drawText(QRectF(x + 2, y, more_w, h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                        "+%d" % more)
+            x += more_w
+        if note:
+            p.setPen(QColor(theme.AMBER if warn else theme.MUTED))
+            p.drawText(QRectF(x + (6 if chips else 4), y, note_w, h),
+                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, note)
 
     legend_lift = 0               # pages move the key up when something else sits in the bottom corner
 
@@ -1298,7 +1465,7 @@ class TileMap(QWidget):
         if self.following:
             self.follow(False)
         self.hold()
-        self.user_moved()
+        self._user_moving()
         cx, cy = world_px(*center, self.zoom)
         self.center = latlon(cx - delta.x(), cy - delta.y(), self.zoom)
         self._drag = (start, center, True)
@@ -1310,7 +1477,7 @@ class TileMap(QWidget):
         self._drag = None
 
     def mouseDoubleClickEvent(self, event):
-        self.user_moved()
+        self._user_moving()
         self.zoom_by(1, event.position())
 
     def wheelEvent(self, event):
@@ -1324,7 +1491,7 @@ class TileMap(QWidget):
         while abs(self._wheel) >= 120:
             step = 1 if self._wheel > 0 else -1
             self._wheel -= 120 * step
-            self.user_moved()
+            self._user_moving()
             self.zoom_by(step, event.position())
         event.accept()
 
@@ -1401,7 +1568,7 @@ class TileMap(QWidget):
             a, b = points[ids[0]], points[ids[1]]
             mid = (a + b) / 2
             t["at"] = mid
-            self.user_moved()
+            self._user_moving()
             zoom = max(MIN_ZOOM, min(MAX_ZOOM, t["zoom"] + math.log2(max(8.0, math.hypot(*(b - a).toTuple())) /
                                                                      t["gap"])))
             if self.following:
@@ -1422,7 +1589,7 @@ class TileMap(QWidget):
         if self.following:
             self.follow(False)
         self.hold()
-        self.user_moved()
+        self._user_moving()
         cx, cy = world_px(*t["center"], self.zoom)
         self.center = latlon(cx - delta.x(), cy - delta.y(), self.zoom)
         self.update()
@@ -1434,7 +1601,7 @@ class TileMap(QWidget):
         if last is not None and now - last[0] < QApplication.doubleClickInterval() / 1000.0 and \
                 abs(point.x() - last[1].x()) + abs(point.y() - last[1].y()) < 40:
             self._last_tap = None
-            self.user_moved()
+            self._user_moving()
             self.zoom_by(1, point)
             return
         self.clicked.emit(*self.to_latlon(point))
@@ -1446,7 +1613,7 @@ class TileMap(QWidget):
             if self._snap.state() == QVariantAnimation.State.Running:
                 self._snap.stop()
             self._gesture_at = event.position()
-            self.user_moved()
+            self._user_moving()
             self.set_zoom(self.zoom + math.log2(max(0.25, 1.0 + event.value())), self._gesture_at)
             self._gesture_end.start()
             return True

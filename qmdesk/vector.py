@@ -1209,7 +1209,7 @@ class TileRenderer(QObject):
                     self._wake.wait()
                 key, f, generation = self._queue.pop()   # newest first: what is on screen now
             try:
-                image = self._draw(f, *key)
+                image = self._draw(f, generation, *key)
             except Exception:  # a broken tile is left blank, the rest of the map still draws
                 image = QImage()
             with self._lock:
@@ -1222,12 +1222,16 @@ class TileRenderer(QObject):
             if not image.isNull():
                 self.ready.emit()
 
-    def _source(self, f, z, x, y):
+    def _source(self, f, generation, z, x, y):
         """The prepared source tile, made once by one thread and shared by every view tile drawn from it; None when
-        the file has no such tile (yet: online tiles arrive in the background)."""
+        the file has no such tile (yet: online tiles arrive in the background), or when the job is from before the
+        last clear() (generation: the job's). Such a job's file object may be one the library has since let go of,
+        so nothing is read through it any more, and what it read before is not kept."""
         key = (str(f.path), z, x, y)
         while True:
             with self._lock:
+                if generation != self._generation:
+                    return None
                 tile = self._prepared.get(key)
                 if tile is not None:
                     self._prepared.move_to_end(key)
@@ -1235,7 +1239,6 @@ class TileRenderer(QObject):
                 busy = self._preparing.get(key)
                 if busy is None:
                     busy = self._preparing[key] = threading.Event()
-                    generation = self._generation
                     break
             # The other thread is reading this tile: wait for it rather than read it twice.
             busy.wait()
@@ -1257,14 +1260,16 @@ class TileRenderer(QObject):
             busy.set()
         return tile
 
-    def _draw(self, f, z, x, y, scale):
+    def _draw(self, f, generation, z, x, y, scale):
+        if generation != self._generation:             # cleared since: what it would draw is not kept
+            return QImage()
         d = max(0, z - f.maxzoom)
         sz, sx, sy = z - d, x >> d, y >> d
         k = 1 << d
         dx, dy = x - (sx << d), y - (sy << d)
         if f.vector:
-            tile = self._source(f, sz, sx, sy)
-            if tile is None:
+            tile = self._source(f, generation, sz, sx, sy)
+            if tile is None or generation != self._generation:
                 return QImage()
             image = draw(tile, z, dx, dy, k, scale)
             if getattr(f, "credit", None):

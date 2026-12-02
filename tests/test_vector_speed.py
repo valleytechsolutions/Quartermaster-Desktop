@@ -774,6 +774,49 @@ def test_what_was_started_before_clear_is_not_kept(app, tiles, monkeypatch):
     assert len(renderer._prepared) == 1
 
 
+def test_a_job_from_before_clear_does_not_read_the_old_file_again(app, tiles, monkeypatch):
+    """Two view tiles of one source tile in flight: one drawing thread reads the source tile, the other waits for it.
+    The map files change and the renderer is cleared meanwhile. The waiting one does not then read the tile itself
+    through the old file, and keep that as if it were new: nothing from the old file is kept, and the map shows the
+    new one."""
+    old, new = tiles["town"][0], tiles["dense"][0]
+    started, go = threading.Event(), threading.Event()
+    made = {}
+    real = vector.prepare_tile
+
+    def slow(data):
+        started.set()
+        go.wait(10)
+        tile = real(data)
+        made[id(tile)] = data
+        return tile
+    monkeypatch.setattr(vector, "prepare_tile", slow)
+    old_file = Source(old)
+    library = Library(old_file)
+    renderer = vector.TileRenderer(library)
+    done = []
+    real_draw = renderer._draw
+
+    def counted(*args):
+        try:
+            return real_draw(*args)
+        finally:
+            done.append(1)
+    renderer._draw = counted
+    assert renderer.get(16, 400, 800) is None and renderer.get(16, 401, 800) is None    # both of z14 (100, 200)
+    assert started.wait(10)
+    assert wait(app, lambda: not renderer._queue)          # both taken: one thread reads, the other waits for it
+    library.source = Source(new)                           # the map files change ...
+    renderer.clear()                                       # ... and the settings page clears the renderer
+    go.set()
+    assert wait(app, lambda: len(done) == 2)
+    assert old_file.reads == [(14, 100, 200)]              # read once, before clear(), and not again
+    assert all(made[id(tile)] is new for tile in renderer._prepared.values())
+    assert wait(app, lambda: renderer.get(16, 402, 800) not in (None, False))
+    assert np.array_equal(pixels(renderer.get(16, 402, 800)), pixels(vector.draw(real(new), 16, 2, 0, 4)))
+    assert [made[id(tile)] for tile in renderer._prepared.values()] == [new]
+
+
 def test_a_missing_source_tile_is_not_kept(app, tiles):
     """An online tile not fetched yet: nothing is drawn or kept, and it is asked for again later."""
     blob, layers, prepared = tiles["town"]

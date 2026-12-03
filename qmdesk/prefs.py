@@ -33,6 +33,7 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             # the aircraft list by itself (and when that was last tried), draw the stick's reach.
             "sky_log": True, "sky_online": True, "sky_types_auto": True, "sky_types_tried": 0, "sky_reach": True,
             "sky_by_altitude": False,
+            "sky_decoder": "auto",      # "auto": dump1090 when installed, else rtl_adsb; or "rtl_adsb" (adsbfit.py)
             # Listen (rtl_fm): what was tuned last
             "listen_preset": "air_guard", "listen_freq": "", "listen_mode": "am", "listen_squelch": 0,
             "listen_gain": "auto", "listen_volume": 70,

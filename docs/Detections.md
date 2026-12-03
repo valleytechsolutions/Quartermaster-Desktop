@@ -56,7 +56,7 @@ and one siren 20 seconds. Most other kinds wait out the first minute of a drive 
 street of trackers stays quiet.
 
 The tones to pick from, each with a ▶ button beside it to hear it: Siren, Yelp, Chirp, Shutter, Ping, Blip and Beep from
-Quartermaster, the **Crow caw**, and seven more made for the desktop app:
+Quartermaster, the **Crow caw**, and ten more made for the desktop app:
 
 | Tone | What you hear |
 | --- | --- |
@@ -67,6 +67,12 @@ Quartermaster, the **Crow caw**, and seven more made for the desktop app:
 | **Laser** | Three shots of a ray gun: pew, pew, pew |
 | **Owl** | Hoo, hoo-hoo, hooo. Soft and low, for a quiet car |
 | **Arcade** | A quick run up the notes of an old arcade machine paying out |
+| **Quest chime** | An 8-bit "you found something hidden" moment from an old adventure game: notes climbing with an echo, then a bright ring |
+| **Pixel hop** | An 8-bit platform hero jumping up and landing on something good: a slide up, a thump, a happy bouncing arpeggio |
+| **Robo charge** | An 8-bit robot powering up: a whirling arpeggio that climbs, a blast, and two quick ready blips |
+
+The three 8-bit jingles are written for this app in the style of an old games console's sound chip (pulse, triangle and
+noise voices). They are original tunes, not copies of any game's music or sound effects.
 
 Every alert says how sure it is. A **strong** match is a signature that is hard to fake. A **weak** match is a name or
 an address pattern, which anyone can copy, so treat it as a hint.

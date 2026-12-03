@@ -62,6 +62,8 @@ The map fits itself to what the filters leave.
   kinds are in it.
 - Pinch, scroll or drag to move around. The map stays smooth with thousands of pins.
 - **⤢** shows every pin (or press F). **◍** turns on a heat map of where you pass the most of them.
+- Under the pins, each drive you have logged is a thin line: the streets you covered. **⟿** turns them off. Picking a
+  device lights the drives it was heard on; picking one drive in the drive filter lights that drive.
 
 ## A device
 
@@ -73,8 +75,8 @@ Click a pin or a row for its details:
   first and last heard.
 - **Places it was heard**: each place, most heard first, with how many times, on how many drives and the best
   signal there. Click one to see it up close.
-- **Drives it was on**: click a drive to see only that drive's sightings on the map. **Analyze ›** opens that whole
-  drive on the [Analyze](Analyze.md) page.
+- **Drives it was on**: click a drive to light it on the map and mark where it was first heard on it, with the time.
+  **Analyze ›** opens that whole drive on the [Analyze](Analyze.md) page.
 
 The map shows each place it was heard from, joined to where it most likely is, or its trail when it moves.
 **Copy address** copies the MAC, **Copy location** copies where it is, and **Hide** takes it off the map. Escape goes

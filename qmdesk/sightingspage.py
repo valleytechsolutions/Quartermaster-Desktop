@@ -7,8 +7,11 @@ by name and address. Pick a device to see every place it was heard from and ever
 Wide windows put the map beside the list; tall ones (a screen turned on its side) put the list under the map.
 """
 
+import math
 import threading
 import time
+
+import numpy as np
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QPointF, QRectF, QSize, QSortFilterProxyModel, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QGuiApplication, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
@@ -20,7 +23,7 @@ from . import sightings, theme
 from .charts import category_color
 from .flow import FlowLayout
 from .sightings import MOVING
-from .tilemap import TileMap
+from .tilemap import TILE, TileMap, mercator
 from .widgets import ElideLabel, Page, button, label
 
 PLACES_SHOWN = 6         # places listed in the details; the rest are on the map
@@ -30,6 +33,8 @@ MOTIONS = (("Fixed and moving", None), ("Stays put", sightings.FIXED), ("Moves",
 RESCAN_S = 30.0          # while the page is open, look for new or grown logs this often
 FIXED_CHIPS = 5          # Alerted only, 2+ drives, New, Hidden and the rule before the kind chips
 CLUSTER_PX = 22          # pins closer than this on screen are drawn as one, with a count
+TRACK_PX = 3.0           # a past drive's line keeps a point each time it has moved this far on screen
+TRACK_CHUNK = 16         # and is drawn this many points at a time
 
 
 def when(epoch, fmt="%d %b %Y, %H:%M"):
@@ -57,9 +62,13 @@ def metres(m):
 
 # The map
 class SightingsMap(TileMap):
-    """Pins for every device, grouped where they would overlap; the picked one with every place it was heard from."""
+    """Pins for every device, grouped where they would overlap; the picked one with every place it was heard from.
+    Under them, the way every past drive went: the ground those drives covered, so an empty street reads as
+    "driven, nothing there" and not as "never driven". Drives in lit are drawn bright: the ones a picked device was
+    heard on, or the drive being looked at."""
 
     picked = Signal(object)          # a Spot, or None
+    own_pins = True
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -69,11 +78,21 @@ class SightingsMap(TileMap):
         self._groups = None              # the clusters of the last frame, for clicks and tool tips
         self.selected = None
         self.show_heat = False
+        self.show_tracks = True
+        self.lit = frozenset()           # session ids drawn bright
+        self.moment = None               # (lat, lon, text): where you were when it was heard, marked on the route
+        self._tracks = None              # (mercator x, mercator y, piece starts, owner of each piece)
+        self._track_serial = 0
         self.clicked.connect(self._pick)
         self.b_fit = self._tool("⤢", "Show every pin (F)")
         self.b_heat = self._tool("◍", "Heat: where you pass the most of them")
         self.b_heat.setCheckable(True)
         self.b_heat.toggled.connect(self._heat)
+        self.b_tracks = self._tool("⟿", "Your past drives under the pins")
+        self.b_tracks.setCheckable(True)
+        self.b_tracks.setChecked(True)
+        self.b_tracks.toggled.connect(self._tracks_on)
+        self.b_tracks.hide()             # until there are routes to show
 
     def _tool(self, text, tip):
         b = QToolButton(self)
@@ -93,10 +112,147 @@ class SightingsMap(TileMap):
         x = self.width() - 34 - 10
         self.b_fit.move(x, 10)
         self.b_heat.move(x, 50)
+        self.b_tracks.move(x, 90)
 
     def _heat(self, on):
         self.show_heat = on
         self.update()
+
+    def _tracks_on(self, on):
+        self.show_tracks = on
+        self.update()
+
+    # Past drives
+    def set_tracks(self, tracks):
+        """tracks: {session id: [[[lat, lon, epoch], ...], ...]}."""
+        lats, lons, starts, owners = [], [], [], []
+        for sid, pieces in tracks.items():
+            for piece in pieces:
+                if len(piece) < 2:
+                    continue
+                starts.append(len(lats))
+                owners.append(sid)
+                lats.extend(pt[0] for pt in piece)
+                lons.extend(pt[1] for pt in piece)
+        starts.append(len(lats))
+        if lats:
+            mx, my = mercator(np.asarray(lats, dtype=np.float64), np.asarray(lons, dtype=np.float64))
+            self._tracks = (mx, my, starts, owners)
+        else:
+            self._tracks = None
+        self._track_serial += 1
+        self.b_tracks.setVisible(self._tracks is not None)
+        self.update()
+
+    def set_lit(self, sessions):
+        lit = frozenset(sessions or ())
+        if lit != self.lit:
+            self.lit = lit
+            self.update()
+
+    def track_bounds(self, sessions=None):
+        """(lat, lon) corners of the drives (all, or these session ids), to fit the map to them."""
+        if self._tracks is None:
+            return []
+        mx, my, starts, owners = self._tracks
+        keep = [k for k, sid in enumerate(owners) if sessions is None or sid in sessions]
+        if not keep:
+            return []
+        xs = np.concatenate([mx[starts[k]:starts[k + 1]] for k in keep])
+        ys = np.concatenate([my[starts[k]:starts[k + 1]] for k in keep])
+        out = []
+        for x, y in ((xs.min(), ys.min()), (xs.max(), ys.max())):
+            lon = x * 360.0 - 180.0
+            lat = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y))))
+            out.append((lat, lon))
+        return out
+
+    def _track_lines(self, only=None):
+        """Screen polylines of the drives (all, or the session ids in only), thinned to what the eye can see: a
+        point is kept only once the line has moved TRACK_PX on screen, and only the stretches near the view are
+        drawn, so a year of drives draws about as fast as one."""
+        mx, my, starts, owners = self._tracks
+        n = TILE * (2 ** self.zoom)
+        left, top = self._origin()
+        x0, y0, x1, y1 = self._view_bounds(20)
+        lines = []
+        for k, sid in enumerate(owners):
+            if only is not None and sid not in only:
+                continue
+            a, b = starts[k], starts[k + 1]
+            xs = mx[a:b] * n - left
+            ys = my[a:b] * n - top
+            if xs.max() < x0 or xs.min() > x1 or ys.max() < y0 or ys.min() > y1:
+                continue
+            qx, qy = np.floor(xs / TRACK_PX), np.floor(ys / TRACK_PX)
+            keep = np.ones(len(xs), dtype=bool)
+            keep[1:] = (qx[1:] != qx[:-1]) | (qy[1:] != qy[:-1])
+            keep[-1] = True
+            near = (xs > x0) & (xs < x1) & (ys > y0) & (ys < y1)
+            near[1:] |= near[:-1].copy()
+            near[:-1] |= near[1:].copy()
+            idx = np.flatnonzero(keep & near)
+            if len(idx) < 2:
+                continue
+            # Runs of points next to each other on the route; a gap is where the line left the view.
+            px, py = xs[idx].tolist(), ys[idx].tolist()
+            away = np.cumsum(~near)[idx]          # a step in it: the line left the view between two points
+            cuts = (np.flatnonzero(np.diff(away) > 0) + 1).tolist() + [len(idx)]
+            start = 0
+            for end in cuts:
+                # In short pieces: Qt strokes a wide, smooth line much faster a few dozen points at a time.
+                for a in range(start, end - 1, TRACK_CHUNK):
+                    lines.append([QPointF(px[i], py[i]) for i in range(a, min(end, a + TRACK_CHUNK + 1))])
+                start = end
+        return lines
+
+    def _stroke(self, p, lines, casing, pen):
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(casing)
+        for line in lines:
+            p.drawPolyline(line)
+        p.setPen(pen)
+        for line in lines:
+            p.drawPolyline(line)
+
+    def _draw_tracks(self, p):
+        # One thin stroke, no casing: these are the ground under the pins, and streets driven often come out
+        # brighter where the lines lie on top of each other.
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(theme.qcolor(theme.CYAN, 120), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap,
+                      Qt.PenJoinStyle.BevelJoin))
+        for line in self._track_lines():
+            p.drawPolyline(line)
+
+    def _draw_lit(self, p):
+        self._stroke(p, self._track_lines(self.lit),
+                     QPen(QColor(0, 0, 0, 190), 8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                          Qt.PenJoinStyle.RoundJoin),
+                     QPen(QColor(theme.CYAN), 4.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                          Qt.PenJoinStyle.RoundJoin))
+
+    def _draw_moment(self, p):
+        lat, lon, text = self.moment
+        pt = self.to_screen(lat, lon)
+        p.setPen(QPen(QColor(theme.MARK_EDGE), 2.5))
+        p.setBrush(QColor(theme.TEXT))
+        p.drawEllipse(pt, 7, 7)
+        p.setBrush(QColor(theme.CYAN))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(pt, 3.5, 3.5)
+        if text:
+            p.setFont(theme.ui_font(8.5, QFont.Weight.Bold))
+            w = p.fontMetrics().horizontalAdvance(text) + 14
+            box = QRectF(pt.x() - w / 2, pt.y() + 11, w, 19)
+            if box.right() > self.width() - 4:
+                box.moveRight(self.width() - 4)
+            if box.left() < 4:
+                box.moveLeft(4)
+            p.setBrush(theme.qcolor(theme.BG, 225))
+            p.setPen(QPen(QColor(theme.CYAN), 1))
+            p.drawRoundedRect(box, 9, 9)
+            p.setPen(QColor(theme.TEXT))
+            p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
     def set_pins(self, pins):
         self.pins = pins
@@ -118,6 +274,10 @@ class SightingsMap(TileMap):
         super().paintEvent(event)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.show_tracks and self._tracks is not None:
+            self._draw_layer(p, "tracks", self._draw_tracks, (self._track_serial,))
+            if self.lit:
+                self._draw_layer(p, "lit", self._draw_lit, (self._track_serial, self.lit))
         s = self.selected
         if s is not None and s.sightings:
             color = QColor(category_color(s.category))
@@ -147,6 +307,8 @@ class SightingsMap(TileMap):
                     p.setPen(QPen(theme.qcolor(theme.GOLD, alpha + 60), 2))
                     p.setBrush(theme.qcolor(theme.GOLD, alpha // 3))
                     p.drawEllipse(c, r, r)
+        if self.moment is not None:
+            self._draw_moment(p)
         self._draw_pins(p)
         p.end()
 
@@ -790,7 +952,7 @@ class SightingsPage(Page):
 
         def work():
             try:
-                atlas, error = sightings.build(root), None
+                atlas, error = sightings.shared(root, force=force), None
             except Exception as exc:      # a broken log must never take the window down
                 atlas, error = None, exc
             self.built.emit(atlas, error)
@@ -800,7 +962,7 @@ class SightingsPage(Page):
     def load_now(self):
         """The same as load(), on this thread: for tests and the screenshot script."""
         self._sig = self._signature()
-        self._built(sightings.build(self.ctl.root), None)
+        self._built(sightings.shared(self.ctl.root), None)
 
     def _built(self, atlas, error):
         self._loading = False
@@ -808,6 +970,8 @@ class SightingsPage(Page):
             self.summary.setText("Could not read the logs: %s" % error)
         else:
             first = self.atlas is None
+            if atlas is not self.atlas:
+                self.map.set_tracks(atlas.tracks)
             self.atlas = atlas
             self._fill_drives()
             self.apply(fit=first)
@@ -930,8 +1094,17 @@ class SightingsPage(Page):
                 self.back()
             else:
                 self.open_spot(match, zoom=False)
+        if self.picked_spot is None:
+            self._light_drive()
         if fit and self.picked_spot is None:
             self.fit()
+
+    def _light_drive(self):
+        """The drive picked in the drive filter, lit on the map; none when every drive is shown."""
+        key = self.drive.currentData()
+        session = self.atlas.session_by_key(key) if key is not None and self.atlas else None
+        self.map.moment = None
+        self.map.set_lit({session.id} if session is not None else ())
 
     def _summarise(self):
         a, v = self.atlas, self.view
@@ -991,6 +1164,8 @@ class SightingsPage(Page):
             return
         self.picked_spot = spot
         self.map.select(spot)
+        self.map.moment = None
+        self.map.set_lit(spot.sessions)
         color = category_color(spot.category)
         self.d_kind.setText(("ALERTED · " if spot.alert else "DETECTED · ") + spot.label.upper())
         self.d_kind.setStyleSheet("color: %s;" % color)
@@ -1097,7 +1272,7 @@ class SightingsPage(Page):
             rl.setSpacing(4)
             b = PlaceRow(title, "%d time%s%s" % (count, "" if count == 1 else "s",
                                                  " · best %d dBm" % best if best is not None else ""),
-                         lambda pts=pts: self.map.fit(pts, margin=70, max_zoom=17))
+                         lambda pts=pts, sid=sid, first=first: self._show_drive(sid, pts, first))
             b.setToolTip("Show where it was heard on this drive")
             rl.addWidget(b, 1)
             if session is not None and session.wigle_files:
@@ -1106,6 +1281,15 @@ class SightingsPage(Page):
                 go.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
                 rl.addWidget(go)
             self.d_drives.addWidget(row)
+
+    def _show_drive(self, sid, pts, first):
+        """This drive lit, and where it was first heard on it marked with the time."""
+        self.map.set_lit({sid})
+        spot = self.picked_spot
+        at = min((x for x in spot.sightings if x[4] == sid), key=lambda x: x[2]) if spot is not None else None
+        self.map.moment = (at[0], at[1], "Heard here · %s" % when(first, "%d %b, %H:%M")) if at else None
+        self.map.fit(pts, margin=70, max_zoom=17)
+        self.map.update()
 
     def _analyze(self, session):
         w = self.window()
@@ -1117,6 +1301,8 @@ class SightingsPage(Page):
         self.map.select(None)
         self.side.setCurrentIndex(0)
         self.table.clearSelection()
+        if self.atlas is not None:
+            self._light_drive()
 
     def _copy(self):
         if self.picked_spot is not None and self.picked_spot.address:

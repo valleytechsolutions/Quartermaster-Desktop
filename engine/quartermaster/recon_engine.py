@@ -17,7 +17,7 @@ import time
 import zlib
 
 from . import deepscan, faults, hardware, radios, recon, tones, wigle
-from .ble import BleScanner
+from .ble import scanner as bluetooth_scanner
 from .engine import DEFAULT_ROOT, MIN_FREE_BYTES, gps_epoch
 from .tracker import distance_m
 from .wifi import ScanUnavailable, WifiFleet
@@ -112,7 +112,7 @@ class Recon:
                 self.nodes.attach(self, self._wifi_sink, self._node_ble)
             self._threads = [threading.Thread(target=self._housekeeping, daemon=True, name="recon-housekeeping")]
             if self.ble is None:
-                self.ble = BleScanner()
+                self.ble = bluetooth_scanner()
             self._threads.append(threading.Thread(target=self._ble_loop, daemon=True, name="recon-ble"))
             for thread in self._threads:
                 thread.start()

@@ -3,12 +3,12 @@ connecting"). The Hardware page shows the reason for each receiver, and the LoRa
 itself a GPS until the GPS has looked at it."""
 
 import os
-import pty
 import threading
 import time
-import tty
 from functools import reduce
 from operator import xor
+
+import pytest
 
 from quartermaster import gnss, hardware
 
@@ -42,6 +42,8 @@ def gps_on(paths):
 
 
 def test_a_real_serial_receiver_gets_a_fix_and_says_reading():
+    pty = pytest.importorskip("pty")
+    tty = pytest.importorskip("tty")
     master, slave = pty.openpty()
     tty.setraw(slave)
     name = os.ttyname(slave)
@@ -123,21 +125,20 @@ def test_hardware_page_words():
     likely = [{"label": "u-blox GPS", "path": "/dev/ttyACM0"}]
     words = gps_ports_words(likely, Gps())
     assert "u-blox GPS on /dev/ttyACM0: held by another program" in words
-    assert "gpsd: running, with no receiver." in words and "gpsd.socket" in words
+    assert "gpsd: running, with no receiver." in words
+    assert ("gpsd.socket" in words) == (os.name != "nt")
     # With a fix, only the receivers are named.
     assert gps_ports_words(likely, Gps(), valid=True) == "Receivers: u-blox GPS on /dev/ttyACM0"
     assert gps_ports_words([], None) == "No USB GPS seen. gpsd is used if it runs."
 
 
 def test_lora_search_leaves_a_port_named_gps_to_the_gps(tmp_path, monkeypatch):
-    usb = tmp_path / "usb" / "1-1"
-    (usb / "1-1:1.0").mkdir(parents=True)
+    sys_tty, dev = tmp_path / "tty", tmp_path / "dev"
+    usb = sys_tty / "ttyUSB0" / "device"
+    usb.mkdir(parents=True)
     (usb / "idVendor").write_text("1a86\n")
     (usb / "idProduct").write_text("7523\n")
     (usb / "product").write_text("USB GPS Receiver\n")
-    sys_tty, dev = tmp_path / "tty", tmp_path / "dev"
-    (sys_tty / "ttyUSB0").mkdir(parents=True)
-    os.symlink(usb / "1-1:1.0", sys_tty / "ttyUSB0" / "device")
     dev.mkdir()
     (dev / "ttyUSB0").write_text("")
     hub = lora.Hub(tmp_path / "logs", gps=lambda: {}, threads=False, sys_usb=tmp_path / "no-usb",

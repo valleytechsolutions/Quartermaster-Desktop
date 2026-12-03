@@ -17,7 +17,9 @@ import threading
 import time
 import urllib.request
 
-MAPS = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))) / "quartermaster-desktop" / "maps"
+from .paths import DATA
+
+MAPS = DATA / "maps"
 BUILDS = "https://build-metadata.protomaps.dev/builds.json"
 BUILD_URL = "https://build.protomaps.com/%s"
 USER_AGENT = "QuartermasterDesktop/0.1"

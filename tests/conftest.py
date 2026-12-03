@@ -10,6 +10,8 @@ os.environ.setdefault("QMDESK_OFFLINE", "1")
 _SETTINGS = tempfile.mkdtemp(prefix="qmdesk-tests-")
 os.environ["QUARTERMASTER_CONFIG"] = os.path.join(_SETTINGS, "quartermaster", "config.json")
 os.environ["XDG_CONFIG_HOME"] = _SETTINGS
+os.environ["APPDATA"] = _SETTINGS
+os.environ["LOCALAPPDATA"] = _SETTINGS
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import qmdesk  # noqa: E402  puts the engine on the path
 

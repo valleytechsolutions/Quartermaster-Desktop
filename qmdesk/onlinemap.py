@@ -18,12 +18,13 @@ import urllib.request
 from pathlib import Path
 
 from . import __version__
+from .paths import CACHE as CACHE_ROOT
 
 TILEJSON = "https://tiles.openfreemap.org/planet"
 FALLBACK = "https://tiles.openfreemap.org/planet/20261122_124456_pt/{z}/{x}/{y}.pbf"
 MAXZOOM = 14
 CREDIT = "© OpenMapTiles · OpenFreeMap"
-CACHE = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "quartermaster-desktop" / "vector"
+CACHE = CACHE_ROOT / "vector"
 KEEP_BYTES = 600 * 1024 * 1024     # the disk cache is trimmed, oldest first, past this
 STALE_DAYS = 45                    # a tile older than this is used and fetched again when there is internet
 RETRY_S = 90                       # a tile that failed is not asked for again before this

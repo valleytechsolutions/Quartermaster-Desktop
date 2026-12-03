@@ -69,11 +69,11 @@ def read_gauge(bus=GAUGE_BUS, address=GAUGE_ADDRESS, word=None):
     permission: the installer puts your user in the i2c group). word(register) stands in for the bus in tests."""
     fd = None
     if word is None:
-        import fcntl
         try:
+            import fcntl
             fd = os.open("/dev/i2c-%d" % bus, os.O_RDWR)
             fcntl.ioctl(fd, I2C_SLAVE, address)
-        except OSError:
+        except (ImportError, OSError):
             if fd is not None:
                 os.close(fd)
             return None

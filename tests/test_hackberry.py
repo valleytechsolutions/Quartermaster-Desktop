@@ -140,8 +140,9 @@ def test_battery_falls_back_to_the_gauge_only_on_a_hackberry(app, tmp_path, monk
 
 
 def test_installer_scripts_parse():
-    for script in ("hackberry.sh", "install.sh"):
-        subprocess.run(["bash", "-n", str(HERE / script)], check=True)
+    if os.name != "nt":
+        for script in ("hackberry.sh", "install.sh"):
+            subprocess.run(["bash", "-n", str(HERE / script)], check=True)
     text = (HERE / "hackberry.sh").read_text()
     assert "Hackberry app" in text and "install.sh" in text
     assert "QMDESK_BRANCH" in text           # the same branch rule as install.sh

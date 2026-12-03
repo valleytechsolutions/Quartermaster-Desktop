@@ -1,10 +1,9 @@
 """Listen: tune an RTL-SDR stick and hear it. Airband, weather radio, marine, family radios, the 2 m calling channel,
 FM radio or any frequency, with a squelch, a scanner, a signal meter and recording. Receive only."""
 
-import subprocess
 
-from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath
+from PySide6.QtCore import QRectF, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath
 from PySide6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QScrollArea, QSizePolicy,
                                QSlider, QToolButton, QVBoxLayout, QWidget)
 
@@ -276,9 +275,7 @@ class ListenPage(Page):
     def open_folder(self):
         folder = self._folder()
         folder.mkdir(parents=True, exist_ok=True)
-        try:
-            subprocess.Popen(["xdg-open", str(folder)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except OSError:
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder.resolve()))):
             self.window().toast(str(folder))
 
     def _meter(self):

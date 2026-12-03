@@ -20,8 +20,9 @@ import urllib.request
 from quartermaster import uploads
 
 from . import stats
+from .paths import CACHE as CACHE_ROOT, CONFIG
 
-CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "quartermaster-desktop" / "art"
+CACHE = CACHE_ROOT / "art"
 MAX_BYTES = 2 * 1024 * 1024
 MAX_PAGE = 8 * 1024 * 1024       # a web app's script, read to find the logo it draws
 # Sites whose page is a web app: the logo people know is drawn by the app's own script, and the favicon may be a
@@ -34,7 +35,7 @@ KEEP = 14 * 86400                # a picture is fetched again after two weeks
 RETRY = 3600                     # a failed fetch waits an hour
 MAGIC = (b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"RIFF", b"\x00\x00\x01\x00", b"<svg", b"<?xml")
 ICON_LINK = re.compile(r"<link\b[^>]*>", re.I)
-OWN = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "quartermaster-desktop" / "logos"
+OWN = CONFIG / "logos"
 LOGO_VERSION = "#2"              # bumped when the way logos are found changes, so a stale one is fetched again
 OWN_KINDS = (".png", ".svg", ".jpg", ".jpeg", ".webp", ".ico", ".gif")
 

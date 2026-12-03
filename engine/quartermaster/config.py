@@ -5,7 +5,9 @@ import os
 from pathlib import Path
 import re
 
-PATH = Path(os.environ.get("QUARTERMASTER_CONFIG", str(Path.home() / ".config" / "quartermaster" / "config.json")))
+CONFIG_HOME = (Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") if os.name == "nt"
+               else Path.home() / ".config")
+PATH = Path(os.environ.get("QUARTERMASTER_CONFIG", str(CONFIG_HOME / "quartermaster" / "config.json")))
 ON_OFF = [(True, "On"), (False, "Off")]
 # The countries a Quartermaster Node knows. The country sets the Wi-Fi channels the nodes may use.
 COUNTRIES = [("US", "United States"), ("CA", "Canada"), ("GB", "United Kingdom"), ("DE", "Germany"),
@@ -252,6 +254,13 @@ def load(path=PATH):
     for key, _, choices, _ in SETTINGS:
         if choices and key in data and any(data[key] == v and type(data[key]) is type(v) for v, _ in choices):
             cfg[key] = data[key]
+    if os.name == "nt":
+        from .hardware import COM_PORT
+        source = data.get("gps_source")
+        if isinstance(source, str) and COM_PORT.fullmatch(source):
+            cfg["gps_source"] = source.upper()
+        elif cfg["gps_source"].startswith("/dev/"):
+            cfg["gps_source"] = "auto"
     adapter = data.get("deep_scan_adapter")
     if isinstance(adapter, str) and _IFACE.fullmatch(adapter):
         cfg["deep_scan_adapter"] = adapter
@@ -309,8 +318,9 @@ def save(cfg, path=PATH):
     keys = list(DEFAULTS) + list(LISTS) + ["drive_alert_sounds", "cluster_key", "country_set", "adsb_set",
                                            "wardrift_reporter", "wardrift_sequence"]
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    os.fchmod(fd, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as out:
+        if hasattr(os, "fchmod"):
+            os.fchmod(out.fileno(), 0o600)
         out.write(json.dumps({k: cfg[k] for k in keys if k in cfg}, indent=1) + "\n")
     os.replace(tmp, path)
 

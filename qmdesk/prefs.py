@@ -24,6 +24,7 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             "lora_keys": [],            # channel keys to decode with: {"protocol", "name", "key" or "hashtag"}
             "rotation": "system",       # "system", "auto" or 0, 90, 180, 270 (display.py)
             "recon_radar": "all",       # what the Recon radar shows: "all", "flagged", "wifi" or "ble"
+            "alerts_scope": "every",    # Analyze's Alerts tab: "every" drive, or the "drive" open in Analyze
             # Kismet-style extras: your own networks (spoof alerts), sub-GHz sensors and your car's tyre sensors.
             "my_networks": [], "sensors": "auto", "sensor_plan": "auto", "my_sensors": [],
             "touch_drag": "touch",      # what scrolls a list by dragging: "touch" (a finger) or "mouse" (a finger or

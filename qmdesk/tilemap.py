@@ -127,6 +127,10 @@ class TileMap(QWidget):
     zoom is a whole number at rest. While fingers pinch it is fractional, so the map grows smoothly under them,
     and when they lift it glides to the nearest whole level, where the tiles are sharp."""
 
+    # A map whose pins are not the ones dropped by hand draws them itself, over its own layers, and sets this.
+    own_pins = False
+    route_on_top = False      # the route over the dots (Analyze), not under them
+
     followChanged = Signal(bool)
     clicked = Signal(float, float)
 
@@ -571,17 +575,17 @@ class TileMap(QWidget):
                                                                  id(getattr(self, "wars_pick", None))))
         if self.show_heat and self.heat:
             self._draw_layer(p, "heat", self._draw_heat, (id(self.heat), len(self.heat), theme.HEAT_LEVEL))
-        if self.show_route and len(self.route) >= 2:
-            self._draw_layer(p, "route", self._draw_route, (id(self.route), len(self.route),
-                                                            self.route[-1] if self.route else None,
-                                                            theme.HEAT_LEVEL, getattr(self, "trace", None) and
-                                                            id(self.trace)))
+        route = self.show_route and len(self.route) >= 2
+        if route and not self.route_on_top:
+            self._draw_route_layer(p)
         if self.show_points and self.points:
             self._draw_layer(p, "points", self._draw_points, (id(self.points), len(self.points)))
+        if route and self.route_on_top:
+            self._draw_route_layer(p)
         self._draw_overlays(p)
         self._draw_circle(p)
         self._draw_markers(p)
-        if self.pins:
+        if self.pins and not self.own_pins:
             self._draw_pins(p)
         if wars is not None and wars.rabbits:
             self._draw_rabbits(p, wars.rabbits)
@@ -598,6 +602,12 @@ class TileMap(QWidget):
         self._draw_position(p)              # you, over the key: never hidden while driving
         self._draw_overlay(p)
         p.end()
+
+    def _draw_route_layer(self, p):
+        self._draw_layer(p, "route", self._draw_route, (id(self.route), len(self.route),
+                                                        self.route[-1] if self.route else None,
+                                                        theme.HEAT_LEVEL, getattr(self, "trace", None) and
+                                                        id(self.trace)))
 
     def showEvent(self, event):
         super().showEvent(event)

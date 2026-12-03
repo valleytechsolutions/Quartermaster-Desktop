@@ -374,6 +374,8 @@ def forget(root, paths):
                 cache.dirty = True
         history.save()
         cache.save()
+    from . import tracks
+    tracks.forget(root, gone)
 
 
 def keep(root, paths, classify=True):
@@ -406,6 +408,12 @@ def keep(root, paths, classify=True):
             kept += 1
         history.save()
         cache.save()
+    # Their routes too, read now if they never were, so the drive still shows under its alerts once it is gone.
+    from . import tracks
+    logs = [Path(p) for p in paths if Path(p).exists() and (".wigle.csv" in Path(p).name or (
+        Path(p).name.endswith(".jsonl") and Path(p).name.startswith(("drive_", "recon_"))))]
+    if logs:
+        tracks.collect(root, logs, prune=False)
     return kept
 
 
@@ -618,6 +626,7 @@ class Atlas:
         self.read = 0                # files read this time (the rest came from the cache)
         self.archived = 0            # logs that are gone, whose finds come from the history
         self.latest = None           # the newest drive's Session: what was first heard on it is new
+        self.tracks = {}             # {session id: [[[lat, lon, epoch], ...], ...]}: the way each drive went
         self.built = time.time()
 
     @property
@@ -720,8 +729,10 @@ def _key(fact):
     return None
 
 
-def build(root=None, live_paths=None, wigle_paths=None, extra=(), cache=None, classify=True, progress=None):
-    """Read every log (or only the ones given) and merge them. cache: a Cache, a path, or None for the default."""
+def build(root=None, live_paths=None, wigle_paths=None, extra=(), cache=None, classify=True, progress=None,
+          routes=True):
+    """Read every log (or only the ones given) and merge them. cache: a Cache, a path, or None for the default.
+    routes: also the way each drive went (Atlas.tracks), for the map under the pins."""
     if live_paths is None:
         live_paths = live_logs(root) if root is not None else []
     if wigle_paths is None:
@@ -776,6 +787,10 @@ def build(root=None, live_paths=None, wigle_paths=None, extra=(), cache=None, cl
     if progress:
         progress("Putting the drives together", 0.9)
     atlas.sessions, by_path = _sessions(spans, gone)
+    if routes:
+        if progress:
+            progress("Reading the routes", 0.92)
+        _routes(atlas, root, [p for p, _ in jobs], gone, facts_of)
     spots = {}
     for path, facts in facts_of.items():
         sid = by_path[path].id if path in by_path else -1
@@ -799,6 +814,54 @@ def build(root=None, live_paths=None, wigle_paths=None, extra=(), cache=None, cl
     if progress:
         progress("Done", 1.0)
     return atlas
+
+
+def _routes(atlas, root, paths, gone, facts_of):
+    """Atlas.tracks: each drive's route from its WiGLE logs, else from its Drive Alerts log, else from where you were
+    on each alert it kept (a drive whose logs were deleted before routes were kept)."""
+    from . import tracks
+    try:
+        got = tracks.collect(root, paths, keep=gone)
+    except Exception:              # no routes is a plainer map, never a broken page
+        got = {}
+    for s in atlas.sessions:
+        if s.kind != "drive":
+            continue
+        pieces = [pc for f in s.files if ".csv" in f.name for pc in got.get(str(f)) or ()]
+        if not pieces:
+            pieces = [pc for f in s.files if f.name.endswith(".jsonl") for pc in got.get(str(f)) or ()]
+        if not pieces:
+            pieces = tracks.simplify([(fa["t"], fa["lat"], fa["lon"]) for f in s.files
+                                      for fa in facts_of.get(str(f)) or () if fa.get("s") != "log"])
+        if pieces:
+            atlas.tracks[s.id] = pieces
+
+
+# One atlas for the whole app: the Sightings page and Analyze's Alerts tab read the same logs, so the second to ask
+# gets what the first built, as long as no log (and not the history) changed in between.
+_shared = {}                 # str(root): (signature, atlas)
+_shared_locks = {}
+_shared_guard = threading.Lock()
+
+
+def signature(root):
+    files = live_logs(root) + wigle_logs(root)
+    return [(str(p), Cache.stamp(p)) for p in files] + [("history", Cache.stamp(history_path(root)))]
+
+
+def shared(root, force=False):
+    """build(root), or the atlas built last for the same logs. Safe from any thread; two asking at once get one
+    build."""
+    key = str(root)
+    with _shared_guard:
+        lock = _shared_locks.setdefault(key, threading.Lock())
+    with lock:
+        got = _shared.get(key)
+        if not force and got is not None and got[0] == signature(root):
+            return got[1]
+        atlas = build(root)
+        _shared[key] = (signature(root), atlas)    # after the build, which may move gone logs into the history
+        return atlas
 
 
 # Export

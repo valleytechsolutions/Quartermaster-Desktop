@@ -14,6 +14,7 @@ from .offline import tile_range
 from .vector import OMT_ROADS, PM_ROADS, decode
 
 DRIVABLE = {"highway", "major", "minor"}
+ROAD_LAYERS = frozenset(("roads", "transportation"))    # the street layers of Protomaps and OpenMapTiles builds
 ROAD_ZOOM = 15           # the most detailed zoom the region downloads keep
 MERGE_M = 2.0            # road ends this close are the same place (they meet at a tile edge or a junction)
 SNAP_M = 4.0             # a road that stops this close to another joins it (a T junction drawn without a shared point)
@@ -96,11 +97,12 @@ def clip_line(line, extent):
 
 
 def tile_lines(data, z, x, y):
-    """[(class, name, oneway, [(lat, lon)])] for the drivable streets of one vector tile."""
+    """[(class, name, oneway, [(lat, lon)])] for the drivable streets of one vector tile. Only the road layers are
+    read: buildings, land and labels are most of a town tile and a plan needs none of them."""
     out = []
     n = 1 << z
-    for layer_name, (extent, feats) in decode(data).items():
-        if layer_name not in ("roads", "transportation"):
+    for layer_name, (extent, feats) in decode(data, only=ROAD_LAYERS).items():
+        if layer_name not in ROAD_LAYERS:
             continue
         for kind, props, parts in feats:
             if kind != 2:
@@ -388,6 +390,9 @@ REGION_PAD_M = 450.0     # streets this far outside the area may be driven to ge
 INSIDE_SHARE = 0.5       # a street counts as the area's when at least this much of it is inside
 MAX_SQUARES = 25
 MAX_STREETS_M = 900000.0 # far more street than one drive: pick fewer squares
+# A street is still to drive when a point of the plan not yet driven is this close to it. Under plans.COVERED_M (a
+# plan point is driven once the car passes within 40 m), so a street driven past a point leaves no point this close.
+TODO_NEAR_M = 30.0
 
 
 def square_key(lat, lon, size=SQUARE):
@@ -456,13 +461,15 @@ class Area:
 
 class _Edge:
     """A street between two junctions of the planning graph: the street points it runs through, and which ways it
-    may be driven."""
-    __slots__ = ("u", "v", "ids", "metres", "fwd", "bwd", "required", "out_f", "in_f", "out_b", "in_b", "inside")
+    may be driven. squares: {square: metres} of it inside each square of the area."""
+    __slots__ = ("u", "v", "ids", "metres", "fwd", "bwd", "required", "out_f", "in_f", "out_b", "in_b", "inside",
+                 "squares")
 
     def __init__(self, u, v, ids, metres, fwd, bwd):
         self.u, self.v, self.ids, self.metres, self.fwd, self.bwd = u, v, ids, metres, fwd, bwd
         self.required = False
         self.inside = 0.0
+        self.squares = None
 
 
 class Coverage:
@@ -473,13 +480,18 @@ class Coverage:
     Steps: the streets of the area become a graph of junctions; pieces of it that do not touch are joined by the
     shortest links; junctions with an odd number of streets are paired off by short repeats (greedily, nearest
     first, which on street grids comes close to the best pairing); then one unbroken drive along every street is
-    read off (Hierholzer), picking at each junction the way that keeps on the legal side and turns least."""
+    read off (Hierholzer), picking at each junction the way that keeps on the legal side and turns least.
 
-    def __init__(self, graph, area, start=None, end=None, finish="end"):
+    todo: points of an earlier plan not driven yet ([(lat, lon)], plans.Progress.todo). Given, only the streets of
+    the area with one of them within TODO_NEAR_M are to be driven: the rest of a plan. The drive still links them
+    by whatever streets are shortest, driven or not."""
+
+    def __init__(self, graph, area, start=None, end=None, finish="end", todo=None):
         self.graph = graph
         self.area = area
         self.start_pin, self.end_pin = start, end
         self.finish = finish if finish in ("end", "start", "anywhere") else "end"
+        self.todo = todo
         self.edges = []
         self.inc = {}
         self.missed = []          # streets of the area no legal drive reaches
@@ -530,24 +542,34 @@ class Coverage:
                     junctions.add(i)
                     chains.append(walk(i, j))
         area = self.area
+        near = self._near_todo() if self.todo is not None else None
         for ids in chains:
             metres = inside = 0.0
             fwd = bwd = True
+            squares = {}
             for a, b in zip(ids, ids[1:]):
                 m, _name, _cls, ok = g.adj[a][b]
                 fwd = fwd and ok
                 bwd = bwd and g.adj[b][a][3]
                 metres += m
                 pa, pb = g.nodes[a], g.nodes[b]
-                if area.contains((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2):
+                mid = ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2)
+                key = area.square_at(*mid)
+                if key is not None:
+                    inside += m
+                    squares[key] = squares.get(key, 0.0) + m
+                elif area.corridor is not None and area.contains(*mid):
                     inside += m
             if not (fwd or bwd):
                 continue
             e = _Edge(ids[0], ids[-1], ids, metres, fwd, bwd)
             e.inside = inside
+            e.squares = squares
             cls = g.adj[ids[0]][ids[1]][2]
             # Motorways are driven to get somewhere, never swept: no turning back on them.
             e.required = metres > 0 and inside / metres >= INSIDE_SHARE and cls != "highway"
+            if e.required and near is not None:
+                e.required = any(((a, b) if a < b else (b, a)) in near for a, b in zip(ids, ids[1:]))
             pts = [g.nodes[i] for i in ids]
             ahead, back = self._toward(pts), self._toward(pts[::-1])
             e.out_f, e.in_f = bearing(pts[0], ahead), bearing(back, pts[-1])
@@ -557,6 +579,27 @@ class Coverage:
             self.inc.setdefault(e.u, []).append(eid)
             if e.v != e.u:
                 self.inc.setdefault(e.v, []).append(eid)
+
+    def _near_todo(self):
+        """The street pieces {(a, b), a < b} with a point still to drive within TODO_NEAR_M. Each point looks only
+        at the pieces passing through the cells around it (RoadGraph.segs), and a piece found once is not measured
+        again: the points of one street mostly find the same few pieces."""
+        g = self.graph
+        found = set()
+        if not self.todo:
+            return found
+        lat = self.todo[0][0]
+        ry = int(TODO_NEAR_M / (GRID * 111320.0)) + 1
+        rx = int(TODO_NEAR_M / (GRID * 111320.0 * max(0.05, math.cos(math.radians(lat))))) + 1
+        nodes, segs = g.nodes, g.segs
+        for p in self.todo:
+            cy, cx = _cell(*p)
+            for dy in range(-ry, ry + 1):
+                for dx in range(-rx, rx + 1):
+                    for key in segs.get((cy + dy, cx + dx), ()):
+                        if key not in found and _project(p, nodes[key[0]], nodes[key[1]])[2] <= TODO_NEAR_M:
+                            found.add(key)
+        return found
 
     @staticmethod
     def _toward(pts, reach=15.0):
@@ -648,7 +691,22 @@ class Coverage:
             chain = self.edges[eid].ids if fwd else self.edges[eid].ids[::-1]
             ids += chain[1:]
         need = sum(self.edges[i].metres for i in required)
-        return {"ids": ids, "street_m": need, "streets": len(required), "missed": len(self.missed)}
+        return {"ids": ids, "street_m": need, "streets": len(required), "missed": len(self.missed),
+                "per_square": self._per_square(required)}
+
+    def _per_square(self, required):
+        """{square: metres of street to drive in it}: each street's metres shared among the squares its pieces are
+        in, by how much of it is in each (the bit outside every square shared the same way), so they add up to the
+        street_m of the whole plan. Empty for an area of no squares."""
+        out = {}
+        for i in required:
+            e = self.edges[i]
+            inside = sum(e.squares.values()) if e.squares else 0.0
+            if inside <= 0:
+                continue
+            for key, m in e.squares.items():
+                out[key] = out.get(key, 0.0) + e.metres * m / inside
+        return out
 
     def _snap(self, pin, region):
         if pin is None:
@@ -835,12 +893,15 @@ class Coverage:
         return steps
 
 
-def cover_area(graph, area, start=None, end=None, finish="end"):
-    """(node ids, facts) of a drive over every street of the area, or (None, why)."""
+def cover_area(graph, area, start=None, end=None, finish="end", todo=None):
+    """(node ids, facts) of a drive over every street of the area (with todo, only those still to drive), or
+    (None, why)."""
     with graph.lock:
-        tour = Coverage(graph, area, start, end, finish)
+        tour = Coverage(graph, area, start, end, finish, todo)
         result = tour.plan()
     if result is None:
+        if todo is not None:
+            return None, "No street of the plan is left to drive here."
         return None, "No streets were found in that area on the map."
     return result["ids"], result
 
@@ -941,11 +1002,14 @@ class RoadNetwork:
             return None
         return g.leg(ids)
 
-    def cover(self, area, start=None, end=None, finish="end", progress=None):
+    def cover(self, area, start=None, end=None, finish="end", progress=None, todo=None):
         """(points, names, junctions, facts) of a drive over every street of the area, or (None, None, None, why).
-        A start or end pin away from the area is joined to it by the quickest way."""
+        A start or end pin away from the area is joined to it by the quickest way. todo: the points of an earlier
+        plan not driven yet: only the streets they lie on are to be driven (Coverage)."""
         if not area:
             return None, None, None, "Pick at least one square, or set a start and an end pin."
+        if todo is not None and not todo:
+            return None, None, None, "Every street of the plan is driven already."
         if len(area.squares) > MAX_SQUARES:
             return None, None, None, "That is more than %d squares: plan them a few at a time." % MAX_SQUARES
         box = area.bbox(REGION_PAD_M + 150)
@@ -965,7 +1029,7 @@ class RoadNetwork:
         far_end = end if away(end) and finish == "end" else None
         tour_start = start if far_start is None else self._edge_point(area, start)
         tour_end = end if far_end is None else self._edge_point(area, end)
-        ids, facts = cover_area(g, area, tour_start, tour_end, finish)
+        ids, facts = cover_area(g, area, tour_start, tour_end, finish, todo)
         if ids is None:
             return None, None, None, facts
         if facts["street_m"] > MAX_STREETS_M:

@@ -900,9 +900,14 @@ def to_csv(section, rows):
 
 # Deleting logs
 def files_to_delete(path):
-    """A log and the small files that only make sense beside it."""
+    """A log and the files that only make sense beside it: an engine file's summary tables, and a LoRa packet log's
+    capture of the same frames (.lora.pcap)."""
     path = Path(path)
     out = [path] + [p for p in summary_files(path) if p.exists()]
+    if path.name.endswith(".lora.jsonl"):
+        pcap = path.with_name(path.name[:-len(".lora.jsonl")] + ".lora.pcap")
+        if pcap.exists():
+            out.append(pcap)
     return out
 
 

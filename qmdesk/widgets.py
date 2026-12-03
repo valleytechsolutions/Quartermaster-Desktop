@@ -2,7 +2,7 @@
 
 import contextlib
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QVBoxLayout, QWidget
 
@@ -37,6 +37,49 @@ def button(text, name=None, on_click=None, checkable=False):
     if on_click is not None:
         b.clicked.connect(on_click)
     return b
+
+
+class ConfirmButton(QPushButton):
+    """A button that asks once, on itself: the first press shows what will happen, the second does it. It goes back
+    by itself after a few seconds."""
+
+    def __init__(self, text, confirm_text, on_confirm, name=None, parent=None):
+        super().__init__(text, parent)
+        self._text, self._confirm, self._run, self._name = text, confirm_text, on_confirm, name or ""
+        self.setObjectName(self._name)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.armed = False
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.disarm)
+        self.clicked.connect(self._pressed)
+
+    def set_confirm_text(self, text):
+        self._confirm = text
+        if self.armed:
+            self.setText(text)
+
+    def _restyle(self, name):
+        self.setObjectName(name)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def _pressed(self):
+        if self.armed:
+            self.disarm()
+            self._run()
+            return
+        self.armed = True
+        self.setText(self._confirm)
+        self._restyle("danger")
+        self._timer.start(6000)
+
+    def disarm(self):
+        self._timer.stop()
+        if self.armed:
+            self.armed = False
+            self.setText(self._text)
+            self._restyle(self._name)
 
 
 class ElideLabel(QLabel):

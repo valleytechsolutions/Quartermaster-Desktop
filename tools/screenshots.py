@@ -127,6 +127,7 @@ def main():
     shot("LoRa")
     lora_page = w.pages["LoRa"]
     lora_page.tabs.setCurrentIndex(2)
+    lora_page.messages.choose(next(c["id"] for c in ctl.lora.conversations() if c["label"] == "# LongFast"))
     lora_page.messages.entry.setText("Heading to the water tower, anyone near?")
     lora_page.messages.send()
     ctl.demo_lora.radio._later = [(0, *item[1:]) for item in ctl.demo_lora.radio._later]
@@ -134,6 +135,23 @@ def main():
     lora_page.messages.entry.setText("On my way")
     ctl.hw.take_changes()
     shot("LoRa", "lora-messages")
+    lora_page.messages.show_page(0)
+    lora_page.messages.back()
+    shot("LoRa", "lora-chats")
+    lora_page.messages.show_page(1)
+    shot("LoRa", "lora-you")
+    lora_page.messages.show_page(2)
+    shot("LoRa", "lora-channels")
+    lora_page.messages.show_page(0)
+    lora_page.tabs.setCurrentIndex(3)
+    shot("LoRa", "lora-capture")
+    lora_page.tabs.setCurrentIndex(1)
+    lora_page.packet_show.setCurrentIndex(lora_page.packet_show.findData("nodeinfo"))
+    rows = lora_page.packet_rows
+    if rows:
+        lora_page._packet_picked(next((i for i, p in enumerate(rows) if p.get("raw")), 0), 0)
+    shot("LoRa", "lora-packets")
+    lora_page.packet_show.setCurrentIndex(0)
     lora_page.tabs.setCurrentIndex(0)
 
     page = w.pages["Plan"]

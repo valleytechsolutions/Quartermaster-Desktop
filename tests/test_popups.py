@@ -19,8 +19,11 @@ def app():
 @pytest.fixture(autouse=True)
 def original_theme(app):
     yield
-    theme.apply(theme.DEFAULT)
-    app.setStyleSheet(theme.STYLE)
+    # Only when a test changed it: a new style sheet is worked through every window of the whole run, kept at rest
+    # by conftest, and that takes minutes once there are hundreds of them.
+    if theme.NAME != theme.DEFAULT or app.styleSheet() != theme.STYLE:
+        theme.apply(theme.DEFAULT)
+        app.setStyleSheet(theme.STYLE)
 
 
 def see_through(widget):

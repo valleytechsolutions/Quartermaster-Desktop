@@ -204,6 +204,10 @@ class Controller:
         self.nav_path = ""        # the plan file being driven
         self.roads = None         # roads.RoadNetwork the way back to a plan is found on
         self.voice = None
+        self.progress = None      # plans.Progress of the plan on the Wardrive map: what of it is driven, kept on disk
+        self.progress_kept = []   # and of plans on the map earlier in this drive: taken back too if it is thrown away
+        self.on_plan_end = None   # called with the navigator when directions reach the end: words to say after that
+        self._end_told = None     # the navigator whose end was said
         # Sub-GHz sensors through rtl_433, as Kismet takes them in: one hub for the whole run of the app.
         self.sensor_hub = sensors.SensorHub(mine=self.prefs.get("my_sensors", []), on_follow=self._sensor_follow)
         self.sensor_listener = None
@@ -271,6 +275,7 @@ class Controller:
         if self.airlog is not None:
             self.airlog.stop()      # the aircraft heard so far become a file, uploaded on the next run
         self.stop_wardrive(upload=False)
+        self.keep_progress()        # directions without a wardrive: what was driven of the plan is kept too
         self.stop_recon()
         if self.demo_lora is not None:
             self.demo_lora.stop()
@@ -366,6 +371,7 @@ class Controller:
                 self.airlog.finish()
         self.drive = self._factory()
         self.route, self.heat, self.points, self._last_total, self._heading = [], [], [], 0, None
+        self.progress_kept = []
         self.locator = Locator()
         self.drive.start()
         if self.prefs.get("sensors", "auto") == "auto" and not self.sensors_running():
@@ -413,9 +419,13 @@ class Controller:
         if self.sensor_by_drive:
             self.stop_sensors()
         if not save:
+            self.keep_progress(forget=True)
+            self.progress_kept = []
             self.last_summary = None
             self.route, self.heat, self.points = [], [], []
             return None
+        self.keep_progress()
+        self.progress_kept = []
         self.last_summary = drive.status()
         if upload and self.cfg.get("auto_upload", True) and not self.demo:
             self.uploader.kick()
@@ -521,6 +531,28 @@ class Controller:
             self.gps.drive_along(plan.points)
         return self.nav
 
+    def keep_progress(self, forget=False):
+        """Writes down what is driven of the plan on the Wardrive map, now: a drive stopped, or the app closes.
+        forget: the drive was thrown away, and its networks with it, so what it drove of the plan is taken back, and
+        of the plans on the map earlier in the drive (progress_kept)."""
+        prog = self.progress
+        try:
+            if prog is not None:
+                if prog.fed_by(self.route):
+                    if forget:
+                        prog.forget_drive()
+                    else:
+                        prog.feed(self.route)       # the last few seconds of it too
+                prog.save(every=0)
+            live = {p.file for p in ([prog] + prog.also if prog is not None else [])}
+            for other in self.progress_kept if forget else ():
+                if other.fed_by(self.route):
+                    other.forget_drive(also=False)
+                    if other.file not in live:      # (a plan on the map again, saved with other streets: not its)
+                        other.save(every=0)
+        except Exception:       # a full disk or a folder gone: the drive itself matters more
+            pass
+
     def stop_guidance(self):
         self.nav = None
         self.nav_path = ""
@@ -535,6 +567,17 @@ class Controller:
         nav.update(here[0], here[1], speed if isinstance(speed, (int, float)) else None,
                    track if isinstance(track, (int, float)) else self._heading)
         lines = nav.say()
+        if nav.arrived and self._end_told is not nav:
+            # Said with "the end of the plan" in one go: the voice only keeps the newest line waiting.
+            self._end_told = nav
+            more = ""
+            if self.on_plan_end is not None:
+                try:
+                    more = self.on_plan_end(nav)
+                except Exception:
+                    more = ""
+            if more:
+                lines.append(more)
         if lines and self.voice is not None:
             text = ". ".join(lines)          # said together: the start, and the first turn when it is close
             if self.prefs.get("voice", True):

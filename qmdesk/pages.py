@@ -54,7 +54,7 @@ class ColumnFitter(QObject):
     def _soon(self, *_):
         if not self._pending:
             self._pending = True
-            QTimer.singleShot(0, self.fit)
+            QTimer.singleShot(0, self, self.fit)      # with the fitter as context: dropped if its table goes first
 
     def fit(self):
         self._pending = False

@@ -60,6 +60,9 @@ def windows_go_with_their_test_file():
     app = QApplication.instance()
     if app is None:
         return
+    # What the file's last test left waiting runs first, while its windows are still there.
+    for _ in range(3):
+        app.processEvents()
     for widget in app.topLevelWidgets():
         if widget.parent() is None and widget.property("qm_at_rest"):
             widget.deleteLater()

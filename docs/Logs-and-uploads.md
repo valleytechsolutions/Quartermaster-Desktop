@@ -20,11 +20,13 @@ each taken them.
   come with it.
 - Pick several logs with Ctrl or Shift and press **Open … merged** to see them as one: the same network, aircraft or
   node heard on several drives is one row, with every log it was in.
+- **Upload** sends the picked logs now (see [Upload from the Logs page](#upload-from-the-logs-page)).
 - **Drive report** opens the picked Wi-Fi logs on the [Analyze](Analyze.md) page.
 - **Delete…** (or the Delete key) removes the picked logs, after asking. It says when a log has not been uploaded
   everywhere yet. The log being recorded can't be deleted. Alerts found in a deleted log stay on the
   [Sightings](Sightings.md#past-alerts-stay) map.
 - Right-click a log for the same, and to copy its path.
+- On a portrait screen, **Drive report**, **Export** and **Open folder** are under **More**.
 
 ## The log analyzer
 
@@ -97,5 +99,20 @@ and the state of every log is kept in a ledger.
    (next to API Keys) sends them at once.
 
 Keys are kept on this computer only, in a file only your user can read.
+
+### Upload from the Logs page
+
+The bar above the logs says how the uploads stand: what is being sent and where, how many logs a site still lacks,
+and why the last try failed (no internet, a key refused…) with when the next try is.
+
+- **Tap a log's WiGLE, WDGWars or Wardrift cell** to send that log now. A cell says *✓ sent*, *waiting*,
+  *refused* (tap to try again), *no key* (tap to add one), *queued*, *sending…*, *recording* (the drive is still
+  going) or *—* (that site doesn't take this kind of log). Point at a cell to see what the site said.
+- **Upload** sends the picked logs (Ctrl or Shift picks several). Inside an opened log, **Upload** sends it with the
+  rest of its drive.
+- **Upload all** sends every log a site with a key doesn't have yet. Logs a site refused before get another try.
+
+These work with Automatic uploads off too: then only the logs you ask for go. A note says how it went once they are
+sent. Logs a site already has are never sent to it again.
 
 The same keys show your own numbers on each site on the [Stats](Stats.md) page.

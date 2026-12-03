@@ -195,10 +195,12 @@ class Art:
     def path(self, key):
         """The file for a site's icon ("logo:wigle") or a picture's address, or None while there is none."""
         f = self._file(key)
-        fresh = f is not None and f.exists() and self.clock() - f.stat().st_mtime < KEEP
+        there = f is not None and f.exists()
+        fresh = there and self.clock() - f.stat().st_mtime < KEEP
         if not fresh:
             self._start(key)
-        return f if f is not None and f.exists() else None
+        # What was there before the fetch started: a fetch that ends at once must not change the answer mid-call.
+        return f if there else None
 
     def logo(self, service):
         if self.own is not False:

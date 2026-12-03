@@ -1,6 +1,7 @@
 """Turning the screen (display.py, rotation.py) and every page fitting a portrait, landscape or small screen."""
 
 import os
+import sys
 import time
 
 import pytest
@@ -492,3 +493,36 @@ def test_log_analyzer_fits_every_shape(app, tmp_path):
     finally:
         w.close()
         app.setStyleSheet("")
+
+
+def test_a_turned_screen_never_reaches_a_deleted_window(app, tmp_path, monkeypatch):
+    """The screens outlive every window. Each window's Rotation used to hang a lambda on screen.geometryChanged that
+    was never let go: once that window was deleted, a turn of the screen still ran it and reached the deleted
+    window (an access violation inside Qt on Windows). Now the connection goes with the window."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    w = window_with(tmp_path, app)
+    rot = w.rotation
+    fitted = []
+    rot.fit_window = lambda: fitted.append(True)
+    screen = app.primaryScreen()
+    screen.geometryChanged.emit(screen.geometry())
+    assert rot.fit_timer.isActive()
+    rot.fit_timer.stop()
+    w.ctl.close()
+    w.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda *exc: errors.append(exc[1]))
+    calls = []
+    sentinel = window_with(tmp_path / "next", app)       # a live window still hears the screen
+    sentinel.rotation.fit_window = lambda: calls.append(True)
+    try:
+        screen.geometryChanged.emit(screen.geometry())
+        end = time.time() + 0.6
+        while time.time() < end:
+            app.processEvents()
+            time.sleep(0.01)
+        assert calls == [True] and fitted == [] and errors == []
+    finally:
+        sentinel.close()
+        sentinel.ctl.close()

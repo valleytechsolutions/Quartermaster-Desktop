@@ -1,14 +1,14 @@
-name: wincrash-experiment   # temporary: finding a Windows-only access violation; removed before merge
+name: wincrash-experiment   # temporary: checking the Windows access violation is gone; removed before merge
 on:
   pull_request:
 jobs:
   probe:
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        rep: [1, 2, 3, 4, 5, 6]
+        rep: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -17,13 +17,4 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
       - run: python -m pip install -r requirements.txt pytest
-      - name: Tests under the debugger
-        shell: pwsh
-        run: |
-          $cdb = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe" -ErrorAction SilentlyContinue
-          if (-not $cdb) { $cdb = Get-ChildItem -Recurse -Filter cdb.exe "C:\Program Files (x86)\Windows Kits" -ErrorAction SilentlyContinue | Select-Object -First 1 }
-          Write-Host "cdb: $($cdb.FullName)"
-          $py = (Get-Command python).Source
-          & $cdb.FullName -G -lines -c "sxd ibp; sxd eh; sxd clr; sxd ld; sxe -c `".echo QMCRASH; kn 80; .echo QMEND; q`" av; g" $py -m pytest -v -p no:cacheprovider -p no:faulthandler tests > cdb.txt 2>&1
-          Get-Content cdb.txt | Select-String -Pattern "PASSED|SKIPPED" -NotMatch | Select-Object -Last 150
-          Get-Content cdb.txt | Select-String -Pattern "PASSED|FAILED" | Select-Object -Last 3
+      - run: python -m pytest -q -p no:cacheprovider tests

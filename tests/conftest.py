@@ -68,9 +68,8 @@ def windows_go_with_their_test_file():
     for widget in app.topLevelWidgets():
         if widget.parent() is None and widget.property("qm_at_rest"):
             widget.deleteLater()
-    # Deleting a window lets go of more than the window: a QScroller, for one, schedules its own deletion when its
-    # viewport goes. Those are flushed here as well, so nothing of a deleted window is left to go at some later,
-    # unrelated moment (on Windows that left a later test to crash inside Qt).
+    # Whatever a deleted window lets go of with deleteLater() of its own goes now too, not at some later moment in
+    # an unrelated test.
     for _ in range(3):
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         app.processEvents()

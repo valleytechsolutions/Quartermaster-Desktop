@@ -81,6 +81,11 @@ class Rotation(QObject):
         self.confirm = None
         self.auto_timer = QTimer(self)
         self.auto_timer.timeout.connect(self._follow)
+        # A turned screen is fitted to a moment later, by a timer of this object's own: it goes with the window.
+        self.fit_timer = QTimer(self)
+        self.fit_timer.setSingleShot(True)
+        self.fit_timer.setInterval(300)
+        self.fit_timer.timeout.connect(lambda: self.fit_window())
         # However the screen turned (here, the desktop's own auto-rotate, or its settings), keep the window on it.
         from PySide6.QtGui import QGuiApplication
         app = QGuiApplication.instance()
@@ -90,7 +95,12 @@ class Rotation(QObject):
             app.screenAdded.connect(self._watch)
 
     def _watch(self, screen):
-        screen.geometryChanged.connect(lambda *_: QTimer.singleShot(300, self.fit_window))
+        # Connected to a method of this object, not a lambda: the screens outlive the window, and Qt drops a
+        # connection to an object once it is deleted, where a lambda would still be called and reach a deleted one.
+        screen.geometryChanged.connect(self._screen_changed)
+
+    def _screen_changed(self, *_):
+        self.fit_timer.start()
 
     # The choice
     @property

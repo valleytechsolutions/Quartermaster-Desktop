@@ -13,9 +13,9 @@ import tempfile
 import threading
 import time
 
-from quartermaster import accounts, adsb, config, flasher, mesh, tones, uploads, wigle
+from quartermaster import accounts, adsb, config, flasher, mesh, recon, tones, uploads, wigle
 from quartermaster.engine import DEFAULT_ROOT, Wardrive
-from quartermaster.recon_engine import Recon as EngineRecon
+from quartermaster.recon_engine import ACTIVE_SECONDS, Recon as EngineRecon
 from quartermaster.tracker import BLE, BT, WIFI
 
 from . import enginefit, sdrset, sdrtools, sensors
@@ -45,6 +45,37 @@ class Recon(EngineRecon):
         if len(self._cache) > self.CACHE_LIMIT:
             self._cache.clear()
         return super().classify(transport, item)
+
+    def device_list(self, show_all=False, sort="threat", histories=True):
+        """The engine's list, a copy of each device. histories=False copies the signal history of flagged devices
+        only: the Recon page reads it for them alone, and copying the last 60 readings of 3,000 devices every
+        second was most of what the page cost."""
+        if histories:
+            return super().device_list(show_all, sort)
+        with self.lock:
+            items = []
+            for d in self.devices.values():
+                if d.get("category"):
+                    items.append(dict(d, rssi_history=list(d["rssi_history"])))
+                elif show_all:
+                    items.append(dict(d, rssi_history=()))
+        now = self.clock()
+        if sort == "signal":
+            items.sort(key=lambda d: d.get("rssi") if d.get("rssi") is not None else -999, reverse=True)
+        elif sort == "recent":
+            items.sort(key=lambda d: d["last_seen"], reverse=True)
+        else:
+            items.sort(key=lambda d: (now - d["last_seen"] < ACTIVE_SECONDS, d.get("follow", False),
+                                      d.get("confidence", 0), recon.PRIORITY.get(d.get("category"), 0),
+                                      d.get("rssi") or -999), reverse=True)
+        return items
+
+    def heard_since(self, when):
+        """(transport, address, rssi, last heard) of each device heard at or after `when`: what the locator needs,
+        without copying every device."""
+        with self.lock:
+            return [(d["transport"], d["address"], d.get("rssi"), d["last_seen"]) for d in self.devices.values()
+                    if d.get("last_seen", 0) >= when]
 
 
 def distance_m(a, b):
@@ -597,12 +628,15 @@ class Controller:
                 at = self.place_at(d.last_seen) or here
                 self.locator.add((d.kind, d.mac), d.kind, at[0], at[1], d.rssi, d.last_seen)
         if self.recon_running:
-            for d in self.recon.device_list(show_all=True, sort="recent"):
-                if wall - d["last_seen"] > 2.5:
-                    break
-                at = self.place_at(d["last_seen"]) or here
-                self.locator.add((d["transport"], d["address"]), d["transport"], at[0], at[1], d.get("rssi"),
-                                 d["last_seen"])
+            heard = getattr(self.recon, "heard_since", None)
+            if heard is not None:
+                fresh = heard(wall - 2.5)
+            else:
+                fresh = [(d["transport"], d["address"], d.get("rssi"), d["last_seen"])
+                         for d in self.recon.device_list(show_all=True) if wall - d["last_seen"] <= 2.5]
+            for transport, address, rssi, seen in fresh:
+                at = self.place_at(seen) or here
+                self.locator.add((transport, address), transport, at[0], at[1], rssi, seen)
 
     def where(self, key, urgent=False):
         """The estimated place of a device, with its bearing and distance from here: None until heard."""
@@ -724,7 +758,7 @@ class Controller:
         """Everything heard lately that can be hunted, strongest first: Recon's devices, else the wardrive's."""
         now, found = time.time(), []
         if self.recon_running:
-            for d in self.recon.device_list(show_all=True, sort="signal")[:limit]:
+            for d in self.recon.device_list(show_all=True, sort="signal", histories=False)[:limit]:
                 found.append({"key": (d["transport"], d["address"]), "name": d.get("name") or "",
                               "address": d["address"], "type": "Wi-Fi" if d["transport"] == "wifi" else "Bluetooth",
                               "label": d.get("label") or "", "rssi": d.get("rssi"), "age": now - d["last_seen"],

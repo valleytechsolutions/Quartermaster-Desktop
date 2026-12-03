@@ -19,6 +19,8 @@ from .charts import Bars, Punchcard, Ring, SignalTrace, Timeline, category_color
 from .widgets import EmptyHint, Reflow, StatCard, button, card, label
 
 RESCAN_S = 20.0
+SAVE_EVERY_S = 300.0        # the cache file is written at most this often while a log keeps growing
+WORKER_LINES = 20000        # a choice of more log lines than this is worked out in a worker thread
 ROW = Qt.ItemDataRole.UserRole + 1
 
 
@@ -140,6 +142,7 @@ def section(title):
 
 class HistoryView(QWidget):
     built = Signal(object, object)          # history, error
+    prepared = Signal(object, object)       # reconlog.Prepared, its turn number
 
     def __init__(self, ctl, parent=None):
         super().__init__(parent)
@@ -154,6 +157,11 @@ class HistoryView(QWidget):
         self._checked = 0.0
         self._narrow = None
         self.built.connect(self._built)
+        self.prepared.connect(self._prepared)
+        self._cache = None
+        self._cache_lock = threading.Lock()
+        self._saved_at = 0.0
+        self._turn = 0
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 8, 0, 0)
@@ -317,17 +325,34 @@ class HistoryView(QWidget):
 
         def work():
             try:
-                history, error = reconlog.build(root), None
+                history, error = self._build(root), None
             except Exception as exc:        # a broken log must never take the window down
                 history, error = None, exc
             self.built.emit(history, error)
 
         threading.Thread(target=work, daemon=True, name="recon-history").start()
 
+    def _build(self, root):
+        """The logs read again, with what each one gave kept in memory between reads: only a grown or new log is
+        read, and the cache file is written when a log was added or at most every few minutes."""
+        with self._cache_lock:
+            if self._cache is None or self._cache_root != str(root):
+                self._cache = reconlog.Cache(reconlog.cache_path(root))
+                self._cache_root = str(root)
+            known = set(self._cache.files)
+            history = reconlog.build(root, cache=self._cache, save=False)
+            now = time.monotonic()
+            if self._cache.dirty and (set(self._cache.files) != known or now - self._saved_at >= SAVE_EVERY_S):
+                self._cache.save()
+                self._saved_at = now
+            return history
+
+    _cache_root = None
+
     def load_now(self):
         """The same as load(), on this thread: for tests and the screenshot script."""
         self._sig = self._signature()
-        self._built(reconlog.build(self.ctl.root), None)
+        self._built(self._build(self.ctl.root), None)
 
     def _built(self, history, error):
         self._loading = False
@@ -375,10 +400,33 @@ class HistoryView(QWidget):
         if self.history is None:
             return
         what, value = self.scope.currentData() or ("all", None)
-        self.view = self.history.view(session=value if what == "session" else None,
-                                      kind=value if what == "kind" else None, category=self.category)
-        v = self.view
-        t = v.totals()
+        args = dict(session=value if what == "session" else None, kind=value if what == "kind" else None,
+                    category=self.category)
+        self._turn += 1
+        turn, history = self._turn, self.history
+        if reconlog.line_count(history, args["session"], args["kind"]) <= WORKER_LINES:
+            self._prepared(reconlog.Prepared(history, **args), turn)
+            return
+        # Months of logs: worked out away from the window, which keeps what it shows until the new numbers come.
+        if self._shown_args != (args["session"], args["kind"], args["category"]):
+            # A new choice, not the same one with a few new lines: say the numbers are on their way.
+            self.summary.setText("Working out %s…" % ("every log" if what == "all" else "this choice"))
+
+        def work():
+            try:
+                ready = reconlog.Prepared(history, **args)
+            except Exception:           # pragma: no cover - a broken log line must never take the window down
+                ready = None
+            self.prepared.emit(ready, turn)
+
+        threading.Thread(target=work, daemon=True, name="recon-history-view").start()
+
+    def _prepared(self, ready, turn):
+        if ready is None or turn != self._turn:
+            return                      # a newer choice is on its way
+        self.view = ready.view
+        self._shown_args = ready.args
+        t = ready.totals
         if self.category:
             self.b_kind.setText("Only %s  ✕" % plural(self.category))
         self.b_kind.setVisible(bool(self.category))
@@ -391,37 +439,38 @@ class HistoryView(QWidget):
                 reconlog.when_text(t["last"])))
         else:
             self.summary.setText("Nothing flagged in this choice.")
-        self.s_sessions.set(t["sessions"], "%d with something flagged" % len({sid for _l, sid in v.lines}))
+        self.s_sessions.set(t["sessions"], "%d with something flagged" % ready.flagged_sessions)
         self.s_devices.set(t["devices"], "%d Wi-Fi · %d Bluetooth" % (t["wifi"], t["ble"]))
         self.s_alerts.set(t["alerts"], "%d strong signature%s" % (t["strong"], "" if t["strong"] == 1 else "s"))
         self.s_repeat.set(t["repeat"], "On more than one session")
         self.s_close.set(t["close"], "Within a few metres")
         self.s_time.set(reconlog.span_text(t["watched"]), "%d following you" % t["following"])
-
-        cats = v.categories() if self.category is None else \
-            self.history.view(session=value if what == "session" else None,
-                              kind=value if what == "kind" else None).categories()
+        cats = ready.categories
         self.ring.set([(plural(c), n, category_color(c) if self.category in (None, c) else theme.LINE)
                        for c, n in cats[:9]] +
                       ([("Other kinds", sum(n for _c, n in cats[9:]), theme.MUTED)] if len(cats) > 9 else []),
                       "{:,}".format(sum(n for _c, n in cats)), "flagged")
-        self.punch.set(v.punchcard())
-        busy = v.busiest()
+        self.punch.set(ready.punchcard)
+        busy = ready.busiest
         self.busiest.setText("Busiest hour: %s %02d:00, %d device%s heard." % (
             busy[0], busy[1], busy[2], "" if busy[2] == 1 else "s") if busy else "")
-        bins, step = v.timeline()
+        bins, step = ready.timeline
         self.timeline.set(bins, step)
         self.close_bars.set([(name, n, color, "%s: best signal %s" % (
             name, "%d dBm or stronger" % floor if floor > -200 else "under -78 dBm"))
-            for (name, n, floor), color in zip(v.closeness(), (theme.GREEN, theme.SIG_MID, theme.AMBER, theme.RED))])
+            for (name, n, floor), color in zip(ready.closeness, (theme.GREEN, theme.SIG_MID, theme.AMBER, theme.RED))])
+        self._ranked = ready.ranked
         self._fill_devices()
+
+    _ranked = ()
+    _shown_args = None
 
     def _fill_devices(self):
         keep = self.picked_key
         self.devices.blockSignals(True)
         self.devices.clear()
         chosen = None
-        for d in self.view.ranked(300):
+        for d in self._ranked:
             item = QListWidgetItem("%s %s" % (d.kind, d.title))
             item.setData(ROW, d)
             item.setToolTip("%s\n%s\n%s" % (d.kind, d.title, d.confidence))

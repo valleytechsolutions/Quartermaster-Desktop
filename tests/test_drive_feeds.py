@@ -103,8 +103,8 @@ def test_wardrive_map_shows_planes_and_lora_with_their_bars(app, tmp_path):
         run(app, 3, window)
         assert ctl.sky is not None and ctl.sky_by_drive is ctl.drive
         assert page.sky_bar.isVisible() and page.mesh_bar.isVisible()
-        assert len(page.map.planes) == 7 and page.map.nodes
-        assert page.sky_bar.values[0] == ("7", "now") and page.sky_bar.values[1][1] == "logged"
+        assert len(page.map.planes) == 8 and page.map.nodes
+        assert page.sky_bar.values[0] == ("8", "now") and page.sky_bar.values[1][1] == "logged"
         assert page.mesh_bar.values[1][1] == "nodes" and int(page.mesh_bar.values[1][0]) == len(page.map.nodes)
         for size in ((960, 600), (600, 960), (1280, 800)):
             window.resize(*size)

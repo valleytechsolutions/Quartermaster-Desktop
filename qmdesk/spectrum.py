@@ -6,6 +6,7 @@ Nothing is ever sent: an RTL-SDR stick cannot transmit, and rtl_power only measu
 """
 
 from collections import deque
+import json
 import math
 import os
 from pathlib import Path
@@ -35,6 +36,9 @@ STOP_WAIT = 2.0
 PASS_WAIT = 0.25             # told to stop once, rtl_power first finishes its pass across the band
 UNPLUGGED = "The RTL-SDR stick was unplugged"
 
+AUTO = "auto"                # a band with no one mode: Listen picks one by the frequency, as for your own range
+NEW_OVER_DB = 10.0           # a signal this much stronger than the clean place had there is new
+SWEEP_BANDS = ("sweep1", "sweep2", "sweep3")
 # key, name, start MHz, end MHz, the mode Listen hears it in (None: nothing to hear), channel spacing in Hz
 BANDS = (("fm", "FM radio", 88.0, 108.0, "wbfm", 100_000),
          ("air", "Airband", 118.0, 137.0, "am", 25_000),
@@ -46,7 +50,12 @@ BANDS = (("fm", "FM radio", 88.0, 108.0, "wbfm", 100_000),
          ("frs", "FRS / GMRS", 462.5, 467.8, "fm", 12_500),
          ("ism868", "868 MHz ISM", 863.0, 870.0, "fm", 5_000),
          ("ism915", "915 MHz ISM", 902.0, 928.0, "fm", 5_000),
-         ("adsb", "ADS-B 1090", 1085.0, 1095.0, None, 0))
+         ("adsb", "ADS-B 1090", 1085.0, 1095.0, None, 0),
+         # Counter-surveillance: wide sweeps for a hidden transmitter (a bug, a tracker, a wireless camera). Mark
+         # a room you trust as clean, then sweep the one you do not: what is new stands out (see Clean below).
+         ("sweep1", "Bug sweep 1", 25.0, 525.0, AUTO, 0),
+         ("sweep2", "Bug sweep 2", 525.0, 1025.0, AUTO, 0),
+         ("sweep3", "Bug sweep 3", 1025.0, 1525.0, AUTO, 0))
 CUSTOM = "custom"
 BAND = {key: (name, lo, hi, mode, raster) for key, name, lo, hi, mode, raster in BANDS}
 
@@ -238,6 +247,76 @@ def find_peaks(row, freqs, limit=PEAKS, over=PEAK_OVER_DB, reach=PEAK_REACH):
     return found
 
 
+def new_signals(row, clean, freqs, limit=PEAKS, over=NEW_OVER_DB, reach=PEAK_REACH):
+    """What is on the air now that was not in the clean place: signals at least `over` dB stronger than the clean
+    sweep had at their frequency, and clear of the noise. Strongest rise first: [{"hz", "db", "over" (dB above the
+    clean sweep), "cell"}]. The same shape as find_peaks, so the list shows either."""
+    if row is None or clean is None or len(row) != len(clean) or len(row) < 3:
+        return []
+    floor = noise_floor(row)
+    rise = np.asarray(row, dtype=float) - np.asarray(clean, dtype=float)
+    found, taken = [], np.zeros(len(row), dtype=bool)
+    for i in np.argsort(rise)[::-1]:
+        if rise[i] < over or len(found) >= limit:
+            break
+        if row[i] - floor < PEAK_OVER_DB:
+            continue                    # louder than the clean place, but still lost in the noise
+        a, b = max(0, i - reach), min(len(row), i + reach + 1)
+        if row[i] < row[a:b].max() or taken[a:b].any():
+            continue
+        taken[i] = True
+        found.append({"hz": float(freqs[i]), "db": float(row[i]), "over": float(rise[i]), "cell": int(i)})
+    return found
+
+
+class Clean:
+    """The sweeps of places marked clean, one for each range and slice width, kept in a small file so a room swept
+    yesterday can be compared with today. What is kept is the strongest each slice was while it was marked (the
+    peaks held), so a signal that comes and goes there is not taken for new."""
+
+    def __init__(self, path=None):
+        self.path = Path(path) if path else None
+        self.kept = {}              # key -> {"saved": epoch, "db": [..]}
+        if self.path is not None:
+            try:
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    self.kept = {k: v for k, v in data.items() if isinstance(v, dict) and isinstance(v.get("db"), list)}
+            except (OSError, ValueError):
+                pass
+
+    @staticmethod
+    def key(lo, hi, bin_hz, count):
+        return "%d-%d-%d-%d" % (int(lo), int(hi), int(bin_hz), int(count))
+
+    def get(self, lo, hi, bin_hz, count):
+        """(the clean sweep as an array, when it was marked) for this range, or (None, None)."""
+        item = self.kept.get(self.key(lo, hi, bin_hz, count))
+        if not item or len(item["db"]) != count:
+            return None, None
+        return np.asarray(item["db"], dtype=float), item.get("saved")
+
+    def mark(self, lo, hi, bin_hz, row, now=None):
+        self.kept[self.key(lo, hi, bin_hz, len(row))] = {"saved": now if now is not None else time.time(),
+                                                         "db": [round(float(v), 2) for v in row]}
+        self._save()
+
+    def forget(self, lo, hi, bin_hz, count):
+        if self.kept.pop(self.key(lo, hi, bin_hz, count), None) is not None:
+            self._save()
+
+    def _save(self):
+        if self.path is None:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_name("." + self.path.name)
+            tmp.write_text(json.dumps(self.kept, separators=(",", ":")), encoding="utf-8")
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
+
+
 def snap(hz, raster=0):
     """The channel a peak belongs to: the nearest step of the band's channel spacing, or the nearest kHz."""
     raster = raster or 1000
@@ -252,7 +331,7 @@ def mhz_text(hz):
 
 def tune_for(hz, band=CUSTOM):
     """(frequency text, mode) to hear a peak with Listen, or (None, None) for a band with nothing to hear."""
-    if band in BAND:
+    if band in BAND and BAND[band][3] != AUTO:
         _name, _lo, _hi, mode, raster = BAND[band]
         if mode is None:
             return None, None

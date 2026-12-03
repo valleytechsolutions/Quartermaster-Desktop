@@ -7,7 +7,7 @@
 - [Wardrive](Wardrive.md)
 - [Recon and Foxhunt](Recon-and-Foxhunt.md)
 - [What it detects](Detections.md)
-- [ADS-B and RTL-SDR](RTL-SDR.md)
+- [RTL-SDR](RTL-SDR.md)
   - [Aircraft](Aircraft.md)
   - [Radio](Listen.md)
   - [Sensors](Sensors.md)

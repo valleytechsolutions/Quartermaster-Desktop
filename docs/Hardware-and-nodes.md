@@ -15,7 +15,7 @@ The **Hardware** page shows:
 - **GPS**: the fix and every port that looks like a GPS.
 - **Bluetooth**: every radio, built-in or USB.
 - **Aircraft radio**: RTL-SDR sticks, and whether a decoder (readsb or dump1090) is installed. The
-  [Stick](RTL-SDR.md#stick) tab of the ADS-B page checks a stick and holds its settings.
+  [Stick](RTL-SDR.md#stick) tab of the RTL-SDR page checks a stick and holds its settings.
 - **LoRa**: Meshtastic and MeshCore radios on USB, what they listen on, and how many nodes they heard. See
   [LoRa](LoRa.md).
 - **ESP32 nodes**: boards plugged in, with a button to the Nodes page.

@@ -30,7 +30,7 @@ THEMES = {
         "OK_BG": "#0f2a1c", "OK_LINE": "#1d5a38", "WARN_BG": "#2e2208", "WARN_LINE": "#6b4d07",
         "BAD_BG": "#2e0d12", "BAD_LINE": "#6b1d27", "DANGER_BG": "#3a1016", "DANGER_HOVER": "#4a141c",
         "SIG_MID": "#f5b301", "MARK_EDGE": "#1a1300", "PLAN": "#c38bff",
-        "ALTITUDE": ("#2fd27a", "#b7e34a", "#ffd400", "#ff9a1f", "#ff5ad1", "#a77bff"),
+        "ALTITUDE": ("#33d6e0", "#b7e34a", "#ffd400", "#ff9a1f", "#ff5ad1", "#a77bff"),
         "MAP_BG": "#0e1118", "MAP_EMPTY": "#10141c", "MAP_GRID": "#1a1f2b", "RADAR_IN": "#141a12",
         "RADAR_OUT": "#0b0d0b", "TILE_SHADE": 120,
         "MAP": {"land": "#151a22", "green": "#17271e", "water": "#0f2a40", "waterline": "#1a4566",
@@ -185,10 +185,10 @@ def palette(key):
     # The two LoRa mesh networks: Meshtastic green and MeshCore orange, darker on a light theme.
     t.setdefault("MESHTASTIC", "#67ea94" if t["dark"] else "#16834a")
     t.setdefault("MESHCORE", "#ff9a1f" if t["dark"] else "#b25c00")   # how bright the heat map is: the night theme turns it down
-    # Military and other state aircraft: one colour of their own, apart from the height colours.
-    t.setdefault("MILITARY", t["CYAN"])
-    # Aircraft by height, low to high: green, lime, yellow, orange, pink, violet.
-    t.setdefault("ALTITUDE", tuple(t[k] for k in ("GREEN", "LIME", "YELLOW", "ORANGE", "PINK", "VIOLET")))
+    # Military and other state aircraft: green, a colour of their own, apart from the type and height colours.
+    t.setdefault("MILITARY", t["GREEN"])
+    # Aircraft by height, low to high: cyan, lime, yellow, orange, pink, violet (green is military's).
+    t.setdefault("ALTITUDE", tuple(t[k] for k in ("CYAN", "LIME", "YELLOW", "ORANGE", "PINK", "VIOLET")))
     t.setdefault("MAP_BG", mix(t["MAP"]["land"], t["BG"], 0.45))
     t.setdefault("MAP_EMPTY", mix(t["MAP"]["land"], t["BG"], 0.7))
     t.setdefault("MAP_GRID", mix(t["LINE"], t["MAP_EMPTY"], 0.55))

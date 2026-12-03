@@ -144,7 +144,8 @@ class Controller:
                                  on_change=self.hw.add_change, gps_source=lambda: self.cfg.get("gps_source", "auto"),
                                  enabled=bool(self.prefs.get("lora", True)), max_hdop=self.cfg.get("gps_max_hdop") or None,
                                  messages_path=None if demo else PREFS_PATH.with_name("lora-messages.json"),
-                                 hosts=self.prefs.get("lora_hosts", []))
+                                 hosts=self.prefs.get("lora_hosts", []), capture=self._lora_capture(),
+                                 keys=self.prefs.get("lora_keys", []))
             if demo:
                 self.lora.scanning = False
                 self.demo_lora = lora.DemoLora(self.lora, self.gps)
@@ -156,6 +157,7 @@ class Controller:
         self.sky = None
         self.sky_by_drive = None   # the wardrive the aircraft viewer was opened for, to show planes on its map
         self._sky_declined = None  # the wardrive whose planes were turned off on the Aircraft page
+        self._sky_resume = False   # the RTL-SDR tab was listening when a wardrive took its stick: back after it
         self.last_summary = None
         self.route = []           # [(lat, lon, found_here)]
         self.heat = []            # [(lat, lon, weight)]
@@ -183,10 +185,16 @@ class Controller:
         # Listen: rtl_fm on a free RTL-SDR stick, receive only (listen.py).
         self.listener = None
         self.listen_note = ""
-        # The other tools of the ADS-B tab (sdrtools.py): the spectrum scan, the stick's own check, and lines about
+        # The other tools of the RTL-SDR tab (sdrtools.py): the spectrum scan, the stick's own check, and lines about
         # a stick that changed hands. What the Stick tab sets is used by every tool, the engine's rtl_adsb too.
         self.spectrum, self.spectrum_note, self.stick_job, self.stick_notes = None, "", None, []
+        if not demo:
+            self._sdr_defaults()
         sdrset.load(self.prefs)
+        # The aircraft the RTL-SDR tab hears outside a wardrive, saved for WDGWars and Wardrift (airlog.py). A
+        # wardrive logs its own.
+        from .airlog import AirLog
+        self.airlog = None if demo else AirLog(self.logs_dir, self._sky_to_log, self.gps_fix)
 
     # Life
     def start(self):
@@ -199,10 +207,19 @@ class Controller:
             self.nodes.start()
         if not self.demo:
             self.uploader.start()
+        if self.airlog is not None:
+            self.airlog.start()
         if self.lora is not None:
             self.lora.start()
         if self.demo_lora is not None:
             self.demo_lora.start()
+
+    def _lora_capture(self):
+        """The Capture tab's settings; the region is first guessed from the country, as the Wi-Fi channels are."""
+        from . import lorapipe
+        region = self.prefs.get("lorapipe_region") or lorapipe.region_for(self.cfg.get("country"))
+        return {"region": region, "mode": self.prefs.get("lorapipe_mode", "hop"),
+                "channel": self.prefs.get("lorapipe_channel", ""), "dwell": self.prefs.get("lorapipe_dwell", 30)}
 
     def _set_wifi_country(self):
         from . import country
@@ -224,6 +241,8 @@ class Controller:
         if self.sky is not None:
             self.sky.stop()
             self.sky = None
+        if self.airlog is not None:
+            self.airlog.stop()      # the aircraft heard so far become a file, uploaded on the next run
         self.stop_wardrive(upload=False)
         self.keep_progress()        # directions without a wardrive: what was driven of the plan is kept too
         self.stop_recon()
@@ -316,6 +335,9 @@ class Controller:
             self.stop_recon()
         if self.cfg.get("adsb", "auto") is not False:
             self._free_first_stick()
+            if self.airlog is not None:
+                # Before the drive starts: it finishes every aircraft journal it finds, and logs the planes now.
+                self.airlog.finish()
         self.drive = self._factory()
         self.route, self.heat, self.points, self._last_total, self._heading = [], [], [], 0, None
         self.progress_kept = []
@@ -335,8 +357,10 @@ class Controller:
             except Exception:
                 st = {}
             if not st.get("shared") and getattr(sky, "proc", None) is not None:
-                # The Aircraft page's own rtl_adsb: the viewer comes back on the drive's receiver (_follow_drive_sky).
+                # The Aircraft page's own rtl_adsb: the viewer comes back on the drive's receiver (_follow_drive_sky),
+                # and listening on its own stick comes back when the drive ends (stop_wardrive).
                 self.sky, self.sky_by_drive = None, None
+                self._sky_resume = True
                 try:
                     sky.stop()
                 except Exception:
@@ -353,6 +377,7 @@ class Controller:
             self.sky_close()        # before the receiver it reads from goes
         made = [] if save else self._drive_files(drive)
         drive.stop(save=save)
+        self._resume_sky()
         if made:
             # Thrown away: its alerts must not stay on the Sightings map either.
             try:
@@ -626,8 +651,43 @@ class Controller:
             self.sky_by_drive = None    # asked for on the Aircraft page: it stays after the drive
         return self.sky
 
+    SDR_DEFAULTS = 1
+
+    def _sdr_defaults(self):
+        """Once per install: aircraft are heard at the most gain. Left on the tuner's own (automatic), rtl_adsb
+        hears a fraction of the planes, and many never send a position it can decode. A gain picked on the Stick
+        tab after this stays as it is."""
+        if (self.prefs.get("sdr_defaults", 0) or 0) >= self.SDR_DEFAULTS:
+            return
+        if sdrset.clean_gain(self.prefs.get("adsb_gain", "max")) == "auto":
+            self.prefs.set("adsb_gain", "max")
+        self.prefs.set("sdr_defaults", self.SDR_DEFAULTS)
+
+    def _sky_to_log(self):
+        """The viewer whose aircraft the RTL-SDR tab keeps itself: its own, never one a wardrive opened or one
+        reading a wardrive's receiver (that wardrive logs them)."""
+        sky = self.sky
+        if sky is None or self.sky_by_drive is not None or not self.prefs.get("sky_log", True):
+            return None
+        if self.wardriving and getattr(self.drive, "aircraft", None) is not None:
+            return None
+        return sky
+
+    def _resume_sky(self):
+        """The RTL-SDR tab listened before the wardrive took the stick: it listens again, on its own stick, and its
+        planes are saved for WDGWars and Wardrift again (AirLog). The receiver retries until the drive's lets go."""
+        resume, self._sky_resume = self._sky_resume, False
+        if resume and self.sky is None and not self.demo and self.cfg.get("adsb", "auto") is not False:
+            try:
+                self.sky_open()
+            except Exception:
+                from quartermaster import faults
+                faults.note("Listening for aircraft again after the wardrive")
+
     def sky_close(self, by_user=False):
         sky, self.sky = self.sky, None
+        if by_user:
+            self._sky_resume = False
         if by_user and self.wardriving:
             self._sky_declined = self.drive     # not opened again for this drive's map
         self.sky_by_drive = None
@@ -1177,12 +1237,16 @@ class DemoSky:
         lat, lon = DEMO_START
         rnd = random.Random(5)
         self.seen = {}
-        for i, flight in enumerate(("DAL1432", "SWA2218", "N172QM", "UAL587", "AAL902", "FDX3301", "RCH871")):
+        # One of each kind the map colours: airliners, a Cessna, a business jet, a helicopter and a C-17.
+        kinds = {"N172QM": "A1", "EJA512": "A2", "N911LH": "A7", "FDX3301": "A5", "RCH871": "A5"}
+        for i, flight in enumerate(("DAL1432", "SWA2218", "N172QM", "UAL587", "EJA512", "N911LH", "FDX3301",
+                                    "RCH871")):
             # The last one is a US Air Force C-17, in the military address block, to show how they stand out.
             code = "ae%04x" % rnd.randrange(1 << 16) if flight.startswith("RCH") else "a%05x" % rnd.randrange(1 << 20)
             self.seen[code] = DemoPlane(code, flight, lat + rnd.uniform(-0.25, 0.25), lon + rnd.uniform(-0.3, 0.3),
                                         rnd.uniform(0, 360), rnd.choice([3500, 11000, 24000, 36000, 41000, 1800]),
                                         rnd.uniform(120, 470))
+            self.seen[code].category = kinds.get(flight, "A3")
         self._at = time.monotonic()
 
     def start(self):

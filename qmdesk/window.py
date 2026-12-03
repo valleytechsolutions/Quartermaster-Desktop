@@ -18,7 +18,7 @@ from . import theme
 from .boot import ASSETS, BootScreen
 from .hwpages import HardwarePage, NodesPage
 from .pages import AboutPage, LogsPage
-from .sdrpage import NAME as SDR, SdrPage
+from .sdrpage import ALIASES as SDR_ALIASES, NAME as SDR, SdrPage
 from .lorapage import LoraPage
 from .analyzepage import AnalyzePage
 from .foxhunt import FoxhuntPage
@@ -31,7 +31,7 @@ from .wardrive import WardrivePage
 from .widgets import Banner, BatteryChip, Chip, ElideLabel, fmt_time, is_square, label, shape_of
 
 NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "✛", FoxhuntPage),
-       (SDR, "✈", SdrPage), ("LoRa", "⌇", LoraPage), ("Plan", "⤳", PlanPage),
+       (SDR, "≋", SdrPage), ("LoRa", "⌇", LoraPage), ("Plan", "⤳", PlanPage),
        ("Analyze", "▦", AnalyzePage), ("Sightings", "⌖", SightingsPage), ("Logs", "≡", LogsPage),
        ("Stats", "▲", StatsPage),
        ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),
@@ -51,12 +51,14 @@ KEYS = (("Anywhere", (("F5", "Start or stop the wardrive"), ("Alt+1 … Alt+0", 
 
 
 class Pages(dict):
-    """The pages of the side bar, by name. A tab of the ADS-B page is found under its own name too (Aircraft,
+    """The pages of the side bar, by name. A tab of the RTL-SDR page is found under its own name too (Aircraft,
     Radio, Spectrum, Sensors, Stick, and Listen as Radio was called), so that what asked for one of them when each
     was a page of its own still gets it. Going through the pages gives the side bar's only."""
 
     def tab(self, name):
         hub = dict.get(self, SDR)
+        if hub is not None and name in SDR_ALIASES:
+            return hub          # the side bar item under the name it had before
         return hub.page_named(name) if hub is not None and isinstance(name, str) else None
 
     def __missing__(self, name):
@@ -429,7 +431,7 @@ class MainWindow(QMainWindow):
         """Tell every page the shape it has to fill: wide, narrow (portrait) or short."""
         shape = shape_of(self.stack.width(), self.stack.height())
         if shape == self.shape and not force:
-            # A wide window that grew or shrank is still wide, but the ADS-B page's tabs sit under a row of
+            # A wide window that grew or shrank is still wide, but the RTL-SDR page's tabs sit under a row of
             # their own and turn short sooner than a page does: they follow the height by themselves.
             hub = dict.get(self.pages, SDR)
             if hub is not None and hub.shape_inside(shape) != hub.inner_shape:
@@ -557,7 +559,7 @@ class MainWindow(QMainWindow):
         names = [name for name in self.navs if not self.navs[name].isHidden()] or list(self.navs)
         current = next((n for n in names if self.pages.get(n) is self.stack.currentWidget()), None)
         if current is None:
-            # A tab of the ADS-B page: step from the page it belongs to.
+            # A tab of the RTL-SDR page: step from the page it belongs to.
             current = next((n for n in names if self.navs[n].isChecked()), names[0])
         self.open_page(names[(names.index(current) + step) % len(names)])
 
@@ -626,8 +628,10 @@ class MainWindow(QMainWindow):
             self._side_text(self.b_window, name="Window" if self.isFullScreen() else "Full screen")
 
     def open_page(self, name):
+        if name in SDR_ALIASES:
+            name = SDR
         if name not in self.navs and name in self.pages:
-            # A tab of the ADS-B page, asked for by its own name: that page, on that tab. The tab is set first, so
+            # A tab of the RTL-SDR page, asked for by its own name: that page, on that tab. The tab is set first, so
             # only it wakes up when the page comes on screen.
             dict.get(self.pages, SDR).open_tab(name)
             name = SDR
@@ -736,7 +740,11 @@ class MainWindow(QMainWindow):
         gone = [name for kind, name in changes if kind == "removed"]
         sticks = [name for kind, name in changes if kind == "stick"]
         messages = [name for kind, name in changes if kind == "message"]
-        if added:
+        forged = [name for kind, name in changes if kind == "forged"]
+        if forged:
+            # Someone sends adverts in another node's name: Kismet's MESHCOREBADSIG alert.
+            self.toast("LoRa · %s" % forged[-1], theme.RED, 8)
+        elif added:
             self.toast("Found %s. It is used automatically." % ", ".join(added), theme.GREEN, 5)
         elif gone:
             self.toast("Unplugged: %s" % ", ".join(gone), theme.AMBER, 4)

@@ -2,7 +2,7 @@
 
 ![Sensors](screenshots/sensors.png)
 
-**Sensors** is a tab of the **ADS-B** page. See [ADS-B and the RTL-SDR toolkit](RTL-SDR.md) for the other tabs.
+**Sensors** is a tab of the **RTL-SDR** page. See [RTL-SDR](RTL-SDR.md) for the other tabs.
 
 It lists what an RTL-SDR stick hears on the sub-GHz bands through
 [rtl_433](https://github.com/merbanan/rtl_433): tyre pressure sensors, weather stations, utility meters, doorbells,

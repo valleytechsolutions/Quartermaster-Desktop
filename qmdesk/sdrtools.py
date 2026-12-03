@@ -1,5 +1,5 @@
 """One RTL-SDR stick does one thing at a time. This module knows who holds which stick and who lets go for whom,
-and starts the tools of the ADS-B tab that the Controller only opens the door to: the spectrum scan, the stick's
+and starts the tools of the RTL-SDR tab that the Controller only opens the door to: the spectrum scan, the stick's
 own check, and what a tool needs before it may take a stick.
 
 The rules, the same for every tool:
@@ -231,7 +231,7 @@ def _one(words):
 
 
 def summary(ctl):
-    """One line for the top of the ADS-B page: how many sticks there are and what each is doing."""
+    """One line for the top of the RTL-SDR page: how many sticks there are and what each is doing."""
     count = stick_count(ctl)
     if count <= 0:
         return "No RTL-SDR stick plugged in"

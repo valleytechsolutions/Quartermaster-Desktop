@@ -2,11 +2,11 @@
 
 ![Aircraft](screenshots/aircraft.png)
 
-Aircraft is the first tab of the **ADS-B** page, which holds everything an RTL-SDR stick does: see
-[ADS-B and the RTL-SDR toolkit](RTL-SDR.md) for the other tabs (Radio, Spectrum, Sensors and Stick).
+Aircraft is the first tab of the **RTL-SDR** page, which holds everything an RTL-SDR stick does: see
+[RTL-SDR](RTL-SDR.md) for the other tabs (Radio, Spectrum, Sensors and Stick).
 
 Plug in an RTL-SDR stick with a 1090 MHz antenna and press **Listen**. Every plane that sends ADS-B appears on the
-map as a plane shape pointing where it flies, coloured by altitude, with its trail. The list beside it gives the
+map as a plane shape pointing where it flies, coloured by what it is, with its trail. The list beside it gives the
 flight, altitude, speed, distance from you, heading and squawk. Emergency squawks (7500, 7600, 7700) are red.
 
 Opening the tab with an RTL-SDR stick plugged in starts listening by itself; **Stop listening** stops it until you
@@ -15,11 +15,24 @@ waits and does not take it; pressing **Listen** takes it, and what was using it 
 [one stick does one thing at a time](RTL-SDR.md#one-stick-does-one-thing-at-a-time).
 
 The gain the stick listens for aircraft with, its frequency correction and the bias tee are set on the
-[Stick](RTL-SDR.md#stick) tab.
+[Stick](RTL-SDR.md#stick) tab. Aircraft are heard at the most gain unless you pick another there.
+
+When a wardrive takes the stick, the tab shows the wardrive's planes, and when the drive ends it listens on its own
+again, unless you pressed **Stop listening** in between.
 
 The list gives each plane's flight, exact type, operator, altitude, speed, climb rate, distance, heading, squawk,
-registration and when it was last heard. Tap a flight in the list, or a plane on the map, to follow it: the map
-centres on it and the box below lists everything it says, in four groups:
+registration and when it was last heard.
+
+### Following a plane
+
+Tap a flight in the list, or a plane on the map, to follow it. The map zooms in to it and keeps it in the middle as
+it flies, with a card beside it giving its altitude, speed and distance. Its row stays marked in the list, a bar over
+the details says **Following** and which plane, and the details get the most room. Drag or zoom the map to look
+around: 15 seconds after your last touch it goes back to the plane. Following ends by itself when the plane is no
+longer heard (out of range, or landed), with a note saying so, or when you press **Stop following**; the map then
+shows every plane again.
+
+The box under the list gives everything the plane says, in four groups:
 
 - **Who**: callsign, ICAO address, registration, country of registration, military or state (and how that is known),
   exact type and type code, the class it sends (Airliner, Helicopter, Drone...), operator, owner and year built.
@@ -27,9 +40,35 @@ centres on it and the box below lists everything it says, in four groups:
   magnetic heading, climb or descent rate, and the squawk with what it means (7700 emergency, 1200 VFR...).
 - **Where**: its position, distance and bearing from you, how high above the horizon it is, and when its position was
   last heard.
+- **Flight**: where the flight comes from and goes, any stop on the way, and the airline (looked up online).
 - **Heard**: signal strength, how many messages, first and last heard.
 
+With **Look up routes and photos online** on (the [Stick](RTL-SDR.md#aircraft-settings) tab), the plane you tap is
+looked up once: its route from adsbdb.com, and a photo of the aircraft from planespotters.net, with the
+photographer's name and a link to the photo's page. Only the plane's address and callsign are sent, never where you
+are. What was found is kept on this computer, so a plane seen before shows its route and photo with no signal. The
+aircraft list's own type and registration always come first; online answers only fill what it lacks.
+
+### Saved for WDGWars and Wardrift
+
+Every plane the tab hears is saved, with a wardrive or without one. A wardrive logs the planes with its other logs.
+Without one, the tab keeps them itself, the same way: one record for each aircraft with its callsign, squawk, class,
+signal, and its closest and furthest position from you. When you press **Stop listening**, when a wardrive starts,
+and every hour while you listen, they are saved in the logs folder as a `.aircraft.json.gz` file, the format
+WDGWars and Wardrift take, and **Uploads** sends it to both like a wardrive's (WiGLE takes no aircraft). The line
+under the list says how many aircraft are being kept and how many files were saved. A crash or a power cut loses
+nothing: what was heard is on disk every 30 seconds and is finished the next time. It needs the time from the GPS or
+a set clock, as every log does. Turn it off on the [Stick](RTL-SDR.md#aircraft-settings) tab.
+
 ### The map
+
+Planes glide along their track at their speed between positions, ten times a second, so they move like planes
+instead of jumping once a second. When a new position puts a plane a little elsewhere, it slides there in about a
+second. The same happens on the Wardrive map.
+
+The dashed blue outline is **how far the stick hears**: the furthest plane in each direction since you started
+listening, and the line above the list says the furthest. A dent in it shows the antenna's blind side or a hill in
+the way. Turn it off on the [Stick](RTL-SDR.md#aircraft-settings) tab.
 
 The map fits every plane in view by itself, with you in it when there is a GPS fix. Drag, pinch or zoom it and it
 stays where you put it; 15 seconds after your last touch it shows every plane again. A plane beyond the edge of the
@@ -46,9 +85,32 @@ plane on the ground is drawn once both of its halves give the same place.
 The line above the list counts the rest as "with no position yet". Many military and older aircraft never send a
 position: they are listed with their altitude and speed, and never reach the map.
 
+While no plane is on the map, a line at its foot says why: none heard yet, planes heard that have not sent a position
+yet, planes hidden by the list's filter, or, after 20 seconds with not a single aircraft message, a reminder to check
+the antenna (screwed on, upright, with a view of the sky) and the gain.
+
+### Plane colours
+
+Each plane is drawn in the colour of what it is, as the plane itself says (its emitter category) or the aircraft list
+knows it. The line above the map is the key.
+
+| Colour | What it is |
+| --- | --- |
+| Blue | Airliner or heavy jet, or a flight with an airline's callsign |
+| Violet | Business jet or small aircraft |
+| Yellow | Light aircraft (a Cessna 172, an ultralight) |
+| Orange | Helicopter |
+| Pink | Glider, balloon, skydiver or drone |
+| Cyan | Type not sent |
+| Green ★ | Military or other state aircraft |
+| Red | Emergency squawk (7500, 7600, 7700) |
+
+The Wardrive map uses the same colours. To colour planes by how high they fly instead, turn on **Colour planes by
+altitude** on the [Stick](RTL-SDR.md#aircraft-settings) tab: military stays green and emergencies red.
+
 ### Military aircraft
 
-Military and other state aircraft are drawn in a colour of their own with a **★** star, on this map and on the
+Military and other state aircraft are drawn in green with a **★** star, on this map and on the
 Wardrive map, and their row starts with ★. The count at the top says how many are around, and the box at the top right
 shows **All aircraft**, **Military only** or **Civil only**. A plane counts as military when:
 
@@ -65,7 +127,8 @@ with a civil-looking address.
 ### Exact aircraft types
 
 ADS-B only sends a rough class. The exact type, registration, owner and year come from a free list of registered
-aircraft: press **Get aircraft types** once (about 10 MB, the free tar1090 list). After that it works with no signal.
+aircraft (about 10 MB, the free tar1090 list). It is fetched by itself the first time planes are heard without it
+(at most once a day if that fails), or press **Get aircraft types**. After that it works with no signal.
 You can also put your own list in `~/.local/share/quartermaster-desktop/` as `aircraft.csv.gz` (tar1090 format) or
 `aircraft.csv` (the OpenSky Network aircraft database) and restart. Without a list, the airline (from the callsign),
 the class, the country and US registrations (worked out from the address) are still shown.

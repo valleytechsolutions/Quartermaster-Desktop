@@ -11,13 +11,13 @@ import math
 import time
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from . import planeid, theme, units
+from . import fastpath, planeid, theme, units
 from .lorapage import NETWORK_COLORS, RELAYS, display_name, place_of, shape, signal_color
 from .skypage import plane_color, plane_path
-from .tilemap import TileMap
+from .tilemap import TILE, TileMap, mercator
 
 NOW_SECONDS = 60.0           # an aircraft heard in the last minute is around now
 PLACED_SECONDS = 60.0        # a position older than this is not drawn
@@ -476,6 +476,7 @@ class WardriveMap(TileMap):
         self.edge_icon = plane_path(15)
         self._sky_clock = time.monotonic
         self.flights = Glide()
+        self._trails = {}           # plane code: (trail list, its length, Mercator x, y), see _trail_path
         self._flying = QTimer(self)
         self._flying.setInterval(FRAME_MS)
         self._flying.timeout.connect(self._fly)
@@ -527,6 +528,22 @@ class WardriveMap(TileMap):
         if self.flights.easing(now) or \
                 any(p["lat"] is not None and rect.contains(self.to_screen(*ahead(p, now))) for p in self.planes):
             self.update()
+
+    def _trail_path(self, plane, zoom):
+        """The plane's trail as a path in world pixels at this zoom (draw it with the painter moved by -_origin()).
+        Made once for each new trail (a second's news) with numpy, and only moved with the map on each frame:
+        placing its points one by one, some ten frames a second for every plane, cost more than the whole map."""
+        trail = plane["trail"]
+        held = self._trails.get(plane["code"])
+        if held is None or held[0] is not trail or held[1] != len(trail) or held[2] != zoom:
+            mx, my = mercator([t[0] for t in trail], [t[1] for t in trail])
+            n = TILE * (2 ** zoom)
+            held = self._trails[plane["code"]] = (trail, len(trail), zoom, fastpath.path(mx * n, my * n, [0]),
+                                                  QPointF(float(mx[-1] * n), float(my[-1] * n)))
+            if len(self._trails) > 4 * max(16, len(self.planes)):
+                live = {q["code"] for q in self.planes}
+                self._trails = {code: v for code, v in self._trails.items() if code in live}
+        return held[3], held[4]
 
     def plane_spot(self, plane, now=None):
         if plane["lat"] is None:
@@ -648,6 +665,7 @@ class WardriveMap(TileMap):
         chosen = self.selected[1] if self.selected and self.selected[0] == "plane" else None
         view = QRectF(self.rect())
         off = []
+        origin = None
         for plane in sorted(self.planes, key=lambda q: q["code"] == chosen):
             spot = self.plane_spot(plane, now)
             if spot is None:
@@ -656,15 +674,18 @@ class WardriveMap(TileMap):
             color = QColor(plane_color(plane["info"], plane["feet"], self.by_altitude))
             selected = plane["code"] == chosen
             if self.show_trails and len(plane["trail"]) > 1:
-                path = QPainterPath(self.to_screen(*plane["trail"][0]))
-                for lat, lon in plane["trail"][1:]:
-                    path.lineTo(self.to_screen(lat, lon))
-                path.lineTo(pt)
+                path, last = self._trail_path(plane, self.zoom)
                 trail = QColor(color)
                 trail.setAlpha(170 if selected else 95)
-                p.setPen(QPen(trail, 2.6 if selected else 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.setPen(QPen(trail, 2.6 if selected else 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                              Qt.PenJoinStyle.RoundJoin))
                 p.setBrush(Qt.BrushStyle.NoBrush)
+                if origin is None:
+                    origin = self._origin()
+                p.translate(-origin[0], -origin[1])
                 p.drawPath(path)
+                p.translate(origin[0], origin[1])
+                p.drawLine(QPointF(last.x() - origin[0], last.y() - origin[1]), pt)     # on to where it is now
             if not view.adjusted(-14, -14, 14, 14).contains(pt):
                 off.append((plane, pt, color))
                 continue
@@ -744,27 +765,59 @@ class WardriveMap(TileMap):
                                             QColor(theme.TEXT), True)], drawn, plane["code"] == chosen, size=8)
 
     def _label(self, p, at, lines, drawn, force=False, size=8.5):
-        """Lines of words with a halo, unless they would cover another label (the chosen one always shows)."""
-        fonts = [_label_font(size, bold) for _text, _color, bold in lines]
-        heights = [m.height() for _f, m in fonts]
-        width = max(m.horizontalAdvance(t) for (_f, m), (t, _c, _b) in zip(fonts, lines))
-        fonts = [f for f, _m in fonts]
+        """Lines of words with a halo, unless they would cover another label (the chosen one always shows). Each
+        label is drawn once into a picture, kept while its words stay the same, and stamped on every frame: drawn
+        afresh it was five pieces of text a line, ten times a second, for every plane and node on the map."""
+        key = (tuple((t, QColor(c).rgba(), b) for t, c, b in lines), size, theme.NAME, self.devicePixelRatioF())
+        held = _LABELS.get(key)
+        if held is None:
+            held = _LABELS[key] = _label_picture(lines, size, key[3])
+            if len(_LABELS) > LABELS_KEPT:
+                for old in list(_LABELS)[:LABELS_KEPT // 2]:
+                    del _LABELS[old]
+        pixmap, width, heights, ascent = held
         box = QRectF(at.x() - 2, at.y() - heights[0] + 2, width + 4, sum(heights))
         if not force and any(box.intersects(other) for other in drawn):
             return
         drawn.append(box)
-        y = at.y()
-        halo = theme.qcolor(theme.MAP["halo"], 225)
-        for (text, color, _bold), font, h in zip(lines, fonts, heights):
-            if not text:
-                continue
-            p.setFont(font)
-            p.setPen(halo)
-            for ox, oy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
-                p.drawText(QPointF(at.x() + ox, y + oy), text)
-            p.setPen(color)
-            p.drawText(QPointF(at.x(), y), text)
-            y += h - 1
+        p.drawPixmap(QPointF(at.x() - LABEL_PAD, at.y() - LABEL_PAD - ascent), pixmap)
+
+
+LABEL_PAD = 3           # room around a label's words in its picture, for the halo
+LABELS_KEPT = 600       # label pictures kept; the oldest half goes past this
+_LABELS = {}
+
+
+def _label_picture(lines, size, dpr):
+    """(picture, width of the words, height of each line, ascent of the first) for a map label: each line with a
+    dark halo one pixel round it, as _label drew it straight on the map. The first line's baseline is LABEL_PAD +
+    ascent from the picture's top."""
+    fonts = [_label_font(size, bold) for _text, _color, bold in lines]
+    heights = [m.height() for _f, m in fonts]
+    width = max(m.horizontalAdvance(t) for (_f, m), (t, _c, _b) in zip(fonts, lines))
+    ascent = max(m.ascent() for _f, m in fonts)
+    w = width + 2 * LABEL_PAD + 2
+    h = ascent + sum(heights) + 2 * LABEL_PAD
+    pixmap = QPixmap(max(1, math.ceil(w * dpr)), max(1, math.ceil(h * dpr)))
+    pixmap.setDevicePixelRatio(dpr)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    q = QPainter(pixmap)
+    q.setRenderHint(QPainter.RenderHint.Antialiasing)
+    q.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+    halo = theme.qcolor(theme.MAP["halo"], 225)
+    x, y = float(LABEL_PAD), float(LABEL_PAD + ascent)
+    for (text, color, _bold), (font, _m), lh in zip(lines, fonts, heights):
+        if not text:
+            continue
+        q.setFont(font)
+        q.setPen(halo)
+        for ox, oy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+            q.drawText(QPointF(x + ox, y + oy), text)
+        q.setPen(QColor(color))
+        q.drawText(QPointF(x, y), text)
+        y += lh - 1
+    q.end()
+    return pixmap, width, heights, ascent
 
 
 _LABEL_FONTS = {}

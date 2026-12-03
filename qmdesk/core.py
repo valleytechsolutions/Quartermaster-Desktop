@@ -272,6 +272,9 @@ class Controller:
         self._calls.append(call)
 
     def close(self):
+        # A wardrive that took the RTL-SDR tab's stick gives it back when it stops (_resume_sky): not while the app
+        # closes, which would start a new rtl_adsb after the aircraft viewer was stopped, and leave it running.
+        self._sky_resume = False
         self.stop_listen()
         sdrtools.close(self)
         self.stop_sensors()

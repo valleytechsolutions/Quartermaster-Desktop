@@ -797,11 +797,11 @@ def test_a_job_keeps_its_stick_until_rtl_test_is_gone():
 def test_the_programs_installed_are_told():
     have = {"rtl_fm": "/usr/bin/rtl_fm", "rtl_test": "/usr/bin/rtl_test", "dump1090-fa": "/usr/bin/dump1090-fa"}
     rows = sdrcheck.programs(have.get)
-    assert [r["name"] for r in rows] == ["rtl_adsb", "rtl_fm", "rtl_power", "rtl_433", "rtl_test",
-                                         "readsb or dump1090"]
+    assert [r["name"] for r in rows] == ["dump1090", "rtl_adsb", "rtl_fm", "rtl_power", "rtl_433", "rtl_test",
+                                         "readsb"]
     by = {r["name"]: r for r in rows}
     assert by["rtl_fm"]["path"] == "/usr/bin/rtl_fm" and by["rtl_adsb"]["path"] == ""
-    assert by["readsb or dump1090"]["path"] == "/usr/bin/dump1090-fa" and by["readsb or dump1090"]["optional"]
+    assert by["dump1090"]["path"] == "/usr/bin/dump1090-fa" and by["dump1090"]["optional"]
     assert sdrcheck.missing(rows) == ["rtl_adsb", "rtl_power", "rtl_433"]
     assert sdrcheck.missing(sdrcheck.programs(lambda name: None)) == ["rtl_adsb", "rtl_fm", "rtl_power", "rtl_433",
                                                                      "rtl_test"]       # the optional one never
@@ -850,7 +850,8 @@ def test_the_settings_reach_the_engines_rtl_adsb(ctl):
     assert adsb.rtl_command("/usr/bin/rtl_adsb") == ["/usr/bin/rtl_adsb", "-d", "0", "-S"]     # as the engine has it
     ctl.set_sdr("sdr_ppm", 38)
     ctl.set_sdr("adsb_gain", "max")
-    assert ctl.prefs["sdr_ppm"] == 38 and sdrset.current == {"ppm": 38, "adsb_gain": "max", "bias_tee": False}
+    assert ctl.prefs["sdr_ppm"] == 38 and sdrset.current == {"ppm": 38, "adsb_gain": "max", "bias_tee": False,
+                                                                 "decoder": "auto"}
     assert adsb.rtl_command("/usr/bin/rtl_adsb", ("nice", "-n", "5")) == [
         "nice", "-n", "5", "/usr/bin/rtl_adsb", "-d", "0", "-S", "-g", "49.6", "-p", "38"]
     ctl.set_sdr("adsb_gain", "28.0")
@@ -935,7 +936,7 @@ def test_the_stick_tab_checks_measures_and_sets(app, ctl):
         assert len(page._use_chips) == 2 and [c.text() for c in page._use_chips] == ["Free", "Free"]
         assert page.pick.isVisible() and page.pick.count() == 2
         # The programs: all there in the demo, so no install line.
-        assert page.program_rows.rowCount() == 6 and not page.install_row.isVisible()
+        assert page.program_rows.rowCount() == 7 and not page.install_row.isVisible()
         # Check.
         assert ctl.check_stick(0, launcher=sdrcheck.demo_launcher(finite=True), which=NAMES) == ""
         assert until(lambda: ctl.stick_job.state == "done")

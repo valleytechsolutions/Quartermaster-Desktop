@@ -49,15 +49,18 @@ def rtl_command(binary, prefix=(), _original=adsb.rtl_command):
     """The engine's rtl_adsb command line, with what the Stick tab sets added: the gain, the correction of the
     stick's frequency error, and the bias tee when it is on and this rtl_adsb has the option (sdrset.py). A
     wardrive's receiver and the Aircraft tab's own both start rtl_adsb through here."""
-    from . import sdrset
+    from . import adsbfit, sdrset
+    if adsbfit.is_dump1090(binary):
+        return adsbfit.dump1090_command(binary, prefix)      # dump1090 when installed: adsbfit.py
     return _original(binary, prefix) + sdrset.adsb_args(binary)
 
 
 def apply():
-    from . import deskwatch, detectfit, skyfit
+    from . import adsbfit, deskwatch, detectfit, skyfit
     deskwatch.register()
     detectfit.apply()       # after the tones are registered: the 18+ kind takes one of them
     skyfit.apply()
+    adsbfit.apply()
     if adsb.rtl_command is not rtl_command:
         adsb.rtl_command = rtl_command
     # Recon reads Bluetooth as often as a wardrive does on the desktop (Maximum coverage: every half second), not

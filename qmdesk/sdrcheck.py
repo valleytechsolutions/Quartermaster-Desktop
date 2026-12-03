@@ -25,13 +25,14 @@ SURE_READINGS = 6           # rtl_test gives one every ten seconds: a minute of 
 NO_TUNER = "no supported tuner found"
 
 # (name shown, what it is for, the program names that count, whether the tools do without it)
-PROGRAMS = (("rtl_adsb", "Aircraft", ("rtl_adsb",), False),
+PROGRAMS = (("dump1090", "Aircraft: hears far more planes than rtl_adsb, and is used when installed",
+             ("dump1090-fa", "dump1090-mutability", "dump1090"), True),
+            ("rtl_adsb", "Aircraft, when dump1090 is not installed (or the bias tee is on)", ("rtl_adsb",), False),
             ("rtl_fm", "Radio", ("rtl_fm",), False),
             ("rtl_power", "Spectrum", ("rtl_power",), False),
             ("rtl_433", "Sensors", ("rtl_433",), False),
             ("rtl_test", "Checking the stick, here", ("rtl_test",), False),
-            ("readsb or dump1090", "Aircraft, when the system already runs one",
-             ("readsb", "dump1090", "dump1090-fa", "dump1090-mutability"), True))
+            ("readsb", "Aircraft, when the system already runs one", ("readsb",), True))
 
 _PPM = re.compile(r"real sample rate:\s*(\d+)\s+current PPM:\s*(-?\d+)\s+cumulative PPM:\s*(-?\d+)")
 _help = {}

@@ -31,6 +31,9 @@ def busy_recon(app, tmp_path, n=3000, flagged_every=40):
     w = MainWindow(ctl, splash=False)
     w.resize(1280, 800)
     w.show()
+    # Only this test's devices: the demo world's own would keep arriving while a slow runner works, and a flagged
+    # one landing between two looks changed what a test compares.
+    ctl.world.heard = lambda items, reach: []
     ctl.start_recon()
     r = ctl.recon
     rnd = random.Random(3)
@@ -89,9 +92,17 @@ def test_lighter_copies_of_the_devices(app, tmp_path):
     ctl, w, page = busy_recon(app, tmp_path, n=400)
     try:
         r = ctl.recon
+        # Both lists sorted at one moment, and only this test's devices compared (their addresses start 02:, which
+        # the demo world's never do): the demo scan goes on hearing its own while a slow runner gets between them.
+        moment = time.time()
+        r.clock = lambda: moment
         light = r.device_list(show_all=True, histories=False)
         full = r.device_list(show_all=True)
-        assert [d["address"] for d in light] == [d["address"] for d in full]
+        r.clock = time.time
+
+        def ours(devices):
+            return [d["address"] for d in devices if d["address"].startswith("02:")]
+        assert len(ours(full)) == 400 and ours(light) == ours(full)
         for d in light:
             if d.get("category"):
                 assert len(d["rssi_history"]) > 0             # the list's sparklines still have their readings
@@ -100,8 +111,8 @@ def test_lighter_copies_of_the_devices(app, tmp_path):
         # What the locator is fed: only what was heard in the last moments, and all of it.
         since = time.time() - 2.5
         heard = r.heard_since(since)
-        assert {(t, a) for t, a, _rssi, _seen in heard} == \
-            {(d["transport"], d["address"]) for d in full if d["last_seen"] >= since}
+        assert {(t, a) for t, a, _rssi, _seen in heard if a.startswith("02:")} == \
+            {(d["transport"], d["address"]) for d in full if d["last_seen"] >= since and d["address"].startswith("02:")}
     finally:
         ctl.close()
         w.close()
@@ -149,7 +160,10 @@ def test_the_list_keeps_its_order_and_its_pick(app, tmp_path):
         for d in list(r.devices.values()):
             d["rssi"] = rnd.randint(-95, -40)
         page.refresh()
-        assert [page.flagged.item(i).data(DEVICE)["key"] for i in range(page.flagged.count())] == keys
+        # The demo scan keeps hearing devices of its own, and on a slow machine a flagged one can arrive between
+        # the two refreshes: newcomers may join the list, but the rows already there keep their order.
+        now = [page.flagged.item(i).data(DEVICE)["key"] for i in range(page.flagged.count())]
+        assert [key for key in now if key in set(keys)] == keys
         assert page.flagged.currentItem().data(DEVICE)["key"] == picked
         # A device unheard for a while fades in place, and says how long.
         r.devices[picked]["last_seen"] = time.time() - 40
@@ -280,7 +294,9 @@ def test_big_history_is_worked_out_away_from_the_window(app, tmp_path, monkeypat
         # A kind picked: the window answers at once and the numbers follow from the worker.
         start = time.perf_counter()
         hist._ring_picked(next(iter(reconhistory.plural(c) for c, _n in hist.view.categories())))
-        assert time.perf_counter() - start < 0.2
+        # The tap must answer within a moment. Windows runners redraw the page about twice as slowly as Linux ones
+        # (0.38 s seen once), so they get more room for the same check.
+        assert time.perf_counter() - start < (0.6 if os.name == "nt" else 0.2)
         assert "Working out" in hist.summary.text()
         end = time.time() + 30
         while hist.view.category is None and time.time() < end:

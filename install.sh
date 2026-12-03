@@ -106,6 +106,23 @@ libxcb-image0 libnss3 fonts-inter fonts-dejavu-core"
         done
     fi
 
+    # Aircraft: dump1090 hears far more planes than rtl_adsb (qmdesk/adsbfit.py). Only the program is wanted: the
+    # package's own service would hold the stick from boot, away from Radio, Spectrum and Sensors, so it is told
+    # not to start before it is installed. One the system already had is left as it was set up.
+    if ! command -v dump1090-mutability >/dev/null && ! command -v dump1090-fa >/dev/null \
+            && ! command -v dump1090 >/dev/null; then
+        echo "dump1090-mutability dump1090-mutability/auto-start boolean false" | sudo debconf-set-selections \
+            >/dev/null 2>&1
+        if sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q dump1090-mutability >/dev/null 2>&1; then
+            if [ -f /etc/default/dump1090-mutability ]; then
+                sudo sed -i 's/^START_DUMP1090=.*/START_DUMP1090="no"/' /etc/default/dump1090-mutability
+            fi
+            sudo systemctl disable --now dump1090-mutability >/dev/null 2>&1 || true
+        else
+            missing="$missing dump1090-mutability"
+        fi
+    fi
+
     # 3. Qt for Python: from the system where it is packaged (Debian 13, Parrot 7, Kali, Ubuntu 24.04), else from PyPI.
     say "Setting up the window toolkit (Qt for Python)"
     if sudo apt-get install -y -q python3-pyside6.qtwidgets python3-pyside6.qtnetwork python3-pyside6.qtdbus \

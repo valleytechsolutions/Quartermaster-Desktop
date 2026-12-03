@@ -32,6 +32,24 @@ The streets come from your offline maps (Settings > Offline maps), so a plan wor
 offline map and the online map is allowed, the streets are read from the online map and kept on disk, so a plan made
 at home drives fine on the road.
 
+## Take a whole territory
+
+Press **Territory** at the top of the map and tap a square a rival team holds: every square of that team's ground
+joined to it is picked at once, nearest first, up to 25. Tap a picked square again in Territory mode to take that
+whole group out, or press **Undo**. The Wars layer turns on by itself; it needs your WDGWars API key in
+Settings > API Keys.
+
+Each picked square is labelled with who holds it and how many networks it has, and once planned, how much street is
+in it and about how long it takes. The **Turns** list in the panel shows every turn of the drive; tap one to see it
+on the map.
+
+## Keep going where you left off
+
+What you have driven of a plan is kept, even after the app closes, and the plans list shows how much of each is
+done. Open a plan that is part driven and press **Plan the rest** to plan a new drive over only the streets left,
+from where you are. When you reach the end of a plan with streets missed, the directions offer **Drive the missed**
+to go back for them.
+
 ## Sweep between two pins
 
 With no squares picked, set a **Start** and an **End** pin: the drive goes down every street within the **sweep**

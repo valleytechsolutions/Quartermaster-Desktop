@@ -198,23 +198,37 @@ class Device:
 
     def add(self, line, sid):
         t = line[T]
-        if self.heard == 0 or t - self.last > GAP or sid not in self.sessions:
+        sessions = self.sessions
+        if self.heard == 0 or t - self.last > GAP or sid not in sessions:
             self.visits += 1
+            sessions.add(sid)
         self.heard += 1
-        self.first, self.last = min(self.first, t), max(self.last, t)
-        self.sessions.add(sid)
-        self.alerts += line[ALERT]
-        self.following = self.following or bool(line[FOLLOW])
+        if t < self.first:
+            self.first = t
+        if t > self.last:
+            self.last = t
+        if line[ALERT]:
+            self.alerts += line[ALERT]
+        if line[FOLLOW]:
+            self.following = True
         if line[RANK_I] > self.rank:
             self.rank, self.evidence = line[RANK_I], line[EVIDENCE] or self.evidence
-        for attr, i in (("name", NAME), ("label", LABEL), ("vendor", VENDOR), ("evidence", EVIDENCE),
-                        ("transport", X)):
-            if line[i] and not getattr(self, attr):
-                setattr(self, attr, line[i])
-        if line[RSSI] is not None:
-            self.series.append((t, line[RSSI]))
-            if self.best is None or line[RSSI] > self.best:
-                self.best = line[RSSI]
+        # The first of each that a line gives is kept (most lines repeat them, so this is checked cheaply).
+        if not self.name and line[NAME]:
+            self.name = line[NAME]
+        if not self.label and line[LABEL]:
+            self.label = line[LABEL]
+        if not self.vendor and line[VENDOR]:
+            self.vendor = line[VENDOR]
+        if not self.evidence and line[EVIDENCE]:
+            self.evidence = line[EVIDENCE]
+        if not self.transport and line[X]:
+            self.transport = line[X]
+        rssi = line[RSSI]
+        if rssi is not None:
+            self.series.append((t, rssi))
+            if self.best is None or rssi > self.best:
+                self.best = rssi
 
     @property
     def kind(self):
@@ -241,6 +255,10 @@ class Device:
         return out
 
 
+def _line_time(pair):
+    return pair[0][T]
+
+
 class View:
     """The sums and series of some of the logs: all of them, or one session, and optionally one kind of device."""
 
@@ -252,7 +270,8 @@ class View:
             for line in s.lines:
                 if category is None or line[CAT] == category:
                     self.lines.append((line, s.id))
-        self.lines.sort(key=lambda pair: pair[0][T])
+        self.lines.sort(key=_line_time)
+        self._punch = None
         self.devices = {}
         for line, sid in self.lines:
             key = (line[CAT], line[ADDR])
@@ -284,17 +303,27 @@ class View:
     def punchcard(self):
         """7 x 24 counts (Monday first, local time): how many different devices were heard in each hour of the week,
         each device once per hour it was heard in."""
+        if self._punch is not None:
+            return [row[:] for row in self._punch]
         grid = [[0] * 24 for _ in range(7)]
         seen = set()
+        # Every time zone is a whole number of quarter hours from UTC, so a quarter hour is always inside one local
+        # hour: its local time is worked out once, not once per line (most of the time this took).
+        hours = {}
         for line, _sid in self.lines:
-            lt = time.localtime(line[T])
-            hour = (lt.tm_year, lt.tm_yday, lt.tm_hour)
+            t = line[T]
+            q = int(t // 900)
+            hour = hours.get(q)
+            if hour is None:
+                lt = time.localtime(q * 900)
+                hour = hours[q] = (lt.tm_year, lt.tm_yday, lt.tm_hour, lt.tm_wday)
             mark = (line[CAT], line[ADDR], hour)
             if mark in seen:
                 continue
             seen.add(mark)
-            grid[lt.tm_wday][lt.tm_hour] += 1
-        return grid
+            grid[hour[3]][hour[2]] += 1
+        self._punch = grid
+        return [row[:] for row in grid]
 
     def busiest(self):
         """(weekday name, hour, count) of the busiest hour of the week, or None."""
@@ -368,8 +397,12 @@ class History:
         return View(chosen, category)
 
 
-def build(root=None, paths=None, cache=None):
-    """Reads the logs (paths, or every Recon and Drive Alerts log under root) into a History."""
+def build(root=None, paths=None, cache=None, save=True):
+    """Reads the logs (paths, or every Recon and Drive Alerts log under root) into a History.
+
+    cache: a Cache kept between calls, so only new or grown logs are read again and the cache file is not read
+    back each time. save=False leaves writing the cache file for later (a log that grows every few seconds while
+    Recon runs would have the whole file written each time)."""
     if paths is None:
         paths = logs(root) if root is not None else []
     if cache is None:
@@ -381,8 +414,37 @@ def build(root=None, paths=None, cache=None):
             continue
         sessions.append(Session(i, path, entry))
     cache.keep_only(paths)
-    cache.save()
+    if save:
+        cache.save()
     return History(sessions)
+
+
+class Prepared:
+    """A View with every number and series the History tab draws, worked out ahead (in a worker thread when the
+    logs are big), so the window only has to put them on screen."""
+
+    def __init__(self, history, session=None, kind=None, category=None, top=300):
+        self.args = (session, kind, category)
+        self.view = view = history.view(session=session, kind=kind, category=category)
+        self.totals = view.totals()
+        self.categories = view.categories() if category is None else \
+            history.view(session=session, kind=kind).categories()
+        self.punchcard = view.punchcard()
+        self.busiest = view.busiest()
+        self.timeline = view.timeline()
+        self.closeness = view.closeness()
+        self.ranked = view.ranked(top)
+        self.flagged_sessions = len({sid for _line, sid in view.lines})
+
+
+def line_count(history, session=None, kind=None):
+    """How many log lines a choice holds: whether it is worth working out away from the window."""
+    chosen = history.sessions
+    if session is not None:
+        chosen = [s for s in chosen if s.id == session]
+    elif kind:
+        chosen = [s for s in chosen if s.kind == kind]
+    return sum(len(s.lines) for s in chosen)
 
 
 def span_text(seconds):

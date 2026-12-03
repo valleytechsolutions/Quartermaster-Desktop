@@ -89,6 +89,19 @@ While no plane is on the map, a line at its foot says why: none heard yet, plane
 yet, planes hidden by the list's filter, or, after 20 seconds with not a single aircraft message, a reminder to check
 the antenna (screwed on, upright, with a view of the sky) and the gain.
 
+### What hears the planes
+
+The line at the top of the tab says what listens and how much it hears: "Listening with dump1090-mutability · 40
+messages a second". dump1090 is used when it is installed (the installer adds it): it hears far more planes than
+`rtl_adsb`, and mends a message with one damaged bit instead of dropping it. `rtl_adsb` is used without it, or when
+the bias tee is on (dump1090 cannot switch it), or when picked under **Decoder for aircraft** on the
+[Stick](RTL-SDR.md#stick) tab. Messages a second tell an empty sky from a stick that hears nothing: near a city a
+stick indoors hears tens a second, a good antenna outdoors hundreds. At 0, check the antenna, and run the Stick tab's
+**Check**.
+
+The decoder runs at full speed on any core, so a busy laptop (a wardrive's map, Deep scan) never makes it lose
+messages.
+
 ### Plane colours
 
 Each plane is drawn in the colour of what it is, as the plane itself says (its emitter category) or the aircraft list

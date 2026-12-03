@@ -168,16 +168,26 @@ class StickPage(Page):
         self.gain = QComboBox()
         self.gain.setMinimumHeight(36)
         g.addWidget(self.gain, 2, 2)
+        g.addWidget(label("Decoder for aircraft", None, 10.5, QFont.Weight.DemiBold), 3, 0)
+        self.decoder_help = label("", "help", 9, wrap=True)
+        g.addWidget(self.decoder_help, 3, 1)
+        self.decoder = QComboBox()
+        self.decoder.setMinimumHeight(36)
+        self.decoder.addItem("dump1090 (best)", "auto")
+        self.decoder.addItem("rtl_adsb", "rtl_adsb")
+        self.decoder.setCurrentIndex(max(0, self.decoder.findData(ctl.prefs.get("sky_decoder", "auto"))))
+        self.decoder.activated.connect(self._decoder_picked)
+        g.addWidget(self.decoder, 3, 2)
         self.bias_name = label("Bias tee", None, 10.5, QFont.Weight.DemiBold)
-        g.addWidget(self.bias_name, 3, 0)
+        g.addWidget(self.bias_name, 4, 0)
         self.bias_help = label("", "help", 9, wrap=True)
-        g.addWidget(self.bias_help, 3, 1)
+        g.addWidget(self.bias_help, 4, 1)
         self.bias = QCheckBox("On")
         self.bias.setMinimumHeight(32)
-        g.addWidget(self.bias, 3, 2)
+        g.addWidget(self.bias, 4, 2)
         self.settings_note = label("A change is used the next time a tool starts: stop what is running and start "
                                    "it again.", "muted", 9, wrap=True)
-        g.addWidget(self.settings_note, 4, 0, 1, 3)
+        g.addWidget(self.settings_note, 5, 0, 1, 3)
         lay.addWidget(settings)
         self.grid = Regrid(g)
 
@@ -230,6 +240,7 @@ class StickPage(Page):
         self.gain.activated.connect(lambda _i: self.ctl.set_sdr("adsb_gain", self.gain.currentData()))
         self.bias.toggled.connect(self._bias_toggled)
         self._show_bias()
+        self._show_decoder()
 
     def actions(self):
         return [self.b_check]
@@ -256,9 +267,34 @@ class StickPage(Page):
         self.gain.setCurrentIndex(max(0, self.gain.findData(chosen)))
         self.gain.blockSignals(False)
 
+    def _decoder_picked(self, _index):
+        self.ctl.set_sdr("sky_decoder", self.decoder.currentData())
+        self._show_decoder()
+
+    def _show_decoder(self):
+        """What hears the aircraft now, in words, under the choice."""
+        from . import adsbfit
+        try:
+            dump = adsbfit.find_dump1090()
+            now = adsbfit.program_words()
+        except Exception:
+            dump, now = "", ""
+        words = "The program that turns the stick's signal into aircraft. dump1090 hears far more planes than " \
+                "rtl_adsb and mends damaged messages. "
+        if not dump:
+            words += "dump1090 is not installed, so rtl_adsb is used: install it with  " \
+                     "sudo apt install dump1090-mutability  (or run the installer again)."
+        elif now:
+            words += "In use: %s." % now
+            if now == "rtl_adsb" and self.ctl.prefs.get("sdr_bias_tee") and \
+                    self.ctl.prefs.get("sky_decoder", "auto") != "rtl_adsb":
+                words += " (dump1090 cannot switch the bias tee on.)"
+        self.decoder_help.setText(words)
+
     def _bias_toggled(self, on):
         self.ctl.set_sdr("sdr_bias_tee", bool(on))
         self._show_bias()
+        self._show_decoder()
 
     def _show_bias(self):
         """The bias tee is only offered when an installed rtl_adsb or rtl_fm can switch it on."""

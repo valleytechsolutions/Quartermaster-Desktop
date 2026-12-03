@@ -2,6 +2,7 @@
 
 import threading
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QGuiApplication, QKeySequence, QShortcut
@@ -11,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayo
 
 from quartermaster import accounts
 
-from . import __version__, logbook, sightings, theme
+from . import __version__, logbook, sendlogs, sightings, theme
 from .logview import LogAnalyzer
 from .widgets import Chip, ElideLabel, EmptyHint, FitLabel, Page, button, card, filling, fmt_size, label
 
@@ -105,6 +106,57 @@ def page_layout(page):
 
 
 KIND_COLORS = {"Wi-Fi + BT": theme.WIFI_COLOR, "Aircraft": theme.CYAN, "Mesh": theme.GREEN, "LoRa packets": theme.GREEN}
+SITE_COLUMNS = ((4, "wigle"), (5, "wdgwars"), (6, "wardrift"))
+# A site's cell on the Logs page: (what it says, its colour).
+CELL_LOOK = {sendlogs.SENT: ("✓ sent", "GREEN"), sendlogs.REFUSED: ("refused", "RED"),
+             sendlogs.WAITING: ("waiting", "MUTED"), sendlogs.NO_KEY: ("no key", "FAINT"),
+             sendlogs.SENDING: ("sending…", "GOLD"), sendlogs.QUEUED: ("queued", "GOLD"), sendlogs.NOT_FOR: ("—", "FAINT")}
+
+
+class UploadBar(QFrame):
+    """Above the logs: how the uploads stand in one line, and Upload all (or Add keys, when there are none)."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.page = page
+        self.setObjectName("card")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 8, 8, 8)
+        row.setSpacing(10)
+        self.dot = QLabel("●")
+        self.dot.setFont(theme.ui_font(11))
+        row.addWidget(self.dot)
+        words = QVBoxLayout()
+        words.setSpacing(0)
+        self.head = ElideLabel("")
+        self.head.setFont(theme.ui_font(10, QFont.Weight.DemiBold))
+        self.sub = ElideLabel("")
+        self.sub.setObjectName("muted")
+        self.sub.setFont(theme.ui_font(8.5))
+        words.addWidget(self.head)
+        words.addWidget(self.sub)
+        row.addLayout(words, 1)
+        self.b_keys = button("Add keys", None, self.page.add_keys)
+        self.b_keys.setToolTip("Settings › API Keys: paste a WiGLE, WDGWars or Wardrift key")
+        self.b_all = button("Upload all", "primary", self.page.upload_all)
+        self.b_all.setToolTip("Send every log that a site with a key does not have yet (refused ones get another "
+                              "try)")
+        row.addWidget(self.b_keys)
+        row.addWidget(self.b_all)
+        self._look = None
+
+    def show_state(self, head, sub, color, keys, pending, busy):
+        look = (head, sub, color, keys, pending, busy)
+        if look == self._look:
+            return
+        self._look = look
+        self.head.setText(head)
+        self.sub.setText(sub)
+        self.sub.setVisible(bool(sub))
+        self.dot.setStyleSheet("color: %s;" % color)
+        self.b_keys.setVisible(not keys)
+        self.b_all.setVisible(bool(keys))
+        self.b_all.setEnabled(bool(pending) and not busy)
 
 
 class LogsPage(Page):
@@ -126,19 +178,25 @@ class LogsPage(Page):
                             "every alert, each with its own list, filters and map. Pick several to merge them. "
                             "WiGLE logs upload to WiGLE, WDGWars and Wardrift; aircraft and mesh logs to WDGWars "
                             "and Wardrift.", "help", 9.5, wrap=True))
+        self.bar = UploadBar(self)
+        lay.addWidget(self.bar)
         self.table = table(("Log", "Kind", "Size", "Saved", "WiGLE", "WDGWars", "Wardrift"))
-        fit_columns(self.table, (0, 4, 5, 6, 3, 1, 2))
+        # The name ends in … (middle) before a site's column steps aside: what is uploaded matters more.
+        fit_columns(self.table, (0, 4, 5, 6, 3, 1, 2), widths={0: 230})
         self.table_hint = EmptyHint(self.table, "No logs yet. Every wardrive writes one here, and so do Aircraft and "
                                                 "LoRa while they listen.")
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)     # keep .wigle / .aircraft / .mesh in view
-        self.table.cellDoubleClicked.connect(lambda row, col: self.open_logs())
+        self.table.cellDoubleClicked.connect(self._double_clicked)
+        self.table.cellClicked.connect(self._clicked)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._menu)
         tools = self.tools = QHBoxLayout()
         tools.setSpacing(8)
         self.b_open = button("Open", "primary", lambda: self.open_logs())
+        self.b_upload = button("Upload", None, lambda: self.upload())
+        self.b_upload.setToolTip("Send the picked logs now to every site with a key that does not have them yet")
         self.b_report = button("Drive report", None, self.analyze)
         self.b_report.setToolTip("The Analyze page's full report of the picked Wi-Fi logs")
         self.b_delete = button("Delete…", "danger", lambda: self.delete())
@@ -146,21 +204,28 @@ class LogsPage(Page):
         self.b_export.setToolTip("Save the picked Wi-Fi logs for Google Earth (KML), GPS tools (GPX) or web maps "
                                  "(GeoJSON)")
         self.b_folder = button("Open folder", None, self.open_folder)
-        for b in (self.b_open, self.b_report, self.b_export, self.b_delete):
+        for b in (self.b_open, self.b_upload, self.b_report, self.b_export, self.b_delete):
             tools.addWidget(b)
         tools.addStretch(1)
         tools.addWidget(self.b_folder)
+        # A portrait screen: Drive report, Export and Open folder go under More, so the tools keep to one line.
+        self.b_more = button("More", None, self._more)
+        self.b_more.setToolTip("Drive report, Export and the logs folder")
+        self.b_more.hide()
+        tools.addWidget(self.b_more)
         lay.addLayout(tools)
         lay.addWidget(self.table, 1)
-        self.hint = label("Double-click a log to open it. Ctrl or Shift + click picks several. Delete removes the "
-                          "picked logs. Export saves Wi-Fi logs for Google Earth (KML), GPS tools (GPX) or web maps "
-                          "(GeoJSON).", "muted", 8.5, wrap=True)
+        self.hint = label("Double-click a log to open it. Tap a log's WiGLE, WDGWars or Wardrift cell, or pick logs "
+                          "and press Upload, to send them now. Ctrl or Shift + click picks several. Export saves "
+                          "Wi-Fi logs for Google Earth (KML), GPS tools (GPX) or web maps (GeoJSON).", "muted", 8.5,
+                          wrap=True)
         lay.addWidget(self.hint)
         self.stack.addWidget(lst)
 
         self.analyzer = LogAnalyzer(root=ctl.root, toast=lambda *a, **k: self.window().toast(*a, **k))
         self.analyzer.back.connect(self.show_list)
         self.analyzer.report.connect(self._drive_report)
+        self.analyzer.upload.connect(lambda paths: self.upload(names=[Path(p).name for p in paths]))
         holder = QWidget()
         hl = QVBoxLayout(holder)
         hl.setContentsMargins(16, 12, 16, 12)
@@ -174,6 +239,8 @@ class LogsPage(Page):
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self.show_list)
         self._sig = None
         self._paths = []
+        self._sendable = set()
+        self._asks = []             # (ticket, names, what was said) of uploads asked for here and not yet over
         self._selection_changed()
 
     def _selected(self):
@@ -185,6 +252,9 @@ class LogsPage(Page):
         self.b_open.setEnabled(bool(picked) or bool(self._paths))
         self.b_open.setText("Open %d merged" % len(picked) if len(picked) > 1 else "Open")
         self.b_delete.setEnabled(bool(picked) and not all(f["active"] for f in picked))
+        self.b_upload.setEnabled(any(f["name"] in self._sendable for f in picked))
+        n = sum(1 for f in picked if f["name"] in self._sendable)
+        self.b_upload.setText("Upload %d" % n if n > 1 and self.shape != "narrow" else "Upload")
         self.b_report.setEnabled(any(f["kind"] == "Wi-Fi + BT" for f in (picked or self._paths)))
         self.b_export.setEnabled(any(f["kind"] == "Wi-Fi + BT" for f in (picked or self._paths)))
 
@@ -199,16 +269,149 @@ class LogsPage(Page):
         self.analyzer.open(paths)
         self.stack.setCurrentIndex(1)
 
+    def _double_clicked(self, row, col):
+        if not self._site_at(row, col):
+            self.open_logs()
+
+    def _clicked(self, row, col):
+        """A tap on a log's WiGLE, WDGWars or Wardrift cell sends that log now, unless that site already has it."""
+        service = self._site_at(row, col)
+        if not service or row >= len(self._paths):
+            return
+        f = self._paths[row]
+        word = self.ctl.uploader.cells(f["name"]).get(service, ("", ""))[0]
+        if word in (sendlogs.WAITING, sendlogs.REFUSED):
+            self.upload([f])
+        elif word == sendlogs.NO_KEY:
+            self.window().toast("Add your %s key, then tap the log again" % accounts.SERVICE_NAMES[service],
+                                theme.AMBER, 5)
+            self.add_keys()
+
+    def _site_at(self, row, col):
+        """The site whose cell this is, when it is one a tap can send."""
+        service = dict(SITE_COLUMNS).get(col)
+        if service is None or row < 0 or row >= len(self._paths) or self._paths[row]["name"] not in self._sendable:
+            return None
+        return service
+
+    # Uploading
+    def upload(self, files=None, names=None):
+        """Send the picked logs (or these) now to every site with a key that lacks them."""
+        if names is None:
+            names = [f["name"] for f in (files or self._selected())]
+        names = [n for n in names if n in self._sendable]
+        window = self.window()
+        if not names:
+            window.toast("Nothing to upload: a log goes once it is finished and holds something", theme.AMBER, 5)
+            return None
+        if not accounts.ready(self.ctl.accounts()):
+            self.add_keys(ask=True)
+            return None
+        pending = set(self.ctl.uploader.pending())
+        if not any(n in pending for n in names):
+            window.toast("Already on every site with a key", theme.GREEN)
+            return None
+        names = [n for n in names if n in pending]
+        ticket = self.ctl.upload_now(names)
+        what = names[0] if len(names) == 1 else "%d logs" % len(names)
+        self._asks.append((ticket, names, what))
+        window.toast("Uploading %s…" % what)
+        self._sig = None
+        self.refresh()
+        return ticket
+
+    def upload_all(self):
+        """Every log that a site with a key still lacks, refused ones given another try."""
+        pending = self.ctl.uploader.pending()
+        if not pending:
+            self.window().toast("Every log is already uploaded", theme.GREEN)
+            return None
+        ticket = self.ctl.upload_now()
+        what = "%d log%s" % (len(pending), "" if len(pending) == 1 else "s")
+        self._asks.append((ticket, pending, what))
+        self.window().toast("Uploading %s…" % what)
+        self._sig = None
+        self.refresh()
+        return ticket
+
+    def add_keys(self, ask=False):
+        window = self.window()
+        if ask:
+            window.toast("Add a WiGLE, WDGWars or Wardrift key first, then upload", theme.AMBER, 5)
+        if hasattr(window, "open_api_keys"):
+            window.open_api_keys()
+
+    def _report_uploads(self):
+        """Says how each upload asked for here went, once the pass that took it is over."""
+        up = self.ctl.uploader
+        left = []
+        for ticket, names, what in self._asks:
+            if not up.served(ticket):
+                left.append((ticket, names, what))
+                continue
+            words, look = sendlogs.outcome_words(up, names)
+            if len(names) > 1:
+                words = "Upload of %s: %s" % (what, words)
+            elif look == "ok":
+                words = "%s · %s" % (words, what)
+            else:
+                words = "%s not uploaded: %s" % (what, words)
+            color = {"ok": theme.GREEN, "warn": theme.AMBER, "bad": theme.RED}[look]
+            self.window().toast(words, color, 6)
+        self._asks = left
+
+    def _bar_state(self):
+        up = self.ctl.uploader
+        st = self.ctl.upload_status()
+        keys = st["keys"]
+        pending = up.pending()
+        busy = st["uploading"] or bool(up.asked())
+        if not keys:
+            return ("No upload keys yet", "Add a WiGLE, WDGWars or Wardrift key to send your logs.", theme.FAINT,
+                    keys, pending, busy)
+        sites = [s["name"] for s in st["services"].values() if s["configured"]]
+        to = "To " + ", ".join(sites)
+        if st["uploading"] and st["current"]:
+            name, service = st["current"]
+            return ("Uploading to %s…" % accounts.SERVICE_NAMES[service], name, theme.GOLD, keys, pending, True)
+        if busy:
+            return ("Getting ready to upload…", to, theme.GOLD, keys, pending, True)
+        refused = sum(s["refused"] for s in st["services"].values())
+        if pending:
+            head = "%d log%s not uploaded everywhere yet" % (len(pending), "" if len(pending) == 1 else "s")
+            notes = [s["last"] for s in st["services"].values()
+                     if s["configured"] and s["last_state"] in ("retry", "auth") and s["last"]]
+            if notes:
+                sub = notes[0]
+                if st["next_try"]:
+                    wait = max(0, int(st["next_try"] - time.time()))
+                    sub += " · next try in %s" % ("%d min" % -(-wait // 60) if wait >= 60 else "%d s" % wait)
+            elif not st["auto"]:
+                sub = "Automatic upload is off: tap Upload all, or a log's site to send it."
+            else:
+                sub = to + (" · %d refused before" % refused if refused else "")
+            return head, sub, theme.AMBER, keys, pending, False
+        return ("Every log is uploaded", to, theme.GREEN, keys, pending, False)
+
     def set_shape(self, shape):
         """A narrow screen gets short button names, so the tools stay on one line."""
         super().set_shape(shape)
         narrow = shape == "narrow"
-        self.b_report.setText("Report" if narrow else "Drive report")
-        self.b_folder.setText("Folder" if narrow else "Open folder")
-        self.b_folder.setToolTip("Open the logs folder" if narrow else "")
-        self.tools.setSpacing(4 if narrow else 8)
+        for b in (self.b_report, self.b_export, self.b_folder):
+            b.setVisible(not narrow)
+        self.b_more.setVisible(narrow)
+        self.tools.setSpacing(6 if narrow else 8)
         self.b_delete.setText("Delete" if narrow else "Delete…")
         self.analyzer.set_narrow(narrow)
+        self._selection_changed()
+
+    def _more(self):
+        m = QMenu(self)
+        m.addAction("Drive report", self.analyze).setEnabled(self.b_report.isEnabled())
+        m.addAction("Export…", self.export).setEnabled(self.b_export.isEnabled())
+        m.addSeparator()
+        m.addAction("Open the logs folder", self.open_folder)
+        m.exec(self.b_more.mapToGlobal(self.b_more.rect().bottomLeft()))
 
     def show_list(self):
         if self.stack.currentIndex() != 0:
@@ -310,6 +513,8 @@ class LogsPage(Page):
         picked = self._selected()
         m = QMenu(self)
         m.addAction("Open merged" if len(picked) > 1 else "Open", self.open_logs)
+        up = m.addAction("Upload %d logs" % len(picked) if len(picked) > 1 else "Upload", lambda: self.upload(picked))
+        up.setEnabled(any(f["name"] in self._sendable for f in picked))
         if any(f["kind"] == "Wi-Fi + BT" for f in picked):
             m.addAction("Drive report", self.analyze)
             m.addAction("Export…", self.export)
@@ -326,9 +531,16 @@ class LogsPage(Page):
             self.window().toast(str(self.ctl.logs_dir))
 
     def refresh(self):
+        if self._asks:
+            self._report_uploads()
+        if self.stack.currentIndex() == 0:
+            self.bar.show_state(*self._bar_state())
         files = self.ctl.log_files()
-        ledger = self.ctl.uploader.ledger
-        sig = [(f["name"], f["size"], f["active"]) for f in files]
+        up = self.ctl.uploader
+        accounts_now = self.ctl.accounts()
+        self._sendable = up.sendable()
+        cells = {f["name"]: up.cells(f["name"], accounts_now) for f in files}
+        sig = [(f["name"], f["size"], f["active"], tuple(cells[f["name"]].items())) for f in files]
         if sig == self._sig:
             return
         picked = {f["name"] for f in self._selected()}
@@ -342,14 +554,8 @@ class LogsPage(Page):
                 self.table.setItem(i, 1, cell(f["kind"], KIND_COLORS.get(f["kind"])))
                 self.table.setItem(i, 2, cell(fmt_size(f["size"])))
                 self.table.setItem(i, 3, cell(time.strftime("%Y-%m-%d %H:%M", time.localtime(f["mtime"]))))
-                for col, service in ((4, "wigle"), (5, "wdgwars"), (6, "wardrift")):
-                    if f["kind"] == "LoRa packets" or (service == "wigle" and f["kind"] != "Wi-Fi + BT"):
-                        self.table.setItem(i, col, cell("—", theme.FAINT))
-                        continue
-                    state = ledger.state(f["name"], service)
-                    color = {"done": theme.GREEN, "duplicate": theme.GREEN,
-                             "rejected": theme.RED}.get(state, theme.MUTED)
-                    self.table.setItem(i, col, cell(state or ("—" if f["active"] else "waiting"), color))
+                for col, service in SITE_COLUMNS:
+                    self.table.setItem(i, col, self._site_cell(f, service, cells[f["name"]][service]))
         if picked:
             self.table.blockSignals(True)
             for i, f in enumerate(files):
@@ -358,6 +564,31 @@ class LogsPage(Page):
                                                 True)
             self.table.blockSignals(False)
         self._selection_changed()
+
+    def _site_cell(self, f, service, state):
+        word, detail = state
+        site = accounts.SERVICE_NAMES[service]
+        if f["kind"] == "LoRa packets" or (word == sendlogs.NOT_FOR and not detail):
+            return cell("—", theme.FAINT)
+        if f["active"]:
+            item = cell("recording", theme.FAINT)
+            item.setToolTip("Uploads once the drive is over")
+            return item
+        text, color = CELL_LOOK[word]
+        if word in (sendlogs.WAITING, sendlogs.REFUSED) and f["name"] not in self._sendable:
+            text, color = "empty", "FAINT"
+            detail = "Nothing in this log to send"
+        item = cell(text, getattr(theme, color))
+        tips = {sendlogs.WAITING: "Not on %s yet. Tap to upload it now." % site,
+                sendlogs.REFUSED: "%s refused it. Tap to try again." % site,
+                sendlogs.NO_KEY: "No %s key yet. Tap to add one in Settings › API Keys." % site,
+                sendlogs.SENT: "On %s." % site, sendlogs.SENDING: "Sending to %s…" % site,
+                sendlogs.QUEUED: "Goes to %s next." % site}
+        tip = tips.get(word, "")
+        if detail and detail not in tip:
+            tip = "%s\n%s" % (tip, detail) if tip else detail
+        item.setToolTip(tip)
+        return item
 
 
 # Each site's keys: (site, [(field, what it is, where to find it)]), from the engine's list.
@@ -621,8 +852,12 @@ class ApiKeysCard(QFrame):
         return next(iter(self.sites.values())).b_test
 
     def upload(self):
-        self.ctl.upload_now()
-        self.window().toast("Uploading every finished log")
+        logs = self.window().pages.get("Logs") if hasattr(self.window(), "pages") else None
+        if logs is not None:
+            logs.upload_all()
+        else:
+            self.ctl.upload_now()
+            self.window().toast("Uploading every finished log")
 
     def test(self, service):
         self.sites[service].test()
@@ -634,7 +869,7 @@ class ApiKeysCard(QFrame):
             site.set_sent(("{:,} sent  ·  {:,} waiting  ·  {:,} refused".format(s["sent"], s["waiting"], s["refused"]))
                           if s["configured"] else "No key yet")
         if st["uploading"]:
-            text = "Uploading %s" % st["current"]
+            text = "Uploading %s" % st["current"][0]
         elif st["waiting"]:
             text = "%d upload%s waiting%s" % (st["waiting"], "" if st["waiting"] == 1 else "s",
                                               "" if st["auto"] else " (Send logs: Only when asked)")

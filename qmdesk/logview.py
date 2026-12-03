@@ -697,6 +697,7 @@ class Overview(QScrollArea):
 class LogAnalyzer(QWidget):
     back = Signal()
     report = Signal(list)          # open these WiGLE logs on the Analyze page
+    upload = Signal(list)          # send these logs (the ones open, with the rest of their drive) to the upload sites
     loaded = Signal(object, object)
 
     def __init__(self, root=None, toast=None, parent=None):
@@ -728,6 +729,10 @@ class LogAnalyzer(QWidget):
         self.b_report.setToolTip("The full Analyze report of these logs: route, security, vendors and more")
         self.b_export = button("Export CSV", None, self.export)
         self.b_export.setToolTip("Save the rows on screen, with every field, as a CSV file")
+        self.b_upload = button("Upload", None, self._upload)
+        self.b_upload.setToolTip("Send these logs, and the rest of their drive, to every site with a key that does "
+                                 "not have them yet")
+        head.addWidget(self.b_upload)
         head.addWidget(self.b_report)
         head.addWidget(self.b_export)
         lay.addLayout(head)
@@ -1175,6 +1180,11 @@ class LogAnalyzer(QWidget):
     def _report(self):
         if self.book is not None and self.book.report is not None:
             self.report.emit([str(p) for p in self.book.report.files])
+
+    def _upload(self):
+        files = list(self.book.files) if self.book is not None and getattr(self.book, "files", None) else self.paths
+        if files:
+            self.upload.emit([str(p) for p in files])
 
     def export(self):
         s = self._section()

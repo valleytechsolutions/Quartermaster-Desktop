@@ -8,8 +8,8 @@ tile drawn from it reuses that. Past a file's last zoom level one source tile ma
 draws only the shapes that reach into it, built into Qt paths with numpy (fastpath).
 
 Qt keeps Python's lock while it paints (PySide6 does not let go of it in QPainter calls), so the window cannot run
-until the call a drawing thread is in returns. A view tile is therefore drawn in many short calls, block by block,
-rather than a few long ones: the window is kept waiting for milliseconds, not tenths of a second.
+until the call a drawing thread is in returns. A view tile is therefore drawn in many short calls, block by block or
+strip by strip, rather than a few long ones: the window is kept waiting for milliseconds, not tenths of a second.
 """
 
 from collections import OrderedDict
@@ -54,8 +54,9 @@ LINES = (("waterline", None), ("boundary", Qt.PenStyle.DashLine), ("path", Qt.Pe
 ROAD_LABEL = {"highway": 0, "major": 1, "minor": 2}     # roads that carry their name; lower is written first
 LABEL_FROM = 15                                         # road names from this zoom level on
 PAD = 2.0           # pixels past a view tile's edge where a shape still counts as in it (antialiasing)
-BLOCK = 64          # device pixels: a style with many points is drawn in blocks about this size (_Canvas)
-BLOCK_POINTS = 300  # points in view from which a style is drawn block by block
+BLOCK = 64          # device pixels: a style with many points is drawn in blocks about this size, or strips (_Canvas)
+BLOCK_POINTS = 300  # points in view from which a style is drawn block by block (or strip by strip)
+BLOCK_REPEAT = 2    # a fill is drawn strip by strip when block by block would draw more than this many times its points
 
 
 # Protocol buffers, just enough for vector tiles.
@@ -820,13 +821,55 @@ def _apart(xs, ys, sizes, margin, most=500, batch=32):
     return [(gx[p], gy[p], size[part]) for part, p in zip(lines, points)]
 
 
+def _bands(v, sizes, cuts, margin):
+    """Which of the bands between cuts, each grown by margin, need each point of the rings: (first, last), the bands
+    from first to last do. v: the points on one axis, x or y; sizes: how many points each ring has.
+
+    A ring is only needed near where it is. A point that lies past one edge of a band, as both its neighbours in the
+    ring do, can be left out of that band: the ring then goes straight from the point before it to the one after, both
+    past the same edge, and what is left out makes with that straight line a closed shape wholly on the far side. It
+    covers nothing in the band, so the ring covers just what it did there, and each edge that reaches in is kept as it
+    was. A big ring (a coast, a lake, a wood) thus gives each band about its own share of points, not all of them."""
+    starts = np.cumsum(sizes) - sizes
+    ends = starts + sizes - 1
+    before, after = np.arange(len(v)) - 1, np.arange(len(v)) + 1
+    before[starts], after[ends] = ends, starts          # a ring is closed: its first and last points are neighbours
+    first = np.searchsorted(cuts[1:] + margin, v, side="left")        # it lies past the bands before this one
+    last = np.searchsorted(cuts[:-1] - margin, v, side="right") - 1   # and has not reached those after this one
+    return (np.minimum(first, np.minimum(first[before], first[after])),
+            np.maximum(last, np.maximum(last[before], last[after])))
+
+
+def _kept(xs, ys, sizes, keep):
+    """The rings with only their points for which keep is true: (xs, ys, sizes); a ring left with none is left out."""
+    counts = np.add.reduceat(keep.astype(np.int64), np.cumsum(sizes) - sizes)
+    return xs[keep], ys[keep], counts[counts > 0]
+
+
+def _crop(xs, ys, sizes, x0, y0, x1, y1):
+    """The rings (xs, ys, sizes) without the points that only lead around outside the rectangle (_bands): what they
+    cover inside it is the same. Of a big ring reaching far past a view tile, only what is near is drawn."""
+    for axis, lo, hi in ((0, x0, x1), (1, y0, y1)):
+        v = ys if axis else xs
+        if not len(v) or (v.min() >= lo and v.max() <= hi):
+            continue
+        first, last = _bands(v, sizes, np.array([lo, hi], dtype=np.float64), 0.0)
+        keep = (first <= 0) & (last >= 0)
+        if not keep.all():
+            xs, ys, sizes = _kept(xs, ys, sizes, keep)
+    return xs, ys, sizes
+
+
 class _Canvas:
-    """A view tile's image, with block-sized views of it for drawing big styles.
+    """A view tile's image, with block-sized and strip-sized views of it for drawing big styles.
 
     Qt's antialiasing rasterizer slows down sharply as one shape covers more of the image: its small pool of pixel
     cells fills up, and it walks the whole outline again for each band of rows that fits. So a style with many points
-    is drawn block by block, into QImages that share the tile's memory, each given only the shapes that reach into
-    it. A pixel's coverage comes out the same as when drawn on the whole image, so the look does not change."""
+    is drawn in parts, into QImages that share the tile's memory, each given only what reaches into it: lines and small
+    shapes block by block (blocks about 64 device pixels square), big shapes to fill strip by strip (a row of blocks;
+    _fill). A pixel's coverage comes out as when drawn on the whole image, so the look does not change. (Qt cuts a
+    path that reaches far past an image at the image's edge itself, which can move the pixels along that edge by a
+    level or two.)"""
 
     def __init__(self, side, scale):
         self.image = QImage(side, side, QImage.Format.Format_ARGB32_Premultiplied)
@@ -834,14 +877,18 @@ class _Canvas:
         self.image.setText("vector", "1")
         self.scale = scale
         self.line = self.image.bytesPerLine()
-        # Each block: [its painter (made when first needed) or None, its memory, x, y, width, height in device
-        # pixels, (left, top, right, bottom) in view pixels].
+        # Each block or strip: [its painter (made when first needed) or None, its memory, x, y, width, height in
+        # device pixels, (left, top, right, bottom) in view pixels].
         self.blocks = []
+        self.strips = []
         n = max(1, round(side / BLOCK))
+        cuts = [round(i * side / n) for i in range(n + 1)]
+        self.cuts = np.array(cuts, dtype=np.float64) / scale       # where the blocks meet, in view pixels
         if n > 1:
             bits = self.image.bits()
-            cuts = [round(i * side / n) for i in range(n + 1)]
             for y0, y1 in zip(cuts, cuts[1:]):
+                self.strips.append([None, bits[y0 * self.line:], 0, y0, side, y1 - y0,
+                                    (0.0, y0 / scale, side / scale, y1 / scale)])
                 for x0, x1 in zip(cuts, cuts[1:]):
                     self.blocks.append([None, bits[y0 * self.line + x0 * 4:], x0, y0, x1 - x0, y1 - y0,
                                         (x0 / scale, y0 / scale, x1 / scale, y1 / scale)])
@@ -849,57 +896,85 @@ class _Canvas:
         self.painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.painter.scale(scale, scale)
 
-    def _block(self, block):
-        if block[0] is None:
-            view = QImage(block[1], block[4], block[5], self.line, QImage.Format.Format_ARGB32_Premultiplied)
+    def _painter(self, part):
+        """The painter of a block or a strip, made when first needed."""
+        if part[0] is None:
+            view = QImage(part[1], part[4], part[5], self.line, QImage.Format.Format_ARGB32_Premultiplied)
             p = QPainter(view)
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            p.translate(-block[2], -block[3])
+            p.translate(-part[2], -part[3])
             p.scale(self.scale, self.scale)
-            block[0] = (p, view)
-        return block[0][0]
+            part[0] = (p, view)
+        return part[0][0]
 
     def draw(self, parts, margin, paint, size, lines=False, whole=False, apart=False):
         """Draws parts (xs, ys, sizes in view pixels) with paint(painter, path). lines: solid lines, which may be cut
-        to the runs of segments that reach in. whole: drawn on the whole tile as they are, for dashes (where each dash
-        falls depends on the image's edges) and Qt's one-pixel pens (clipped point by point); apart: a few lines at a
-        time, those that touch together (_apart)."""
+        to the runs of segments that reach in; otherwise rings to fill (_fill). whole: drawn on the whole tile as they
+        are, for dashes (where each dash falls depends on the image's edges) and Qt's one-pixel pens (clipped point by
+        point); apart: a few lines at a time, those that touch together (_apart)."""
         xs, ys, sizes = parts
         if whole:
             for got in (_apart(xs, ys, sizes, margin) if apart else [parts]):
                 paint(self.painter, fastpath.path(got[0], got[1], np.cumsum(got[2]) - got[2]))
             return
-        if len(xs) < BLOCK_POINTS or not self.blocks:
-            if lines:
-                got = _runs(xs, ys, sizes, -margin, -margin, size + margin, size + margin)
-                if got is not None:
-                    paint(self.painter, fastpath.path(*got))
-            else:
-                paint(self.painter, fastpath.path(xs, ys, np.cumsum(sizes) - sizes))
-            return
         if not lines:
-            starts = np.cumsum(sizes) - sizes
-            bx0, bx1 = np.minimum.reduceat(xs, starts), np.maximum.reduceat(xs, starts)
-            by0, by1 = np.minimum.reduceat(ys, starts), np.maximum.reduceat(ys, starts)
+            self._fill(xs, ys, sizes, margin, paint, size)
+            return
+        # A line is cut to the runs of its segments that reach each block, so no block draws more than its share.
+        if len(xs) < BLOCK_POINTS or not self.blocks:
+            got = _runs(xs, ys, sizes, -margin, -margin, size + margin, size + margin)
+            if got is not None:
+                paint(self.painter, fastpath.path(*got))
+            return
         for block in self.blocks:
             left, top, right, bottom = block[6]
-            if lines:
-                got = _runs(xs, ys, sizes, left - margin, top - margin, right + margin, bottom + margin)
-                if got is not None:
-                    paint(self._block(block), fastpath.path(*got))
-                continue
-            keep = ((bx1 >= left - margin) & (bx0 <= right + margin) & (by1 >= top - margin)
-                    & (by0 <= bottom + margin))
+            got = _runs(xs, ys, sizes, left - margin, top - margin, right + margin, bottom + margin)
+            if got is not None:
+                paint(self._painter(block), fastpath.path(*got))
+
+    def _fill(self, xs, ys, sizes, margin, paint, size):
+        """Fills rings, cut first to the view tile (_crop): on the whole tile when they are few points, block by block
+        when they are small, strip by strip when they are big. Block by block, each ring is drawn whole in every block
+        its box reaches, so a big ring (a coast, a lake, a wood) would be drawn over and over; each strip gets only
+        the stretch of a ring that reaches into it (_bands). The rings of a style stay together in one path wherever
+        they meet, as a hole in a ring is a ring of its own."""
+        xs, ys, sizes = _crop(xs, ys, sizes, -margin, -margin, size + margin, size + margin)
+        if not len(xs):
+            return
+        starts = np.cumsum(sizes) - sizes
+        if len(xs) < BLOCK_POINTS or not self.blocks:
+            paint(self.painter, fastpath.path(xs, ys, starts))
+            return
+        bx0, bx1 = np.minimum.reduceat(xs, starts), np.maximum.reduceat(xs, starts)
+        by0, by1 = np.minimum.reduceat(ys, starts), np.maximum.reduceat(ys, starts)
+        # How many blocks each ring's box (grown by margin) meets, across and down.
+        cols = (np.searchsorted(self.cuts[:-1], bx1 + margin, side="right")
+                - np.searchsorted(self.cuts[1:], bx0 - margin, side="left"))
+        rows = (np.searchsorted(self.cuts[:-1], by1 + margin, side="right")
+                - np.searchsorted(self.cuts[1:], by0 - margin, side="left"))
+        if int((sizes * cols * rows).sum()) <= BLOCK_REPEAT * len(xs):
+            for block in self.blocks:
+                left, top, right, bottom = block[6]
+                keep = ((bx1 >= left - margin) & (bx0 <= right + margin) & (by1 >= top - margin)
+                        & (by0 <= bottom + margin))
+                if keep.any():
+                    pxs, pys, psizes = _pick(xs, ys, sizes, keep)
+                    paint(self._painter(block), fastpath.path(pxs, pys, np.cumsum(psizes) - psizes))
+            return
+        first, last = _bands(ys, sizes, self.cuts, margin)
+        for i, strip in enumerate(self.strips):
+            keep = (first <= i) & (last >= i)
             if keep.any():
-                pxs, pys, psizes = _pick(xs, ys, sizes, keep)
-                paint(self._block(block), fastpath.path(pxs, pys, np.cumsum(psizes) - psizes))
+                pxs, pys, psizes = _kept(xs, ys, sizes, keep)
+                paint(self._painter(strip), fastpath.path(pxs, pys, np.cumsum(psizes) - psizes))
 
     def finish(self):
-        """Ends the block painters (the whole tile's painter stays, for the labels written over everything)."""
-        for block in self.blocks:
-            if block[0] is not None:
-                block[0][0].end()
-                block[0] = None
+        """Ends the block and strip painters (the whole tile's painter stays, for the labels written over
+        everything)."""
+        for part in self.blocks + self.strips:
+            if part[0] is not None:
+                part[0][0].end()
+                part[0] = None
 
 
 def draw(tile, zoom, dx, dy, k, scale=1.0, size=TILE):
@@ -1134,7 +1209,7 @@ class TileRenderer(QObject):
                     self._wake.wait()
                 key, f, generation = self._queue.pop()   # newest first: what is on screen now
             try:
-                image = self._draw(f, *key)
+                image = self._draw(f, generation, *key)
             except Exception:  # a broken tile is left blank, the rest of the map still draws
                 image = QImage()
             with self._lock:
@@ -1147,12 +1222,16 @@ class TileRenderer(QObject):
             if not image.isNull():
                 self.ready.emit()
 
-    def _source(self, f, z, x, y):
+    def _source(self, f, generation, z, x, y):
         """The prepared source tile, made once by one thread and shared by every view tile drawn from it; None when
-        the file has no such tile (yet: online tiles arrive in the background)."""
+        the file has no such tile (yet: online tiles arrive in the background), or when the job is from before the
+        last clear() (generation: the job's). Such a job's file object may be one the library has since let go of,
+        so nothing is read through it any more, and what it read before is not kept."""
         key = (str(f.path), z, x, y)
         while True:
             with self._lock:
+                if generation != self._generation:
+                    return None
                 tile = self._prepared.get(key)
                 if tile is not None:
                     self._prepared.move_to_end(key)
@@ -1160,7 +1239,6 @@ class TileRenderer(QObject):
                 busy = self._preparing.get(key)
                 if busy is None:
                     busy = self._preparing[key] = threading.Event()
-                    generation = self._generation
                     break
             # The other thread is reading this tile: wait for it rather than read it twice.
             busy.wait()
@@ -1182,14 +1260,16 @@ class TileRenderer(QObject):
             busy.set()
         return tile
 
-    def _draw(self, f, z, x, y, scale):
+    def _draw(self, f, generation, z, x, y, scale):
+        if generation != self._generation:             # cleared since: what it would draw is not kept
+            return QImage()
         d = max(0, z - f.maxzoom)
         sz, sx, sy = z - d, x >> d, y >> d
         k = 1 << d
         dx, dy = x - (sx << d), y - (sy << d)
         if f.vector:
-            tile = self._source(f, sz, sx, sy)
-            if tile is None:
+            tile = self._source(f, generation, sz, sx, sy)
+            if tile is None or generation != self._generation:
                 return QImage()
             image = draw(tile, z, dx, dy, k, scale)
             if getattr(f, "credit", None):

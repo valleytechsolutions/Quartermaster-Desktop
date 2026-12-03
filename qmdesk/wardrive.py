@@ -537,7 +537,15 @@ class WardrivePage(Page):
         self.nav.hide()
         self.nav.ended.connect(self._end_guidance)
         self.nav.voice_toggled.connect(lambda on: self.ctl.prefs.set("voice", bool(on)))
+        self.nav.rest.connect(self._drive_rest)
         col.insertWidget(0, self.nav)
+        # At the end of a plan with streets missed: those streets, planned away from the window, then driven.
+        from .plans import Planner
+        self.rest_planner = Planner(parent=self)
+        self.rest_planner.done.connect(self._rest_planned)
+        self._rest_asked = None     # (request number, plan file, its load_plan_full answer, the job)
+        self._end = None            # (navigator, {"missed": metres, "share"}) once directions reach the end
+        ctl.on_plan_end = self._plan_end
         self._sky_rows, self._mesh_rows = [], []
         self._sky_clock = time.monotonic
         self._emergencies = set()
@@ -562,6 +570,11 @@ class WardrivePage(Page):
         self.b_guide.setStyleSheet("padding: 5px 14px; border-radius: 15px;")
         self.b_guide.hide()
         bottom.addWidget(self.b_guide, 0, Qt.AlignmentFlag.AlignBottom)
+        # The banner's Drive the missed, at the end of a plan with streets missed, sits here, where it has room
+        # however short the map: the banner is squeezed on a short map, and its last line goes first.
+        self.nav.then.removeWidget(self.nav.b_rest)
+        self.nav.b_rest.setStyleSheet("padding: 5px 14px; border-radius: 15px;")
+        bottom.addWidget(self.nav.b_rest, 0, Qt.AlignmentFlag.AlignBottom)
         bottom.addStretch(1)
         self.b_center = button("◎", None, self._recenter)
         self.b_center.setToolTip("Back to where you are")
@@ -876,18 +889,24 @@ class WardrivePage(Page):
             self.b_plan.setText("Plan %d%%" % round(self._covered * 100))
         else:
             self.b_plan.setText("Plan")
+        if self._end is not None and self._end[0] is not nav:
+            self._end = None                    # another plan, or none: its end is no longer the news
         if nav is not None:
             if self.nav.isHidden():
                 self.nav.show()
             self.nav.set_compact(self.map.width() < 620)
             self.nav.set_voice(bool(ctl.prefs.get("voice", True)), ctl.voice is None or ctl.voice.available or ctl.demo)
-            self.nav.show_state(nav.state(), ctl.heading())
+            st = nav.state()
+            if st["arrived"] and self._end is not None:
+                st.update(self._end[1], rest_busy=self._rest_asked is not None)
+            self.nav.show_state(st, ctl.heading())
             m = nav.next_turn()
             marker = [(m.lat, m.lon, theme.GOLD, m.instruction())] if m is not None and not nav.off_route else []
             if marker != self.map.markers:
                 self.map.set_markers(marker)
         elif not self.nav.isHidden():
             self.nav.hide()
+            self.nav.b_rest.hide()
             self.map.set_markers([])
         self.b_guide.setVisible(bool(full and full["points"]) and nav is None)
 
@@ -1158,26 +1177,81 @@ class WardrivePage(Page):
         return self._plan_full()["points"]
 
     def _plan_full(self):
-        """The plan chosen on the Plan page: plans.load_plan_full's answer, read again when its file changes."""
-        from .plans import Progress, load_plan_full
+        """The plan chosen on the Plan page: plans.load_plan_full's answer, read again when its file changes, with
+        what of it is driven (self._progress, kept beside the plan file and read back from there)."""
+        from .plans import chain_of, load_plan_full, load_progress
         path = self.ctl.prefs.get("plan")
-        empty = {"points": [], "squares": [], "props": {}, "plan": None}
-        if not path:
-            return empty
-        try:
-            stamp = (path, Path(path).stat().st_mtime)
-        except OSError:
+        empty = {"points": [], "squares": [], "per_square": {}, "props": {}, "plan": None}
+        stamp = None
+        if path:
+            try:
+                stamp = (path, Path(path).stat().st_mtime)
+            except OSError:
+                stamp = None
+        if stamp is None:
+            if self._progress is not None:
+                self._set_progress(None)
+                self._plan = (None, [])
             return empty
         if self._plan[0] != stamp:
             try:
                 full = load_plan_full(path)
-                self._progress = Progress(full["points"], full["squares"]) if len(full["points"]) >= 2 else None
             except (OSError, ValueError, KeyError, TypeError, IndexError):
-                full, self._progress = empty, None
+                full = empty
+            old = chain_of(self._progress)
+            if self._progress is not None:
+                # Written first: the plan read now may be the same one saved again, or one it is the rest of.
+                self._progress.save(every=0)
+            try:
+                # The Progress of this drive's plans is used again where the same plan is (saved again, or the one
+                # this is the rest of): it knows what the drive did of it, to take back if the drive is thrown away.
+                progress = load_progress(path, full, reuse=old + self.ctl.progress_kept) \
+                    if len(full["points"]) >= 2 else None
+            except (OSError, ValueError, TypeError):    # a damaged plan: shown, with nothing of it counted
+                progress = None
+            self._set_progress(progress, old)
             self._plan = (stamp, full)
-            self._covered_at = 0.0
             self._nav_drawn = None
         return self._plan[1]
+
+    def _set_progress(self, progress, old=None):
+        """What is driven of the plan on the map is progress (plans.Progress, or None) from now on. old: the Progress
+        of the plan on the map until now and of those it is the rest of (as they were before any was used again).
+        What the drive now did of a plan off the map now is kept (Controller.progress_kept), to take it back if the
+        drive is thrown away."""
+        from .plans import chain_of
+        ctl = self.ctl
+        old = chain_of(self._progress) if old is None else old
+        live = chain_of(progress)
+        kept = [p for p in ctl.progress_kept if all(p is not q for q in live)]
+        for p in old:
+            p.save(every=0)
+            if all(p is not q for q in live + kept) and p.fed_by(ctl.route) and p.drive:
+                p.also = []
+                kept.append(p)
+        ctl.progress_kept = kept
+        self._progress = ctl.progress = progress
+        self._covered_at = 0.0
+        self._covered = progress.share() if progress is not None else 0.0
+
+    def _feed_progress(self, running):
+        """What is driven of the plan chosen on the Plan page, fed the drive's route every few seconds whatever page
+        is open, and written beside the plan file at most every half minute while it grows (and when the drive
+        stops, and when the app closes: Controller.keep_progress)."""
+        ctl = self.ctl
+        if not running or not ctl.prefs.get("plan"):
+            return
+        now = time.monotonic()
+        if now - self._covered_at <= 4:
+            return
+        self._plan_full()           # its file may have changed, and its progress with it
+        progress = self._progress
+        if progress is None:
+            return
+        self._covered_at = now
+        progress.feed(ctl.route)
+        self._covered = progress.share()
+        progress.save(now)
 
     # Turn-by-turn
     def guide(self):
@@ -1207,6 +1281,93 @@ class WardrivePage(Page):
     def _end_guidance(self):
         self.ctl.stop_guidance()
         self._nav_drawn = None
+        self._rest_asked = None         # the streets missed, if being planned: not wanted now
+        self.refresh()
+
+    def _plan_end(self, nav):
+        """Directions reached the end of the plan (Controller.on_plan_end): how much of its streets is driven, for
+        the banner, which offers to drive the streets missed. Returns what to say after "the end of the plan"."""
+        from .guidance import spoken_distance
+        from .plans import DONE_SHARE, kind_of, progress_path, root_of
+        ctl = self.ctl
+        self._end = (nav, {})
+        full = self._plan_full()
+        prog = self._progress
+        # The rest of a plan is judged on the plan first in the line: the streets that link the ones left are driven
+        # already, and leaving them is no street missed.
+        judge = root_of(prog)
+        if prog is None or not ctl.nav_path or prog.file != progress_path(ctl.nav_path) or \
+                kind_of(full["props"]) != "cover" or not (ctl.wardriving or judge.done):
+            return ""           # a plan of stops, another plan on the map, or directions with no wardrive
+        if ctl.route and (ctl.wardriving or prog.fed_by(ctl.route)):
+            prog.feed(ctl.route)
+        prog.save(every=0)
+        share, missed = judge.share(), judge.missed_m()
+        if share >= DONE_SHARE or missed <= 0:
+            self._end = (nav, {"missed": 0.0, "share": share})
+            return "Every street of the plan is driven"
+        self._end = (nav, {"missed": missed, "share": share})
+        return "About %s of its streets were missed. Tap Drive the missed to drive them" % spoken_distance(
+            missed, nav.imperial)
+
+    def _drive_rest(self):
+        """The banner's Drive the missed: a drive over the plan's streets not driven yet (for the rest of a plan, those
+        of the plan first in the line), from here, planned away from the window, and kept there as a plan of its own
+        (plans.keep_rest). _rest_planned gives directions along it."""
+        from functools import partial
+        from .plans import keep_rest, progress_path, rest_job, root_of
+        ctl = self.ctl
+        if self._rest_asked is not None or ctl.nav is None:
+            return
+        full = self._plan_full()
+        prog = self._progress
+        job = None
+        if prog is not None and prog.file == progress_path(ctl.nav_path):
+            fix = ctl.gps_fix()
+            job = rest_job(full, root_of(prog), (fix["latitude"], fix["longitude"]) if fix.get("valid") else None)
+        if job is None:
+            win = self.window()
+            if hasattr(win, "toast"):
+                win.toast("Every street of this plan is driven", theme.GREEN)
+            return
+        job["then"] = partial(keep_rest, root=ctl.root, parent=ctl.nav_path, full=full, job=dict(job),
+                              route=ctl.route)
+        self._rest_asked = (self.rest_planner.ask(job), ctl.nav_path, full, job)
+        self.refresh()
+
+    def _rest_planned(self, number, answer):
+        """The streets missed, planned and kept as "<plan> (rest)" away from the window, with its turns and what is
+        driven of it made there too (plans.keep_rest): here it is only switched to, shown on the map and driven with
+        directions."""
+        from . import roads
+        from .plans import chain_of, settle
+        asked = self._rest_asked
+        if asked is None or number != asked[0]:
+            return
+        self._rest_asked = None
+        ctl = self.ctl
+        win = self.window()
+        say = win.toast if hasattr(win, "toast") else (lambda *_args: None)
+        if not answer.get("ok"):
+            say(answer.get("why") or "The streets missed could not be planned", theme.AMBER, 6)
+            self.refresh()
+            return
+        new, rest = answer["path"], answer["full"]
+        old = chain_of(self._progress)
+        # The plans it is the rest of keep the Progress this page has of them: fed already, and knowing what this
+        # drive did of them.
+        progress = settle(answer["progress"], old + ctl.progress_kept, ctl.route, answer.get("route"))
+        ctl.prefs.set("plan", str(new))
+        ctl.prefs.set("show_plan", True)
+        self._set_progress(progress, old)
+        try:
+            self._plan = ((str(new), new.stat().st_mtime), rest)     # read already: not read again
+        except OSError:
+            pass
+        self._nav_drawn = None
+        ctl.start_guidance(rest["plan"], roads.network() if any(rest["plan"].names) else None, new)
+        self.map.follow(True)
+        say("Directions along the streets missed: %s" % new.stem, theme.GREEN, 5)
         self.refresh()
 
     def _plan_layers(self, full, running):
@@ -1214,11 +1375,8 @@ class WardrivePage(Page):
         arrows, and a ring on the next turn; the plan's squares filling in as their streets are driven."""
         ctl = self.ctl
         nav = ctl.nav
-        progress = self._progress
-        now = time.monotonic()
-        if progress is not None and running and now - self._covered_at > 4:
-            self._covered_at = now
-            progress.feed(ctl.route)
+        progress = self._progress       # fed by sample(), every few seconds of a drive
+        if progress is not None:
             self._covered = progress.share()
         shares = progress.by_square() if progress is not None and full["squares"] else None
         key = (id(full), nav is not None and id(nav.plan), nav.seg // 8 if nav is not None else None,
@@ -1386,7 +1544,7 @@ class WardrivePage(Page):
                 win.toast("{:,} Wi-Fi networks on this drive".format(passed[-1]), theme.GREEN, 4)
 
     def sample(self, st=None):
-        """Count finds for the per-minute line. Runs every second while driving, on any page."""
+        """Count finds for the per-minute line, and what is driven of the plan. Runs every second, on any page."""
         running = self.ctl.wardriving
         if running and not self._was_running:
             self.rate.reset()
@@ -1396,6 +1554,7 @@ class WardrivePage(Page):
             st = st if st is not None else self.ctl.status()
             self.rate.add(st.get("total", 0))
             self._milestones(st.get("wifi", 0))
+        self._feed_progress(running)
 
     def distance(self):
         """Metres driven on this drive. The route only grows (its last point may gain finds, never move), so

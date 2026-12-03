@@ -1186,12 +1186,16 @@ class DemoSky:
         lat, lon = DEMO_START
         rnd = random.Random(5)
         self.seen = {}
-        for i, flight in enumerate(("DAL1432", "SWA2218", "N172QM", "UAL587", "AAL902", "FDX3301", "RCH871")):
+        # One of each kind the map colours: airliners, a Cessna, a business jet, a helicopter and a C-17.
+        kinds = {"N172QM": "A1", "EJA512": "A2", "N911LH": "A7", "FDX3301": "A5", "RCH871": "A5"}
+        for i, flight in enumerate(("DAL1432", "SWA2218", "N172QM", "UAL587", "EJA512", "N911LH", "FDX3301",
+                                    "RCH871")):
             # The last one is a US Air Force C-17, in the military address block, to show how they stand out.
             code = "ae%04x" % rnd.randrange(1 << 16) if flight.startswith("RCH") else "a%05x" % rnd.randrange(1 << 20)
             self.seen[code] = DemoPlane(code, flight, lat + rnd.uniform(-0.25, 0.25), lon + rnd.uniform(-0.3, 0.3),
                                         rnd.uniform(0, 360), rnd.choice([3500, 11000, 24000, 36000, 41000, 1800]),
                                         rnd.uniform(120, 470))
+            self.seen[code].category = kinds.get(flight, "A3")
         self._at = time.monotonic()
 
     def start(self):

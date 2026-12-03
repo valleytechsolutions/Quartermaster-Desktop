@@ -156,6 +156,7 @@ unplug the stick to be sure it is gone.
 | Look up routes and photos online | For the plane you tap, where its flight comes from and goes and a photo of it. On by default. |
 | Get the aircraft list by itself | The free list of registered aircraft is fetched the first time planes are heard without it. On by default. |
 | Show how far the stick hears | The dashed outline of the stick's reach on the Aircraft map. On by default. |
+| Colour planes by altitude | Planes on both maps coloured by how high they fly instead of by what they are. Off by default. |
 
 ### Programs
 

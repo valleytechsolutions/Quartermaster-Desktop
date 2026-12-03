@@ -39,7 +39,10 @@ AIR_OPTIONS = (
      "so each one shows its exact type, registration and owner."),
     ("sky_reach", "Show how far the stick hears",
      "A dashed outline on the Aircraft map around the furthest planes heard in each direction: an antenna's "
-     "blind side, or a hill in the way, shows at a glance."))
+     "blind side, or a hill in the way, shows at a glance."),
+    ("sky_by_altitude", "Colour planes by altitude",
+     "Off: planes are coloured by what they are (airliner, business jet, light aircraft, helicopter and so on). "
+     "On: by how high they fly. Military planes are green and emergencies red either way."))
 
 
 class StickPage(Page):

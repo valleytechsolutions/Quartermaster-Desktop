@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from . import planeid, theme, units
 from .lorapage import NETWORK_COLORS, RELAYS, display_name, place_of, shape, signal_color
-from .skypage import altitude_color, plane_path
+from .skypage import plane_color, plane_path
 from .tilemap import TileMap
 
 NOW_SECONDS = 60.0           # an aircraft heard in the last minute is around now
@@ -468,6 +468,7 @@ class WardriveMap(TileMap):
         self.nodes = []
         self.show_planes = True
         self.show_trails = True
+        self.by_altitude = False    # planes coloured by height instead of by type (Stick tab)
         self.show_mesh = True
         self.selected = None
         self.safe = None            # QRectF the edge markers keep inside: clear of the buttons and bars
@@ -652,8 +653,7 @@ class WardriveMap(TileMap):
             if spot is None:
                 continue
             pt = self.to_screen(*spot)
-            color = QColor(theme.RED if plane["info"]["emergency"] else theme.MILITARY if plane["info"]["military"]
-                           else altitude_color(plane["feet"] if plane["feet"] != "ground" else 0))
+            color = QColor(plane_color(plane["info"], plane["feet"], self.by_altitude))
             selected = plane["code"] == chosen
             if self.show_trails and len(plane["trail"]) > 1:
                 path = QPainterPath(self.to_screen(*plane["trail"][0]))

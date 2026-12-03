@@ -227,7 +227,7 @@ def test_the_aircraft_page_marks_and_filters_military(app, tmp_path):
             w.ctl.sky_open()
         page.refresh()
         names = [page.table.item(r, 0).text() for r in range(page.table.rowCount())]
-        assert len(names) == 7 and sum(n.startswith("★") for n in names) == 1
+        assert len(names) == 8 and sum(n.startswith("★") for n in names) == 1
         assert "1 military" in page.count.text()
         assert any(p[7] for p in page.map.planes)       # the military flag; the last one says "on the ground"
         page.filter.setCurrentIndex(page.filter.findData("military"))
@@ -240,7 +240,7 @@ def test_the_aircraft_page_marks_and_filters_military(app, tmp_path):
             assert words in text, words
         page.filter.setCurrentIndex(page.filter.findData("civil"))
         page._filtered(0)
-        assert page.table.rowCount() == 6
+        assert page.table.rowCount() == 7
         assert w.ctl.prefs["sky_filter"] == "civil"
         assert skypage.elevation(30000, 10) > 30 and skypage.elevation(1000, 200) < 0
     finally:

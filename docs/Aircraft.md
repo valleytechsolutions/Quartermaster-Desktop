@@ -6,7 +6,7 @@ Aircraft is the first tab of the **RTL-SDR** page, which holds everything an RTL
 [RTL-SDR](RTL-SDR.md) for the other tabs (Radio, Spectrum, Sensors and Stick).
 
 Plug in an RTL-SDR stick with a 1090 MHz antenna and press **Listen**. Every plane that sends ADS-B appears on the
-map as a plane shape pointing where it flies, coloured by altitude, with its trail. The list beside it gives the
+map as a plane shape pointing where it flies, coloured by what it is, with its trail. The list beside it gives the
 flight, altitude, speed, distance from you, heading and squawk. Emergency squawks (7500, 7600, 7700) are red.
 
 Opening the tab with an RTL-SDR stick plugged in starts listening by itself; **Stop listening** stops it until you
@@ -21,8 +21,18 @@ When a wardrive takes the stick, the tab shows the wardrive's planes, and when t
 again, unless you pressed **Stop listening** in between.
 
 The list gives each plane's flight, exact type, operator, altitude, speed, climb rate, distance, heading, squawk,
-registration and when it was last heard. Tap a flight in the list, or a plane on the map, to follow it: the map
-centres on it and the box below lists everything it says, in four groups:
+registration and when it was last heard.
+
+### Following a plane
+
+Tap a flight in the list, or a plane on the map, to follow it. The map zooms in to it and keeps it in the middle as
+it flies, with a card beside it giving its altitude, speed and distance. Its row stays marked in the list, a bar over
+the details says **Following** and which plane, and the details get the most room. Drag or zoom the map to look
+around: 15 seconds after your last touch it goes back to the plane. Following ends by itself when the plane is no
+longer heard (out of range, or landed), with a note saying so, or when you press **Stop following**; the map then
+shows every plane again.
+
+The box under the list gives everything the plane says, in four groups:
 
 - **Who**: callsign, ICAO address, registration, country of registration, military or state (and how that is known),
   exact type and type code, the class it sends (Airliner, Helicopter, Drone...), operator, owner and year built.
@@ -79,9 +89,28 @@ While no plane is on the map, a line at its foot says why: none heard yet, plane
 yet, planes hidden by the list's filter, or, after 20 seconds with not a single aircraft message, a reminder to check
 the antenna (screwed on, upright, with a view of the sky) and the gain.
 
+### Plane colours
+
+Each plane is drawn in the colour of what it is, as the plane itself says (its emitter category) or the aircraft list
+knows it. The line above the map is the key.
+
+| Colour | What it is |
+| --- | --- |
+| Blue | Airliner or heavy jet, or a flight with an airline's callsign |
+| Violet | Business jet or small aircraft |
+| Yellow | Light aircraft (a Cessna 172, an ultralight) |
+| Orange | Helicopter |
+| Pink | Glider, balloon, skydiver or drone |
+| Cyan | Type not sent |
+| Green ★ | Military or other state aircraft |
+| Red | Emergency squawk (7500, 7600, 7700) |
+
+The Wardrive map uses the same colours. To colour planes by how high they fly instead, turn on **Colour planes by
+altitude** on the [Stick](RTL-SDR.md#aircraft-settings) tab: military stays green and emergencies red.
+
 ### Military aircraft
 
-Military and other state aircraft are drawn in a colour of their own with a **★** star, on this map and on the
+Military and other state aircraft are drawn in green with a **★** star, on this map and on the
 Wardrive map, and their row starts with ★. The count at the top says how many are around, and the box at the top right
 shows **All aircraft**, **Military only** or **Civil only**. A plane counts as military when:
 

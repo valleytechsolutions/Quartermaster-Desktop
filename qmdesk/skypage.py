@@ -30,15 +30,105 @@ def plane_detail(plane, miles, now=None):
     from .drivefeeds import plane_detail as detail
     return detail(plane, miles, now)
 
-FEET_COLORS = tuple(zip((2000, 10000, 20000, 30000, 40000, 99999), theme.ALTITUDE))
+FEET_TOPS = (2000, 10000, 20000, 30000, 40000, 99999)
+
+
+def feet_colors():
+    """(top of the band in feet, colour) low to high, in the theme now in use."""
+    return tuple(zip(FEET_TOPS, theme.ALTITUDE))
 
 
 def altitude_color(feet):
     """The colour of a plane's height. A height no plane flies at (a garbled reply can say 120,000 ft) takes the
     highest band: a colour is always given, so one bad message never stops a map drawing its planes."""
-    if not isinstance(feet, (int, float)):
+    if not isinstance(feet, (int, float)) or feet != feet:
         return theme.MUTED
-    return next((color for top, color in FEET_COLORS if feet <= top), FEET_COLORS[-1][1])
+    bands = feet_colors()
+    return next((color for top, color in bands if feet <= top), bands[-1][1])
+
+
+# Planes coloured by what they are, as each says of itself (its emitter category) or the aircraft list knows it:
+# (group, words for the legend, the theme colour's name). Military and emergency win over the rest.
+TYPE_GROUPS = (
+    ("airliner", "Airliner", "BLUE"),
+    ("jet", "Business jet or small aircraft", "VIOLET"),
+    ("light", "Light aircraft", "YELLOW"),
+    ("heli", "Helicopter", "ORANGE"),
+    ("other", "Glider, balloon or drone", "PINK"),
+    ("unknown", "Type not sent", "CYAN"),
+    ("military", "Military", "MILITARY"),
+    ("emergency", "Emergency", "RED"),
+)
+FAMILY_GROUP = {"large": "airliner", "heavy": "airliner", "fast": "jet", "light": "light", "small": "jet",
+                "heli": "heli", "glider": "other", "balloon": "other", "drone": "other", "other": "other",
+                "ground": "other"}
+HELI_WORDS = ("helicopter", "copter", "robinson r", "bell 2", "bell 4", "eurocopter", "airbus h", "sikorsky",
+              "agusta", "md 500", "md 520", "md 530", "black hawk", "blackhawk", "chinook", "apache")
+
+
+def type_group(info):
+    """What a plane is, as one of TYPE_GROUPS: from its emergency, military, emitter category, exact type or
+    airline, in that order."""
+    info = info or {}
+    if info.get("emergency"):
+        return "emergency"
+    if info.get("military"):
+        return "military"
+    group = FAMILY_GROUP.get(info.get("family") or "")
+    if group:
+        return group
+    model = (info.get("model") or "").lower()
+    if any(word in model for word in HELI_WORDS):
+        return "heli"
+    if info.get("operator"):
+        return "airliner"           # an airline's callsign: a scheduled flight
+    return "unknown"
+
+
+def type_color(group):
+    return getattr(theme, next((name for key, _w, name in TYPE_GROUPS if key == group), "CYAN"), theme.CYAN)
+
+
+def plane_color(info, feet, by_altitude=False):
+    """A plane's colour on the maps: by what it is (the default), or by its height. Emergency is red and
+    military green either way."""
+    info = info or {}
+    if info.get("emergency"):
+        return theme.RED
+    if info.get("military"):
+        return theme.MILITARY
+    if by_altitude:
+        return altitude_color(feet if feet != "ground" else 0)
+    return type_color(type_group(info))
+
+
+def tag_words(r, miles):
+    """The second line under the followed plane on the map: altitude, speed and how far."""
+    parts = []
+    feet = r.get("feet")
+    if feet == "ground":
+        parts.append("on the ground")
+    elif feet_words(feet):
+        parts.append(feet_words(feet))
+    if r.get("gs") is not None:
+        parts.append("%d kt" % r["gs"])
+    if r.get("km") is not None:
+        parts.append(units.distance(r["km"] * 1000.0, miles))
+    return "  ·  ".join(parts)
+
+
+def legend_html(by_altitude=False):
+    """The colours of the planes on the map, in a line."""
+    item = '<span style="color:%s; white-space:nowrap">%s %s</span>'
+    if by_altitude:
+        parts = [item % (color, "▲", "{:,} ft".format(feet) if feet < 99999 else "higher")
+                 for feet, color in feet_colors()]
+        parts.append(item % (theme.MILITARY, "★", "military"))
+        parts.append(item % (theme.RED, "▲", "emergency"))
+    else:
+        parts = [item % (type_color(key), "★" if key == "military" else "▲", words.lower() if key != "military"
+                         else "military") for key, words, _c in TYPE_GROUPS]
+    return " &nbsp; ".join(parts)
 
 
 def plane_path(size):
@@ -99,8 +189,11 @@ class SkyMap(TileMap):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.zoom = 9
-        self.planes = []          # [(code, lat, lon, heading, feet, name, trail [(lat, lon)], military, ground)]
+        # [(code, lat, lon, heading, feet, name, trail [(lat, lon)], military, ground, colour, tag)]: the last four
+        # may be left out. tag: the line of altitude, speed and distance shown under the followed plane.
+        self.planes = []
         self.selected = None
+        self.chase = False          # the map keeps the selected plane in its middle as it flies
         self.icon = plane_path(26)
         self.edge_icon = plane_path(15)
         self.resume_after = FIT_AGAIN
@@ -134,7 +227,20 @@ class SkyMap(TileMap):
 
     def _fly(self):
         if self.isVisible():
+            self.chase_plane()
             self.update()
+
+    def chase_plane(self):
+        """The map's middle on the followed plane, where it is drawn now (it glides, so the map glides with it)."""
+        if not self.chase or self.selected is None:
+            return False
+        for code, lat, lon, *_ in self.planes:
+            if code == self.selected:
+                spot = self.spot(code, lat, lon)
+                if spot is not None and all(isinstance(v, (int, float)) and v == v for v in spot):
+                    self.center = (spot[0], spot[1])
+                    return True
+        return False
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -154,13 +260,20 @@ class SkyMap(TileMap):
     def user_moved(self):
         """Moved by hand: the map stops fitting itself, and fits every plane again FIT_AGAIN seconds after the last
         touch."""
+        self.chase = False          # looking around: back on the followed plane FIT_AGAIN seconds later
         if self.following:
             self.following = False
             self.followChanged.emit(False)
         self.hold()
 
     def _come_back(self):
-        # Unlike a map that follows you, this one comes back to its planes also without a GPS fix.
+        # Unlike a map that follows you, this one comes back to its planes also without a GPS fix: to the plane
+        # followed, or to every plane.
+        if self.selected is not None:
+            self.chase = True
+            self.chase_plane()
+            self.update()
+            return
         if self.following:
             return
         self.follow(True)
@@ -237,7 +350,8 @@ class SkyMap(TileMap):
     def _draw_plane(self, p, plane, now, view, labels, off, draw_military_mark):
         code, lat, lon, heading, feet, name, trail, *rest = plane
         military = bool(rest and rest[0])
-        color = QColor(theme.MILITARY if military else altitude_color(feet))
+        color = QColor(rest[2] if len(rest) > 2 and rest[2] else theme.MILITARY if military else altitude_color(feet))
+        tag = rest[3] if len(rest) > 3 and code == self.selected else ""
         lat, lon = self.spot(code, lat, lon, now)
         if len(trail) > 1:
             pts = [self.to_screen(a, b) for a, b in trail]
@@ -267,12 +381,16 @@ class SkyMap(TileMap):
             p.setPen(QPen(QColor(theme.TEXT), 2))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(pt, 20, 20)
-        labels.append((code == self.selected, pt, name, feet, color, len(rest) > 1 and bool(rest[1])))
+        labels.append((code == self.selected, pt, name, feet, color, len(rest) > 1 and bool(rest[1]), tag))
 
     def _draw_labels(self, p, labels):
         # Labels last, the chosen plane's first, and never one over another.
         drawn = []
-        for chosen, pt, name, feet, color, ground in sorted(labels, key=lambda item: not item[0]):
+        for chosen, pt, name, feet, color, ground, *more in sorted(labels, key=lambda item: not item[0]):
+            tag = more[0] if more else ""
+            if chosen and tag:
+                drawn.append(self._draw_tag(p, pt, name, tag, color))
+                continue
             p.setFont(theme.ui_font(8.5, QFont.Weight.Bold))
             wide = p.fontMetrics().horizontalAdvance(name)
             # To the right of the plane, or to its left when that would run off the map.
@@ -290,6 +408,29 @@ class SkyMap(TileMap):
                 p.setFont(theme.ui_font(7.5))
                 p.setPen(color)
                 p.drawText(QPointF(x, pt.y() + 5), "on the ground" if ground else feet_words(feet))
+
+    def _draw_tag(self, p, pt, name, tag, color):
+        """The followed plane's card beside it on the map: its name, and its altitude, speed and distance, on a
+        panel edged in its colour. Returns the card's rectangle, which other labels keep clear of."""
+        bold, small = theme.ui_font(9, QFont.Weight.Bold), theme.ui_font(8)
+        p.setFont(bold)
+        top_fm = p.fontMetrics()
+        p.setFont(small)
+        low_fm = p.fontMetrics()
+        wide = max(top_fm.horizontalAdvance(name), low_fm.horizontalAdvance(tag)) + 16
+        high = top_fm.height() + low_fm.height() + 10
+        x = pt.x() + 22 if pt.x() + 24 + wide <= self.width() or pt.x() - 22 - wide < 0 else pt.x() - 22 - wide
+        card = QRectF(x, pt.y() - high / 2, wide, high)
+        p.setPen(QPen(color, 1.5))
+        p.setBrush(theme.qcolor(theme.PANEL, 235))
+        p.drawRoundedRect(card, 6, 6)
+        p.setFont(bold)
+        p.setPen(QColor(theme.TEXT))
+        p.drawText(QPointF(card.left() + 8, card.top() + 4 + top_fm.ascent()), name)
+        p.setFont(small)
+        p.setPen(color)
+        p.drawText(QPointF(card.left() + 8, card.top() + 6 + top_fm.height() + low_fm.ascent()), tag)
+        return card.toRect()
 
     def _draw_edges(self, p, off):
         """Planes beyond the map, at its edge where they are: a small plane pointing its way, and its name. The
@@ -587,13 +728,11 @@ class AircraftPage(Page):
         self.filter.setToolTip("Military and other state aircraft are known by their address block, their callsign "
                                "or their type, and drawn in their own colour with a star.")
         top.addWidget(self.filter)
-        # The altitude colours, on a line of their own under the state, with the military colour last.
+        # The plane colours, by type (or by height, set on the Stick tab), on a line of their own under the state.
         self.legend = label("", None, 8.5, QFont.Weight.Bold, wrap=True)
         self.legend.setTextFormat(Qt.TextFormat.RichText)
-        self.legend.setText(" &nbsp; ".join(
-            ['<span style="color:%s; white-space:nowrap">▲ %s</span>' % (
-                color, "{:,} ft".format(feet) if feet < 99999 else "higher") for feet, color in FEET_COLORS] +
-            ['<span style="color:%s; white-space:nowrap">★ military</span>' % theme.MILITARY]))
+        self._legend_of = None
+        self._show_legend()
         root.addLayout(top)
         root.addWidget(self.legend)
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -609,6 +748,20 @@ class AircraftPage(Page):
         # Flight, type, how far, altitude first; the squawk code is the first to go when the list is narrow.
         fit_columns(self.table, (0, 1, 6, 3, 2, 4, 5, 9, 10, 7, 8))
         sl.addWidget(self.table, 3)
+        # The plane being followed, and the way to let it go.
+        follow_row = QHBoxLayout()
+        follow_row.setSpacing(8)
+        self.follow_title = ElideLabel("")
+        self.follow_title.setFont(theme.ui_font(10, QFont.Weight.Bold))
+        self.b_unfollow = button("Stop following", None, self._unpick)
+        self.b_unfollow.setToolTip("Let the plane go: the map shows every plane again.")
+        follow_row.addWidget(self.follow_title, 1)
+        follow_row.addWidget(self.b_unfollow)
+        self.follow_bar = QFrame()
+        self.follow_bar.setLayout(follow_row)
+        follow_row.setContentsMargins(0, 4, 0, 0)
+        self.follow_bar.hide()
+        sl.addWidget(self.follow_bar)
         # Everything the chosen plane says, in a box that scrolls by itself (and under a finger).
         self.detail = label("Tap a plane to follow it and see everything it says.", "help", 9.5, wrap=True)
         self.detail.setTextFormat(Qt.TextFormat.RichText)
@@ -623,6 +776,7 @@ class AircraftPage(Page):
         self.detail_box.setWidget(self.detail)
         self.detail_box.setMinimumHeight(70)
         sl.addWidget(self.detail_box, 2)
+        self.side_layout = sl
         # The exact type of each plane comes from a free list of registered aircraft, saved once.
         types = QHBoxLayout()
         self.types_note = ElideLabel("")
@@ -651,6 +805,8 @@ class AircraftPage(Page):
         root.addWidget(split, 1)
         self.codes = []
         self._detail_code = None
+        self._chosen_name = ""
+        self._scroll_to = None
         self.reach = Reach()
         self._reach_of = None
         self.pulse = Pulse()
@@ -661,6 +817,15 @@ class AircraftPage(Page):
         if self.filter.currentData() == "military":
             return "No military aircraft heard right now. They show here, with a star, as soon as one is."
         return "Listening. Planes show here as soon as they are heard."
+
+    def _by_altitude(self):
+        return bool(self.ctl.prefs.get("sky_by_altitude", False))
+
+    def _show_legend(self):
+        key = (self._by_altitude(), theme.NAME)
+        if key != self._legend_of:
+            self._legend_of = key
+            self.legend.setText(legend_html(key[0]))
 
     def _filtered(self, _index):
         self.ctl.prefs.set("sky_filter", self.filter.currentData())
@@ -808,14 +973,69 @@ class AircraftPage(Page):
         if 0 <= row < len(self.codes):
             self._pick(self.codes[row])
 
+    PICK_ZOOM = 10              # a plane picked is shown at least this close, so it can be seen
+
     def _pick(self, code):
-        """Follow one plane: the map keeps it in the middle until the map is moved by hand, or it is gone."""
+        """Follow one plane: the map goes to it and keeps it in the middle as it flies, until it is out of range or
+        let go. Moving the map by hand looks around; FIT_AGAIN seconds later the map goes back to the plane."""
         self.map.selected = code
         self.map.follow(False)
         self.map._resume.stop()
-        for plane_code, lat, lon, *_ in self.map.planes:
-            if plane_code == code:
-                self.map.center = (lat, lon)
+        self.map.chase = True
+        self.map.zoom = max(self.map.zoom, self.PICK_ZOOM)
+        self.map.chase_plane()
+        self._scroll_to = code
+        self.refresh()
+
+    def _mark_row(self):
+        """The followed plane's row stays marked as the list is filled again each second; it is scrolled to only
+        when it is picked, so the list never jumps under a finger."""
+        code = self.map.selected
+        if code is None or code not in self.codes:
+            if self.table.selectedItems():
+                self.table.clearSelection()
+            return
+        row = self.codes.index(code)
+        blocked = self.table.blockSignals(True)
+        try:
+            if self.table.currentRow() != row or not self.table.selectedItems():
+                self.table.selectRow(row)
+        finally:
+            self.table.blockSignals(blocked)
+        if self._scroll_to == code:
+            self._scroll_to = None
+            item = self.table.item(row, 0)
+            if item is not None:
+                self.table.scrollToItem(item)
+
+    def _show_following(self, chosen):
+        """The bar over the details: which plane the map follows, and Stop following. The details get the most
+        room while a plane is followed."""
+        sl = self.side_layout
+        if chosen is None:
+            if not self.follow_bar.isHidden():
+                self.follow_bar.hide()
+                sl.setStretchFactor(self.table, 3)
+                sl.setStretchFactor(self.detail_box, 2)
+            return
+        info = chosen["info"]
+        where = "Following" if chosen["lat"] is not None else "Following (no position yet)"
+        words = "%s  %s" % (where, ("★ " if info["military"] else "") + info["name"])
+        if info["what"]:
+            words += "  ·  " + info["what"]
+        self.follow_title.setText(words)
+        self.follow_title.setStyleSheet("color: %s" % plane_color(info, chosen["feet"], self._by_altitude()))
+        if self.follow_bar.isHidden():
+            self.follow_bar.show()
+            sl.setStretchFactor(self.table, 2)
+            sl.setStretchFactor(self.detail_box, 3)
+
+    def _unpick(self):
+        self.map.selected = None
+        self.map.chase = False
+        self._chosen_name = ""
+        self.map.follow(True)
+        self.table.clearSelection()
         self.refresh()
 
     def refresh(self):
@@ -840,6 +1060,9 @@ class AircraftPage(Page):
                 self.map.update()
             self._reach_of = None
             self.map.hint = ""
+            if self.map.selected is not None:
+                self.map.selected, self.map.chase = None, False
+                self._show_following(None)
             self.table_hint.check()     # an empty list that stays empty is not told again by itself
             self._log_line()
             return
@@ -873,6 +1096,8 @@ class AircraftPage(Page):
             words += "  ·  furthest %s" % units.distance(furthest * 1000.0, miles)
         self.count.setText(words)
         self._log_line()
+        self._show_legend()
+        by_altitude = self._by_altitude()
         planes = []
         for r in rows:
             if r["lat"] is None:
@@ -881,16 +1106,22 @@ class AircraftPage(Page):
             if r["info"]["what"]:
                 name += "  " + r["info"]["what"]
             planes.append((r["code"], r["lat"], r["lon"], r["heading"], r["feet"] if r["feet"] != "ground" else 0,
-                           name, r["trail"][-200:], bool(r["info"]["military"]), r["feet"] == "ground"))
+                           name, r["trail"][-200:], bool(r["info"]["military"]), r["feet"] == "ground",
+                           plane_color(r["info"], r["feet"], by_altitude), tag_words(r, miles)))
         self.map.planes = planes
         self.pulse.add(sky, st.get("frames", 0), now if now is not None else time.monotonic())
         self.map.hint = empty_map_words(st, self.pulse.quiet(), len(every),
                                         sum(1 for r in every if r["lat"] is not None), len(planes), here)
         self.map.set_motion([r for r in rows if r["lat"] is not None], clock if callable(clock) else None)
-        if self.map.selected is not None and not any(p[0] == self.map.selected for p in planes):
-            # The chosen plane is gone (or has no place now): the map goes back to showing every plane.
-            self.map.selected = None
+        if self.map.selected is not None and not any(r["code"] == self.map.selected for r in every):
+            # The plane followed is no longer heard: out of range, or landed. The map shows every plane again.
+            gone = self._chosen_name or self.map.selected.upper()
+            self.map.selected, self.map.chase = None, False
             self.map.follow(True)
+            win = self.window()
+            if self.isVisible() and hasattr(win, "toast"):
+                win.toast("%s is out of range" % gone, theme.AMBER, 4)
+        self.map.chase_plane()
         self.map.update()
         self.codes = [r["code"] for r in rows]
         self.table.setRowCount(len(rows))
@@ -904,7 +1135,8 @@ class AircraftPage(Page):
                     theme.GOLD if r["code"] == self.map.selected else None
                 values = (
                     cell(("★ " if info["military"] else "") + info["name"], name_color, mono=True),
-                    cell(info["model"] or info["type_code"] or info["kind"] or "—"),
+                    cell(info["model"] or info["type_code"] or info["kind"] or "—",
+                         None if by_altitude else type_color(type_group(info))),
                     cell(info["military"] or info["operator"] or info["owner"] or "—",
                          theme.MILITARY if info["military"] else None),
                     cell(feet_words(feet) or "—", altitude_color(feet if feet != "ground" else 0)),
@@ -921,6 +1153,7 @@ class AircraftPage(Page):
                     self.table.setItem(i, col, item)
         if hasattr(self.table, "_fitter"):
             self.table._fitter.fit()
+        self._mark_row()
         if not rows:
             self.table_hint.check()     # listening now, or the filter changed: the empty list says so
         self._auto_types()
@@ -934,10 +1167,11 @@ class AircraftPage(Page):
             if self._detail_code != chosen["code"]:
                 self._detail_code = chosen["code"]
                 self.detail_box.verticalScrollBar().setValue(0)
-            if not self.map.following and not self.map._resume.isActive() and chosen["lat"] is not None:
-                self.map.center = (chosen["lat"], chosen["lon"])
+            self._chosen_name = chosen["info"]["name"]
+            self._show_following(chosen)
         elif self._detail_code is not None or not self.detail.text():
             self._detail_code = None
+            self._show_following(None)
             self.detail.setText("Tap a plane to follow it and see everything it says: who flies it, its type and "
                                 "registration, both altitudes, speeds, climb, squawk, where it is from you and how "
                                 "well it is heard.")

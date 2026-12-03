@@ -343,6 +343,79 @@ def test_aircraft_are_heard_at_the_most_gain_once_and_a_gain_picked_later_stays(
     assert ctl.prefs["adsb_gain"] == "auto"
 
 
+# Following a plane, and planes coloured by what they are
+
+def test_planes_are_coloured_by_what_they_are_and_military_is_green():
+    from qmdesk import planeid, theme
+    from qmdesk.skypage import TYPE_GROUPS, legend_html, plane_color, type_group
+    airliner = planeid.describe("a1b2c3", "UAL123", "A3")
+    assert type_group(airliner) == "airliner" and plane_color(airliner, 31000) == theme.BLUE
+    assert type_group(planeid.describe("a1b2c4", "N123AB", "A1")) == "light"
+    assert type_group(planeid.describe("a1b2c5", "", "A7")) == "heli"
+    assert type_group(planeid.describe("a1b2c6", "", "A6")) == "jet"
+    assert type_group(planeid.describe("a1b2c7", "", "B6")) == "other"
+    assert type_group(planeid.describe("a1b2c8", "DAL55", "")) == "airliner"        # an airline's callsign
+    assert type_group({"model": "Robinson R44 Raven"}) == "heli"
+    assert type_group(planeid.describe("a1b2c9", "", "")) == "unknown"
+    military = planeid.describe("ae1234", "RCH123", "A5")
+    assert military["military"] and plane_color(military, 30000) == theme.MILITARY == theme.GREEN
+    assert plane_color(military, 30000, by_altitude=True) == theme.GREEN              # green either way
+    hijack = planeid.describe("a1b2c3", "UAL123", "A3", squawk="7500")
+    assert plane_color(hijack, 30000) == theme.RED
+    assert plane_color(airliner, 1000, by_altitude=True) != theme.MILITARY             # no low plane looks military
+    # Every colour in use is told in the legend, and no two kinds share one.
+    colors = [plane_color({"family": f}, 0) for f in ("large", "fast", "light", "heli", "drone")]
+    assert len(set(colors + [theme.MILITARY, theme.RED, theme.CYAN])) == 8
+    assert all(words.lower() in legend_html().lower() for _k, words, _c in TYPE_GROUPS)
+    assert "ft" in legend_html(by_altitude=True)
+
+
+def test_a_plane_tapped_in_the_list_is_followed_on_the_map_until_it_is_gone(ctl, app):
+    from qmdesk.skypage import AircraftPage
+    page = AircraftPage(ctl)
+    page.resize(1100, 640)
+    page.show()
+    ctl.sky_open()
+    try:
+        deadline = time.time() + 5
+        while time.time() < deadline and not page.map.planes:
+            page.refresh()
+            app.processEvents()
+            time.sleep(0.05)
+        assert page.map.planes and page.follow_bar.isHidden()
+        code = page.map.planes[0][0]
+        row = page.codes.index(code)
+        page.map.zoom = 6
+        page._picked(row, 0)                           # a tap on its row
+        app.processEvents()
+        assert page.map.selected == code and page.map.chase and page.map.zoom >= page.PICK_ZOOM
+        plane = next(p for p in page.map.planes if p[0] == code)
+        spot = page.map.spot(code, plane[1], plane[2])
+        assert page.map.center == pytest.approx(spot, abs=0.05)
+        assert not page.follow_bar.isHidden() and "Following" in page.follow_title.text()
+        assert page.table.currentRow() == page.codes.index(code) and page.table.selectedItems()
+        assert plane[10]                               # its altitude, speed and distance on the map
+        page.map.grab()
+        page.refresh()
+        assert page.table.selectedItems() and page.map.selected == code    # kept as the list fills again
+        # Looking around by hand lets the plane go for a while; the map comes back to it, not to every plane.
+        page.map.user_moved()
+        assert not page.map.chase
+        page.map._come_back()
+        assert page.map.chase and not page.map.following
+        # Stop following: every plane again.
+        page._unpick()
+        assert page.map.selected is None and page.map.following and page.follow_bar.isHidden()
+        # A plane no longer heard is let go by itself.
+        page.map.selected, page.map.chase, page._chosen_name = "ffffff", True, "GONE1"
+        page.refresh()
+        assert page.map.selected is None and not page.map.chase and page.map.following
+    finally:
+        ctl.sky_close()
+        page.refresh()
+        page.close()
+
+
 # Routes and photos
 
 ROUTE = json.dumps({"response": {"flightroute": {

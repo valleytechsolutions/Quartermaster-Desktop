@@ -28,6 +28,7 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             # The Aircraft tab (stickpage.AIR_OPTIONS): save its planes for uploads, look up routes and photos, get
             # the aircraft list by itself (and when that was last tried), draw the stick's reach.
             "sky_log": True, "sky_online": True, "sky_types_auto": True, "sky_types_tried": 0, "sky_reach": True,
+            "sky_by_altitude": False,
             # Listen (rtl_fm): what was tuned last
             "listen_preset": "air_guard", "listen_freq": "", "listen_mode": "am", "listen_squelch": 0,
             "listen_gain": "auto", "listen_volume": 70,

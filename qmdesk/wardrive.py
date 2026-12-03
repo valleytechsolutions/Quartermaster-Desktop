@@ -447,6 +447,7 @@ class WardrivePage(Page):
         self.map.setMinimumHeight(150)
         self.map.show_planes = bool(ctl.prefs.get("drive_map_planes", True))
         self.map.show_trails = bool(ctl.prefs.get("drive_map_trails", True))
+        self.map.by_altitude = bool(ctl.prefs.get("sky_by_altitude", False))
         self.map.show_mesh = bool(ctl.prefs.get("drive_map_mesh", True))
         self.map.picked.connect(self._map_picked)
         # Made for driving: the arrow moves smoothly, more of the road ahead is shown, and a map dragged away
@@ -1421,6 +1422,7 @@ class WardrivePage(Page):
             self.b_wars.setChecked(on)
             self._wars_changed()
         self._wars_poll()
+        self.map.by_altitude = bool(ctl.prefs.get("sky_by_altitude", False))    # set on the Stick tab
         st = ctl.status()
         running = ctl.wardriving
         self.sample(st)

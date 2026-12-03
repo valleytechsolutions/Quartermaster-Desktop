@@ -45,7 +45,7 @@ def aircraft_page(app, tmp_path):
 
 
 def test_a_height_no_plane_flies_at_still_has_a_colour(app):
-    assert skypage.altitude_color(120000) == skypage.FEET_COLORS[-1][1]
+    assert skypage.altitude_color(120000) == skypage.feet_colors()[-1][1]
     assert skypage.altitude_color(None) == skypage.altitude_color("ground") == skypage.theme.MUTED
     m = skypage.SkyMap()
     m.resize(400, 300)

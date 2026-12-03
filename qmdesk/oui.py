@@ -12,7 +12,8 @@ import re
 import threading
 import urllib.request
 
-DATA = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))) / "quartermaster-desktop"
+from .paths import DATA
+
 SAVED = DATA / "oui.csv"
 IEEE_URL = "https://standards-oui.ieee.org/oui/oui.csv"
 SYSTEM_LISTS = (

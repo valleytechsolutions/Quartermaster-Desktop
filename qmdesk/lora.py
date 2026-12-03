@@ -2134,7 +2134,8 @@ class Hub:
         gps = self.gps_source()
         # Only in Auto does the GPS try every port; a GPS on gpsd, off, or on one chosen port never gets to the rest.
         gps_tries_all = gps in (None, "auto")
-        gps = os.path.realpath(gps) if isinstance(gps, str) and gps.startswith("/") else None
+        gps = hardware.serial_key(gps) if isinstance(gps, str) and (
+            os.path.isabs(gps) or hardware.COM_PORT.fullmatch(gps)) else None
         for name, path, real, usb_id, product in found:
             self._seen.setdefault(real, now)
             if self._stop.is_set() or not self.enabled:

@@ -277,14 +277,15 @@ class MapsCard(QWidget):
         running = maplibre.ENGINE["name"]
         installing = self._installer is not None
         ready = maplibre.available()
-        self.b_install.setVisible(want == "maplibre" and not ready and not installing)
+        unavailable = maplibre.install_unavailable()
+        self.b_install.setVisible(want == "maplibre" and not ready and not installing and not unavailable)
         self.b_restart.setVisible(not installing and (want == "maplibre" and ready and running != "maplibre" or
                                                       want == "builtin" and running == "maplibre"))
         if note is None:
             if installing:
                 note = "Installing MapLibre…"
             elif want == "maplibre" and not ready:
-                note = "MapLibre needs Qt's web engine, about 150 MB. Press Install MapLibre to add it."
+                note = unavailable or "MapLibre needs Qt's web engine, about 150 MB. Press Install MapLibre to add it."
             elif want == "maplibre" and maplibre.ENGINE["failed"]:
                 note = "MapLibre could not start (%s), so the built-in engine is drawing." % maplibre.ENGINE["failed"]
             elif self.b_restart.isVisible():

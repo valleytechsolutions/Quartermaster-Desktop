@@ -4,7 +4,9 @@ import json
 import os
 from pathlib import Path
 
-PATH = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "quartermaster-desktop" / "desktop.json"
+from .paths import CONFIG
+
+PATH = CONFIG / "desktop.json"
 DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             "map_engine": "builtin",     # "builtin" (drawn by the app) or "maplibre" (optional, maplibre.py)
             "map_files": [], "keep_awake": True,

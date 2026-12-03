@@ -161,9 +161,9 @@ def test_the_report_keeps_its_own_colours(tmp_path):
                    "CurrentLongitude,AltitudeMeters,AccuracyMeters,Type\n"
                    "aa:bb:cc:dd:ee:01,Cafe,[ESS],2026-11-29 10:00:00,6,-60,40.0,-83.0,200,5,WIFI\n")
     r = analysis.analyze([log], classify=False)
-    plain = report.write_report(r, tmp_path / "a").read_text()
+    plain = report.write_report(r, tmp_path / "a").read_text(encoding="utf-8")
     theme.apply("light")
-    themed = report.write_report(r, tmp_path / "b").read_text()
+    themed = report.write_report(r, tmp_path / "b").read_text(encoding="utf-8")
     assert theme.BG == theme.palette("light")["BG"]          # back to the app's theme afterwards
     made = re.compile(r"made \d{4}-\d\d-\d\d \d\d:\d\d")
     assert made.sub("", plain) == made.sub("", themed)
@@ -215,9 +215,11 @@ def test_settings_picker_saves_and_offers_to_reopen(app, tmp_path):
 
 def test_reopen_brings_the_window_back_in_the_theme(tmp_path):
     """The command the app runs to reopen itself starts it on the page it was on, in the saved theme."""
-    env = dict(os.environ, XDG_CONFIG_HOME=str(tmp_path), QT_QPA_PLATFORM="offscreen", QMDESK_THEME="")
-    (tmp_path / "quartermaster-desktop").mkdir()
-    (tmp_path / "quartermaster-desktop" / "desktop.json").write_text(json.dumps({"theme": "arctic"}))
+    env = dict(os.environ, XDG_CONFIG_HOME=str(tmp_path), APPDATA=str(tmp_path), QT_QPA_PLATFORM="offscreen",
+               QMDESK_THEME="")
+    directory = tmp_path / ("Quartermaster Desktop" if os.name == "nt" else "quartermaster-desktop")
+    directory.mkdir()
+    (directory / "desktop.json").write_text(json.dumps({"theme": "arctic"}), encoding="utf-8")
     code = ("import sys; sys.argv[1:] = []\n"
             "from qmdesk import theme, prefs\n"
             "print(theme.apply_saved(prefs.Prefs()))\n")

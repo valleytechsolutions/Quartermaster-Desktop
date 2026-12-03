@@ -3,11 +3,12 @@
 Kept in one file so an engine sync (tools/sync-engine.sh) never has to be edited by hand."""
 
 from pathlib import Path
+import platform
 
 from quartermaster import adsb, wigle
 from quartermaster.names import one_line
 
-from . import __version__
+from . import WINDOWS, __version__
 
 DMI = Path("/sys/class/dmi/id")
 DEVICE_TREE_MODEL = Path("/proc/device-tree/model")
@@ -17,6 +18,8 @@ RECON_BLE_SECONDS = 0.5
 
 def machine():
     """What the computer is: "LENOVO 82XX" on a laptop, the board name on an ARM cyberdeck."""
+    if WINDOWS:
+        return "Windows %s" % (platform.machine() or "PC")
     try:
         vendor = one_line((DMI / "sys_vendor").read_text(errors="replace")).strip()
         product = one_line((DMI / "product_name").read_text(errors="replace")).strip()

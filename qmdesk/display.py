@@ -306,13 +306,16 @@ class Display:
     def __init__(self, runner=run, env=None):
         self.runner = runner
         self.env = os.environ if env is None else env
-        self.tool = choose(runner, self.env)
+        self.windows = os.name == "nt" and env is None
+        self.tool = None if self.windows else choose(runner, self.env)
 
     @property
     def can_rotate(self):
         return self.tool is not None
 
     def why_not(self):
+        if self.windows:
+            return "Set Display orientation in Windows Settings."
         if self.tool is not None:
             return ""
         if "GNOME" in desktop(self.env) and wayland(self.env):
@@ -347,6 +350,12 @@ class Display:
         return ok, message, s.name
 
     def open_settings(self):
+        if self.windows:
+            try:
+                os.startfile("ms-settings:display")
+                return True
+            except OSError:
+                return False
         command = settings_command(self.env)
         if command is None:
             return False

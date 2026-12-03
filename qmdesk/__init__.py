@@ -1,11 +1,11 @@
-"""Quartermaster Desktop: the Quartermaster wardriving and counter-surveillance toolkit for Linux laptops,
-cyberdecks and consoles."""
+"""Quartermaster Desktop: the Quartermaster wardriving and counter-surveillance toolkit."""
 
 import os
 import sys
 from pathlib import Path
 
 __version__ = "0.2.46"
+WINDOWS = sys.platform == "win32"
 
 # The Quartermaster engine ships in engine/ beside this package (see tools/sync-engine.sh). An engine installed
 # system-wide, such as by a package, is used when the copy is not there.
@@ -15,8 +15,9 @@ if (_ENGINE / "quartermaster").is_dir() and str(_ENGINE) not in sys.path:
 
 # The radio tools (iw above all, which every Wi-Fi scan uses) live in the system folders. On Debian, Parrot and their
 # kin, an app started from the menu does not look there, so it would hear Bluetooth and no Wi-Fi at all.
-_PATH = os.environ.get("PATH", "").split(os.pathsep)
-for _folder in ("/usr/local/sbin", "/usr/sbin", "/sbin"):
-    if _folder not in _PATH:
-        _PATH.append(_folder)
-os.environ["PATH"] = os.pathsep.join(p for p in _PATH if p)
+if not WINDOWS:
+    _PATH = os.environ.get("PATH", "").split(os.pathsep)
+    for _folder in ("/usr/local/sbin", "/usr/sbin", "/sbin"):
+        if _folder not in _PATH:
+            _PATH.append(_folder)
+    os.environ["PATH"] = os.pathsep.join(p for p in _PATH if p)

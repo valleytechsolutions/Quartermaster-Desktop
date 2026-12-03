@@ -192,6 +192,7 @@ def test_a_log_from_elsewhere_is_read_on_its_own(app, tmp_path):
         done(w)
 
 
+@pytest.mark.linux_fonts
 def test_the_alerts_tab_fits_every_shape(app, tmp_path):
     from qmdesk import theme
     from qmdesk.alertatlas import DRIVE, EVERY
@@ -283,6 +284,7 @@ def test_a_year_of_drives_draws_quickly(app):
     assert m._layers["tracks"]["key"][0] == (m._track_serial,)
 
 
+@pytest.mark.linux_fonts
 def test_every_analyze_tab_fits_every_shape_with_a_drive_open(app, tmp_path):
     """With a real drive in it, not only the empty page: every tab, on every shape."""
     from qmdesk import theme

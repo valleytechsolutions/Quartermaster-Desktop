@@ -515,8 +515,27 @@ class Pulse:
         (first, a), (last, b) = self.marks[0], self.marks[-1]
         return last - first >= self.window and b <= a
 
+    def rate(self):
+        """Messages a second over the last few seconds, or None before there are two looks to compare."""
+        if len(self.marks) < 2:
+            return None
+        (first, a), (last, b) = self.marks[-min(len(self.marks), 6)], self.marks[-1]
+        return max(0.0, (b - a) / (last - first)) if last > first else None
 
-def empty_map_words(status, quiet, heard, placed, shown, here):
+
+def listen_words(status, program, rate):
+    """The state at the top of the Aircraft tab: "Listening with dump1090 · 23 messages a second"."""
+    words = status.get("detail") or status.get("state", "")
+    if status.get("listening") and status.get("raw", True):
+        if program and not status.get("shared"):
+            words += " with " + program
+        if rate is not None:
+            words += "  ·  %s message%s a second" % (("%.0f" % rate) if rate >= 1 or rate == 0 else "%.1f" % rate,
+                                                     "" if round(rate, 1) == 1 else "s")
+    return words
+
+
+def empty_map_words(status, quiet, heard, placed, shown, here, program=""):
     """Why no plane is on the map, in a sentence, or "" when there is nothing to explain.
     heard: aircraft heard; placed: of them with a position; shown: placed planes the list's filter lets through."""
     if not status.get("listening") or shown:
@@ -530,8 +549,11 @@ def empty_map_words(status, quiet, heard, placed, shown, here):
             words += " The map centres on you once the GPS has a fix."
         return words
     if quiet and status.get("raw", True):
-        return "No aircraft message heard yet. Check the antenna is screwed onto the stick and stands upright " \
-               "with a clear view of the sky: by a window, or outdoors. Gain is on the Stick tab (Max hears most)."
+        words = "No aircraft message heard yet. Check the antenna is screwed onto the stick and stands upright " \
+                "with a clear view of the sky: by a window, or outdoors. Gain is on the Stick tab (Max hears most)."
+        if program == "rtl_adsb":
+            words += " dump1090 hears far more than rtl_adsb: install it with  sudo apt install dump1090-mutability"
+        return words
     return "Listening for aircraft. Planes show here as soon as they are heard."
 
 
@@ -818,6 +840,20 @@ class AircraftPage(Page):
             return "No military aircraft heard right now. They show here, with a star, as soon as one is."
         return "Listening. Planes show here as soon as they are heard."
 
+    _program_at, _program_was = -1e9, ""
+
+    def _program(self):
+        """dump1090 or rtl_adsb, looked for again every half minute (one may be installed while the app runs)."""
+        now = time.monotonic()
+        if now - self._program_at >= 30:
+            self._program_at = now
+            try:
+                from . import adsbfit
+                self._program_was = adsbfit.program_words()
+            except Exception:
+                self._program_was = ""
+        return self._program_was
+
     def _by_altitude(self):
         return bool(self.ctl.prefs.get("sky_by_altitude", False))
 
@@ -1070,7 +1106,9 @@ class AircraftPage(Page):
             self._log_line()
             return
         st = sky.status()
-        self.state.set(st.get("detail") or st.get("state", ""), "ok" if st.get("listening") else "warn")
+        program = self._program()
+        self.pulse.add(sky, st.get("frames", 0), time.monotonic())
+        self.state.set(listen_words(st, program, self.pulse.rate()), "ok" if st.get("listening") else "warn")
         from .drivefeeds import sky_planes
         miles = units.imperial(ctl.cfg, ctl.prefs)
         clock = getattr(sky, "mono", None)
@@ -1112,9 +1150,8 @@ class AircraftPage(Page):
                            name, r["trail"][-200:], bool(r["info"]["military"]), r["feet"] == "ground",
                            plane_color(r["info"], r["feet"], by_altitude), tag_words(r, miles)))
         self.map.planes = planes
-        self.pulse.add(sky, st.get("frames", 0), now if now is not None else time.monotonic())
         self.map.hint = empty_map_words(st, self.pulse.quiet(), len(every),
-                                        sum(1 for r in every if r["lat"] is not None), len(planes), here)
+                                        sum(1 for r in every if r["lat"] is not None), len(planes), here, program)
         self.map.set_motion([r for r in rows if r["lat"] is not None], clock if callable(clock) else None)
         if self.map.selected is not None and not any(r["code"] == self.map.selected for r in every):
             # The plane followed is no longer heard: out of range, or landed. The map shows every plane again.

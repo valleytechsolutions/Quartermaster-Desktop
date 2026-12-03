@@ -17,7 +17,8 @@ USUAL_GAINS = ("0.0", "0.9", "1.4", "2.7", "3.7", "7.7", "8.7", "12.5", "14.4", 
                "22.9", "25.4", "28.0", "29.7", "32.8", "33.8", "36.4", "37.2", "38.6", "40.2", "42.1", "43.4",
                "43.9", "44.5", "48.0", "49.6")
 
-current = {"ppm": 0, "adsb_gain": "auto", "bias_tee": False}
+current = {"ppm": 0, "adsb_gain": "auto", "bias_tee": False, "decoder": "auto"}
+DECODERS = ("auto", "rtl_adsb")     # auto: dump1090 when it is installed (adsbfit.py)
 
 
 def clean_ppm(value):
@@ -44,8 +45,10 @@ def clean_gain(value):
 
 def load(prefs):
     """Take the three settings from the app's own settings."""
+    decoder = prefs.get("sky_decoder", "auto")
     current.update(ppm=clean_ppm(prefs.get("sdr_ppm", 0)), adsb_gain=clean_gain(prefs.get("adsb_gain", "auto")),
-                   bias_tee=bool(prefs.get("sdr_bias_tee", False)))
+                   bias_tee=bool(prefs.get("sdr_bias_tee", False)),
+                   decoder=decoder if decoder in DECODERS else "auto")
     return dict(current)
 
 

@@ -80,7 +80,8 @@ class Stick:
             run.close()
 
     def receiver(self, out):
-        return functools.partial(adsb.Receiver, launcher=self.launch, which=lambda name: "/usr/bin/" + name,
+        return functools.partial(adsb.Receiver, launcher=self.launch,
+                                 which=lambda name: "/usr/bin/" + name if name.startswith("rtl_") else None,
                                  dongles=self.dongles, feeds=(), out=out, kill=self.end, poll=0.05,
                                  cpus=lambda: 1, tools=lambda name: None)
 

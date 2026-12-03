@@ -893,7 +893,9 @@ def test_the_wardrive_page_asks_once_a_pan_ends(app, tmp_path):
             run_until(app, layer)
         page.map.touch({})
         assert asked == []                              # not while the finger was on it
-        page.map._moved_at -= tilemap.STILL_S           # rested
+        # Rested, with room to spare: on Windows time.monotonic() steps every ~16 ms, so the clock may not have moved
+        # since, and now - (then - STILL_S) can round to just under STILL_S.
+        page.map._moved_at -= tilemap.STILL_S + 0.1
         clock[0] += 5
         page._wars_poll()
         run_until(app, layer)

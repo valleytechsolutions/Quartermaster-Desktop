@@ -240,7 +240,7 @@ class HardwarePage(Page):
             words = "%s plugged in, but no ADS-B decoder is installed: %s." % (
                 ", ".join(s["label"] for s in sdr), distro.install("readsb"))
         else:
-            words = "No RTL-SDR stick. Plug one in for the ADS-B page."
+            words = "No RTL-SDR stick. Plug one in for the RTL-SDR page."
         self.sdr.setText("Aircraft radio: " + words)
         hub = getattr(ctl, "lora", None)
         st = hub.status() if hub is not None else None

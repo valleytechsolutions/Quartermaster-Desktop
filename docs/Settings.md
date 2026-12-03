@@ -74,7 +74,7 @@ theme simply comes on the next time you open the app. **Keep** goes back to the 
   An address may be cut short (`AA:BB:CC:DD`) to cover a mesh of one maker, and radios of the same router a few
   numbers apart count as yours.
 - **Sensors**: **Auto** listens for sub-GHz sensors with every wardrive when an RTL-SDR stick is free. **Only when I
-  press Listen** leaves it to the [Sensors](Sensors.md) tab of the ADS-B page.
+  press Listen** leaves it to the [Sensors](Sensors.md) tab of the RTL-SDR page.
 - **Sensor frequencies**: Auto picks them from your country. See [Sensors](Sensors.md#listening).
 
 ## Offline maps

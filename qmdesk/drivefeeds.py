@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from . import planeid, theme, units
 from .lorapage import NETWORK_COLORS, RELAYS, display_name, place_of, shape, signal_color
-from .skypage import altitude_color, plane_path
+from .skypage import plane_color, plane_path
 from .tilemap import TileMap
 
 NOW_SECONDS = 60.0           # an aircraft heard in the last minute is around now
@@ -116,6 +116,56 @@ def ahead(plane, now):
     lat2 = lat + metres * math.cos(rad) / 111320.0
     lon2 = lon + metres * math.sin(rad) / (111320.0 * max(0.05, math.cos(math.radians(lat))))
     return lat2, lon2
+
+
+EASE_SECONDS = 1.2           # a plane a new position puts elsewhere than carried slides there in this long
+SNAP_METRES = 3000.0         # ... unless it is this far off: then it is simply drawn there
+STALE_DRAWN = 3.0            # ... or it was last drawn longer ago than this
+
+
+class Glide:
+    """Where each plane is drawn, so that it moves like a plane and never hops. Between positions it is carried
+    along its track at its speed (ahead()). When the next position says it is somewhere a little else, it slides
+    there over EASE_SECONDS from where it was drawn, instead of jumping."""
+
+    def __init__(self):
+        self.state = {}          # code -> (position time, drawn lat, drawn lon, off lat, off lon, eased from, drawn at)
+
+    def spot(self, plane, now):
+        if plane.get("lat") is None:
+            return None
+        lat, lon = ahead(plane, now)
+        code, at = plane["code"], plane.get("at")
+        was = self.state.get(code)
+        off_lat = off_lon = 0.0
+        since = now
+        if was is not None:
+            if was[0] != at:
+                # A new position: start from where the plane was drawn last, if that was a moment ago (a map just
+                # shown again draws each plane where it is).
+                off_lat, off_lon = was[1] - lat, was[2] - lon
+                if now - was[6] > STALE_DRAWN or metres_off(off_lat, off_lon, lat) > SNAP_METRES:
+                    off_lat = off_lon = 0.0
+            else:
+                off_lat, off_lon, since = was[3], was[4], was[5]
+        k = max(0.0, 1.0 - (now - since) / EASE_SECONDS) if (off_lat or off_lon) else 0.0
+        k = k * k * (3 - 2 * k)  # smoothstep: no lurch at either end
+        drawn = (lat + off_lat * k, lon + off_lon * k)
+        self.state[code] = (at, drawn[0], drawn[1], off_lat if k else 0.0, off_lon if k else 0.0, since, now)
+        return drawn
+
+    def easing(self, now):
+        """Whether a plane is still sliding to its new position, which needs frames even when none moves."""
+        return any((st[3] or st[4]) and now - st[5] < EASE_SECONDS for st in self.state.values())
+
+    def keep(self, codes):
+        """Forget the planes no longer drawn."""
+        for code in [c for c in self.state if c not in codes]:
+            del self.state[code]
+
+
+def metres_off(dlat, dlon, lat):
+    return math.hypot(dlat * 111320.0, dlon * 111320.0 * math.cos(math.radians(lat)))
 
 
 def feet_words(feet):
@@ -418,12 +468,14 @@ class WardriveMap(TileMap):
         self.nodes = []
         self.show_planes = True
         self.show_trails = True
+        self.by_altitude = False    # planes coloured by height instead of by type (Stick tab)
         self.show_mesh = True
         self.selected = None
         self.safe = None            # QRectF the edge markers keep inside: clear of the buttons and bars
         self.icon = plane_path(24)
         self.edge_icon = plane_path(15)
         self._sky_clock = time.monotonic
+        self.flights = Glide()
         self._flying = QTimer(self)
         self._flying.setInterval(FRAME_MS)
         self._flying.timeout.connect(self._fly)
@@ -437,6 +489,7 @@ class WardriveMap(TileMap):
         if self.selected and self.selected[0] == "plane" and not any(p["code"] == self.selected[1] for p in planes):
             self.selected = None
             self.picked.emit(None)
+        self.flights.keep({p["code"] for p in planes})
         self._fly_or_rest()
         self.update()
 
@@ -471,13 +524,14 @@ class WardriveMap(TileMap):
         # Only worth a frame when a plane is on the map now.
         now = self._sky_clock()
         rect = QRectF(self.rect()).adjusted(-40, -40, 40, 40)
-        if any(p["lat"] is not None and rect.contains(self.to_screen(*ahead(p, now))) for p in self.planes):
+        if self.flights.easing(now) or \
+                any(p["lat"] is not None and rect.contains(self.to_screen(*ahead(p, now))) for p in self.planes):
             self.update()
 
     def plane_spot(self, plane, now=None):
         if plane["lat"] is None:
             return None
-        return ahead(plane, self._sky_clock() if now is None else now)
+        return self.flights.spot(plane, self._sky_clock() if now is None else now)
 
     # Picking
     def pick(self, lat, lon, reach=22):
@@ -599,8 +653,7 @@ class WardriveMap(TileMap):
             if spot is None:
                 continue
             pt = self.to_screen(*spot)
-            color = QColor(theme.RED if plane["info"]["emergency"] else theme.MILITARY if plane["info"]["military"]
-                           else altitude_color(plane["feet"] if plane["feet"] != "ground" else 0))
+            color = QColor(plane_color(plane["info"], plane["feet"], self.by_altitude))
             selected = plane["code"] == chosen
             if self.show_trails and len(plane["trail"]) > 1:
                 path = QPainterPath(self.to_screen(*plane["trail"][0]))

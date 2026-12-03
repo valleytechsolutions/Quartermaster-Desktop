@@ -171,7 +171,7 @@ def test_aircraft_page_maps_planes(app, tmp_path):
     assert ctl.sky is not None          # an RTL-SDR stick is plugged in (the demo has two): it listens by itself
     run(app, 2)
     window.refresh()
-    assert len(page.map.planes) == 7 and page.table.rowCount() == 7     # one of them military
+    assert len(page.map.planes) == 8 and page.table.rowCount() == 8     # one of them military
     page.toggle()
     assert ctl.sky is None
     ctl.close()

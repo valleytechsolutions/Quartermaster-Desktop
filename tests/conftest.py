@@ -46,3 +46,12 @@ def no_windows_left_running():
         widget.hide()
         for timer in widget.findChildren(QTimer):
             timer.stop()
+
+
+@pytest.fixture(autouse=True)
+def _stick_settings_from_defaults():
+    """The stick's settings are the process's own (sdrset.current): one test's Controller must not hand the next
+    its gain."""
+    yield
+    from qmdesk import sdrset
+    sdrset.load({})

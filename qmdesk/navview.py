@@ -136,8 +136,8 @@ class NavBanner(QFrame):
         self.then.setSpacing(6)
         self.then_icon = TurnIcon(18)
         self.then_text = label("", "muted", 10)
-        # At the end of a plan with streets missed, in the place of the turn after: the banner keeps its height on
-        # a small screen, where the map has little to give it.
+        # At the end of a plan with streets missed, in the place of the turn after. (The Wardrive map puts it in its
+        # own bottom row, where it has room however short the map is.)
         self.b_rest = button("Drive the missed", "primary", self.rest.emit)
         self.b_rest.setToolTip("Plan a drive over the streets of this plan not driven yet, and follow it")
         self.b_rest.setMinimumHeight(38)

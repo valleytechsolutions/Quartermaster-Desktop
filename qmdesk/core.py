@@ -172,6 +172,7 @@ class Controller:
         self.roads = None         # roads.RoadNetwork the way back to a plan is found on
         self.voice = None
         self.progress = None      # plans.Progress of the plan on the Wardrive map: what of it is driven, kept on disk
+        self.progress_kept = []   # and of plans on the map earlier in this drive: taken back too if it is thrown away
         self.on_plan_end = None   # called with the navigator when directions reach the end: words to say after that
         self._end_told = None     # the navigator whose end was said
         # Sub-GHz sensors through rtl_433, as Kismet takes them in: one hub for the whole run of the app.
@@ -317,6 +318,7 @@ class Controller:
             self._free_first_stick()
         self.drive = self._factory()
         self.route, self.heat, self.points, self._last_total, self._heading = [], [], [], 0, None
+        self.progress_kept = []
         self.locator = Locator()
         self.drive.start()
         if self.prefs.get("sensors", "auto") == "auto" and not self.sensors_running():
@@ -362,10 +364,12 @@ class Controller:
             self.stop_sensors()
         if not save:
             self.keep_progress(forget=True)
+            self.progress_kept = []
             self.last_summary = None
             self.route, self.heat, self.points = [], [], []
             return None
         self.keep_progress()
+        self.progress_kept = []
         self.last_summary = drive.status()
         if upload and self.cfg.get("auto_upload", True) and not self.demo:
             self.uploader.kick()
@@ -473,17 +477,23 @@ class Controller:
 
     def keep_progress(self, forget=False):
         """Writes down what is driven of the plan on the Wardrive map, now: a drive stopped, or the app closes.
-        forget: the drive was thrown away, and its networks with it, so what it drove of the plan is taken back."""
+        forget: the drive was thrown away, and its networks with it, so what it drove of the plan is taken back, and
+        of the plans on the map earlier in the drive (progress_kept)."""
         prog = self.progress
-        if prog is None:
-            return
         try:
-            if prog.fed_by(self.route):
-                if forget:
-                    prog.forget_drive()
-                else:
-                    prog.feed(self.route)       # the last few seconds of it too
-            prog.save(every=0)
+            if prog is not None:
+                if prog.fed_by(self.route):
+                    if forget:
+                        prog.forget_drive()
+                    else:
+                        prog.feed(self.route)       # the last few seconds of it too
+                prog.save(every=0)
+            live = {p.file for p in ([prog] + prog.also if prog is not None else [])}
+            for other in self.progress_kept if forget else ():
+                if other.fed_by(self.route):
+                    other.forget_drive(also=False)
+                    if other.file not in live:      # (a plan on the map again, saved with other streets: not its)
+                        other.save(every=0)
         except Exception:       # a full disk or a folder gone: the drive itself matters more
             pass
 

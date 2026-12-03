@@ -10,6 +10,8 @@ import subprocess
 import threading
 import time
 
+from . import WINDOWS
+
 RATE = 22050
 CHUNK_S = 0.025
 WEAK, STRONG = -95.0, -40.0
@@ -42,10 +44,10 @@ class Geiger:
 
     @property
     def available(self):
-        return bool(self.command)
+        return WINDOWS or bool(self.command)
 
     def start(self):
-        if self._thread is not None or not self.command:
+        if self._thread is not None or not self.available:
             return
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, daemon=True, name="foxhunt-sound")
@@ -64,6 +66,9 @@ class Geiger:
         return self._clicks[key]
 
     def _run(self):
+        if WINDOWS:
+            self._windows_clicks()
+            return
         try:
             self._proc = subprocess.Popen([self.command, "-q", "-t", "raw", "-f", "S16_LE", "-r", str(RATE), "-c", "1"],
                                           stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
@@ -93,3 +98,17 @@ class Geiger:
                 self._proc.terminate()
             except OSError:
                 pass
+
+    def _windows_clicks(self):
+        from winsound import Beep
+        next_click = time.monotonic()
+        while not self._stop.wait(CHUNK_S):
+            now, rssi = time.monotonic(), self.rssi
+            if rssi is None or self.muted or now < next_click:
+                continue
+            rate, pitch = pace(rssi)
+            try:
+                Beep(int(pitch), 18)
+            except RuntimeError:
+                return
+            next_click = now + 1.0 / rate

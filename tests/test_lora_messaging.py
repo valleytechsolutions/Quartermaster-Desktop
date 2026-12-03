@@ -276,7 +276,8 @@ def test_messages_are_kept_for_you_only_and_never_in_the_packet_log(hub, tmp_pat
     assert hub.send(conv, "kept")[0]
     hub.save_messages(force=True)
     path = tmp_path / "cfg" / "lora-messages.json"
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     data = json.loads(path.read_text())
     assert data["messages"][0]["text"] == "kept"
     again = lora.Hub(tmp_path / "logs2", threads=False, messages_path=path, tcp_factory=refuse)
@@ -400,12 +401,10 @@ def test_each_port_says_why_it_is_or_is_not_a_radio(hub, tmp_path, monkeypatch):
     sys_tty, dev = root / "tty", root / "dev"
     dev.mkdir(parents=True)
     for name, vid, pid in (("ttyUSB0", "10c4", "ea60"), ("ttyUSB1", "0403", "6001")):
-        usb = root / "usb" / name
-        (usb / "if").mkdir(parents=True)
+        usb = sys_tty / name / "device"
+        usb.mkdir(parents=True)
         (usb / "idVendor").write_text(vid)
         (usb / "idProduct").write_text(pid)
-        (sys_tty / name).mkdir(parents=True)
-        os.symlink(usb / "if", sys_tty / name / "device")
         (dev / name).write_text("")
     hub.sys_tty, hub.dev, hub.by_id = sys_tty, dev, root / "none"
 
@@ -433,12 +432,13 @@ def test_each_port_says_why_it_is_or_is_not_a_radio(hub, tmp_path, monkeypatch):
 
 def test_meshtasticd_setup_script_is_sound():
     script = lora.Path(lora.__file__).parent / "assets" / "meshtasticd-setup.sh"
-    assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
     text = script.read_text()
     assert "network:/Meshtastic:/beta" in text and "ppa:meshtastic/beta" in text
     # A config name that could reach outside meshtasticd's folder is refused before anything is done.
-    done = subprocess.run(["bash", str(script), "../../etc/passwd"], capture_output=True, text=True)
-    assert done.returncode != 0
+    if os.name != "nt":
+        assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
+        done = subprocess.run(["bash", str(script), "../../etc/passwd"], capture_output=True, text=True)
+        assert done.returncode != 0
 
 
 def test_routing_and_text_parse_from_wire_bytes():

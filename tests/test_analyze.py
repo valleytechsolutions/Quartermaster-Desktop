@@ -256,7 +256,7 @@ def test_the_analyze_page_shows_and_exports_a_drive(app, tmp_path):
     picture = page.map.grab()
     assert not picture.isNull()
     page.export(open_after=False)
-    html = page.last_export.read_text()
+    html = page.last_export.read_text(encoding="utf-8")
     assert "Wardrive report" in html and "CoffeeChain" in html and "Flock" in html and "WEP" in html
     assert "data:image/png;base64," in html
     # The report reads like a survey: a grade, every section, the inventory with its search, and the method.

@@ -6,7 +6,7 @@ browser engine, so it stays light on small CPUs.
 | Folder | |
 | --- | --- |
 | `qmdesk/` | The desktop app. |
-| `engine/` | The Quartermaster engine, copied from a Quartermaster release by `tools/sync-engine.sh`. Never edited by hand. |
+| `engine/` | The Quartermaster engine and its Windows hardware backends. |
 | `tests/` | Tests that drive the real engine through a made-up drive. |
 | `tools/` | Engine sync and the screenshot script. |
 | `docs/` | This wiki. |
@@ -16,6 +16,8 @@ browser engine, so it stays light on small CPUs.
 ```sh
 ./bin/quartermaster-desktop --windowed
 ```
+
+See [Windows setup and packaging](Install.md#run-or-build-from-source-on-windows) for the PowerShell commands.
 
 ## Tests
 
@@ -40,6 +42,9 @@ Takes every page from the simulated drive into `docs/screenshots`, with a made-u
 tools/sync-engine.sh v1.3.1
 QT_QPA_PLATFORM=offscreen python3 -m pytest -q tests
 ```
+
+The sync reapplies Desktop changes, including the Windows backends, before replacing the bundled engine. If the
+upstream release changes one of the same lines, Git reports the conflict before the local engine is replaced.
 
 ## Environment
 

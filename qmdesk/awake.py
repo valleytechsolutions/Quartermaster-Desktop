@@ -13,9 +13,19 @@ import os
 import shutil
 import subprocess
 
+from . import WINDOWS
+
 APP = "Quartermaster Desktop"
 WHY = "Wardriving and Recon keep running"
 GNOME_IDLE, GNOME_SUSPEND = 8, 4
+CONTINUOUS, SYSTEM_REQUIRED, DISPLAY_REQUIRED = 0x80000000, 1, 2
+
+
+def execution_state(flags):
+    from ctypes import WinDLL, c_uint32
+    call = WinDLL("kernel32").SetThreadExecutionState
+    call.argtypes, call.restype = (c_uint32,), c_uint32
+    return call(flags)
 
 
 class KeepAwake:
@@ -24,11 +34,15 @@ class KeepAwake:
         self.procs = []
         self.bus = None
         self.on = False
+        self.windows_held = False
 
     def start(self, window_id=None):
         if self.on:
             return self.ways()
         self.on = True
+        if WINDOWS:
+            self.windows_held = bool(execution_state(CONTINUOUS | SYSTEM_REQUIRED | DISPLAY_REQUIRED))
+            return self.ways()
         try:
             from PySide6.QtDBus import QDBusConnection, QDBusInterface
             self.bus = QDBusConnection.sessionBus()
@@ -82,12 +96,17 @@ class KeepAwake:
 
     def ways(self):
         """How many ways are holding the screen on: 0 when nothing on this computer answered."""
-        return len(self.held) + sum(1 for p in self.procs if p.poll() is None)
+        return int(self.windows_held) + len(self.held) + sum(1 for p in self.procs if p.poll() is None)
 
     def stop(self, window_id=None):
         if not self.on:
             return
         self.on = False
+        if WINDOWS:
+            if self.windows_held:
+                execution_state(CONTINUOUS)
+                self.windows_held = False
+            return
         try:
             from PySide6.QtDBus import QDBusInterface
             for service, path, iface, release, cookie in self.held:

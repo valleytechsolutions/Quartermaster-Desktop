@@ -1,11 +1,10 @@
 """Logs, the API keys card of Settings, and About. Shared table helpers."""
 
-import subprocess
 import threading
 import time
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
                                QMessageBox, QStackedWidget, QTableWidget, QTableWidgetItem,
                                QTableWidgetSelectionRange, QVBoxLayout, QWidget)
@@ -325,10 +324,7 @@ class LogsPage(Page):
 
     def open_folder(self):
         self.ctl.logs_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            subprocess.Popen(["xdg-open", str(self.ctl.logs_dir)], stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL)
-        except OSError:
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.ctl.logs_dir.resolve()))):
             self.window().toast(str(self.ctl.logs_dir))
 
     def refresh(self):
@@ -694,8 +690,7 @@ class AboutPage(Page):
         names.setSpacing(2)
         names.addWidget(FitLabel("Quartermaster Desktop", 20))      # shrinks on a narrow screen rather than being cut
         names.addWidget(label("Version %s  ·  engine %s" % (__version__, engine_version()), "muted", 10, wrap=True))
-        names.addWidget(label("Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles. It only "
-                              "listens: it never sends anything to the networks and devices it hears.", None, 10.5,
+        names.addWidget(label("Wardriving and counter-surveillance for Linux and Windows.", None, 10.5,
                               wrap=True))
         cl.addLayout(names, 1)
         lay.addWidget(c)
@@ -753,9 +748,7 @@ class AboutPage(Page):
             win.show_keys()
 
     def _open(self, url):
-        try:
-            subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except OSError:
+        if not QDesktopServices.openUrl(QUrl(url)):
             from PySide6.QtWidgets import QApplication
             QApplication.clipboard().setText(url)
             self.window().toast("Link copied: %s" % url)

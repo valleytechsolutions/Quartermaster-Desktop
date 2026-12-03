@@ -938,7 +938,9 @@ class WardrivePage(Page):
             if "interface" not in radio or "sweeps" not in radio:
                 continue
             name = radio["interface"]
-            bands = "/".join(radio.get("bands") or ()) or "?"
+            adapter = known.get(name, {})
+            label = adapter.get("label", name) if adapter.get("windows") else name
+            bands = "/".join(radio.get("bands") or ())
             if radio.get("error"):
                 trouble = True
                 state = scan_fix(radio["error"])
@@ -957,8 +959,9 @@ class WardrivePage(Page):
                     state = "no sweep has finished for %d s: unplug it and plug it in again" % (now - since)
             else:
                 state = "starting"
-            lines.append("%s  %s GHz  ·  %s" % (name, bands, state))
-            if known.get(name, {}).get("six_off"):
+            display = "%s  %s GHz" % (label, bands) if bands else label
+            lines.append("%s  ·  %s" % (display, state))
+            if adapter.get("six_off"):
                 trouble = True
                 lines.append("%s  6 GHz is off: set your country in Settings > Country" % name)
         if not lines:

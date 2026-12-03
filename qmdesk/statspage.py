@@ -8,11 +8,10 @@ menu copies its numbers as text; Share saves the whole page as a picture to post
 
 import json
 from pathlib import Path
-import subprocess
 import time
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, QSize, Qt, QVariantAnimation
-from PySide6.QtGui import (QColor, QFont, QFontMetrics, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath,
+from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, QSize, Qt, QUrl, QVariantAnimation
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap)
 from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QScrollArea,
                                QSizePolicy,
@@ -1056,10 +1055,7 @@ class StatsPage(Page):
             win.open_api_keys()
 
     def open_site(self, service):
-        try:
-            subprocess.Popen(["xdg-open", stats.SITES[service]], stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL)
-        except OSError:
+        if not QDesktopServices.openUrl(QUrl(stats.SITES[service])):
             self.toast(stats.SITES[service])
 
     def sign_in(self, username, password):

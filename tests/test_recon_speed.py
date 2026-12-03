@@ -89,9 +89,17 @@ def test_lighter_copies_of_the_devices(app, tmp_path):
     ctl, w, page = busy_recon(app, tmp_path, n=400)
     try:
         r = ctl.recon
+        # Both lists sorted at one moment, and only this test's devices compared (their addresses start 02:, which
+        # the demo world's never do): the demo scan goes on hearing its own while a slow runner gets between them.
+        moment = time.time()
+        r.clock = lambda: moment
         light = r.device_list(show_all=True, histories=False)
         full = r.device_list(show_all=True)
-        assert [d["address"] for d in light] == [d["address"] for d in full]
+        r.clock = time.time
+
+        def ours(devices):
+            return [d["address"] for d in devices if d["address"].startswith("02:")]
+        assert len(ours(full)) == 400 and ours(light) == ours(full)
         for d in light:
             if d.get("category"):
                 assert len(d["rssi_history"]) > 0             # the list's sparklines still have their readings
@@ -100,8 +108,8 @@ def test_lighter_copies_of_the_devices(app, tmp_path):
         # What the locator is fed: only what was heard in the last moments, and all of it.
         since = time.time() - 2.5
         heard = r.heard_since(since)
-        assert {(t, a) for t, a, _rssi, _seen in heard} == \
-            {(d["transport"], d["address"]) for d in full if d["last_seen"] >= since}
+        assert {(t, a) for t, a, _rssi, _seen in heard if a.startswith("02:")} == \
+            {(d["transport"], d["address"]) for d in full if d["last_seen"] >= since and d["address"].startswith("02:")}
     finally:
         ctl.close()
         w.close()

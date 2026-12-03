@@ -272,6 +272,7 @@ def test_settings_api_keys_are_the_last_card(app, tmp_path):
         w.close()
 
 
+@pytest.mark.linux_only
 def test_a_finger_on_a_slider_moves_the_slider_not_the_page(app, tmp_path):
     w = window_with(tmp_path, app, (600, 960))
     try:

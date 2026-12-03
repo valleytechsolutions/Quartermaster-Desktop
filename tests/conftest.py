@@ -68,7 +68,11 @@ def windows_go_with_their_test_file():
     for widget in app.topLevelWidgets():
         if widget.parent() is None and widget.property("qm_at_rest"):
             widget.deleteLater()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    # Whatever a deleted window lets go of with deleteLater() of its own goes now too, not at some later moment in
+    # an unrelated test.
+    for _ in range(3):
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        app.processEvents()
 
 
 @pytest.fixture(autouse=True)
@@ -78,3 +82,26 @@ def _stick_settings_from_defaults():
     yield
     from qmdesk import sdrset
     sdrset.load({})
+
+
+# Two kinds of test that only the Linux runs can answer (the app is built for Linux; the Windows job checks that
+# everything else works there and that the package builds):
+#   linux_fonts  "nothing is cut off at 600x960 / 720x720 / 800x480" is measured in the widths of the fonts a Linux
+#                desktop draws with; Windows draws Segoe UI at other widths, so these sizes are checked on Linux.
+#   linux_only   Linux itself: sysfs paths (iio:device0 is not a legal Windows name), touch through the offscreen
+#                platform.
+def pytest_configure(config):
+    config.addinivalue_line("markers", "linux_fonts: fit-on-screen check measured with Linux fonts; skipped on Windows")
+    config.addinivalue_line("markers", "linux_only: needs Linux (sysfs, offscreen touch); skipped on Windows")
+
+
+def pytest_collection_modifyitems(config, items):
+    if os.name != "nt":
+        return
+    fonts = pytest.mark.skip(reason="Fit checks are measured with Linux fonts; run on the Linux and Fedora jobs")
+    linux = pytest.mark.skip(reason="Needs Linux; run on the Linux and Fedora jobs")
+    for item in items:
+        if "linux_fonts" in item.keywords:
+            item.add_marker(fonts)
+        elif "linux_only" in item.keywords:
+            item.add_marker(linux)

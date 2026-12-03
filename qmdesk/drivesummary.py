@@ -44,6 +44,7 @@ class DriveSummary(QDialog):
         super().__init__(window)
         self.win = window
         self.setWindowTitle("Drive summary")
+        self.setProperty("sheetTitle", False)     # its own heading says it
         self.setObjectName("summary")
         self.setStyleSheet("#summary { background: %s; }" % theme.BG)
         self.log = st.get("log") or ""

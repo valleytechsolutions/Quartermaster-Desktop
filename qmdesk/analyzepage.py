@@ -12,11 +12,11 @@ import time
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, QSize, QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QScrollArea, QSizePolicy, QSplitter, QStackedWidget,
                                QTableView, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
-from . import analysis, theme
+from . import analysis, popups, theme
 from .analysis import BLE, BT, SECURITY_NOTES, WIFI
 from .charts import (Bars, Columns, Curve, GradeBadge, Ring, RouteSketch, Timeline, category_color, heat_color,
                      security_color)
@@ -976,8 +976,8 @@ class AnalyzePage(Page):
 
     def open_files(self):
         start = str(self.ctl.logs_dir if self.ctl.logs_dir.exists() else Path.home())
-        paths, _ = QFileDialog.getOpenFileNames(self, "Open WiGLE logs", start,
-                                                "WiGLE CSV logs (*.csv *.csv.gz *.gz);;All files (*)")
+        paths, _ = popups.open_files(self, "Open WiGLE logs", start,
+                                      "WiGLE CSV logs (*.csv *.csv.gz *.gz);;All files (*)")
         if paths:
             self.open_paths(paths)
 

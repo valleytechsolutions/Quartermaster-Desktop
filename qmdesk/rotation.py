@@ -199,10 +199,9 @@ class Rotation(QObject):
 
     def _show_confirm(self):
         if self.confirm is not None and self.window.isVisible():
-            self.confirm.place()
-            self.confirm.show()
-            self.confirm.raise_()
-            self.confirm.activateWindow()
+            from . import popups
+            if popups.show(self.confirm, modal=True) is None:
+                self.confirm.place()
 
     def _answered(self, keep, before, choice):
         self.confirm = None
@@ -310,6 +309,7 @@ class KeepCard(QDialog):
     def __init__(self, window, angle):
         super().__init__(window)
         self.setWindowTitle("Keep this screen turn?")
+        self.setProperty("sheetTitle", False)
         self.setObjectName("keepCard")
         self.setStyleSheet("#keepCard { background: %s; border: 1px solid %s; border-radius: 12px; }"
                            % (theme.RAISED, theme.GOLD))

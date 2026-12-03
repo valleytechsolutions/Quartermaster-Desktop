@@ -220,8 +220,6 @@ class LogsPage(Page):
 
     def export(self):
         """The selected Wi-Fi logs, as one drive, to KML, GPX or GeoJSON for other mapping tools."""
-        from PySide6.QtWidgets import QFileDialog
-
         from . import exports
         picked = [f for f in self._selected() if f["kind"] == "Wi-Fi + BT"]
         paths = [f["path"] for f in picked] or [f["path"] for f in self._paths if f["kind"] == "Wi-Fi + BT"][:1]
@@ -231,7 +229,8 @@ class LogsPage(Page):
         filters = {"KML for Google Earth (*.kml)": "kml", "GPX track (*.gpx)": "gpx",
                    "GeoJSON for web maps and QGIS (*.geojson)": "geojson"}
         start = str(self.ctl.root / "exports" / exports.default_name(paths, "kml"))
-        target, chosen = QFileDialog.getSaveFileName(self, "Export the drive", start, ";;".join(filters))
+        from . import popups
+        target, chosen = popups.save_file(self, "Export the drive", start, ";;".join(filters))
         if not target:
             return
         fmt = filters.get(chosen, "kml")
@@ -285,7 +284,8 @@ class LogsPage(Page):
             yes = box.addButton("Delete", QMessageBox.ButtonRole.DestructiveRole)
             box.addButton(QMessageBox.StandardButton.Cancel)
             box.setDefaultButton(QMessageBox.StandardButton.Cancel)
-            box.exec()
+            from . import popups
+            popups.run(box)
             if box.clickedButton() is not yes:
                 return []
         try:

@@ -43,6 +43,8 @@ class AnalyzeMap(TileMap):
     one thing picked, with every place it was heard from."""
 
     picked = Signal(object)
+    own_pins = True
+    route_on_top = True           # over the dots, so the way you drove always reads
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -57,8 +59,6 @@ class AnalyzeMap(TileMap):
         super().paintEvent(event)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if self.show_route and self.show_points:
-            self._draw_route(p)          # over the dots, so the way you drove always reads
         s = self.selection
         if s:
             trail = [self.to_screen(lat, lon) for lat, lon in s.get("trail", ())]
@@ -328,7 +328,9 @@ class Elide(QLabel):
 
 
 class Stat(QFrame):
-    """A compact counter: the analysis needs the room below for itself."""
+    """A compact counter: the analysis needs the room below for itself. A click opens the tab with the details."""
+
+    clicked = Signal()
 
     def __init__(self, title, color=theme.TEXT, parent=None):
         super().__init__(parent)
@@ -357,6 +359,16 @@ class Stat(QFrame):
         self.value.setText(value if isinstance(value, str) else "{:,}".format(value))
         if sub is not None:
             self.sub.setText(sub)
+
+    def link(self, tip, on_click):
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(tip)
+        self.clicked.connect(on_click)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
 
 
 class Flow(QWidget):
@@ -533,13 +545,19 @@ class AnalyzePage(Page):
         stats = self.counters = self.stats_row = Reflow(min_width=112)
         self.s_wifi = Stat("Wi-Fi", theme.WIFI_COLOR)
         self.s_bt = Stat("Bluetooth", theme.BLE_COLOR)
-        self.s_alerts = Stat("Alerts", theme.RED)
+        self.s_alerts = Stat("Detections", theme.RED)
         self.s_open = Stat("At risk", theme.AMBER)
         self.s_dist = Stat("Driven", theme.TEXT)
         self.s_time = Stat("Time", theme.TEXT)
         for s in (self.s_wifi, self.s_bt, self.s_alerts, self.s_open, self.s_dist, self.s_time):
             stats.add(s)
         root.addWidget(self.stats_row)
+        self.s_wifi.link("List every Wi-Fi network", lambda: self._list_kind("Wi-Fi", (WIFI,)))
+        self.s_bt.link("List every Bluetooth device", lambda: self._list_kind("Bluetooth", (BLE, BT)))
+        self.s_alerts.link("See them on the map, over every drive", lambda: self.show_alerts())
+        self.s_open.link("Open the security details", lambda: self.open_tab("Security"))
+        self.s_dist.link("Show the route", lambda: self.open_tab("Map", busiest=False))
+        self.s_time.link("Show the route", lambda: self.open_tab("Map", busiest=False))
 
         # The empty state, then the tabs
         self.stack = QStackedWidget()
@@ -592,6 +610,10 @@ class AnalyzePage(Page):
         self.map_side.setMaximumWidth(16777215 if narrow else 340)
         self.map_side.setMaximumHeight(380 if narrow else 16777215)
         self.map_side.layout().setContentsMargins(0 if narrow else 10, 10, 0, 0)
+        self.alerts_view.set_narrow(narrow)
+        self._place_hero(narrow)
+        # Seven tabs across a turned screen, without scroll arrows.
+        self.tabs.tabBar().setStyleSheet("QTabBar::tab { padding: 8px 7px; }" if narrow else "")
         # The device filter gets a line of its own under the kind buttons.
         if narrow != (self.dev_find.indexOf(self.search) >= 0):
             for w in (self.dev_count, self.search):
@@ -615,27 +637,29 @@ class AnalyzePage(Page):
     def _overview_tab(self):
         flow = Flow(narrow=660, ratio=(1, 1))
         # The drive at a glance: its grade, its shape and its pace.
-        hero, hl = card(QHBoxLayout, margins=(12, 10, 12, 10), spacing=14)
+        hero, hl = card(QGridLayout, margins=(12, 10, 12, 10), spacing=14)
+        self.ov_hero = hl
         self.ov_grade = GradeBadge()
-        self.ov_grade.setMinimumWidth(250)
-        hl.addWidget(self.ov_grade, 5)
+        self.ov_grade.setMinimumWidth(220)
         self.ov_sketch = RouteSketch()
         self.ov_sketch.setFixedSize(150, 104)
         self.ov_sketch.setCursor(Qt.CursorShape.PointingHandCursor)
         self.ov_sketch.setToolTip("Open the map")
         self.ov_sketch.mousePressEvent = lambda event: self.open_tab("Map", busiest=False)
-        hl.addWidget(self.ov_sketch, 0)
         facts = QGridLayout()
         facts.setHorizontalSpacing(14)
         facts.setVerticalSpacing(2)
         self.ov_facts = {}
         for i, (key, name) in enumerate((("pace", "Average speed"), ("top", "Top speed"), ("per_km", "Found per km"),
                                          ("per_min", "Found per minute"))):
-            facts.addWidget(label(name.upper(), "statLabel", 7), (i // 2) * 2, i % 2)
+            facts.addWidget(Elide(name.upper(), "statLabel", 7), (i // 2) * 2, i % 2)
             value = Elide("—", None, 12, QFont.Weight.Bold)
             facts.addWidget(value, (i // 2) * 2 + 1, i % 2)
             self.ov_facts[key] = value
-        hl.addLayout(facts, 4)
+        self.ov_pace = QWidget()
+        facts.setContentsMargins(0, 0, 0, 0)
+        self.ov_pace.setLayout(facts)
+        self._place_hero(False)
         flow.add(hero, wide=True)
 
         self.findings_box, fl = section("What this drive found", hint="click a line for the details")
@@ -643,6 +667,14 @@ class AnalyzePage(Page):
         self.findings.setSpacing(5)
         fl.addLayout(self.findings)
         flow.add(self.findings_box, wide=True)
+
+        self.ov_alerts = Bars(empty="Nothing a Recon signature knows was heard on this drive")
+        self.ov_alerts.picked.connect(lambda i: self.show_alerts(self._ov_alert_kinds[i]))
+        self.ov_alerts_box, lay = section("Alerts on this drive", self.ov_alerts, "click to see them on the map")
+        self.ov_alerts_more = label("", "muted", 8.5, wrap=True)
+        lay.addWidget(self.ov_alerts_more)
+        self._ov_alert_kinds = []
+        flow.add(self.ov_alerts_box, wide=True)
 
         self.ov_ring = Ring()
         self.ov_ring.picked.connect(lambda name: self._goto_devices(name))
@@ -671,6 +703,22 @@ class AnalyzePage(Page):
         self.ov_meta = label("", "muted", 8.5, wrap=True)
         flow.add(self.ov_meta, wide=True)
         return scroller(flow)
+
+    def _place_hero(self, narrow):
+        """The grade, the route sketch and the pace in a row; on a turned screen the pace goes under the other two."""
+        hl = self.ov_hero
+        for item in (self.ov_grade, self.ov_sketch, self.ov_pace):
+            hl.removeWidget(item)
+        if narrow:
+            hl.addWidget(self.ov_grade, 0, 0, 1, 2)
+            hl.addWidget(self.ov_sketch, 1, 0, Qt.AlignmentFlag.AlignVCenter)
+            hl.addWidget(self.ov_pace, 1, 1)
+        else:
+            hl.addWidget(self.ov_grade, 0, 0)
+            hl.addWidget(self.ov_sketch, 0, 1, Qt.AlignmentFlag.AlignVCenter)
+            hl.addWidget(self.ov_pace, 0, 2)
+        for col, stretch in enumerate((0, 1, 0) if narrow else (5, 0, 4)):
+            hl.setColumnStretch(col, stretch)
 
     @staticmethod
     def _legend_label(items):
@@ -843,35 +891,10 @@ class AnalyzePage(Page):
         return scroller(flow)
 
     def _alerts_tab(self):
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(0, 0, 0, 0)
-        flow = Flow(narrow=760)
-        self.al_kinds = Bars(empty="No alerts or detections on this drive")
-        self.al_kinds.picked.connect(self._alert_kind_picked)
-        box, _ = section("By kind", self.al_kinds, "click to filter")
-        flow.add(box)
-        self.al_note = label("", "help", 9, wrap=True)
-        box2, b2 = section("How to read this")
-        b2.addWidget(self.al_note)
-        flow.add(box2, roomy=True)
-        lay.addWidget(flow)
-        bar = QHBoxLayout()
-        self.al_only = button("Alerts only", "filter", self._fill_alerts, checkable=True)
-        bar.addWidget(self.al_only)
-        self.al_kind = None
-        self.al_clear = button("All kinds", "filter", lambda: self._alert_kind_picked(None))
-        self.al_clear.hide()
-        bar.addWidget(self.al_clear)
-        bar.addStretch(1)
-        bar.addWidget(label("Click a row to see it on the map", "muted", 8.5))
-        lay.addLayout(bar)
-        self.al_table = small_table(("Time", "Kind", "Name", "Address", "Confidence", "Seen", "Best", "Where",
-                                     "From", "Evidence"), 9)
-        self.al_table.cellClicked.connect(lambda r, c: self._show_alert(self.al_table.item(r, 0).data(
-            Qt.ItemDataRole.UserRole)))
-        lay.addWidget(self.al_table, 1)
-        return w
+        """Every alert on one map, over the way every past drive went (alertatlas.py)."""
+        from .alertatlas import AlertAtlas
+        self.alerts_view = AlertAtlas(self.ctl)
+        return self.alerts_view
 
     def _devices_tab(self):
         w = QWidget()
@@ -1075,8 +1098,8 @@ class AnalyzePage(Page):
         sm = r.summary()
         self.s_wifi.set(sm["wifi"], "%d on 5 or 6 GHz" % (sm["band_5"] + sm["band_6"]))
         self.s_bt.set(sm["bluetooth"], "%d private" % sm["private_bt"])
-        more = sm["detections"] - sm["alerts"]
-        self.s_alerts.set(sm["alerts"], "+%d detection%s" % (more, "" if more == 1 else "s"))
+        self.s_alerts.set(sm["detections"], "%d raised an alert" % sm["alerts"] if sm["alerts"] else
+                          "none raised an alert" if sm["detections"] else "nothing flagged")
         self.s_open.set(sm["at_risk"], "%d%% of Wi-Fi" % round(100.0 * sm["at_risk"] / sm["wifi"]) if sm["wifi"]
                         else "")
         self.s_dist.set(metres(r.distance_m), ("avg %.0f km/h" % sm["avg_kmh"] if sm["avg_kmh"] else "") +
@@ -1100,6 +1123,7 @@ class AnalyzePage(Page):
         while self.findings.count():
             item = self.findings.takeAt(0)
             if item.widget():
+                item.widget().hide()         # gone from sight now, not when the event loop gets round to it
                 item.widget().deleteLater()
         for level, text, tab in r.findings():
             row = Finding(level, text, tab)
@@ -1212,9 +1236,12 @@ class AnalyzePage(Page):
         self._paint_points()
 
     def _fit_header(self):
-        """On a short screen the counters show on the Overview only, so the map and the tables get the room."""
+        """The counters show on the Overview, and on the chart tabs when the screen is tall enough. The map, the
+        alerts map and the device list always get the room: the counters are on the Overview a tap away."""
         roomy = self.height() >= 700
-        self.stats_row.setVisible(roomy or self.stack.currentIndex() == 0 or self.tabs.currentIndex() == 0)
+        big = self.tabs.currentWidget() in (self.tabs.widget(1), self.alerts_view, self.tabs.widget(6))
+        self.stats_row.setVisible(self.stack.currentIndex() == 0 or self.tabs.currentIndex() == 0 or
+                                  (roomy and not big))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1222,6 +1249,8 @@ class AnalyzePage(Page):
 
     def _tab_changed(self, index):
         self._fit_header()
+        if self.tabs.widget(index) is self.alerts_view:
+            self.alerts_view.shown()
         # The map can only fit the drive once it has its real size.
         if index == 1 and self._fit_pending and self.map.selection is None:
             self.layout().activate()
@@ -1360,65 +1389,40 @@ class AnalyzePage(Page):
             return
         self.load(force=True)
 
-    def _fill_alert_summary(self):
+    def _fill_alerts(self, *_):
         r = self.report
+        if r is None:
+            return
+        self.alerts_view.set_report(r)
         groups = {}
         for a in r.alerts:
             g = groups.setdefault(a["category"], [a["label"], 0, 0])
             g[1] += 1
             g[2] += a["alert"]
-        self._alert_kinds = sorted(groups, key=lambda k: -groups[k][1])
-        self.al_kinds.set([(groups[k][0], groups[k][1], category_color(k),
-                            "%d raised an alert" % groups[k][2]) for k in self._alert_kinds])
+        self._ov_alert_kinds = sorted(groups, key=lambda k: (-groups[k][2], -groups[k][1]))
+        self.ov_alerts.set([(groups[k][0], groups[k][1], category_color(k),
+                             "%d raised an alert · click to see them on the map" % groups[k][2])
+                            for k in self._ov_alert_kinds])
         live = sum(1 for a in r.alerts if a["source"] == "live")
-        found = len(r.alerts) - live
-        text = []
-        if r.alert_files:
-            text.append("%d came from the Drive Alerts and Recon logs of this drive, with where you were each time "
-                        "it was heard." % live)
-        else:
-            text.append("No Drive Alerts or Recon log matches this drive, so only what the log itself shows is "
-                        "checked.")
-        if found:
-            text.append("%d more were found by running the Recon signatures over every name and address in the "
-                        "log; these are placed where the signal was strongest." % found)
-        text.append("An alert is a detection that passed your Drive Alerts settings. Confidence says how strong the "
-                    "evidence is: a name match is a hint, a full signature is strong.")
-        self.al_note.setText("\n\n".join(text))
+        bits = []
+        if r.alerts:
+            bits.append("%d from the Drive Alerts and Recon logs, where you were when each was heard; %d found by "
+                        "running the Recon signatures over the log." % (live, len(r.alerts) - live))
+        bits.append("The Alerts tab puts them on the map with every other drive you have logged under them.")
+        self.ov_alerts_more.setText(" ".join(bits))
 
-    def _fill_alerts(self, *_):
-        if self.report is None:
-            return
-        self._fill_alert_summary()
-        self._fill_alerts_table()
+    def show_alerts(self, category=None, scope=None):
+        """The Alerts tab: this drive's alerts (or one kind of them) on the map of every drive."""
+        from .alertatlas import DRIVE
+        view = self.alerts_view
+        self.open_tab("Alerts")
+        if category is not None or scope is not None:
+            view.focus(category, scope or DRIVE)
 
-    def _alert_kind_picked(self, i):
-        self.al_kind = None if i is None else self._alert_kinds[i]
-        self.al_clear.setVisible(self.al_kind is not None)
-        self._fill_alerts_table()
-
-    def _fill_alerts_table(self):
-        r = self.report
-        rows = [a for a in r.alerts if (a["alert"] or not self.al_only.isChecked()) and
-                (self.al_kind is None or a["category"] == self.al_kind)]
-        self.al_table.setRowCount(len(rows))
-        conf_color = {"high": theme.RED, "medium": theme.AMBER, "low": theme.MUTED}
-        with filling(self.al_table):
-            for i, a in enumerate(rows):
-                self.al_table.setItem(i, 0, cell(when(a["first"]), theme.RED if a["alert"] else None, data=a))
-                self.al_table.setItem(i, 1, cell(a["label"] + ("  ⚠ following" if a["following"] else ""),
-                                                 category_color(a["category"])))
-                self.al_table.setItem(i, 2, cell(a["name"] or "—"))
-                self.al_table.setItem(i, 3, cell(a["address"], mono=True))
-                self.al_table.setItem(i, 4, cell(a["confidence"], conf_color.get(a["confidence"])))
-                self.al_table.setItem(i, 5, cell("%d×" % a["count"]))
-                self.al_table.setItem(i, 6, cell("%d dBm" % a["best"] if a["best"] is not None else "",
-                                                 theme.rssi_color(a["best"]), True))
-                self.al_table.setItem(i, 7, cell("%.5f, %.5f" % (a["lat"], a["lon"]) if a["lat"] is not None else "—",
-                                                 mono=True))
-                self.al_table.setItem(i, 8, cell("Live" if a["source"] == "live" else "Log signatures",
-                                                 theme.GREEN if a["source"] == "live" else theme.MUTED))
-                self.al_table.setItem(i, 9, cell(a["evidence"], theme.MUTED))
+    def _list_kind(self, name, kinds):
+        self.search.clear()
+        self._kind_filter(name, kinds)
+        self.open_tab("Devices")
 
     # Picking and jumping
     def open_tab(self, name, busiest=True):
@@ -1615,6 +1619,7 @@ class AnalyzePage(Page):
         while self.detail_grid.count():
             item = self.detail_grid.takeAt(0)
             if item.widget():
+                item.widget().hide()
                 item.widget().deleteLater()
         for i, (k, v) in enumerate(lines):
             self.detail_grid.addWidget(label(k, "muted", 8.5), i, 0, Qt.AlignmentFlag.AlignTop)
@@ -1676,6 +1681,7 @@ class AnalyzePage(Page):
             self.load()
 
     def refresh(self):
+        self.alerts_view.tick()
         # A finished drive appears by itself when "Latest drive" is picked.
         if self._fill_picker() and self.choice in (LATEST, EVERY):
             self.load()

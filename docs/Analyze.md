@@ -17,8 +17,10 @@ detection placed on the map.
 
 Rows with no position are left out and counted at the bottom of the Overview.
 
-On a short screen, such as an 8" laptop at 960×600, the counters across the top show on the Overview only, so the
-map and the tables on the other tabs get the room.
+The counters across the top open what they count: **Wi-Fi** and **Bluetooth** list those devices, **Detections**
+opens the Alerts tab, **At risk** opens Security, and **Driven** and **Time** show the route. They stay on the Overview
+and the chart tabs; the Map, Alerts and Devices tabs give their room to the map and the list (and on a short screen,
+such as an 8" laptop at 960×600, the chart tabs do too).
 
 ## The security grade
 
@@ -36,10 +38,35 @@ not your own network.
 | **Security** | Open, WEP, WPA, WPA2, WPA2/WPA3, WPA3, Enhanced Open and Enterprise, with what each means. What the network names say (factory names, phone hotspots, vehicles, printers, public hotspots, smart home). Hidden, WPS, TKIP and ad hoc networks. A list of networks worth a look. |
 | **Most seen** | Network names on the most access points, the most logged devices, the strongest networks, devices that travelled with you, and channel use per band. |
 | **Vendors** | Who made the Wi-Fi and Bluetooth radios (OUI), how many hide behind private addresses, and the address blocks seen most. |
-| **Alerts** | Every alert and detection by kind, with time, confidence, evidence and place. Click a row to see it on the map with every place it was heard from. |
+| **Alerts** | Every alert and detection on one map, over the way **every drive you have logged** went. **This drive** or **Every drive**, kinds to pick, a time range and Alerted only. Pick one to see every drive it was heard on, with when, how often and how strongly; pick a drive to see where you were when it was heard. See below. |
 | **Devices** | Every device in the drive. Filter by type, by flagged, or by name, address, vendor or security. |
 
 ![Analyze map](screenshots/analyze-map.png)
+
+## Every alert over every drive
+
+![Analyze alerts](screenshots/analyze-alerts.png)
+
+The Alerts tab answers "where was that, and when did I pass it?" months later.
+
+- **The map is built from your drives.** Each drive you have logged is drawn as a thin line: the streets you covered.
+  Streets you drive often come out brighter, and a street with a line and no pin was driven with nothing found on it.
+  The ⟿ button on the map turns the lines off.
+- **Every alert sits on top**, where it was heard, in its kind's colour (solid when it raised an alert, pale when it
+  was only detected). Pins that would overlap become one with a count; click it to come closer.
+- **This drive** shows the alerts of the drive open in Analyze, with its route lit and your other drives faint under
+  it for context. **Every drive** shows them all; pick a time range to look back a week, a month or a year.
+- **Pick an alert** (on the map or in the list) and the drives it was heard on light up. **When and where it was
+  detected** lists each of those drives, newest first, with the time it was first heard, how many times and the best
+  signal. Click a drive to light that drive alone and mark where you were on it at that moment ("You were here ·
+  14:03"). **Analyze ›** opens that whole drive.
+- Deleted logs stay: when you delete a log on the Logs page, its alerts and its route are kept, so last spring's Flock
+  camera is still on the map. Only a drive you **Discard** is forgotten.
+- Esc goes back to the list; F shows everything.
+
+The same alerts, with more filters (moving or fixed, 2+ drives, new, hidden, search) and exports, are on the
+[Sightings](Sightings.md) page; **Sightings ›** opens the picked one there. The Overview's **Alerts on this drive**
+bars open this tab on one kind.
 
 ## Where alerts come from
 

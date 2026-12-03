@@ -247,6 +247,21 @@ def main():
         page.open_spot(max(flock, key=lambda s: s.drives))
         shot("Sightings", "sightings-detail")
     page.back()
+    # Analyze's Alerts tab over the same past drives: a camera picked, and where you were when it was heard.
+    page = w.pages["Analyze"]
+    w.open_page("Analyze")
+    page.show_alerts()
+    view = page.alerts_view
+    view.load_now()
+    view.set_scope("every")
+    flock = [s for s in view.view if s.category == "flock"]
+    if flock:
+        view.open_spot(max(flock, key=lambda s: s.drives))
+        if view.rows:
+            view.show_detection(view.rows[-1].sid)
+    shot("Analyze", "analyze-alerts")
+    view.back()
+    page.tabs.setCurrentIndex(0)
     # Recon's History tab, over the same past drives and the demo's Recon session.
     recon = w.pages["Recon"]
     w.open_page("Recon")

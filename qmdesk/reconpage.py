@@ -41,6 +41,7 @@ def threat_color(device):
 RANGES = (25, 50, 100, 200, 400)
 PING_SHARE = 0.3        # the share of a turn over which a flagged device's ping fades
 RANGE_HOLD_S = 4.0      # seconds everything must stay closer before the scope zooms back in
+SWEEP_SPAN = 37          # degrees of the sweep's glow drawn: its gradient fades out over the first 36
 # What the radar can be kept to: everything, the flagged devices alone, or one radio.
 FILTERS = (("all", "All"), ("flagged", "Flagged"), ("wifi", "Wi-Fi"), ("ble", "BT"))
 
@@ -664,7 +665,9 @@ class Radar(QWidget):
             cone.setColorAt(1.0, theme.qcolor(theme.GOLD, 0))
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(cone)
-            p.drawEllipse(c, r, r)
+            # Only the slice the glow is in: the rest of the cone is clear, and filling the whole scope with it on
+            # every frame cost more than everything else on the scope together.
+            p.drawPie(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), int(round(-self.angle * 16)), SWEEP_SPAN * 16)
         p.drawPixmap(0, 0, self._paint_marks())
         if self._running:
             # Each flagged device pings as the sweep passes over it, and fades until the sweep comes round again.

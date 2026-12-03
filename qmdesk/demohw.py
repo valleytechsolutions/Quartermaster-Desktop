@@ -71,6 +71,9 @@ class DemoNodes:
     def stop(self):
         pass
 
+    def set_country(self, country):
+        self.country = country
+
     def known(self):
         return self._list(True)
 

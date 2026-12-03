@@ -48,6 +48,24 @@ def no_windows_left_running():
             timer.stop()
 
 
+@pytest.fixture(scope="module", autouse=True)
+def windows_go_with_their_test_file():
+    """Once a test file is done, the windows its tests put to rest are deleted. Kept for the whole run they made it
+    slower and slower: every app.setStyleSheet() (a dozen files set one) restyles every widget of every window still
+    alive, and late in a run one call took minutes, which looked like the suite had stalled. Within a file they are
+    kept, for a module's own windows and for calls its tests left waiting."""
+    yield
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance()
+    if app is None:
+        return
+    for widget in app.topLevelWidgets():
+        if widget.parent() is None and widget.property("qm_at_rest"):
+            widget.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 @pytest.fixture(autouse=True)
 def _stick_settings_from_defaults():
     """The stick's settings are the process's own (sdrset.current): one test's Controller must not hand the next

@@ -56,11 +56,28 @@ class LiveModel(QAbstractTableModel):
         self.rows = []
         self.mark_new = False        # off for the first half minute of a drive, when everything is new
         self._vendors = {}
+        self.sort_column, self.sort_order = None, Qt.SortOrder.AscendingOrder
 
     def set_rows(self, rows):
         self.beginResetModel()
-        self.rows = rows
+        self.rows = self._sorted(rows)
         self.endResetModel()
+
+    def _sorted(self, rows):
+        """The rows in the order of the column picked in the header. Sorted here, with one key per row, rather than
+        by Qt asking for two values for every comparison: that was most of what refilling the list cost each
+        second. Equal values keep the order they came in (newest first), as Qt's own sort kept them."""
+        col = self.sort_column
+        if col is None or not 0 <= col < len(self._SORT):
+            return rows
+        key = self._SORT[col]
+        return sorted(rows, key=lambda row: key(self, row), reverse=self.sort_order == Qt.SortOrder.DescendingOrder)
+
+    def sort(self, column, order=Qt.SortOrder.AscendingOrder):
+        self.sort_column, self.sort_order = column, order
+        self.layoutAboutToBeChanged.emit()
+        self.rows = self._sorted(self.rows)
+        self.layoutChanged.emit()
 
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.rows)
@@ -197,6 +214,14 @@ class SortProxy(QSortFilterProxyModel):
         # The model gives each column's real value for sorting; Qt compares them itself, much faster than a
         # comparison written in Python, which ran thousands of times a second while driving.
         self.setSortRole(Qt.ItemDataRole.UserRole)
+
+    def sort(self, column, order=Qt.SortOrder.AscendingOrder):
+        """The live list's own model sorts (LiveModel.sort): this keeps its order, and only filters."""
+        source = self.sourceModel()
+        if isinstance(source, LiveModel):
+            source.sort(column, order)
+        else:
+            super().sort(column, order)
 
     def filterAcceptsRow(self, source_row, source_parent):
         if self.open_only:

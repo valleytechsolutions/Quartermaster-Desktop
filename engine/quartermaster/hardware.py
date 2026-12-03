@@ -8,6 +8,7 @@ USB product string.
 
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -20,6 +21,7 @@ PHY_INFO_SECONDS = 60
 SYS_TTY = Path("/sys/class/tty")
 BY_ID = Path("/dev/serial/by-id")
 USB_TTY = re.compile(r"tty(ACM|USB)\d+")
+COM_PORT = re.compile(r"COM[1-9][0-9]*", re.IGNORECASE)
 
 # The ESP32-C5's own USB port, and the USB-serial bridges of ESP32-C5 boards. A bridge can be a GPS as well.
 NODE_NATIVE = "303a:1001"
@@ -222,6 +224,12 @@ def band_label(bands):
 
 def wifi_adapters(sys_net=SYS_NET, runner=subprocess.run):
     """Every Wi-Fi interface with what the scanner and the UI need to know about it."""
+    if os.name == "nt" and sys_net == SYS_NET:
+        from .winwifi import ScanUnavailable, Wlan
+        try:
+            return Wlan().adapters()
+        except ScanUnavailable:
+            return []
     adapters = []
     try:
         names = sorted(p.name for p in Path(sys_net).iterdir()
@@ -278,13 +286,14 @@ _ports_lock = threading.Lock()
 _held, _marks = {}, {}
 
 
-def _real(path):
-    return os.path.realpath(str(path))
+def serial_key(path):
+    value = str(path)
+    return value.upper() if os.name == "nt" and COM_PORT.fullmatch(value) else os.path.realpath(value)
 
 
 def hold_port(path, owner):
     """Take a serial port for one owner, "gps" or "node". False while the other one has it."""
-    real = _real(path)
+    real = serial_key(path)
     with _ports_lock:
         if _held.get(real, owner) != owner:
             return False
@@ -293,20 +302,20 @@ def hold_port(path, owner):
 
 
 def let_go_port(path, owner):
-    real = _real(path)
+    real = serial_key(path)
     with _ports_lock:
         if _held.get(real) == owner:
             del _held[real]
 
 
 def port_holder(path):
-    return _held.get(_real(path))
+    return _held.get(serial_key(path))
 
 
 def mark_port(path, kind):
     """Note what answered on a port ("gps" or "node", or "checked": the GPS layer heard no GPS there), until it is
     unplugged. None forgets it."""
-    real = _real(path)
+    real = serial_key(path)
     with _ports_lock:
         if kind:
             _marks[real] = kind
@@ -315,14 +324,14 @@ def mark_port(path, kind):
 
 
 def port_mark(path):
-    return _marks.get(_real(path))
+    return _marks.get(serial_key(path))
 
 
 def forget_ports(paths):
     """Ports that are gone: whatever is plugged in there next has to show what it is."""
     with _ports_lock:
         for path in paths:
-            _marks.pop(_real(path), None)
+            _marks.pop(serial_key(path), None)
 
 
 def usb_serial_names(sys_tty=SYS_TTY):
@@ -345,7 +354,19 @@ def by_id_links(by_id=BY_ID):
         names = sorted(os.listdir(by_id))
     except OSError:
         return {}
-    return {_real(os.path.join(str(by_id), name)): os.path.join(str(by_id), name) for name in names}
+    return {serial_key(os.path.join(str(by_id), name)): os.path.join(str(by_id), name) for name in names}
+
+
+def windows_serial():
+    """The Windows COM ports and their USB identifiers, when available."""
+    try:
+        from serial.tools import list_ports
+        return [{"path": port.device, "name": port.device, "real": serial_key(port.device),
+                 "usb_id": "%04x:%04x" % (port.vid, port.pid) if port.vid is not None and port.pid is not None else "",
+                 "label": port.product or port.description or "Serial port"}
+                for port in sorted(list_ports.comports()) if COM_PORT.fullmatch(port.device)]
+    except (ImportError, OSError):
+        return []
 
 
 def gps_candidates(sys_tty=SYS_TTY, dev=Path("/dev"), extra=(), *, cardputer=True):
@@ -353,13 +374,16 @@ def gps_candidates(sys_tty=SYS_TTY, dev=Path("/dev"), extra=(), *, cardputer=Tru
 
     A Quartermaster Node is never one: neither the ESP32-C5's own port nor a bridge a node answered on."""
     found = []
+    ports = windows_serial() if os.name == "nt" and sys_tty == SYS_TTY and Path(dev) == Path("/dev") else []
     for name in usb_serial_names(sys_tty):
         usb = _usb_parent(Path(sys_tty) / name / "device")
         usb_id = product = ""
         if usb is not None:
             usb_id = "%s:%s" % (_read(usb / "idVendor").lower(), _read(usb / "idProduct").lower())
             product = " ".join(x for x in (_read(usb / "manufacturer"), _read(usb / "product")) if x)
-        path = str(Path(dev) / name)
+        ports.append({"path": str(Path(dev) / name), "usb_id": usb_id, "label": product})
+    for port in ports:
+        path, usb_id, product = port["path"], port["usb_id"], port["label"]
         if usb_id == NODE_NATIVE or "node" in (port_holder(path), port_mark(path)):
             continue
         known = USB_GPS.get(usb_id) or USB_GPS.get(usb_id.split(":")[0])
@@ -616,6 +640,9 @@ def local_addresses(runner=subprocess.run):
 
 
 def bluetooth_adapters(sys_bt=Path("/sys/class/bluetooth")):
+    if os.name == "nt" and sys_bt == Path("/sys/class/bluetooth"):
+        from .winble import adapters
+        return adapters()
     try:
         names = sorted(p.name for p in Path(sys_bt).iterdir() if re.fullmatch(r"hci\d+", p.name))
     except OSError:
@@ -630,7 +657,9 @@ def bluetooth_adapters(sys_bt=Path("/sys/class/bluetooth")):
 
 
 def os_release():
+    if os.name == "nt":
+        return "Windows " + platform.version()
     for line in _read("/etc/os-release").splitlines():
         if line.startswith("VERSION_ID="):
             return line.split("=", 1)[1].strip('"')
-    return os.uname().release
+    return platform.release()

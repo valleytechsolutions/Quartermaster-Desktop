@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, unquote, urlsplit
 
 from . import distro, theme
+from .paths import CACHE
 
 ASSETS = Path(__file__).resolve().parent / "assets" / "maplibre"
 FONTS_URL = "https://tiles.openfreemap.org/fonts/%s/%s.pbf"
@@ -37,8 +38,7 @@ ENGINE = {"name": "builtin", "failed": ""}   # set at start, before any map is m
 
 
 def font_cache():
-    base = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
-    return base / "quartermaster-desktop" / "fonts"
+    return CACHE / "fonts"
 
 
 # Is it there?
@@ -51,8 +51,16 @@ def available():
         return False
 
 
+def install_unavailable():
+    if getattr(sys, "frozen", False):
+        return "The portable build uses the built-in map engine. MapLibre can be added when running from source."
+    return ""
+
+
 def install_command():
     """How to add the web engine: (argv, None) to run, or (None, words) when it must be done by hand."""
+    if reason := install_unavailable():
+        return None, reason
     try:
         import PySide6
         version = PySide6.__version__

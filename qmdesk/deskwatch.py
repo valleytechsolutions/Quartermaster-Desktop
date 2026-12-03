@@ -14,6 +14,8 @@ import tempfile
 
 from quartermaster import drive_watch, tones
 
+from . import WINDOWS
+from .paths import CACHE
 from .wids import NetworkChecks
 
 # kind: (label, short, plural for lists, plural for floods, priority, quiet seconds, tone)
@@ -174,6 +176,8 @@ def tone_folder():
     """Where the tones are rendered: named after how they sound, so a changed tone is never played from an old
     copy of it."""
     shape = hashlib.sha1(repr(sorted(tones.TONES.items())).encode()).hexdigest()[:10]
+    if WINDOWS:
+        return CACHE / ("tones-" + shape)
     base = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
     return base / ("quartermaster-desktop-tones-%d-%s" % (os.getuid(), shape))
 

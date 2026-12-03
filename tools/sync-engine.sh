@@ -8,6 +8,22 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" https://github.com/valleytechsolutions/Quartermaster "$work/qm"
+# Replay Desktop changes from the previously synced engine onto the new copy before modifying the checkout.
+read -r previous_tag < "$here/engine/VERSION"
+mkdir "$work/base" "$work/desktop"
+if [ "$previous_tag" = "$tag" ]; then
+    cp -a "$work/qm/quartermaster" "$work/base/quartermaster"
+else
+    git -c advice.detachedHead=false clone -q --depth 1 --branch "$previous_tag" https://github.com/valleytechsolutions/Quartermaster "$work/base-src"
+    cp -a "$work/base-src/quartermaster" "$work/base/quartermaster"
+fi
+cp -a "$here/engine/quartermaster" "$work/desktop/quartermaster"
+rm -rf "$work/base/quartermaster/ui" "$work/base/quartermaster/__main__.py"
+find "$work/desktop" -name __pycache__ -prune -exec rm -rf {} +
+(cd "$work" && git diff --no-index --binary base/quartermaster desktop/quartermaster > desktop.patch) || [ "$?" -eq 1 ]
+if [ -s "$work/desktop.patch" ]; then
+    git -C "$work/qm" apply -p2 "$work/desktop.patch"
+fi
 rm -rf "$here/engine/quartermaster"
 mkdir -p "$here/engine"
 cp -a "$work/qm/quartermaster" "$here/engine/quartermaster"

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, 
 
 from quartermaster import config, hardware
 
-from . import distro, theme
+from . import WINDOWS, distro, theme
 import os
 
 from .devices import (BOOT_HELP, CHIP_LABELS, FLASH_BOARDS, board_choices_for, board_name, bundled_firmware,
@@ -77,8 +77,9 @@ def gps_ports_words(likely, gps, valid=False):
     if not valid and state and state not in ("not running", "reading"):
         words += "\ngpsd: %s." % state
         if likely and state.startswith("running"):
-            words += " gpsd may be holding the receiver: set GPS source to gpsd in Settings, or stop it with " \
-                     "sudo systemctl disable --now gpsd.socket gpsd"
+            words += " gpsd may be holding the receiver. Set GPS source to gpsd in Settings."
+            if not WINDOWS:
+                words += " To stop gpsd, run sudo systemctl disable --now gpsd.socket gpsd."
     return words
 
 
@@ -88,9 +89,11 @@ class HardwarePage(Page):
     def __init__(self, ctl, parent=None):
         super().__init__(ctl, parent)
         lay = scroll_body(self)
-        lay.addWidget(label("Everything you plug in is found by itself within a few seconds and used at once, also "
+        supported = ("Windows Wi-Fi adapters, Bluetooth LE radios, serial GPS receivers and ESP32 nodes."
+                     if WINDOWS else "Everything you plug in is found by itself within a few seconds and used at once, also "
                             "in the middle of a wardrive: every Wi-Fi adapter Linux has a driver for, Bluetooth, USB "
-                            "GPS receivers, RTL-SDR sticks, LoRa radios and ESP32 nodes.", "help", 9.5, wrap=True))
+                            "GPS receivers, RTL-SDR sticks, LoRa radios and ESP32 nodes.")
+        lay.addWidget(label(supported, "help", 9.5, wrap=True))
         stats = self.counters = Reflow(min_width=112)
         self.s_wifi = StatCard("Wi-Fi adapters", theme.GOLD)
         self.s_bt = StatCard("Bluetooth", theme.BLUE)
@@ -114,8 +117,10 @@ class HardwarePage(Page):
         self.wifi.setMinimumHeight(110)
         fit_columns(self.wifi, (0, 6, 2, 1, 5, 3, 4))
         wl.addWidget(self.wifi)
-        wl.addWidget(label("Deep scan needs an adapter that can listen (monitor mode) and is not your only one: it "
-                           "hears deauth floods, evil twins and Flock probes.", "help", 9, wrap=True))
+        help_text = ("Windows location access may be required to scan Wi-Fi. Deep scan is available on Linux."
+                     if WINDOWS else "Deep scan needs an adapter that can listen (monitor mode) and is not your only "
+                     "one: it hears deauth floods, evil twins and Flock probes.")
+        wl.addWidget(label(help_text, "help", 9, wrap=True))
         lay.addWidget(wifi)
 
         row = QHBoxLayout()
@@ -211,7 +216,8 @@ class HardwarePage(Page):
                     band_cell = cell(bands_text(a["bands"]), theme.BAND_COLORS.get(a["bands"][-1]) if a["bands"] else None)
                 self.wifi.setItem(i, 2, band_cell)
                 self.wifi.setItem(i, 3, cell(a.get("chipset") or a.get("driver", "")))
-                self.wifi.setItem(i, 4, cell(a.get("usb_id") or "built-in", mono=True))
+                usb = a.get("usb_id") or ("—" if a.get("windows") else "built-in")
+                self.wifi.setItem(i, 4, cell(usb, mono=True))
                 self.wifi.setItem(i, 5, cell(deep, theme.GREEN if deep == "Yes" else None))
                 self.wifi.setItem(i, 6, cell(state, color))
         self._attention(hw.stalled)
@@ -230,11 +236,14 @@ class HardwarePage(Page):
 
         bt = hw.bluetooth
         self.s_bt.set(str(len(bt)), "radio" if len(bt) == 1 else "radios" if bt else "None found")
-        self.bt.setText("Bluetooth: " + ", ".join("%s (%s)" % (b["label"], b["name"]) for b in bt) if bt else
-                        "Bluetooth: none found. Is it switched on? sudo systemctl enable --now bluetooth")
+        missing_bt = ("Bluetooth: turn on Bluetooth in Windows Settings." if WINDOWS else
+                      "Bluetooth: none found. Is it switched on? sudo systemctl enable --now bluetooth")
+        self.bt.setText("Bluetooth: " + ", ".join("%s (%s)" % (b["label"], b["name"]) for b in bt) if bt else missing_bt)
         sdr = hw.sdr
         self.s_sdr.set(str(len(sdr)), "RTL-SDR" if sdr else "None found")
-        if sdr and hw.decoder:
+        if WINDOWS and not ctl.demo:
+            words = "Live RTL-SDR aircraft reception is available on Linux."
+        elif sdr and hw.decoder:
             words = "%s, heard with %s. Planes show on Aircraft." % (", ".join(s["label"] for s in sdr), hw.decoder)
         elif sdr:
             words = "%s plugged in, but no ADS-B decoder is installed: %s." % (
@@ -254,6 +263,8 @@ class HardwarePage(Page):
             words += ". %d node%s heard, shown on LoRa." % (st["live"], "" if st["live"] == 1 else "s")
         elif st["sticks"]:
             words = "%s plugged in. It runs through meshtasticd: set it up on LoRa › Radio." % st["sticks"][0]["label"]
+        elif WINDOWS and not ctl.demo:
+            words = "Configure a Meshtastic network connection on the LoRa page. USB LoRa discovery uses Linux."
         else:
             words = "none. Plug in a Meshtastic or MeshCore radio, or a USB LoRa stick, for the LoRa page."
         self.lora.setText("LoRa: " + words)

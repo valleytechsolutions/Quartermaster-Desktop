@@ -6,6 +6,45 @@ boards). The same line installs it on all of them: it uses `apt` on the Debian f
 
 On a **HackberryPi CM5**, use the [Hackberry app](HackberryPi.md) line instead.
 
+## Windows 10 and 11
+
+Extract `Quartermaster-Desktop-Windows-x64.zip` and double-click `Quartermaster-Desktop.exe`. Keep the `_internal`
+folder beside the executable. Open **Releases** in the sidebar to find newer builds. To update, extract the new ZIP
+to a separate folder and open its executable after closing the old app.
+
+- **Wi-Fi** uses Windows WLAN AutoConfig. If the app reports that it needs location access, open **Settings → Privacy
+  & security → Location** on Windows 11 and allow desktop apps to access location. Windows and the adapter driver
+  determine which bands are available.
+- **Bluetooth** listens for Bluetooth LE advertisements. Turn on Bluetooth in Windows Settings.
+- **GPS and nodes** use Windows COM ports. Connect a USB NMEA receiver and leave **GPS source** on **Auto**, or choose
+  its COM port in Quartermaster Settings. Use **Nodes** for supported ESP32 boards that appear as a COM port.
+- **Maps, Analyze, logs and uploads** use the same file formats and workflows as the Linux app. Logs and drive plans
+  are under `%USERPROFILE%\quartermaster`. Upload settings are under `%APPDATA%\quartermaster`. Desktop preferences
+  are under `%APPDATA%\Quartermaster Desktop`, and offline maps and the tile cache are under
+  `%LOCALAPPDATA%\Quartermaster Desktop`.
+- **Deep Scan**, radio tuning, live **RTL-SDR tabs** and USB LoRa discovery use Linux backends. Windows controls
+  screen orientation through Display Settings.
+
+To remove the Windows app, delete the extracted folder. Your logs, maps and settings are stored separately.
+
+### Run or build from source on Windows
+
+From the Desktop repository root, with 64-bit Python 3.12 installed, run in PowerShell:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m qmdesk --check
+.\.venv\Scripts\python.exe -m qmdesk
+```
+
+To produce the portable x64 ZIP in `dist`:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install "pyinstaller>=6.15,<7"
+.\tools\build-windows.ps1 -Python .\.venv\Scripts\python.exe
+```
+
 ## The short way
 
 Open a terminal, paste this line and press Enter. In a Linux terminal, paste with **Ctrl+Shift+V**.

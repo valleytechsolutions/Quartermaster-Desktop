@@ -74,7 +74,7 @@ def test_wardrive_logs_a_wigle_file_and_builds_the_map(app, tmp_path):
     assert not ctl.wardriving
     logs = list((tmp_path / "logs").glob(wigle.LOG_GLOB))
     assert len(logs) == 1
-    lines = logs[0].read_text().splitlines()
+    lines = logs[0].read_text(encoding="utf-8").splitlines()
     assert lines[0].startswith("WigleWifi-1.6,appRelease=Quartermaster Desktop")
     assert lines[1].startswith("MAC,SSID,AuthMode")
     assert len(lines) > 50
@@ -82,13 +82,18 @@ def test_wardrive_logs_a_wigle_file_and_builds_the_map(app, tmp_path):
 
 
 def test_settings_follow_the_engine_list_and_lock_while_driving(app, tmp_path):
+    from qmdesk import WINDOWS
     from qmdesk.settingspage import LOCKED_WHILE_SCANNING, SettingsPage
     ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
     page = SettingsPage(ctl)
     page.refresh()
     shown = set(page.combos) | set(page.values)
     every = {key for _, entries in config.SECTIONS for key, _, _, _ in entries}
-    assert shown == every - {"lora", "gps_power"}
+    hidden = {"lora", "gps_power"}
+    if WINDOWS:
+        hidden.update({"wifi_adapters", "adsb", "check_updates", "power_guard"})
+        hidden.update(key for name, entries in config.SECTIONS if name == "DEEP SCAN" for key, _, _, _ in entries)
+    assert shown == every - hidden
     combo = page.combos["drive_alert_volume"]
     combo.setCurrentIndex(combo.values.index("high"))
     assert ctl.cfg["drive_alert_volume"] == "high"
@@ -178,12 +183,13 @@ def test_aircraft_page_maps_planes(app, tmp_path):
 
 
 def test_maximum_coverage_profile(app, tmp_path):
+    from qmdesk import WINDOWS
     from qmdesk.settingspage import MAXIMUM
     from qmdesk.window import MainWindow
     ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
     window = MainWindow(ctl, splash=False)
     window.pages["Settings"]._profile(MAXIMUM)
-    assert ctl.cfg["deep_scan"] is True and ctl.cfg["wifi_pause"] == 0.0 and ctl.cfg["min_rssi"] == -100
+    assert ctl.cfg["deep_scan"] is not WINDOWS and ctl.cfg["wifi_pause"] == 0.0 and ctl.cfg["min_rssi"] == -100
     ctl.close()
 
 
@@ -578,10 +584,14 @@ def test_radio_tools_are_found_from_a_menu_launch():
     import qmdesk
     saved = os.environ["PATH"]
     try:
-        os.environ["PATH"] = "/usr/local/bin:/usr/bin:/bin"
+        original = os.pathsep.join(("/usr/local/bin", "/usr/bin", "/bin"))
+        os.environ["PATH"] = original
         importlib.reload(qmdesk)
-        assert "/usr/sbin" in os.environ["PATH"].split(os.pathsep)
-        assert "/sbin" in os.environ["PATH"].split(os.pathsep)
+        if qmdesk.WINDOWS:
+            assert os.environ["PATH"] == original
+        else:
+            assert "/usr/sbin" in os.environ["PATH"].split(os.pathsep)
+            assert "/sbin" in os.environ["PATH"].split(os.pathsep)
     finally:
         os.environ["PATH"] = saved
 
@@ -676,6 +686,7 @@ def test_wifi_country_from_the_time_zone(tmp_path, monkeypatch):
 
 
 def test_helper_sets_a_country_only_when_none_is_set():
+    pytest.importorskip("fcntl")
     import importlib.util
     from pathlib import Path
     spec = importlib.util.spec_from_file_location(
@@ -735,9 +746,11 @@ def test_update_check_and_the_update_script(tmp_path):
     assert updater.start_update("0.3.0", pid=1, folder=tmp_path, popen=lambda cmd, **kw: ran.append(cmd),
                                 which=lambda name: "/usr/bin/xterm" if name == "xterm" else None)
     assert ran == [["/usr/bin/xterm", "-e", "bash", str(tmp_path / "update.sh")]]
-    assert (tmp_path / "update.sh").stat().st_mode & 0o777 == 0o700
+    if os.name != "nt":
+        assert (tmp_path / "update.sh").stat().st_mode & 0o777 == 0o700
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Runs the Linux update script")
 def test_update_installs_main_and_checks_the_version_it_got(tmp_path):
     """GitHub's default branch is not always main: the installer must clone main, where releases are cut, and the
     update window must notice when the version it installed is not the one it went for."""
@@ -761,15 +774,19 @@ def test_update_installs_main_and_checks_the_version_it_got(tmp_path):
 
 
 def test_update_button_sits_above_quit(app, tmp_path):
+    from qmdesk import WINDOWS
     from qmdesk.window import MainWindow
     ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
     w = MainWindow(ctl, splash=False)
     try:
         side = w.b_quit.parentWidget().layout()
         assert side.indexOf(w.b_update) == side.indexOf(w.b_quit) - 1
-        assert w.b_update.text().endswith("Update")
-        w._update_found("9.9.9")
-        assert w.b_update.text().endswith("Update to 9.9.9") and w.b_update.property("available")
+        if WINDOWS:
+            assert w.b_update.text().endswith("Releases")
+        else:
+            assert w.b_update.text().endswith("Update")
+            w._update_found("9.9.9")
+            assert w.b_update.text().endswith("Update to 9.9.9") and w.b_update.property("available")
     finally:
         w.updates.stop()
         ctl.close()

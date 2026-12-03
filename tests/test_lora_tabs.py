@@ -291,6 +291,7 @@ def test_the_capture_tab_sets_where_to_listen_keys_and_exports(page, app, tmp_pa
     assert "Exported" in cap.files_text.text()
 
 
+@pytest.mark.linux_fonts
 def test_every_lora_tab_fits_every_shape(app, tmp_path):
     from test_rotation import SIZES, overflow, window_with
     from PySide6.QtCore import QCoreApplication, QEvent

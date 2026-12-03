@@ -220,7 +220,7 @@ def test_no_popup_opens_as_a_window_of_its_own():
     for path in sorted((HERE / "qmdesk").glob("*.py")):
         if path.name == "popups.py":
             continue
-        for n, line in enumerate(path.read_text().splitlines(), 1):
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             code = line.split("#")[0]
             if pattern.search(code) and "menu" not in code.lower() and "app.exec()" not in code:
                 bad.append("%s:%d: %s" % (path.name, n, line.strip()))

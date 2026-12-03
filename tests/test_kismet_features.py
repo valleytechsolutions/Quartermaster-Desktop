@@ -143,7 +143,14 @@ class Quiet:
 def make_watch(tmp_path, types=None, networks=()):
     cfg = config.load(os.devnull)
     cfg["drive_alert_types"] = list(types if types is not None else drive_watch.TYPES)
-    watch = DeskWatch(cfg, Fix(), tmp_path, my_networks=networks, player=Quiet(), threads=False)
+    # Each read of the watch's clock is a little later than the last. time.monotonic() steps every ~16 ms on
+    # Windows, so sweeps a test sends back to back could share one time, and "first heard" ties are not a drop.
+    ticks = [time.monotonic()]
+
+    def monotonic():
+        ticks[0] += 0.05
+        return ticks[0]
+    watch = DeskWatch(cfg, Fix(), tmp_path, my_networks=networks, player=Quiet(), threads=False, monotonic=monotonic)
     watch.start(time.time())
     return watch
 

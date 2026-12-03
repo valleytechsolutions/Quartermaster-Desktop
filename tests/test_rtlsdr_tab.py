@@ -6,6 +6,7 @@ import gzip
 import json
 import os
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -505,9 +506,10 @@ def test_the_details_show_the_route_the_photo_and_fill_gaps_from_online():
     us = dict(row, code="a1b2c3", info=planeid.describe("a1b2c3", "UAL123", "A3", "1200", {}))
     who = {name: value for name, value, _c in dict(plane_facts(us, False, None, (route, plane, None)))["WHO"]}
     assert who["Registration"] == us["info"]["registration"]           # what the address says is kept
-    text = facts_html(row, False, None, (route, plane, {"file": "/tmp/x.jpg", "by": "A. Spotter",
+    photo = Path("/tmp/x.jpg").resolve()                               # absolute on Windows too (C:\\tmp\\x.jpg)
+    text = facts_html(row, False, None, (route, plane, {"file": str(photo), "by": "A. Spotter",
                                                          "link": "https://www.planespotters.net/photo/1"}))
-    assert "file:///tmp/x.jpg" in text and "A. Spotter" in text and "planespotters.net/photo/1" in text
+    assert photo.as_uri() in text and "A. Spotter" in text and "planespotters.net/photo/1" in text
     assert "FLIGHT" not in dict(plane_facts(row, False))                # nothing looked up: no empty group
 
 

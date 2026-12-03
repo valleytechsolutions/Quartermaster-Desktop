@@ -1,6 +1,7 @@
 """Everything plugged in, while wardriving: aircraft and LoRa on the Wardrive map with their bars, who each plane is,
 Bluetooth on every adapter without a gap, and the siren for an Axon body camera."""
 
+import math
 import os
 import time
 
@@ -361,18 +362,20 @@ def test_the_crow_is_a_real_sound_of_three_calls():
     assert "crow" in tones.ORDER
 
 
-def test_seven_more_tones_each_its_own_sound():
-    """AAAAAAAA, sonar, klaxon, radar lock, laser, owl and arcade: all made by the app, all different, none clipped,
+def test_ten_more_tones_each_its_own_sound():
+    """AAAAAAAA, sonar, klaxon, radar lock, laser, owl, arcade and the three 8-bit jingles (quest chime, pixel hop,
+    robo charge): all made by the app, all different, none clipped,
     listed after the engine's tones with Silent last, and a changed list gets a new folder for its sound files."""
     import numpy as np
     from quartermaster import tones
     from qmdesk import deskwatch, sounds
     sounds.register()
     sounds.register()                                   # twice is the same as once
-    new = ("scream", "sonar", "klaxon", "radar", "laser", "owl", "arcade")
-    assert sounds.NEW == new and len(set(new)) == 7
+    new = ("scream", "sonar", "klaxon", "radar", "laser", "owl", "arcade", "quest", "hop", "robo")
+    assert sounds.NEW == new and len(set(new)) == 10
     assert tones.ORDER == ("crow", "siren", "yelp", "chirp", "shutter", "ping", "blip") + new + ("silent",)
     assert tones.name("scream") == "AAAAAAAA" and tones.name("radar") == "Radar lock"
+    assert (tones.name("quest"), tones.name("hop"), tones.name("robo")) == ("Quest chime", "Pixel hop", "Robo charge")
     heard = {}
     for tone in new:
         samples = tones.render(tone, "high")
@@ -385,7 +388,7 @@ def test_seven_more_tones_each_its_own_sound():
         spectrum = np.abs(np.fft.rfft(samples.astype(float)))
         heard[tone] = (round(seconds, 2), int(np.argmax(spectrum) * tones.RATE / len(samples)))
         assert tones.wav_bytes(tone)[:4] == b"RIFF"
-    assert len(set(heard.values())) == 7, heard                     # seven different sounds
+    assert len(set(heard.values())) == 10, heard                    # ten different sounds
     # The scream is one long held "ah": sound from start to end with no gap, strongest where a shouted "ah" is.
     scream = tones.render("scream", "high").astype(float)
     window = tones.RATE // 20
@@ -401,6 +404,39 @@ def test_seven_more_tones_each_its_own_sound():
         assert deskwatch.tone_folder() != before
     finally:
         tones.TONES["owl"] = (label, shape)
+
+
+def test_the_8bit_jingles_sound_like_an_old_sound_chip():
+    """Quest chime, Pixel hop and Robo charge are made only of what an old console's chip could play, each is a run
+    of separate notes (a jingle, not one tone), and none sits off-centre on the speaker."""
+    import numpy as np
+    from quartermaster import tones
+    from qmdesk import sounds
+    sounds.register()
+    rate = tones.RATE
+    for tone, least in (("quest", 6), ("hop", 4), ("robo", 3)):
+        raw = sounds.samples(tone)
+        assert abs(float(np.mean(raw))) < 0.02, tone                       # no DC push on the cone
+        # Count the notes: the strongest pitch in each 30 ms window, and how often it moves by a semitone or more.
+        win = int(rate * 0.03)
+        pitches = []
+        for i in range(0, len(raw) - win, win):
+            seg = raw[i:i + win]
+            if np.abs(seg).max() < 0.1:
+                continue
+            spec = np.abs(np.fft.rfft(seg * np.hanning(win)))
+            pitches.append(max(1, int(np.argmax(spec[3:]) + 3)) * rate / win)
+        moves = sum(1 for a, b in zip(pitches, pitches[1:]) if abs(math.log2(b / a)) > 1 / 12)
+        assert moves >= least, (tone, moves, pitches)
+    # Robo charge climbs while it charges: its pitch late in the charge is well above where it starts.
+    robo = sounds.samples("robo")
+    def top(seg):
+        return np.argmax(np.abs(np.fft.rfft(seg * np.hanning(len(seg))))[3:]) + 3
+    early, late = robo[int(rate * 0.02):int(rate * 0.12)], robo[int(rate * 0.45):int(rate * 0.55)]
+    assert top(late) > 2.5 * top(early)
+    # The chip noise is the 15-bit register: it repeats every 32767 clocks and never before.
+    noise = sounds._chip_noise(np, 70000, rate, rate)
+    assert np.array_equal(noise[:1000], noise[32767:33767]) and not np.array_equal(noise[:1000], noise[100:1100])
 
 
 def test_the_tone_picker_shows_names_and_keeps_keys(tmp_path):

@@ -6,12 +6,11 @@ Opens the app's own logs (the newest drive by default), any WiGLE CSV from anoth
 
 from pathlib import Path
 import html
-import subprocess
 import threading
 import time
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, QSize, QSortFilterProxyModel, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, QSize, QSortFilterProxyModel, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QScrollArea, QSizePolicy, QSplitter, QStackedWidget,
                                QTableView, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
@@ -1672,10 +1671,7 @@ class AnalyzePage(Page):
         if hasattr(self.window(), "toast"):
             self.window().toast("Report saved: %s" % path, theme.GREEN, 6)
         if open_after:
-            try:
-                subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except OSError:
-                pass
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.resolve())))
         return path
 
     # Page life

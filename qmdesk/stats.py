@@ -20,8 +20,9 @@ import urllib.parse
 from quartermaster import accounts as keys, uploads
 
 from . import __version__
+from .paths import CONFIG
 
-PATH = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "quartermaster-desktop" / "stats.json"
+PATH = CONFIG / "stats.json"
 ENDPOINTS = {"wigle": "https://api.wigle.net", "wdgwars": "https://wdgwars.pl", "wardrift": "https://wardrift.net"}
 SITES = {"wigle": "https://wigle.net/stats", "wdgwars": "https://wdgwars.pl", "wardrift": "https://wardrift.net"}
 SERVICES = ("wigle", "wdgwars", "wardrift")

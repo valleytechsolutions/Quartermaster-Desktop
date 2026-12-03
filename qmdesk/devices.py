@@ -16,6 +16,8 @@ import time
 from quartermaster import adsb, faults, flasher, hardware, updates_check
 from quartermaster.nodes import CHIP_NAMES, NEWER, NO_HUB, OLDER, chip_of
 
+from . import WINDOWS
+
 STALL_SECONDS = 8.0
 PORT_WAIT, PORT_STEP = 6.0, 0.3
 GONE = "The node is not plugged in any more. Plug it in again and retry."
@@ -134,6 +136,10 @@ def node_state(node):
 
 def serial_ports(sys_tty=hardware.SYS_TTY, dev=Path("/dev"), by_id=hardware.BY_ID):
     """USB serial ports an ESP32 board may be on: its own USB port first, then the bridges such boards use."""
+    if os.name == "nt" and sys_tty == hardware.SYS_TTY and Path(dev) == Path("/dev"):
+        found = [dict(port, native=port["usb_id"] == hardware.NODE_NATIVE) for port in hardware.windows_serial()
+                 if port["usb_id"] == hardware.NODE_NATIVE or port["usb_id"] in hardware.NODE_BRIDGES]
+        return sorted(found, key=lambda port: not port["native"])
     links = hardware.by_id_links(by_id)
     found = []
     for name in hardware.usb_serial_names(sys_tty):
@@ -219,11 +225,13 @@ class HardwareWatch:
 
 
 def read_hardware():
-    out = {}
-    for key, read in (("adapters", hardware.wifi_adapters), ("bluetooth", hardware.bluetooth_adapters),
-                      ("gps_ports", lambda: hardware.gps_candidates(cardputer=False)),
-                      ("serial_ports", serial_ports), ("sdr", hardware.rtl_sdr_dongles),
-                      ("decoder", adsb.find_decoder), ("stalled", hardware.stalled_usb_adapters)):
+    out = {"sdr": [], "decoder": "", "stalled": []}
+    readers = [("adapters", hardware.wifi_adapters), ("bluetooth", hardware.bluetooth_adapters),
+               ("gps_ports", lambda: hardware.gps_candidates(cardputer=False)), ("serial_ports", serial_ports)]
+    if not WINDOWS:
+        readers.extend((("sdr", hardware.rtl_sdr_dongles), ("decoder", adsb.find_decoder),
+                        ("stalled", hardware.stalled_usb_adapters)))
+    for key, read in readers:
         try:
             out[key] = read()
         except OSError:
@@ -239,13 +247,13 @@ def flash_targets(nodes, watch, gps_source="auto"):
         for node in nodes.known() + nodes.found():
             if not node["connected"] or not node["port"]:
                 continue
-            port = ports.pop(os.path.realpath(node["port"]), None)
+            port = ports.pop(hardware.serial_key(node["port"]), None)
             targets.append({"node": node["id"], "path": node["port"], "native": port["native"] if port else True,
                             "title": node["name"] if node["configured"] else default_name(node),
                             "detail": "Firmware %s, can update to %s" % (node["firmware"], bundled_firmware())
                             if old_firmware(node) else "Node firmware %s, up to date" % node["firmware"],
                             "mode": "update", "configured": node["configured"]})
-    gps = os.path.realpath(gps_source) if str(gps_source).startswith("/") else None
+    gps = hardware.serial_key(gps_source)
     for port in ports.values():
         if hardware.port_mark(port["real"]) in ("gps", "node", "lora") or port["real"] == gps:
             continue
@@ -296,9 +304,9 @@ class FlashJob:
     def node_on(self, path):
         if self.nodes is None:
             return None
-        real = os.path.realpath(path)
+        real = hardware.serial_key(path)
         return next((node["id"] for node in self.nodes.known() + self.nodes.found()
-                     if node["connected"] and os.path.realpath(node["port"]) == real), None)
+                     if node["connected"] and hardware.serial_key(node["port"]) == real), None)
 
     def hold(self, path):
         deadline = time.monotonic() + PORT_WAIT

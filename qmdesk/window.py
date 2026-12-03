@@ -5,8 +5,8 @@ import time
 
 import html
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
                                QMainWindow,
                                QGraphicsOpacityEffect, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpacerItem, QStackedWidget,
@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBox
 
 from quartermaster import drive_watch, recon
 
-from . import theme
+from . import WINDOWS, theme
 from .boot import ASSETS, BootScreen
 from .hwpages import HardwarePage, NodesPage
 from .pages import AboutPage, LogsPage
@@ -174,16 +174,18 @@ class MainWindow(QMainWindow):
         self.b_window.clicked.connect(self.toggle_full_screen)
         sl.addWidget(self.b_window)
         # Update: gold once GitHub has a newer release; pressing it installs that release and reopens the app.
-        self.b_update = QWidgetButton("↻   Update")
-        self._side_labels[self.b_update] = ("↻", "Update")
+        update_label = "Releases" if WINDOWS else "Update"
+        self.b_update = QWidgetButton("↻   " + update_label)
+        self._side_labels[self.b_update] = ("↻", update_label)
         self.b_update.setCheckable(False)
         self.b_update.setObjectName("update")
-        self.b_update.setToolTip("Check for a new version of Quartermaster Desktop and install it")
+        self.b_update.setToolTip("Open Quartermaster Desktop releases" if WINDOWS else
+                                 "Check for a new version of Quartermaster Desktop and install it")
         self.b_update.clicked.connect(self.update_app)
         sl.addWidget(self.b_update)
         from .updater import Checker
         self.updates = Checker(on_found=lambda version: self.later(lambda: self._update_found(version)))
-        if not getattr(ctl, "demo", False):
+        if not WINDOWS and not getattr(ctl, "demo", False):
             self.updates.start()
         self._closing_for_update = False
         self.reopen_args = None       # set when the app closes to open again, in a new theme
@@ -848,6 +850,9 @@ class MainWindow(QMainWindow):
 
     def update_app(self):
         from . import updater
+        if WINDOWS:
+            QDesktopServices.openUrl(QUrl(updater.RELEASES))
+            return
         if self.updates.state == updater.AVAILABLE:
             self._offer_update(self.updates.version)
             return

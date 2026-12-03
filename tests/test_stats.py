@@ -120,7 +120,8 @@ def test_reads_each_site_with_the_users_keys(site, keyfile, tmp_path):
 
     # The answers are kept in a file only the user can read, and shown again after a restart.
     path = tmp_path / "stats.json"
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     again = stats.Stats(path, endpoints=site, clock=clock, accounts_path=keyfile)
     assert again.view("wigle")["numbers"]["wifi"] == 48211
     assert "k" * 64 not in path.read_text()
@@ -149,7 +150,8 @@ def test_wardrift_signs_in_once_and_never_keeps_the_password(site, keyfile, tmp_
     assert v["numbers"]["level"] == 17 and v["numbers"]["streak"] == 5
     text = path.read_text()
     assert Site.password not in text and "tok-123" in text
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
 
     # Wardrift ends the session: the page asks to sign in again and forgets the token.
     Site.token = "tok-456"

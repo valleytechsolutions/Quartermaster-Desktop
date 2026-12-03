@@ -11,7 +11,7 @@ import time
 
 from . import adsb, deepscan, faults, hardware, lora, mesh, powerguard, radios, wigle
 from .config import is_mac
-from .ble import BleScanner
+from .ble import scanner as bluetooth_scanner
 from .drive_watch import DriveWatch
 from .tracker import BLE, BT, WIFI, Tracker
 from .wifi import ScanUnavailable, WifiFleet
@@ -300,7 +300,7 @@ class Wardrive:
         self._threads = [threading.Thread(target=self._housekeeping, daemon=True, name="wardrive-housekeeping")]
         if self.cfg.get("ble", True):
             if self.ble is None:
-                self.ble = BleScanner()
+                self.ble = bluetooth_scanner()
             self._threads.append(threading.Thread(target=self._ble_loop, daemon=True, name="ble"))
         for thread in self._threads:
             thread.start()

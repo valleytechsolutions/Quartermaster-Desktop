@@ -8,14 +8,13 @@ Wide windows put the map beside the list; tall ones (a screen turned on its side
 """
 
 import math
-import subprocess
 import threading
 import time
 
 import numpy as np
 
-from PySide6.QtCore import QAbstractListModel, QModelIndex, QPointF, QRectF, QSize, QSortFilterProxyModel, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
+from PySide6.QtCore import QAbstractListModel, QModelIndex, QPointF, QRectF, QSize, QSortFilterProxyModel, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QGuiApplication, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout,
                                QLineEdit, QListView, QMenu, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget,
                                QStyle, QStyledItemDelegate, QToolButton, QToolTip, QVBoxLayout, QWidget)
@@ -1353,10 +1352,7 @@ class SightingsPage(Page):
         self._toast("Saved %d device%s: %s" % (len(self.view), "" if len(self.view) == 1 else "s", path),
                     theme.GREEN, 6)
         if open_folder:
-            try:
-                subprocess.Popen(["xdg-open", str(path.parent)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except OSError:
-                pass
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent.resolve())))
         return path
 
     def _toast(self, text, color=theme.GOLD, seconds=3.5):

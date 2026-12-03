@@ -1,9 +1,10 @@
 """Sensors: the tyre pressure sensors, weather stations, meters, doorbells and remotes an RTL-SDR stick hears
 through rtl_433, and a warning when a car's tyre sensors keep turning up along your route."""
 
-import subprocess
 import time
 
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QHBoxLayout
 
 from . import sensors, theme
@@ -121,9 +122,7 @@ class SensorsPage(Page):
     def open_folder(self):
         folder = self.ctl.root / "sensors"
         folder.mkdir(parents=True, exist_ok=True)
-        try:
-            subprocess.Popen(["xdg-open", str(folder)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except OSError:
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder.resolve()))):
             self.window().toast(str(folder))
 
     def refresh(self):

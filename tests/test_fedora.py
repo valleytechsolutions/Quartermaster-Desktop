@@ -1,6 +1,7 @@
 """Fedora: the install commands the app shows, the firmware check through rpm, the Update terminal, and the
 installers' dnf paths."""
 
+import os
 from pathlib import Path
 import subprocess
 
@@ -106,8 +107,9 @@ def test_update_finds_fedoras_terminal():
 
 
 def test_installers_have_a_dnf_path():
-    for name in ("install.sh", "uninstall.sh", "qmdesk/assets/meshtasticd-setup.sh"):
-        subprocess.run(["bash", "-n", str(ROOT / name)], check=True)
+    if os.name != "nt":
+        for name in ("install.sh", "uninstall.sh", "qmdesk/assets/meshtasticd-setup.sh"):
+            subprocess.run(["bash", "-n", str(ROOT / name)], check=True)
     install = (ROOT / "install.sh").read_text()
     assert "PM=dnf" in install and "merbanan/rtl_433" in install and "python3-pyside6" in install
     assert "restorecon" in install and "pkg_owns /usr/lib/quartermaster/radiod.py" in install

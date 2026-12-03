@@ -61,6 +61,8 @@ class Client:
 
     @staticmethod
     def _unix(path):
+        if not hasattr(socket, "SOCK_SEQPACKET") or not hasattr(socket, "AF_UNIX"):
+            raise FileNotFoundError(path)
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         try:
             sock.connect(path)

@@ -21,6 +21,8 @@ from qmdesk.core import DEMO_ADAPTERS, DEMO_START, DemoBle, DemoGps, DemoWorld
 
 from test_sky_fit import airborne
 
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="The live ADS-B decoder uses POSIX ownership and process groups")
+
 enginefit.apply()
 
 FIRST, SECOND = 0xA00001, 0xA00002

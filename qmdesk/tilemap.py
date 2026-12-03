@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QAbstractSpinBo
                                QLineEdit, QWidget)
 
 from . import fastpath, theme
+from .paths import CACHE as CACHE_ROOT
 
 TILE = 256
 MIN_ZOOM, MAX_ZOOM = 2, 19
@@ -27,7 +28,7 @@ DEFAULT_SERVER = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 ATTRIBUTION = "© OpenStreetMap contributors"
 MILES = False                     # the window keeps this to the app's distance units, for every map's scale bar
 USER_AGENT = "QuartermasterDesktop/0.1 (+https://github.com/valleytechsolutions/Quartermaster)"
-CACHE = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "quartermaster-desktop" / "tiles"
+CACHE = CACHE_ROOT / "tiles"
 MEMORY_TILES = 256
 # Where map pictures come from: "auto" (offline region files first, then the tile server), "offline" (never the
 # network) or "online". Shared by every map; Settings changes it.

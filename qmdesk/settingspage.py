@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 
 from quartermaster import config, drive_watch, hardware, radio_helper, recon, tones
 
-from . import __version__, display, enginefit, popups, sensors, theme, wids
+from . import WINDOWS, __version__, display, enginefit, popups, sensors, theme, wids
 from .deskwatch import NEW_TYPES
 from .mapsettings import MapsCard
 from .themepicker import AppearanceCard
@@ -25,6 +25,7 @@ ROTATION = (("system", "Leave it to the system"), ("auto", "Automatic (sensor)")
 
 # CardputerZero only: the Cap LoRa-1262 and the power of the Cap and Grove port.
 DEVICE_ONLY = {"lora", "gps_power"}
+WINDOWS_UNAVAILABLE = {"wifi_adapters", "adsb", "check_updates", "power_guard"}
 LOCKED_WHILE_SCANNING = {key for section, entries in config.SECTIONS
                          if section in ("SCANNING", "DEEP SCAN", "LOGGING", "GPS")
                          for key, _, _, _ in entries} - {"ignore"}
@@ -44,8 +45,14 @@ def same(a, b):
     return isinstance(a, bool) == isinstance(b, bool) and a == b
 
 
-def choices_for(key, choices):
+def choices_for(key, choices, gps_ports=(), source="auto"):
     if key == "gps_source":
+        if WINDOWS:
+            choices = [(v, n) for v, n in choices if not str(v).startswith("/dev/")]
+            choices.extend((p["path"], p["path"]) for p in gps_ports)
+            if isinstance(source, str) and hardware.COM_PORT.fullmatch(source) and all(v != source for v, _ in choices):
+                choices.append((source, source + " (disconnected)"))
+            return choices
         return [(v, n) for v, n in choices if v != "/dev/ttyS0"]
     if key == "deep_scan_adapter":
         try:
@@ -61,6 +68,9 @@ MAXIMUM = {"wifi_adapters": "all", "wifi_bands": "all", "wifi_pause": 0.0, "min_
            "deep_scan_all": "auto", "deep_scan_adapter": "auto", "direct_scan": True, "radio_tuning": True,
            "log_hidden": True, "power_guard": True}
 DEFAULTS = {key: config.DEFAULTS[key] for key in MAXIMUM if key in config.DEFAULTS}
+if WINDOWS:
+    for profile in (MAXIMUM, DEFAULTS):
+        profile.update(deep_scan=False, direct_scan=False, radio_tuning=False, power_guard=False, adsb=False)
 # Every kind Recon knows, and every Drive Alert, each with its own tone.
 # Every detection, each with its sound: the desktop app's defaults, and what "Watch for everything" brings back.
 EVERYTHING = {"recon_categories": list(recon.CATEGORIES), "drive_alert_types": list(drive_watch.TYPES),
@@ -302,8 +312,9 @@ class SettingsPage(Page):
         lay = QVBoxLayout(body)
         lay.setContentsMargins(16, 14, 16, 24)
         lay.setSpacing(12)
-        self.lock_note = label("Stop the wardrive to change scanning, Deep scan, logging and GPS settings.", None,
-                               9.5, wrap=True)
+        lock_words = ("Stop the wardrive to change scanning, logging and GPS settings." if WINDOWS else
+                      "Stop the wardrive to change scanning, Deep scan, logging and GPS settings.")
+        self.lock_note = label(lock_words, None, 9.5, wrap=True)
         self.lock_note.setStyleSheet("color: %s;" % theme.AMBER)
         lay.addWidget(self.lock_note)
 
@@ -312,10 +323,11 @@ class SettingsPage(Page):
         pl.setColumnStretch(1, 1)
         pl.addWidget(label("SCAN PROFILE", "section", 9.5), 0, 0, 1, 3)
         pl.addWidget(label("Maximum coverage", None, 10.5, QFont.Weight.DemiBold), 1, 0)
-        pl.addWidget(label("Every adapter on every band with no pause, the weakest signals kept, Bluetooth checked "
-                           "twice a second, and Deep scan listening with every spare USB adapter that can, with "
-                           "direct scans and radio tuning through the radio helper. Nothing is filtered out.", "help",
-                           9, wrap=True), 1, 1)
+        coverage = ("Scan on every Windows Wi-Fi adapter, keep weaker signals, and listen for Bluetooth LE."
+                    if WINDOWS else "Every adapter on every band with no pause, the weakest signals kept, Bluetooth "
+                    "checked twice a second, and Deep scan listening with every spare USB adapter that can, with "
+                    "direct scans and radio tuning through the radio helper. Nothing is filtered out.")
+        pl.addWidget(label(coverage, "help", 9, wrap=True), 1, 1)
         self.b_max = button("Use Maximum coverage", "primary", lambda: self._profile(MAXIMUM))
         pl.addWidget(self.b_max, 1, 2)
         pl.addWidget(label("Quartermaster defaults", None, 10.5, QFont.Weight.DemiBold), 2, 0)
@@ -323,13 +335,15 @@ class SettingsPage(Page):
                            wrap=True), 2, 1)
         pl.addWidget(button("Use defaults", None, lambda: self._profile(DEFAULTS)), 2, 2)
         pl.addWidget(label("Watch for everything", None, 10.5, QFont.Weight.DemiBold), 3, 0)
-        pl.addWidget(label("Recon and Drive Alerts look for every kind they know: Flock and other ALPR cameras, Axon "
+        kinds = ("Enable all Recon and Drive Alert categories that use Wi-Fi and Bluetooth LE observations."
+                 if WINDOWS else "Recon and Drive Alerts look for every kind they know: Flock and other ALPR cameras, Axon "
                            "body cameras, Raven sensors, Ring cameras, drones, Meta glasses, card skimmers, AirTags, "
                            "Samsung, Google and Tile trackers, beacons, smart speakers, 18+ devices, and hacker hardware "
                            "(WiFi Pineapple, Flipper Zero, Pwnagotchi, Biscuit and more), with deauth floods and evil "
                            "twins when Deep scan listens, networks that drop their security, spoofed copies of "
                            "your own networks, Karma access points, malformed network names and cars that follow "
-                           "you.", "help", 9, wrap=True), 3, 1)
+                           "you.")
+        pl.addWidget(label(kinds, "help", 9, wrap=True), 3, 1)
         self.b_all = button("Watch for everything", "primary", self._everything)
         pl.addWidget(self.b_all, 3, 2)
         # Which of the ways to hear a Flock camera can run here: each one that cannot is covered by the others.
@@ -337,9 +351,10 @@ class SettingsPage(Page):
         self.flock_ways.setTextFormat(Qt.TextFormat.RichText)
         pl.addWidget(self.flock_ways, 9, 0, 1, 3)
         pl.addWidget(label("Keep the screen on", None, 10.5, QFont.Weight.DemiBold), 4, 0)
-        pl.addWidget(label("While Quartermaster Desktop is open, no screensaver, no blank screen and no sleep, so a "
-                           "drive is never cut short. Everything goes back to normal when you quit.", "help", 9,
-                           wrap=True), 4, 1)
+        awake_help = ("Ask Windows to keep the display on and prevent idle sleep while Quartermaster Desktop is open."
+                      if WINDOWS else "While Quartermaster Desktop is open, no screensaver, no blank screen and no "
+                      "sleep, so a drive is never cut short. Everything goes back to normal when you quit.")
+        pl.addWidget(label(awake_help, "help", 9, wrap=True), 4, 1)
         self.awake_box = QCheckBox("On")
         self.awake_box.setChecked(ctl.prefs.get("keep_awake", True))
         self.awake_box.toggled.connect(self._keep_awake)
@@ -393,19 +408,28 @@ class SettingsPage(Page):
         self._helper_at = 0.0
         self.combos, self.values, self.rows = {}, {}, {}
         for section, entries in config.SECTIONS:
+            if WINDOWS and section == "DEEP SCAN":
+                continue
             box, bl = card(QGridLayout, spacing=10)
             bl.setColumnStretch(1, 1)
             bl.addWidget(label(section, "section", 9.5), 0, 0, 1, 3)
             row = 1
             for key, name, choices, help_text in entries:
-                if key in DEVICE_ONLY:
+                if key in DEVICE_ONLY or WINDOWS and key in WINDOWS_UNAVAILABLE:
                     continue
                 bl.addWidget(label(name, None, 10.5, QFont.Weight.DemiBold), row, 0)
-                bl.addWidget(label(DESKTOP_HELP.get(key, help_text), "help", 9, wrap=True), row, 1)
+                words = DESKTOP_HELP.get(key, help_text)
+                if WINDOWS and key == "gps_source":
+                    words = "Auto looks for NMEA receivers on Windows COM ports or uses gpsd if it is running."
+                if WINDOWS and key == "country":
+                    words = "Sets the country for connected Quartermaster Nodes. Windows manages its own Wi-Fi channels."
+                bl.addWidget(label(words, "help", 9, wrap=True), row, 1)
                 if choices is not None:
                     combo = QComboBox()
                     combo.setMinimumWidth(190)
-                    found = choices_for(key, choices)
+                    found = choices_for(key, choices, ctl.hw.gps_ports, ctl.cfg.get("gps_source", "auto"))
+                    if WINDOWS and key == "gps_source":
+                        self._gps_choices = choices
                     for value, text in found:
                         combo.addItem(text)
                     combo.values = [value for value, _ in found]
@@ -464,10 +488,11 @@ class SettingsPage(Page):
         g.setColumnStretch(1, 1)
         g.addWidget(label("DISPLAY", "section", 9.5), 0, 0, 1, 3)
         g.addWidget(label("Screen rotation", None, 10.5, QFont.Weight.DemiBold), 1, 0)
-        g.addWidget(label("Turn the whole screen for a convertible, a tablet, or a screen mounted on its side. "
-                          "Automatic follows the device's own tilt sensor. Every page fits itself to the new "
-                          "shape, and Ctrl+Shift+R turns the screen a quarter at any time.", "help", 9, wrap=True),
-                    1, 1)
+        rotation_help = ("Set screen orientation in Windows Settings. Quartermaster adjusts to the new layout."
+                         if WINDOWS else "Turn the whole screen for a convertible, a tablet, or a screen mounted on "
+                         "its side. Automatic follows the device's own tilt sensor. Every page fits itself to the "
+                         "new shape, and Ctrl+Shift+R turns the screen a quarter at any time.")
+        g.addWidget(label(rotation_help, "help", 9, wrap=True), 1, 1)
         self.rot_box = QComboBox()
         for key, text in ROTATION:
             self.rot_box.addItem(text, key)
@@ -500,8 +525,8 @@ class SettingsPage(Page):
         g.addWidget(holder, 3, 1, 1, 2)
         g.addWidget(label("Finger scrolling", None, 10.5, QFont.Weight.DemiBold), 4, 0)
         g.addWidget(label("Every list, table and page scrolls under a finger, as on a tablet, and a tap is a click. "
-                          "If dragging with a finger still selects instead of scrolling, your touch screen reaches "
-                          "Linux as a mouse: pick Finger or mouse.", "help", 9, wrap=True), 4, 1)
+                          "If dragging with a finger selects instead of scrolling, choose Finger or mouse.",
+                          "help", 9, wrap=True), 4, 1)
         self.touch_box = QComboBox()
         for key, text in (("touch", "Finger"), ("mouse", "Finger or mouse")):
             self.touch_box.addItem(text, key)
@@ -732,7 +757,7 @@ class SettingsPage(Page):
             self.b_max.setText("Maximum coverage is on" if maxed else "Use Maximum coverage")
             self.b_all.setText("Watching for everything" if watching_everything(cfg) else "Watch for everything")
             self._show_flock_ways()
-            if radio_helper.wanted(cfg):
+            if not WINDOWS and radio_helper.wanted(cfg):
                 state, words = radio_helper.state(cfg, diy=True)
                 if state == "missing":
                     words = "Radio helper not installed. Run ./install.sh again to add it."
@@ -752,6 +777,12 @@ class SettingsPage(Page):
             if combo.currentIndex() != index:
                 combo.setCurrentIndex(index)
         for key, combo in self.combos.items():
+            if WINDOWS and key == "gps_source":
+                found = choices_for(key, self._gps_choices, self.ctl.hw.gps_ports, cfg.get(key, "auto"))
+                if found != [(v, combo.itemText(i)) for i, v in enumerate(combo.values)]:
+                    combo.clear()
+                    combo.addItems([text for _, text in found])
+                    combo.values = [value for value, _ in found]
             index = next((i for i, v in enumerate(combo.values) if same(v, cfg.get(key))), -1)
             if index < 0 and combo.count():
                 index = 0

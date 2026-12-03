@@ -1,4 +1,4 @@
-"""The RTL-SDR tab (0.2.39): the side bar item under its new name, aircraft heard outside a wardrive saved for
+"""The RTL-SDR tab (0.2.41): the side bar item under its new name, aircraft heard outside a wardrive saved for
 WDGWars and Wardrift, planes that glide on both maps, the stick's reach, routes and photos looked up for the plane
 picked, and the bug sweep (a place marked clean, and what is new elsewhere)."""
 

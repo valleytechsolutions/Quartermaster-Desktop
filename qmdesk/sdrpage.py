@@ -1,5 +1,5 @@
 """RTL-SDR: everything an RTL-SDR stick does, in one page: Aircraft (ADS-B), Radio, Spectrum, Sensors and the Stick
-itself, each a tab. The side bar item was called ADS-B until 0.2.39, and that name still opens it. A line under the
+itself, each a tab. The side bar item was called ADS-B until 0.2.41, and that name still opens it. A line under the
 tabs says what the stick, or each of the sticks, is doing right now, since one stick does one thing at a time
 (sdrtools.py has the rules). Receive only, all of it.
 

@@ -2,7 +2,7 @@
 
 ![Spectrum](screenshots/spectrum.png)
 
-Everything an RTL-SDR stick does is on one page, **RTL-SDR** in the side bar (it was called ADS-B before 0.2.39),
+Everything an RTL-SDR stick does is on one page, **RTL-SDR** in the side bar (it was called ADS-B before 0.2.41),
 with a tab for each tool:
 
 | Tab | What it does |

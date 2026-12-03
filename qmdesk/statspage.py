@@ -14,11 +14,11 @@ import time
 from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, QSize, Qt, QVariantAnimation
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap)
-from PySide6.QtWidgets import (QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QScrollArea,
+from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QScrollArea,
                                QSizePolicy,
                                QStackedWidget, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
-from . import siteart, stats, theme
+from . import popups, siteart, stats, theme
 from .pages import page_layout
 from .widgets import Chip, ElideLabel, Page, button, label, stack
 
@@ -688,8 +688,8 @@ class ServiceCard(QFrame):
         self.avatar.setVisible(path is not None or hero)
 
     def choose_logo(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Choose a picture for the %s logo" % stats.NAMES[self.service],
-                                              str(Path.home()), "Pictures (*.png *.svg *.jpg *.jpeg *.webp *.ico *.gif)")
+        path, _ = popups.open_file(self, "Choose a picture for the %s logo" % stats.NAMES[self.service],
+                                    str(Path.home()), "Pictures (*.png *.svg *.jpg *.jpeg *.webp *.ico *.gif)")
         if not path:
             return
         try:
@@ -713,7 +713,7 @@ class ServiceCard(QFrame):
             self.page.toast("Wardrift hasn't named a character for you yet", theme.MUTED)
             return
         url = n.get("hero_art") or ""
-        CharacterCard(n, self.page.art.avatar(url) if url else None, self.window()).exec()
+        popups.run(CharacterCard(n, self.page.art.avatar(url) if url else None, self.window()))
 
     def show_view(self, v, now):
         self.view = v

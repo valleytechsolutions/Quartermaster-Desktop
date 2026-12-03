@@ -577,7 +577,8 @@ class RadioTab(QWidget):
                         "same values." % (radio.label, settings["freq"], settings["bw"], settings["sf"],
                                           settings["cr"]))
         if confirm:
-            answer = QMessageBox.question(self, "Change radio settings", question)
+            from . import popups
+            answer = popups.ask(self, "Change radio settings", question)
             if answer != QMessageBox.StandardButton.Yes:
                 return False
         ok, why = hub.apply(radio.real, **settings)
@@ -628,7 +629,8 @@ class RadioTab(QWidget):
         config = stick["config"] or "lora-usb-meshtoad-e22.yaml"
         from .meshsetup import SetupDialog
         dialog = SetupDialog(self, config, stick["label"])
-        dialog.exec()
+        from . import popups
+        popups.run(dialog)
         if hub is not None:
             hub.retry_daemons()
 

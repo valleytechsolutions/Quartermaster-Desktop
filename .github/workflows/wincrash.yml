@@ -24,4 +24,6 @@ jobs:
           if (-not $cdb) { $cdb = Get-ChildItem -Recurse -Filter cdb.exe "C:\Program Files (x86)\Windows Kits" -ErrorAction SilentlyContinue | Select-Object -First 1 }
           Write-Host "cdb: $($cdb.FullName)"
           $py = (Get-Command python).Source
-          & $cdb.FullName -g -G -lines -c "sxd ibp; sxd eh; sxd clr; sxe -c `".echo QMCRASH; r; kn 60; .echo QMEND; q`" av; g" $py -m pytest -q -p no:cacheprovider -p no:faulthandler tests 2>&1 | Select-String -Pattern "QMCRASH|QMEND|passed|failed|^\s*[0-9a-f]{2} |!|Access violation" | Select-Object -Last 120
+          & $cdb.FullName -G -lines -c "sxd ibp; sxd eh; sxd clr; sxd ld; sxe -c `".echo QMCRASH; kn 80; .echo QMEND; q`" av; g" $py -m pytest -v -p no:cacheprovider -p no:faulthandler tests > cdb.txt 2>&1
+          Get-Content cdb.txt | Select-String -Pattern "PASSED|SKIPPED" -NotMatch | Select-Object -Last 150
+          Get-Content cdb.txt | Select-String -Pattern "PASSED|FAILED" | Select-Object -Last 3

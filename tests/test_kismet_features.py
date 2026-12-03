@@ -410,22 +410,52 @@ def test_export_from_the_command_line(tmp_path, capsys):
     assert main(["--export", str(tmp_path / "missing.csv")]) == 2
 
 
+def test_column_fitter_cancels_pending_fit_when_table_is_deleted(app, monkeypatch):
+    from PySide6.QtCore import QCoreApplication, QEvent, QTimer
+    from qmdesk.pages import ColumnFitter, fit_columns, table
+
+    called, destroyed, drained = [], [], []
+    monkeypatch.setattr(ColumnFitter, "fit", staticmethod(lambda: called.append(True)))
+    widget = table(["Kind", "Reading"])
+    fit_columns(widget, (0, 1))
+    widget.destroyed.connect(lambda: destroyed.append(True))
+    widget.setRowCount(1)
+
+    widget.deleteLater()
+    QCoreApplication.sendPostedEvents(widget, QEvent.Type.DeferredDelete)
+    QTimer.singleShot(0, lambda: drained.append(True))
+    app.processEvents()
+
+    assert destroyed and drained
+    assert not called
+
+
 def test_column_fitter_keeps_hidden_headers_measured(app):
     """Qt gives a hidden column's header no width: the fitter must remember it, or hidden columns look as if they
     fit, come back, and squeeze the stretching column."""
     from qmdesk.pages import cell, fit_columns, table
     t = table(["Kind", "Reading", "A long header here", "Another long header"], stretch=1)
-    fitter = fit_columns(t, (0, 1, 2, 3))
     t.setRowCount(1)
     for col, value in enumerate(("Tyre sensor", "33.5 psi, 77.0 °F", "x", "y")):
         t.setItem(0, col, cell(value))
-    t.resize(300, 200)
+    t.resize(1600, 200)
     t.show()
     app.processEvents()
-    for _ in range(3):              # every pass must give the same answer
+    header = t.horizontalHeader()
+    cells = [t.sizeHintForColumn(c) for c in range(t.columnCount())]
+    heads = [header.sectionSizeHint(c) for c in range(t.columnCount())]
+    # Leave space for either short cell, but neither long header. Font and style widths vary by platform.
+    spare = max(cells[2:]) + 2
+    assert spare < min(heads[2:])
+    room = max(cells[0], heads[0]) + max(cells[1], heads[1]) + spare
+    fitter = fit_columns(t, (0, 1, 2, 3))
+    fitter.fit()
+    t.resize(room + t.width() - t.viewport().width(), 200)
+    app.processEvents()
+    for _ in range(3):
         fitter.fit()
-        assert t.isColumnHidden(3)
-        assert not t.isColumnHidden(1)
+        assert [c for c in range(t.columnCount()) if not t.isColumnHidden(c)] == [0, 1]
     used = sum(t.horizontalHeader().sectionSize(c) for c in range(4) if not t.isColumnHidden(c))
     assert used <= t.viewport().width() + 1
     t.close()
+    app.processEvents()

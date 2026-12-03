@@ -231,7 +231,7 @@ class NodeLink:
 
     def __init__(self, path, port, listener=None, clock=time.monotonic):
         self.path, self.port, self.listener, self.clock = path, port, listener, clock
-        self.real = os.path.realpath(path)
+        self.real = hardware.serial_key(path)
         self.hello = self.status = None
         self.ready = False
         self.seq = None
@@ -577,11 +577,13 @@ class NodeManager:
 
     def _present(self):
         """{device path: path to open} of every USB serial port, from two directory listings."""
+        if os.name == "nt" and self.sys_tty == hardware.SYS_TTY and self.dev == Path("/dev"):
+            return {p["real"]: (p["path"], p["usb_id"]) for p in hardware.windows_serial()}
         links = hardware.by_id_links(self.by_id)
         present = {}
         for name in hardware.usb_serial_names(self.sys_tty):
             real = os.path.realpath(str(self.dev / name))
-            present[real] = (name, links.get(real, str(self.dev / name)))
+            present[real] = (links.get(real, str(self.dev / name)), hardware.usb_id_of(name, self.sys_tty))
         return present
 
     def scan(self):
@@ -598,10 +600,10 @@ class NodeManager:
             self.ports.pop(real, None)
             self.tries.pop(real, None)
             self.twins.pop(real, None)
-        for real, (name, path) in present.items():
+        for real, (path, usb_id) in present.items():
             if real not in self.ports or self.ports[real]["path"] != path:
-                self.ports[real] = {"path": path, "usb_id": hardware.usb_id_of(name, self.sys_tty), "seen": now}
-        gps = os.path.realpath(self.gps_source) if self.gps_source.startswith("/") else None
+                self.ports[real] = {"path": path, "usb_id": usb_id, "seen": now}
+        gps = hardware.serial_key(self.gps_source)
         with self.lock:
             for real, port in self.ports.items():
                 if port["path"] in self.lent and real not in self.away:
@@ -1438,7 +1440,7 @@ class NodeManager:
     def take_back(self, path):
         """The flashing is over: look at the node's ports again at once, whatever is on them now and wherever the
         board came back."""
-        real = os.path.realpath(path)
+        real = hardware.serial_key(path)
         with self.lock:
             node_id = self.lent.pop(path, None) or self.away.get(real)
             self.lent = {lent: owner for lent, owner in self.lent.items() if owner != node_id}

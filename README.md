@@ -3,14 +3,17 @@
 
 # Quartermaster Desktop
 
-**Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles.**
+**Wardriving and counter-surveillance for Linux and Windows.**
 
-Every feature of Quartermaster, on a full screen made for daily use.
+Quartermaster’s live radio views, maps and logs in a desktop app.
 
 <img src="docs/screenshots/wardrive.png" width="860" alt="The Wardrive page: numbers on top, the map with the heat line and heat map, and the live list">
 </div>
 
 ## Install
+
+On Windows 10 or 11 (x64), extract the Windows ZIP and open `Quartermaster-Desktop.exe` inside the extracted folder.
+See [Windows setup and hardware support](docs/Install.md#windows-10-and-11).
 
 On Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS, Armbian or Fedora, open a terminal, paste this line and press Enter:
 
@@ -33,6 +36,8 @@ curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-D
 More in the [HackberryPi page of the wiki](docs/HackberryPi.md).
 
 ## Update
+
+On Windows, open **Releases** in the sidebar. When a newer Windows ZIP is available, extract it and open the new executable.
 
 Press **Update** at the bottom of the side bar, just above Quit. It turns gold when a new version is out, installs it
 and opens the app again. Or close the app, open a terminal, paste this line and press Enter:
@@ -104,6 +109,7 @@ of it sits a desktop app.
 - It only listens. It never connects to the networks and devices it hears and sends them no commands: it scans the
   way a phone does when it lists what is nearby. The one exception is LoRa messaging: a message you write on the
   LoRa page goes out from your own radio.
+- On Windows, WLAN AutoConfig handles Wi-Fi discovery.
 
 ## Screenshots
 
@@ -125,6 +131,9 @@ of it sits a desktop app.
 Parrot OS, Kali, Debian 12 and 13 (trixie), Ubuntu 22.04 and later, Raspberry Pi OS, Armbian and Fedora 44 and later,
 on x86-64 and 64-bit ARM. It is tuned for small screens from 8 inches up and for low-power CPUs such as the Intel N100: the maps, radar and
 plane views are drawn without a browser engine.
+
+On Windows x64, the app uses Native Wi-Fi, Bluetooth LE and COM ports. Deep scan and live RTL-SDR aircraft reception
+are available on Linux. See the [Windows feature list](docs/Install.md#windows-10-and-11).
 
 ## The wiki
 

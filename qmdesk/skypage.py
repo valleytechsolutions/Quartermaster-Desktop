@@ -12,7 +12,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QScrollArea, QSplitter, QVBoxLayout
 
-from . import sdrtools, theme, units
+from . import WINDOWS, sdrtools, theme, units
 from .pages import cell, filling, fit_columns, table
 from .tilemap import TileMap
 from .widgets import EmptyHint, Chip, ElideLabel, Page, button, card, label
@@ -852,6 +852,8 @@ class AircraftPage(Page):
         self.detail_box.setMinimumHeight(44 if tight else 70)
 
     def actions(self):
+        if WINDOWS and not self.ctl.demo:
+            return []
         self.b_listen = button("Listen", "primary", self.toggle)
         return [self.b_listen]
 
@@ -1051,7 +1053,8 @@ class AircraftPage(Page):
             self.map.set_position(here[0], here[1], ctl.heading(), center=self.map.selected is None)
         if sky is None:
             self.state.set("Not listening")
-            self.count.setText("Plug in an RTL-SDR stick and press Listen.")
+            self.count.setText("Live RTL-SDR aircraft reception is available on Linux."
+                               if WINDOWS and not ctl.demo else "Plug in an RTL-SDR stick and press Listen.")
             self.table.setRowCount(0)
             if self.map.planes:
                 # It stopped without Stop being pressed here (another tool took the stick): no planes left behind.

@@ -97,7 +97,31 @@ def wav_bytes(tone, volume="high"):
 def find_player():
     if importlib.util.find_spec("numpy") is None:
         return None
+    if os.name == "nt":
+        return "winsound"
     return shutil.which("aplay")
+
+
+class WindowsPlayback:
+    """A Windows WAV with the same lifecycle as the Linux audio process."""
+
+    def __init__(self, path):
+        import winsound
+        with wave.open(str(path), "rb") as audio:
+            duration = audio.getnframes() / audio.getframerate()
+        self.sound = winsound
+        try:
+            winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+        except RuntimeError as exc:
+            raise OSError(str(exc)) from exc
+        self.until = time.monotonic() + duration
+
+    def poll(self):
+        return None if time.monotonic() < self.until else 0
+
+    def terminate(self):
+        self.until = 0
+        self.sound.PlaySound(None, 0)
 
 
 class ToneQueue:
@@ -219,8 +243,11 @@ class Player:
             kind, priority, (tone, volume) = self.queue.take(now)
         try:
             path = self.path(tone, volume)
-            child = self.popen([self.command, "-q", str(path)], stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, start_new_session=True)
+            if os.name == "nt":
+                child = WindowsPlayback(path)
+            else:
+                child = self.popen([self.command, "-q", str(path)], stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, start_new_session=True)
         except OSError:
             self.failed = True
             return None
@@ -230,8 +257,9 @@ class Player:
         return kind
 
     def path(self, tone, volume):
-        directory = self.directory or Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / (
-            "quartermaster-tones-%d" % os.getuid())
+        base = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
+        name = "quartermaster-tones" if os.name == "nt" else "quartermaster-tones-%d" % os.getuid()
+        directory = self.directory or base / name
         path = directory / ("%s-%s.wav" % (tone, volume))
         if not path.exists():
             directory.mkdir(parents=True, exist_ok=True, mode=0o700)

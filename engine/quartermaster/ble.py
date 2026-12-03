@@ -1,7 +1,16 @@
-"""Bluetooth scanning through BlueZ over D-Bus. It never connects to or pairs with a device."""
+"""Bluetooth discovery. It never connects to or pairs with a device."""
+
+import os
 
 from . import faults
 from .wifi import ScanUnavailable
+
+
+def scanner():
+    if os.name == "nt":
+        from .winble import WindowsBleScanner
+        return WindowsBleScanner()
+    return BleScanner()
 
 
 def ble_refusal(name, text=""):

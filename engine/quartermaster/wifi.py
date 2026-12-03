@@ -361,7 +361,11 @@ class WifiFleet:
             for name, adapter in present.items():
                 if name in self.running or self.stopped.is_set():
                     continue
-                scanner, gone = self.scanner_class(adapter), threading.Event()
+                scanner_class = self.scanner_class
+                if scanner_class is AdapterScanner and adapter.get("windows"):
+                    from .winwifi import WindowsScanner
+                    scanner_class = WindowsScanner
+                scanner, gone = scanner_class(adapter), threading.Event()
                 thread = threading.Thread(target=self._loop, args=(scanner, gone, self._delay(adapter)), daemon=True,
                                           name="wifi-" + name)
                 self.running[name] = (scanner, gone, thread)

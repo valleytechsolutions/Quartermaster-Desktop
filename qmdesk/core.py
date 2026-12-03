@@ -14,11 +14,12 @@ import threading
 import time
 
 from quartermaster import accounts, adsb, config, flasher, mesh, recon, tones, uploads, wigle
+from quartermaster.ble import scanner as platform_ble
 from quartermaster.engine import DEFAULT_ROOT, Wardrive
 from quartermaster.recon_engine import ACTIVE_SECONDS, Recon as EngineRecon
 from quartermaster.tracker import BLE, BT, WIFI
 
-from . import enginefit, sdrset, sdrtools, sensors
+from . import WINDOWS, enginefit, sdrset, sdrtools, sensors
 from .bluetooth import AllBle
 from .deskwatch import ReconSound, factory as alerts_factory, tone_folder
 from .devices import FlashJob, HardwareWatch, flash_targets
@@ -136,6 +137,9 @@ class Controller:
                                fleet=self.world.fleet, sound=ReconSound(self.player, lambda: self.recon), deep=None)
         else:
             from quartermaster.nodes import NodeManager
+            if WINDOWS:
+                self.cfg.update(wifi_adapters="all", deep_scan=False, direct_scan=False, radio_tuning=False,
+                                power_guard=False, adsb=False)
             if not self.cfg.get("country_set"):
                 # The country decides the Wi-Fi channels: without one, 6 GHz stays off. The time zone names it.
                 from . import country
@@ -152,11 +156,11 @@ class Controller:
                 self.nodes.on_key = lambda key: self.later(lambda: self.change("cluster_key", key))
             except Exception:
                 self.nodes = None
-            # Bluetooth on every adapter plugged in, kept discovering (bluetooth.py), for drives and Recon alike.
+            bluetooth_scanner = platform_ble if WINDOWS else AllBle
             self._factory = lambda: Wardrive(self.cfg, self.gps, root=self.root, nodes=self.nodes, cap=self.cap,
-                                             player=self.player, display_profile="desktop", ble=AllBle(),
+                                             player=self.player, display_profile="desktop", ble=bluetooth_scanner(),
                                              alerts=alerts_factory(self.my_networks))
-            self.recon = Recon(self.cfg, self.gps, root=self.root, nodes=self.nodes, ble=AllBle(),
+            self.recon = Recon(self.cfg, self.gps, root=self.root, nodes=self.nodes, ble=bluetooth_scanner(),
                                sound=ReconSound(self.player, lambda: self.recon))
         if demo:
             from .demohw import DemoFlasher, DemoNodes, demo_hardware
@@ -230,7 +234,8 @@ class Controller:
     # Life
     def start(self):
         if not self.demo:
-            threading.Thread(target=self._set_wifi_country, daemon=True, name="wifi-country").start()
+            if not WINDOWS:
+                threading.Thread(target=self._set_wifi_country, daemon=True, name="wifi-country").start()
             from .acdb import AIRCRAFT
             threading.Thread(target=AIRCRAFT.prepare, daemon=True, name="aircraft-types").start()
         self.hw.start()
@@ -318,13 +323,16 @@ class Controller:
             self.cfg["country_set"] = True
             if self.nodes is not None:
                 self.nodes.set_country(value)
-            if not self.demo:
+            if not self.demo and not WINDOWS:
                 threading.Thread(target=self._set_wifi_country, daemon=True, name="wifi-country").start()
         if key == "adsb":
             self.cfg["adsb_set"] = True
         saved = self.save()
-        if key == "gps_source" and hasattr(self.gps, "mode"):
-            self.gps.mode = value
+        if key == "gps_source":
+            if hasattr(self.gps, "mode"):
+                self.gps.mode = value
+            if self.nodes is not None and not self.demo:
+                self.nodes.gps_source = value
         if key == "gps_power" and hasattr(self.gps, "power"):
             self.gps.power = value
         if key == "ignore" and self.drive is not None:
@@ -671,6 +679,8 @@ class Controller:
     def sky_open(self, for_drive=None):
         """Open the aircraft viewer. for_drive: opened by the wardrive so its map shows the planes; it rides on that
         wardrive's receiver only, and closes with it. Opened from the Aircraft page, it stays open after the drive."""
+        if WINDOWS and not self.demo:
+            return None
         if self.sky is None:
             if self.demo:
                 self.sky = DemoSky(self.gps)

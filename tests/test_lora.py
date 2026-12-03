@@ -2,7 +2,6 @@
 
 import gzip
 import json
-import os
 import struct
 import time
 
@@ -306,14 +305,12 @@ def test_meshcore_companion_is_found_and_its_signed_adverts_heard(hub):
 
 
 def test_ports_of_nodes_gps_and_other_owners_are_never_asked(hub, tmp_path, monkeypatch):
-    usb = tmp_path / "usb" / "1-1"
-    (usb / "1-1:1.0").mkdir(parents=True)
+    sys_tty, dev = tmp_path / "tty", tmp_path / "dev"
+    usb = sys_tty / "ttyUSB0" / "device"
+    usb.mkdir(parents=True)
     (usb / "idVendor").write_text("10c4\n")
     (usb / "idProduct").write_text("ea60\n")
     (usb / "product").write_text("CP2102 USB to UART Bridge Controller\n")
-    sys_tty, dev = tmp_path / "tty", tmp_path / "dev"
-    (sys_tty / "ttyUSB0").mkdir(parents=True)
-    os.symlink(usb / "1-1:1.0", sys_tty / "ttyUSB0" / "device")
     dev.mkdir()
     (dev / "ttyUSB0").write_text("")
     hub.sys_tty, hub.dev, hub.by_id = sys_tty, dev, tmp_path / "none"

@@ -39,24 +39,22 @@ class ColumnFitter(QObject):
         self.table, self.order, self.widths = table, list(order), dict(widths or {})
         self.user_hidden = set()
         self.heads = {}         # each header's width, from when it was shown: Qt gives 0 for a hidden one
+        # The fitter belongs to the table, so destroying the table also cancels a pending fit.
+        self._fit_timer = QTimer(self)
+        self._fit_timer.setSingleShot(True)
+        self._fit_timer.setInterval(0)
+        self._fit_timer.timeout.connect(self.fit)
         table.viewport().installEventFilter(self)
         model = table.model()
         for signal in (model.rowsInserted, model.modelReset, model.layoutChanged):
-            signal.connect(self._soon)
-        self._pending = False
+            signal.connect(self._fit_timer.start)
 
     def eventFilter(self, watched, event):
         if event.type() == QEvent.Type.Resize:
-            self._soon()
+            self._fit_timer.start()
         return False
 
-    def _soon(self, *_):
-        if not self._pending:
-            self._pending = True
-            QTimer.singleShot(0, self.fit)
-
     def fit(self):
-        self._pending = False
         t = self.table
         room = t.viewport().width()
         if room <= 0:

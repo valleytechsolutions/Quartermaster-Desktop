@@ -34,6 +34,15 @@ def wigle_for(root, start, name=None):
     return path
 
 
+def done(w):
+    """Put a window away for good: left hidden, a whole MainWindow slows every theme change of the tests after."""
+    from PySide6.QtCore import QEvent
+    w.close()
+    w.ctl.close()
+    w.deleteLater()
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 def window(tmp_path, app, size=(1280, 800)):
     from qmdesk.core import Controller
     from qmdesk.window import MainWindow
@@ -156,8 +165,7 @@ def test_the_alerts_tab_maps_every_drive_and_this_one(app, tmp_path):
         page.s_alerts.clicked.emit()
         assert page.tabs.currentWidget() is view
     finally:
-        w.close()
-        w.ctl.close()
+        done(w)
 
 
 def test_a_log_from_elsewhere_is_read_on_its_own(app, tmp_path):
@@ -181,8 +189,7 @@ def test_a_log_from_elsewhere_is_read_on_its_own(app, tmp_path):
         assert view.mini is not None and [s.address for s in view.view] == ["B4:1E:52:00:99:01"]
         assert view.map.lit
     finally:
-        w.close()
-        w.ctl.close()
+        done(w)
 
 
 def test_the_alerts_tab_fits_every_shape(app, tmp_path):
@@ -219,9 +226,8 @@ def test_the_alerts_tab_fits_every_shape(app, tmp_path):
             # The counters give their room to the map on its tabs.
             assert page.stats_row.isHidden(), size
     finally:
-        w.close()
-        w.ctl.close()
         app.setStyleSheet("")
+        done(w)
 
 
 def test_the_maps_draw_their_pins_once(app, tmp_path):
@@ -303,6 +309,5 @@ def test_every_analyze_tab_fits_every_shape_with_a_drive_open(app, tmp_path):
             assert bar.tabRect(bar.count() - 1).right() <= bar.width() + 1, size
         page.tabs.setCurrentIndex(0)
     finally:
-        w.close()
-        w.ctl.close()
         app.setStyleSheet("")
+        done(w)

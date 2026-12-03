@@ -135,7 +135,8 @@ class Controller:
         else:
             self.flasher_class = flasher.Flasher
             self.hw = HardwareWatch()
-        self.uploader = uploads.Uploader(self.root, self.cfg, active=self.active_log)
+        from .sendlogs import Uploader
+        self.uploader = Uploader(self.root, self.cfg, active=self.active_log)
         self.lora = None
         self.demo_lora = None
         try:
@@ -986,8 +987,10 @@ class Controller:
     def upload_status(self):
         return self.uploader.status()
 
-    def upload_now(self):
-        self.uploader.kick(manual=True)
+    def upload_now(self, names=None):
+        """Send these logs now (every log a site lacks, when names is None), even with Automatic upload off.
+        Returns a ticket: uploader.served(ticket) once the pass that took it is over."""
+        return self.uploader.send(names)
 
     def accounts(self):
         return accounts.load()

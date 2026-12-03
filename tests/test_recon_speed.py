@@ -149,7 +149,10 @@ def test_the_list_keeps_its_order_and_its_pick(app, tmp_path):
         for d in list(r.devices.values()):
             d["rssi"] = rnd.randint(-95, -40)
         page.refresh()
-        assert [page.flagged.item(i).data(DEVICE)["key"] for i in range(page.flagged.count())] == keys
+        # The demo scan keeps hearing devices of its own, and on a slow machine a flagged one can arrive between
+        # the two refreshes: newcomers may join the list, but the rows already there keep their order.
+        now = [page.flagged.item(i).data(DEVICE)["key"] for i in range(page.flagged.count())]
+        assert [key for key in now if key in set(keys)] == keys
         assert page.flagged.currentItem().data(DEVICE)["key"] == picked
         # A device unheard for a while fades in place, and says how long.
         r.devices[picked]["last_seen"] = time.time() - 40

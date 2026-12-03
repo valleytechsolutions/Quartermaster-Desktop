@@ -69,10 +69,11 @@ of it sits a desktop app.
   LoRa radio or ESP32 board and it is used straight away. Add, pair and flash Quartermaster Nodes from the app.
 - **[Foxhunt](docs/Recon-and-Foxhunt.md#foxhunt)**: walk or drive to one device, with a signal meter, warmer or
   colder, Geiger clicks and its likely place on the map.
-- **[ADS-B and the RTL-SDR toolkit](docs/RTL-SDR.md)**: everything an RTL-SDR stick does on one page, a tab for
-  each: Aircraft, Radio, Spectrum, Sensors and the Stick itself. Receive only.
-  - **[Aircraft](docs/Aircraft.md)**: a live map of the planes the stick hears, each pointing where it flies, with
-    everything each one says and military aircraft marked with a star.
+- **[RTL-SDR](docs/RTL-SDR.md)**: everything an RTL-SDR stick does on one page, a tab for each: Aircraft, Radio,
+  Spectrum (with a bug sweep), Sensors and the Stick itself. Receive only.
+  - **[Aircraft](docs/Aircraft.md)**: a live map of the planes the stick hears, gliding along their tracks, with
+    everything each one says, its route and photo, military aircraft marked with a star, and every plane saved for
+    WDGWars and Wardrift, with a wardrive or without one.
   - **[Radio](docs/Listen.md)**: hear airband, weather radio, marine, family radios, ham and FM, scan, and record.
   - **[Spectrum](docs/RTL-SDR.md#spectrum)**: scan a band and see what is on the air, with the peaks held, a
     waterfall and the strongest signals listed. Tap one to hear it on Radio.

@@ -1,18 +1,19 @@
-# ADS-B and the RTL-SDR toolkit
+# RTL-SDR
 
 ![Spectrum](screenshots/spectrum.png)
 
-Everything an RTL-SDR stick does is on one page, **ADS-B** in the side bar, with a tab for each tool:
+Everything an RTL-SDR stick does is on one page, **RTL-SDR** in the side bar (it was called ADS-B before 0.2.41),
+with a tab for each tool:
 
 | Tab | What it does |
 | --- | --- |
-| [Aircraft](Aircraft.md) | The live map of the planes the stick hears on 1090 MHz. |
+| [Aircraft](Aircraft.md) | The live map of the planes the stick hears on 1090 MHz, saved for WDGWars and Wardrift. |
 | [Radio](Listen.md) | Hear airband, weather radio, marine, family radios, ham and FM, scan and record. |
-| [Spectrum](#spectrum) | See what is on the air across a band: a chart, the peaks held, a waterfall and the strongest signals. |
+| [Spectrum](#spectrum) | See what is on the air across a band: a chart, the peaks held, a waterfall and the strongest signals. Sweep for hidden transmitters with [the bug sweep](#bug-sweep). |
 | [Sensors](Sensors.md) | Tyre pressure sensors, weather stations, meters and remotes, and the **Car following you?** alert. |
 | [Stick](#stick) | Which sticks are plugged in and what each is doing, a check of the stick, its frequency error, and the settings every tool uses. |
 
-A tab has a green dot while its tool is running, and so has **ADS-B** in the side bar. The page opens on the tab you
+A tab has a green dot while its tool is running, and so has **RTL-SDR** in the side bar. The page opens on the tab you
 used last. Each tab has its own buttons at the top right (Listen, Scan, Check and so on).
 
 It only receives. An RTL-SDR stick cannot transmit, and nothing here tries to.
@@ -56,7 +57,7 @@ narrow band and slower for a wide one.
   frequency: `frequency_mhz, db, peak_db`.
 
 The bands: FM radio, Airband, 2 m ham, Marine VHF, Weather, 70 cm ham, 433 MHz ISM, FRS / GMRS, 868 MHz ISM, 915 MHz
-ISM and ADS-B 1090. **Your own start and end** takes any range from 24 to 1766 MHz, at most 500 MHz apart. A band is cut into
+ISM, ADS-B 1090 and the three bug sweep bands. **Your own start and end** takes any range from 24 to 1766 MHz, at most 500 MHz apart. A band is cut into
 at most 600 slices, so a wide band shows less detail than a narrow one; scan wide to find where something is, then
 narrow to look at it. A look wider than 300 MHz is measured in whole 1 MHz slices and ends on a whole one.
 
@@ -72,6 +73,30 @@ as false signals all over the chart.
 The levels are relative, not calibrated: use them to compare signals with each other and with the floor. The 1090 MHz
 band shows whether planes are being received at all; they send data, not sound, so there is nothing to listen to
 there.
+
+### Bug sweep
+
+![Bug sweep](screenshots/bugsweep.png)
+
+A counter-surveillance sweep for a hidden transmitter: a room bug, a GPS tracker that reports by radio, a wireless
+camera or microphone. It finds anything that transmits between 25 and 1525 MHz while you sweep. It cannot see
+2.4 and 5 GHz (Wi-Fi cameras: use Recon for those), nor a device that only records, or that stays silent until it
+is asked.
+
+1. Somewhere you trust, with the same kind of radio surroundings (your car, your own room), pick **Bug sweep 1**
+   (25 to 525 MHz) and press **Scan**. Let it sweep a few times; a wide sweep takes several seconds each.
+2. Press **Mark clean**. What is on the air there (broadcast stations, pagers, the neighbours' radios) is kept for
+   that band, on this computer, until you press **Forget clean**.
+3. Go to the place to check and scan the same band. The clean sweep is drawn as a green dashed line, and the list
+   becomes **New here**: every signal at least 10 dB stronger than in the clean place, in red, with how much stronger.
+   The chip at the top says how many.
+4. Tap one and press **Listen** to hear it on the Radio tab, or keep the scan running and walk about: a transmitter in
+   the room rises sharply as you get closer.
+5. Do the same with **Bug sweep 2** (525 to 1025 MHz) and **Bug sweep 3** (1025 to 1525 MHz). Each band keeps a clean
+   place of its own.
+
+Many bugs only transmit when there is sound, so talk or play music while you sweep. Something new is not always a
+bug: a phone, a car remote or a delivery van's radio is new too. Listen to it and look where it gets stronger.
 
 ## Stick
 
@@ -103,7 +128,7 @@ needs none. It is a rough measure: good enough to put a narrow channel where it 
 | Setting | What it does |
 | --- | --- |
 | Frequency correction | The stick's error in ppm, from -200 to 200. Aircraft, Radio, Spectrum and Sensors all tune that much the other way. |
-| Gain for aircraft | How much the stick amplifies while it listens for aircraft: Automatic, Maximum (49.6 dB) or one of the stick's own steps. Maximum hears the furthest planes with a small antenna; less helps when a strong signal nearby drowns the rest. Radio and Spectrum have a gain of their own. |
+| Gain for aircraft | How much the stick amplifies while it listens for aircraft: Maximum (49.6 dB, the default), Automatic or one of the stick's own steps. Maximum hears the furthest planes with a small antenna; less helps when a strong signal nearby drowns the rest. Radio and Spectrum have a gain of their own. |
 | Bias tee | Puts 4.5 V on the antenna lead to feed an amplifier (LNA) at the antenna. Off unless you turn it on. |
 
 A change is used the next time a tool starts: stop what is running and start it again. A wardrive's aircraft receiver
@@ -122,6 +147,16 @@ antenna that is made to be fed this way.
 
 Turning it off stops the tools from switching it on again. Some drivers leave the power on after a tool ends, so
 unplug the stick to be sure it is gone.
+
+### Aircraft settings
+
+| Setting | What it does |
+| --- | --- |
+| Save aircraft for WDGWars and Wardrift | Planes heard on the Aircraft tab without a wardrive are kept like a wardrive's and saved in the logs folder. On by default. |
+| Look up routes and photos online | For the plane you tap, where its flight comes from and goes and a photo of it. On by default. |
+| Get the aircraft list by itself | The free list of registered aircraft is fetched the first time planes are heard without it. On by default. |
+| Show how far the stick hears | The dashed outline of the stick's reach on the Aircraft map. On by default. |
+| Colour planes by altitude | Planes on both maps coloured by how high they fly instead of by what they are. Off by default. |
 
 ### Programs
 
@@ -148,5 +183,10 @@ The installer adds them. If one is missing, the card shows the line that install
 | Radio recordings | `~/quartermaster/listen/` (WAV) |
 | Sensors heard | `~/quartermaster/sensors/sensors_<time>.jsonl` |
 | Aircraft a wardrive logs | With the drive's other logs. See [Logs and uploads](Logs-and-uploads.md). |
+| Aircraft the Aircraft tab hears without a wardrive | `~/quartermaster/logs/quartermaster_<time>.aircraft.json.gz`, uploaded like a wardrive's |
+| Places marked clean (bug sweep) | `~/quartermaster/spectrum/clean.json` |
+| Routes and photos looked up | `~/.local/share/quartermaster-desktop/airinfo/` |
 
-A check and a measurement write nothing. Nothing on this page is uploaded by itself.
+A check and a measurement write nothing. Aircraft are the only thing here that is uploaded (to WDGWars and Wardrift,
+with uploads on and a key saved): those sites take aircraft from an RTL-SDR stick, and nothing else it hears. Radio
+recordings, spectrum sweeps and sensors stay on this computer.

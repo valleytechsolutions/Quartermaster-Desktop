@@ -60,7 +60,7 @@ Plug in more radios and they join the drive, each with a bar on the map beside t
 while its radio is plugged in.
 
 **Aircraft.** With an RTL-SDR stick, every plane it hears flies across the map, pointing where it is going, in the
-colour of its altitude, with a trail of where it flew. Each one is labelled with who it is: its callsign and
+colour of what it is (see [Plane colours](Aircraft.md#plane-colours)), with a trail of where it flew. Each one is labelled with who it is: its callsign and
 airline (UAL1234 United), how it flies (altitude, speed) and what it is (airliner, heavy jet, light aircraft,
 helicopter, drone and the like, from what the plane itself sends). A plane beyond the edge of the map is marked at
 the edge, pointing its way, with its name and distance, the nearest few first. The **AIRCRAFT** bar says how many are

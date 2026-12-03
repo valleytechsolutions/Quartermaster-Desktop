@@ -29,13 +29,13 @@ starting its own, so nothing is missed; the word only shows while it waits.
 
 **No sound.** Tones and Foxhunt clicks need `alsa-utils` (`sudo apt install alsa-utils`, or `sudo dnf install alsa-utils` on Fedora) and a working sound output.
 
-**No planes.** Press **Check** on the [Stick](RTL-SDR.md#stick) tab of the ADS-B page: it says whether the stick is
+**No planes.** Press **Check** on the [Stick](RTL-SDR.md#stick) tab of the RTL-SDR page: it says whether the stick is
 seen, which tuner it has and whether another program (such as `dump1090`) holds it. Check that the antenna is for
 1090 MHz, and try **Gain for aircraft** on Maximum on the same tab.
 
-**A tool on the ADS-B page stopped by itself.** One stick does one thing at a time: the tool you start last gets the
+**A tool on the RTL-SDR page stopped by itself.** One stick does one thing at a time: the tool you start last gets the
 stick and the one before stops, and a wardrive keeps its sticks until it ends. A second stick lets two run. See
-[ADS-B and the RTL-SDR toolkit](RTL-SDR.md#one-stick-does-one-thing-at-a-time).
+[RTL-SDR](RTL-SDR.md#one-stick-does-one-thing-at-a-time).
 
 **No sensors.** While you wardrive with Aircraft on, sensors need their own RTL-SDR stick: plug in a second stick, or
 turn Aircraft off. Check `rtl_433` is installed (`sudo apt install rtl-433`; on Fedora build it from https://github.com/merbanan/rtl_433) and hears something on its own

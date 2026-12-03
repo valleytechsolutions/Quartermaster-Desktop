@@ -29,6 +29,10 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             "touch_drag": "touch",      # what scrolls a list by dragging: "touch" (a finger) or "mouse" (a finger or
                                         # the mouse, for touch screens that reach Linux as a mouse)
             "sky_filter": "all",        # the Aircraft list: "all", "military" or "civil"
+            # The Aircraft tab (stickpage.AIR_OPTIONS): save its planes for uploads, look up routes and photos, get
+            # the aircraft list by itself (and when that was last tried), draw the stick's reach.
+            "sky_log": True, "sky_online": True, "sky_types_auto": True, "sky_types_tried": 0, "sky_reach": True,
+            "sky_by_altitude": False,
             # Listen (rtl_fm): what was tuned last
             "listen_preset": "air_guard", "listen_freq": "", "listen_mode": "am", "listen_squelch": 0,
             "listen_gain": "auto", "listen_volume": 70,
@@ -43,7 +47,9 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             # what Spectrum looked at last.
             "sdr_tab": "Aircraft",
             "sdr_ppm": 0,               # the stick's frequency error, parts per million
-            "adsb_gain": "auto",        # for aircraft: "auto", "max" or a number of dB
+            "adsb_gain": "max",         # for aircraft: "auto", "max" or a number of dB. rtl_adsb hears far more
+                                        # planes at the most gain than with the tuner's own, which it starts on
+            "sdr_defaults": 0,          # the RTL-SDR defaults an install has taken (Controller._sdr_defaults)
             "sdr_bias_tee": False,      # 4.5 V on the antenna lead, for an amplifier that needs it
             "sdr_gains": [],            # the gains the stick offers, read by the Stick tab's check
             "spectrum_band": "fm", "spectrum_start": "", "spectrum_end": "", "spectrum_gain": "auto"}

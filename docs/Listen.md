@@ -1,7 +1,7 @@
 # Radio
 
-**Radio** is a tab of the **ADS-B** page (it was the Listen page before). See
-[ADS-B and the RTL-SDR toolkit](RTL-SDR.md) for the other tabs.
+**Radio** is a tab of the **RTL-SDR** page (it was the Listen page before). See
+[RTL-SDR](RTL-SDR.md) for the other tabs.
 
 Hear the radio with an RTL-SDR stick: airband, weather radio, marine, family radios, the 2 m ham calling channel, FM
 radio or any frequency from 24 to 1766 MHz. It only receives: an RTL-SDR stick cannot transmit.

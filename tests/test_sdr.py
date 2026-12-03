@@ -15,6 +15,7 @@ from quartermaster import adsb, config
 
 from qmdesk import distro, enginefit, listen, sdrcheck, sdrset, sdrtools, sensors, spectrum, theme
 from qmdesk.core import Controller
+from qmdesk.sdrpage import NAME
 
 enginefit.apply()
 
@@ -85,16 +86,16 @@ class Tool:
 # The page and its tabs
 
 def test_one_side_bar_item_holds_the_five_tabs(app, ctl):
-    from qmdesk.sdrpage import NAME, TABS, SdrPage
+    from qmdesk.sdrpage import TABS, SdrPage
     from qmdesk.window import NAV
     names = [name for name, *_ in NAV]
-    assert NAME == "ADS-B" and NAME in names
+    assert NAME == "RTL-SDR" and NAME in names
     assert not {"Aircraft", "Sensors", "Listen", "Radio", "Spectrum", "Stick"} & set(names)
     assert [tab for tab, _cls in TABS] == ["Aircraft", "Radio", "Spectrum", "Sensors", "Stick"]
     w = window_with(ctl, app)
     try:
         hub = w.pages[NAME]
-        assert isinstance(hub, SdrPage) and hub.title == "ADS-B  ·  RTL-SDR"
+        assert isinstance(hub, SdrPage) and hub.title == "RTL-SDR"
         assert list(w.pages) == names and len(w.pages) == len(names)        # going through gives the side bar only
         # Each tab is found under its own name, and Radio under the name it had as a page.
         for tab, cls in TABS:
@@ -112,11 +113,11 @@ def test_a_tabs_old_name_opens_the_page_on_that_tab(app, ctl):
     from qmdesk.sdrpage import SdrPage
     w = window_with(ctl, app)
     try:
-        hub = w.pages["ADS-B"]
+        hub = w.pages[NAME]
         # Radio first: only the tab that is opened wakes up, so the demo's sky is not started on the way.
         w.open_page("Listen")
         app.processEvents()
-        assert w.stack.currentWidget() is hub and hub.current == "Radio" and w.navs["ADS-B"].isChecked()
+        assert w.stack.currentWidget() is hub and hub.current == "Radio" and w.navs[NAME].isChecked()
         assert hub.inner.currentWidget() is w.pages["Radio"] and hub.buttons["Radio"].isChecked()
         assert ctl.sky is None and w.title.text() == hub.title
         assert ctl.prefs["sdr_tab"] == "Radio"
@@ -141,7 +142,7 @@ def test_a_tabs_old_name_opens_the_page_on_that_tab(app, ctl):
 def test_the_header_has_the_open_tabs_buttons_only(app, ctl):
     w = window_with(ctl, app)
     try:
-        hub = w.pages["ADS-B"]
+        hub = w.pages[NAME]
         wanted = {"Aircraft": ["Stop listening"], "Radio": ["Record", "Listen"], "Spectrum": ["Scan"],
                   "Sensors": ["Listen", "Mine", "My car"], "Stick": ["Check"]}
         every = hub.actions()
@@ -163,14 +164,14 @@ def test_the_header_has_the_open_tabs_buttons_only(app, ctl):
 def test_a_dot_shows_what_runs(app, ctl):
     w = window_with(ctl, app)
     try:
-        hub = w.pages["ADS-B"]
+        hub = w.pages[NAME]
         w.open_page("Stick")
         w.refresh()
-        assert w.navs["ADS-B"].badge is None and not any(b.running for b in hub.buttons.values())
+        assert w.navs[NAME].badge is None and not any(b.running for b in hub.buttons.values())
         assert hub.line.text() == "2 RTL-SDR sticks  ·  all free"
         assert ctl.start_spectrum(*FM) == ""
         w.refresh()
-        assert w.navs["ADS-B"].badge == theme.GREEN and hub.buttons["Spectrum"].running
+        assert w.navs[NAME].badge == theme.GREEN and hub.buttons["Spectrum"].running
         assert hub.line.text() == "2 RTL-SDR sticks  ·  stick 2: Spectrum"
         assert ctl.start_listen(["121500000"]) == ""
         w.refresh()
@@ -180,26 +181,26 @@ def test_a_dot_shows_what_runs(app, ctl):
         ctl.stop_listen()
         assert until(lambda: listener.state != "running")
         w.refresh()
-        assert w.navs["ADS-B"].badge is None and not hub.buttons["Spectrum"].running
+        assert w.navs[NAME].badge is None and not hub.buttons["Spectrum"].running
         assert ctl.start_sensors(by_hand=True) == ""
         w.refresh()
-        assert w.navs["ADS-B"].badge == theme.GREEN and hub.buttons["Sensors"].running
+        assert w.navs[NAME].badge == theme.GREEN and hub.buttons["Sensors"].running
         w.open_page("Wardrive")                             # the dot shows from any page
         w.refresh()
-        assert w.navs["ADS-B"].badge == theme.GREEN
+        assert w.navs[NAME].badge == theme.GREEN
         # A check or a measurement holds a stick too: the side bar shows it as the Stick tab does.
         ctl.stop_sensors()
         w.refresh()
-        assert w.navs["ADS-B"].badge is None
+        assert w.navs[NAME].badge is None
         assert ctl.check_stick(0, measure=True) == ""
         w.refresh()
-        assert w.navs["ADS-B"].badge == theme.GREEN
+        assert w.navs[NAME].badge == theme.GREEN
         w.open_page("Stick")
         w.refresh()
-        assert w.navs["ADS-B"].badge == theme.GREEN and hub.buttons["Stick"].running
+        assert w.navs[NAME].badge == theme.GREEN and hub.buttons["Stick"].running
         ctl.stop_stick_job()
         w.refresh()
-        assert w.navs["ADS-B"].badge is None and not hub.buttons["Stick"].running
+        assert w.navs[NAME].badge is None and not hub.buttons["Stick"].running
     finally:
         w.close()
 
@@ -224,13 +225,13 @@ def test_a_sweep_has_600_slices_at_most_of_a_round_width():
         lo_hz, hi_hz = spectrum.band_range(key)
         width = spectrum.bin_for(lo_hz, hi_hz)
         assert spectrum.cells_for(lo_hz, hi_hz) <= spectrum.MAX_BINS, name
-        assert ("%g" % width).rstrip("0") in ("1", "2", "25", "5"), (name, width)       # 1, 2, 2.5 or 5 times ten
+        assert str(int(width)).rstrip("0") in ("1", "2", "25", "5"), (name, width)      # 1, 2, 2.5 or 5 times ten
         assert spectrum.cells_for(lo_hz, hi_hz) >= 100, name                            # and never a coarse few
     assert spectrum.bin_for(*FM) == 50_000 and spectrum.cells_for(*FM) == 400
     assert spectrum.bin_for(162_400_000, 162_550_000) == 1000              # never finer than a kHz
     assert spectrum.bin_for(24_000_000, 524_000_000) == 1_000_000
     assert [key for key, *_ in spectrum.BANDS] == ["fm", "air", "2m", "marine", "weather", "70cm", "ism433", "frs",
-                                                   "ism868", "ism915", "adsb"]
+                                                   "ism868", "ism915", "adsb", "sweep1", "sweep2", "sweep3"]
     assert spectrum.BAND["adsb"][3] is None and spectrum.BAND["air"][3] == "am" and spectrum.BAND["fm"][3] == "wbfm"
 
 
@@ -398,8 +399,8 @@ def test_listen_at_names_the_channel_a_signal_is_on_for_every_band():
     with channels is scanned finely enough to tell one channel from the next."""
     rand = np.random.default_rng(11)
     for key, _name, lo, hi, mode, raster in spectrum.BANDS:
-        if mode is None:
-            continue
+        if mode is None or not raster:
+            continue        # nothing to hear, or a bug sweep: no channels to name
         lo_hz, hi_hz = spectrum.band_range(key)
         scan = spectrum.Scan(0, lo_hz, hi_hz, band=key)
         assert scan.asked_bin() <= raster // 2 and scan.asked_bin() <= scan.data.bin, key
@@ -592,7 +593,7 @@ def test_the_spectrum_tab_scans_and_hands_a_signal_to_radio(app, ctl):
         # Listen here: the scan stops, Radio opens tuned to the signal in the band's mode, and plays.
         page.listen_here()
         radio = w.pages["Radio"]
-        assert not ctl.scanning_spectrum() and w.pages["ADS-B"].current == "Radio" and radio.isVisible()
+        assert not ctl.scanning_spectrum() and w.pages[NAME].current == "Radio" and radio.isVisible()
         assert ctl.listening() and ctl.listener.mode == "wbfm"
         assert ctl.listener.freqs == listen.parse_freqs(text) and radio.freq.text() == text
         assert radio.mode.currentData() == "wbfm" and radio.preset == "custom"
@@ -842,6 +843,10 @@ def test_a_bias_tee_is_only_switched_on_by_a_program_that_has_it():
 
 def test_the_settings_reach_the_engines_rtl_adsb(ctl):
     assert adsb.rtl_command is enginefit.rtl_command
+    # Aircraft are heard at the most gain unless another is picked (rtl_adsb hears little on the tuner's own).
+    assert ctl.prefs["adsb_gain"] == "max"
+    assert adsb.rtl_command("/usr/bin/rtl_adsb") == ["/usr/bin/rtl_adsb", "-d", "0", "-S", "-g", "49.6"]
+    ctl.set_sdr("adsb_gain", "auto")
     assert adsb.rtl_command("/usr/bin/rtl_adsb") == ["/usr/bin/rtl_adsb", "-d", "0", "-S"]     # as the engine has it
     ctl.set_sdr("sdr_ppm", 38)
     ctl.set_sdr("adsb_gain", "max")

@@ -1289,7 +1289,7 @@ class TileMap(QWidget):
         room = self.width() - 16 - 360              # beside the map credit and the scale in the other corner
         lift = 0
         if room < 320:                              # a narrow map: the key goes full width, over the credit
-            room, lift = self.width() - 16, 24
+            room, lift = self.width() - 24, 24      # the key may run 8 px past its room
         chips = []
         for team, color, count in rows:
             text = "%s %d" % (team if len(team) <= 16 else team[:15] + "…", count)

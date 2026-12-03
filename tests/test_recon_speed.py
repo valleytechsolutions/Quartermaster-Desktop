@@ -31,6 +31,9 @@ def busy_recon(app, tmp_path, n=3000, flagged_every=40):
     w = MainWindow(ctl, splash=False)
     w.resize(1280, 800)
     w.show()
+    # Only this test's devices: the demo world's own would keep arriving while a slow runner works, and a flagged
+    # one landing between two looks changed what a test compares.
+    ctl.world.heard = lambda items, reach: []
     ctl.start_recon()
     r = ctl.recon
     rnd = random.Random(3)

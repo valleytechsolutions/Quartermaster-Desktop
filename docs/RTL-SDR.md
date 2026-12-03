@@ -169,7 +169,8 @@ The last card says which programs are installed and what each is for:
 | `rtl_power` | Spectrum |
 | `rtl_433` | Sensors |
 | `rtl_test` | Checking the stick |
-| `readsb` or `dump1090` | Aircraft, when the system already runs one (optional) |
+| `dump1090` | Aircraft: hears far more planes than `rtl_adsb`, and is used when installed (optional, the installer adds it) |
+| `readsb` | Aircraft, when the system already runs one (optional) |
 
 The installer adds them. If one is missing, the card shows the line that installs them, with a **Copy** button:
 

@@ -175,7 +175,8 @@ class Controller:
                                  on_change=self.hw.add_change, gps_source=lambda: self.cfg.get("gps_source", "auto"),
                                  enabled=bool(self.prefs.get("lora", True)), max_hdop=self.cfg.get("gps_max_hdop") or None,
                                  messages_path=None if demo else PREFS_PATH.with_name("lora-messages.json"),
-                                 hosts=self.prefs.get("lora_hosts", []))
+                                 hosts=self.prefs.get("lora_hosts", []), capture=self._lora_capture(),
+                                 keys=self.prefs.get("lora_keys", []))
             if demo:
                 self.lora.scanning = False
                 self.demo_lora = lora.DemoLora(self.lora, self.gps)
@@ -239,6 +240,13 @@ class Controller:
             self.lora.start()
         if self.demo_lora is not None:
             self.demo_lora.start()
+
+    def _lora_capture(self):
+        """The Capture tab's settings; the region is first guessed from the country, as the Wi-Fi channels are."""
+        from . import lorapipe
+        region = self.prefs.get("lorapipe_region") or lorapipe.region_for(self.cfg.get("country"))
+        return {"region": region, "mode": self.prefs.get("lorapipe_mode", "hop"),
+                "channel": self.prefs.get("lorapipe_channel", ""), "dwell": self.prefs.get("lorapipe_dwell", 30)}
 
     def _set_wifi_country(self):
         from . import country

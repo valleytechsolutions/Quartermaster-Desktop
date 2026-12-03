@@ -726,7 +726,8 @@ class WardrivePage(Page):
                               QMessageBox.StandardButton.Cancel, self.window())
             delete = box.addButton("Stop and delete", QMessageBox.ButtonRole.DestructiveRole)
             box.setDefaultButton(QMessageBox.StandardButton.Cancel)
-            box.exec()
+            from . import popups
+            popups.run(box)
             if box.clickedButton() is not delete:
                 return
         self.ctl.stop_wardrive(save=False)

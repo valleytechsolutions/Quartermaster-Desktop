@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 
 from quartermaster import config, drive_watch, hardware, radio_helper, recon, tones
 
-from . import __version__, display, enginefit, sensors, theme, wids
+from . import __version__, display, enginefit, popups, sensors, theme, wids
 from .deskwatch import NEW_TYPES
 from .mapsettings import MapsCard
 from .themepicker import AppearanceCard
@@ -616,7 +616,7 @@ class SettingsPage(Page):
 
     def _my_networks(self):
         dlg = MyNetworksEditor(self.ctl.my_networks(), self)
-        if dlg.exec():
+        if popups.run(dlg):
             self.ctl.set_my_networks(dlg.items())
         self.refresh()
 
@@ -682,11 +682,11 @@ class SettingsPage(Page):
         if key in LISTS:
             title, help_text, limit, length = LISTS[key]
             dlg = ListEditor(title, help_text, cfg.get(key, []), limit, length, self)
-            if dlg.exec():
+            if popups.run(dlg):
                 self.ctl.change(key, dlg.items())
         elif key == "recon_categories":
             dlg = CheckEditor("Watch list", list(recon.CATEGORY_LABELS.items()), cfg.get(key, []), self)
-            if dlg.exec():
+            if popups.run(dlg):
                 self.ctl.change(key, dlg.chosen())
         elif key == "drive_alert_types":
             kinds = [(k, drive_watch.NAMES.get(k, k)) for k in drive_watch.TYPES]
@@ -694,7 +694,7 @@ class SettingsPage(Page):
             dlg = CheckEditor("Alert me about", kinds, cfg.get(key, []), self, sounds=sounds,
                               muted=cfg.get("drive_alert_mute", []), player=self.ctl.player,
                               volume=cfg.get("drive_alert_volume", "medium"))
-            if dlg.exec():
+            if popups.run(dlg):
                 self.ctl.change(key, dlg.chosen())
                 self.ctl.change("drive_alert_sounds", {k: c.currentData() for k, c in dlg.tones.items()})
                 self.ctl.change("drive_alert_mute", [k for k, c in dlg.tone_on.items() if not c.isChecked()])

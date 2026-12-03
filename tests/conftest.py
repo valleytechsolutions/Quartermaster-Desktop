@@ -50,6 +50,27 @@ def no_windows_left_running():
             timer.stop()
 
 
+@pytest.fixture(scope="module", autouse=True)
+def windows_go_with_their_test_file():
+    """Once a test file is done, the windows its tests put to rest are deleted. Kept for the whole run they made it
+    slower and slower: every app.setStyleSheet() (a dozen files set one) restyles every widget of every window still
+    alive, and late in a run one call took minutes, which looked like the suite had stalled. Within a file they are
+    kept, for a module's own windows and for calls its tests left waiting."""
+    yield
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance()
+    if app is None:
+        return
+    # What the file's last test left waiting runs first, while its windows are still there.
+    for _ in range(3):
+        app.processEvents()
+    for widget in app.topLevelWidgets():
+        if widget.parent() is None and widget.property("qm_at_rest"):
+            widget.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 @pytest.fixture(autouse=True)
 def _stick_settings_from_defaults():
     """The stick's settings are the process's own (sdrset.current): one test's Controller must not hand the next
@@ -57,3 +78,26 @@ def _stick_settings_from_defaults():
     yield
     from qmdesk import sdrset
     sdrset.load({})
+
+
+# Two kinds of test that only the Linux runs can answer (the app is built for Linux; the Windows job checks that
+# everything else works there and that the package builds):
+#   linux_fonts  "nothing is cut off at 600x960 / 720x720 / 800x480" is measured in the widths of the fonts a Linux
+#                desktop draws with; Windows draws Segoe UI at other widths, so these sizes are checked on Linux.
+#   linux_only   Linux itself: sysfs paths (iio:device0 is not a legal Windows name), touch through the offscreen
+#                platform.
+def pytest_configure(config):
+    config.addinivalue_line("markers", "linux_fonts: fit-on-screen check measured with Linux fonts; skipped on Windows")
+    config.addinivalue_line("markers", "linux_only: needs Linux (sysfs, offscreen touch); skipped on Windows")
+
+
+def pytest_collection_modifyitems(config, items):
+    if os.name != "nt":
+        return
+    fonts = pytest.mark.skip(reason="Fit checks are measured with Linux fonts; run on the Linux and Fedora jobs")
+    linux = pytest.mark.skip(reason="Needs Linux; run on the Linux and Fedora jobs")
+    for item in items:
+        if "linux_fonts" in item.keywords:
+            item.add_marker(fonts)
+        elif "linux_only" in item.keywords:
+            item.add_marker(linux)

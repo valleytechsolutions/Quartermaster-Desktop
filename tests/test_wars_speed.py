@@ -904,6 +904,7 @@ def test_the_wardrive_page_asks_once_a_pan_ends(app, tmp_path):
         ctl.close()
 
 
+@pytest.mark.linux_fonts
 def test_the_key_says_loading_updating_or_how_old_and_fits_a_small_screen(app, tmp_path):
     two_pm = time.mktime((2026, 12, 2, 14, 5, 0, 0, 0, -1))
     clock = [two_pm]

@@ -144,6 +144,7 @@ def test_which_way_up(x, y, z, want):
     assert display.orientation_from(x, y, z, last=None) == want
 
 
+@pytest.mark.linux_only
 def test_accelerometer_from_sysfs(tmp_path):
     dev = tmp_path / "iio:device0"
     dev.mkdir()
@@ -330,6 +331,7 @@ def overflow(page):
     return bad
 
 
+@pytest.mark.linux_fonts
 def test_every_page_fits_every_shape(app, tmp_path):
     from qmdesk import sdrcheck, theme
     from qmdesk.sdrpage import NAME as SDR, TABS
@@ -432,6 +434,7 @@ def test_the_choice_is_kept_between_runs(tmp_path):
     assert Prefs(tmp_path / "new.json")["rotation"] == "system"
 
 
+@pytest.mark.linux_fonts
 def test_card_names_shrink_together_before_they_are_cut(app):
     from qmdesk.widgets import StatCard
     row = Reflow(min_width=100)
@@ -450,6 +453,7 @@ def test_card_names_shrink_together_before_they_are_cut(app):
     row.close()
 
 
+@pytest.mark.linux_fonts
 def test_log_analyzer_fits_every_shape(app, tmp_path):
     """The Logs page with a drive open: every section and view, at every size, nothing cut off."""
     from qmdesk import theme

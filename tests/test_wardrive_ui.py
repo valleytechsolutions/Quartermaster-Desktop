@@ -384,6 +384,7 @@ def test_the_grip_resizes_the_map_and_is_remembered(app, tmp_path):
     again.close()
 
 
+@pytest.mark.linux_fonts
 @pytest.mark.parametrize("size", [(960, 600), (600, 960), (800, 480), (1280, 800)])
 def test_full_screen_map_keeps_the_counters_on_top(app, tmp_path, size):
     from qmdesk import theme

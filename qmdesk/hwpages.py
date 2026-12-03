@@ -418,7 +418,8 @@ class NodesPage(Page):
         box = QMessageBox(QMessageBox.Icon.Question, title, text, parent=self)
         ok = box.addButton(yes, QMessageBox.ButtonRole.AcceptRole)
         box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
-        box.exec()
+        from . import popups
+        popups.run(box)
         return box.clickedButton() is ok
 
     def _toast(self, text, color=theme.GOLD):

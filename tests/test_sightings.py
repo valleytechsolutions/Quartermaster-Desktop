@@ -449,6 +449,7 @@ def test_clusters_are_quick_and_the_same_as_before(app):
     assert [[id(x) for x in g[1]] for g in groups] == [[id(x) for x in g[1]] for g in old]
 
 
+@pytest.mark.linux_fonts
 def test_details_say_what_and_where_and_fit_turned_screens(app, tmp_path):
     from qmdesk import theme
     from qmdesk.sightingspage import pin_tip

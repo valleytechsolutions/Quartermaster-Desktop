@@ -6,6 +6,8 @@ Every sound here is synthesized, sample by sample, so nothing recorded or licens
   that makes a caw sound hoarse, shaped by the formants of a crow's open beak. Three calls, the last one longest.
 - scream: one long "AAAAAAAA", a shouted "ah" held for two and a half seconds, with a voice crack.
 - sonar, klaxon, radar, laser, owl, arcade: see each function.
+- quest, hop, robo: three short 8-bit jingles, written for this app in the style of an old games console's sound chip
+  (pulse, triangle and noise voices). Original tunes: none of them copies a melody or effect from any game.
 
 register() adds them to the engine's tones, so any of them can be picked for any alert kind. No Qt here.
 """
@@ -249,6 +251,128 @@ def arcade_samples(rate=tones.RATE):
     return _unit(np, np.concatenate(parts))
 
 
+# The 8-bit voices: what an old games console's sound chip could play. Two pulse waves with a duty cycle, a triangle
+# with its 16 coarse steps, and noise from a 15-bit shift register.
+
+def _pulse(np, freq, rate, duty=0.5):
+    """A pulse wave following freq (Hz, one value per sample) with the given duty cycle. Shifted so it averages zero,
+    as a speaker hears it: a thin pulse would otherwise push the cone one way for the whole note."""
+    cycles = np.cumsum(np.asarray(freq, dtype=float)) / rate
+    return np.where(cycles % 1.0 < duty, 1.0 - duty, -duty) / max(duty, 1.0 - duty)
+
+
+def _triangle(np, freq, rate):
+    """The stepped triangle of the old chips: 16 levels up and 16 down, which gives it its soft buzz."""
+    cycles = np.cumsum(np.asarray(freq, dtype=float)) / rate
+    tri = 1.0 - 4.0 * np.abs((cycles % 1.0) - 0.5)
+    return np.round(tri * 7.5) / 7.5
+
+
+def _chip_noise(np, n, rate, clock_hz, seed=1):
+    """Noise as the chips made it: a 15-bit shift register clocked at clock_hz, so a lower clock sounds rougher."""
+    reg, out, held, step = 1 + seed, np.empty(n), 1.0, rate / max(1.0, clock_hz)
+    acc = 0.0
+    for i in range(n):
+        acc += 1.0
+        if acc >= step:
+            acc -= step
+            bit = (reg ^ (reg >> 1)) & 1
+            reg = (reg >> 1) | (bit << 14)
+            held = 1.0 if reg & 1 else -1.0
+        out[i] = held
+    return out
+
+
+def _note(np, rate, freq, ms, duty=0.5, decay=0.0, vibrato=0.0):
+    """One pulse note: freq Hz for ms, a falling volume if decay (per second), a wobble of vibrato (a fraction)."""
+    n = int(rate * ms / 1000)
+    t = np.arange(n) / rate
+    track = np.full(n, float(freq)) * (1 + vibrato * np.sin(2 * math.pi * 6.5 * t) * np.minimum(1.0, t / 0.08))
+    return _pulse(np, track, rate, duty) * np.exp(-decay * t) * _fade(np, n, rate, 1.5, 6)
+
+
+def _mix_at(np, out, sound, at, level=1.0):
+    """Add sound into out starting at sample at, cutting whatever runs past the end."""
+    end = min(len(out), at + len(sound))
+    if end > at:
+        out[at:end] += sound[:end - at] * level
+
+
+def quest_samples(rate=tones.RATE):
+    """Quest chime: the "you found something hidden" moment of an old adventure game. Pulse notes climb in fourths
+    (D, G, C, F, B flat) with the second pulse voice playing each one again a beat later as an echo, a triangle holds
+    the root underneath, and a bright high D rings out at the end with a slow shimmer. Written for this app."""
+    np = _np()
+    n = int(rate * 1.45)
+    out = np.zeros(n)
+    step = 0.085
+    climb = (587.33, 783.99, 1046.50, 1396.91, 1864.66)          # D5 G5 C6 F6 B flat 6
+    for i, f in enumerate(climb):
+        note = _note(np, rate, f, 80, duty=0.25 if i % 2 else 0.125, decay=6.0)
+        _mix_at(np, out, note, int(rate * step * i), 0.55)
+        _mix_at(np, out, note, int(rate * (step * i + step * 0.5)), 0.22)          # the echo voice
+    at = int(rate * step * len(climb))
+    ring = _note(np, rate, 2349.32, 1450 - step * len(climb) * 1000 - 10, duty=0.5, decay=2.4, vibrato=0.006)
+    _mix_at(np, out, ring, at, 0.5)
+    _mix_at(np, out, _note(np, rate, 1174.66, len(ring) * 1000 / rate, duty=0.25, decay=2.8), at, 0.3)
+    bass_n = int(rate * 1.4)
+    bass = _triangle(np, np.full(bass_n, 146.83), rate) * _fade(np, bass_n, rate, 4, 200)
+    _mix_at(np, out, bass * np.exp(-1.2 * np.arange(bass_n) / rate), 0, 0.2)
+    return _unit(np, out * _fade(np, n, rate, 1, 40))
+
+
+def hop_samples(rate=tones.RATE):
+    """Pixel hop: an old platform game's hero jumping onto something good. A thin pulse slides up (the jump), lands
+    with a little thump of noise, then bounces up a bright E major arpeggio to a held note that wobbles happily.
+    Written for this app."""
+    np = _np()
+    n = int(rate * 1.05)
+    out = np.zeros(n)
+    jump_n = int(rate * 0.13)
+    t = np.arange(jump_n) / jump_n
+    jump = _pulse(np, 330.0 * (4.0 ** (t ** 0.7)), rate, 0.125) * _fade(np, jump_n, rate, 1, 10)
+    _mix_at(np, out, jump, 0, 0.5)
+    land_n = int(rate * 0.06)
+    land = _chip_noise(np, land_n, rate, 4000, seed=3) * np.exp(-60 * np.arange(land_n) / rate)
+    _mix_at(np, out, land, jump_n, 0.45)
+    at = jump_n + int(rate * 0.035)
+    for f in (659.25, 830.61, 987.77):                         # E5 G sharp 5 B5, quick and bouncy
+        _mix_at(np, out, _note(np, rate, f, 62, duty=0.5, decay=4.0), at, 0.5)
+        _mix_at(np, out, _note(np, rate, f * 2, 62, duty=0.25, decay=8.0), at, 0.18)
+        at += int(rate * 0.068)
+    top_ms = (n - at) / rate * 1000 - 5
+    _mix_at(np, out, _note(np, rate, 1318.51, top_ms, duty=0.25, decay=3.0, vibrato=0.018), at, 0.55)
+    _mix_at(np, out, _triangle(np, np.full(int(rate * top_ms / 1000), 329.63), rate)
+            * _fade(np, int(rate * top_ms / 1000), rate, 3, 120), at, 0.25)
+    return _unit(np, out * _fade(np, n, rate, 1, 30))
+
+
+def robo_samples(rate=tones.RATE):
+    """Robo charge: a robot hero powering up in an old action game. A fast three-note pulse arpeggio whirls higher
+    and higher as it charges, holds at the top for a moment, then fires: a burst of rough noise over a falling square
+    wave. Two quick high blips say it is ready again. Written for this app."""
+    np = _np()
+    n = int(rate * 1.25)
+    out = np.zeros(n)
+    charge_n = int(rate * 0.62)
+    t = np.arange(charge_n) / rate
+    base = 220.0 * (4.0 ** (np.minimum(1.0, t / 0.55)))              # A3 climbing two octaves
+    cycle = np.array([1.0, 1.26, 1.5])[(np.arange(charge_n) // int(rate * 0.024)) % 3]
+    whirl = _pulse(np, base * cycle, rate, 0.25) * (0.35 + 0.65 * np.minimum(1.0, t / 0.5))
+    _mix_at(np, out, whirl * _fade(np, charge_n, rate, 2, 8), 0, 0.5)
+    at = charge_n + int(rate * 0.02)
+    blast_n = int(rate * 0.3)
+    bt = np.arange(blast_n) / rate
+    burst = _chip_noise(np, blast_n, rate, 9000, seed=7) * np.exp(-12 * bt)
+    drop = _pulse(np, 880.0 * (0.12 ** (bt / 0.3)), rate, 0.5) * np.exp(-6 * bt)
+    _mix_at(np, out, (burst * 0.55 + drop * 0.6) * _fade(np, blast_n, rate, 1, 20), at, 1.0)
+    at += blast_n + int(rate * 0.09)
+    for f in (1760.0, 2637.02):                                   # A6, E7
+        _mix_at(np, out, _note(np, rate, f, 55, duty=0.5, decay=5.0), at, 0.45)
+        at += int(rate * 0.085)
+    return _unit(np, out * _fade(np, n, rate, 1, 30))
+
+
 def _crow_array(rate=tones.RATE):
     return _np().asarray(crow_samples(rate), dtype=float)
 
@@ -265,8 +389,11 @@ SYNTHS = {
     "laser": ("Laser", 1, laser_samples),
     "owl": ("Owl", 1, owl_samples),
     "arcade": ("Arcade", 1, arcade_samples),
+    "quest": ("Quest chime", 1, quest_samples),
+    "hop": ("Pixel hop", 1, hop_samples),
+    "robo": ("Robo charge", 1, robo_samples),
 }
-NEW = (SCREAM, "sonar", "klaxon", "radar", "laser", "owl", "arcade")      # shown after the engine's own tones
+NEW = (SCREAM, "sonar", "klaxon", "radar", "laser", "owl", "arcade", "quest", "hop", "robo")      # shown after the engine's own tones
 
 _engine_render = tones.render
 _made = {}
@@ -295,7 +422,7 @@ def register():
     # The segments say nothing to the engine's renderer; render() above makes the sound. They are there so that the
     # tone list hashes to a new folder when a sound changes, and so that a tone has a length to be read.
     lengths = {CROW: 1180, SCREAM: 2500, "sonar": 1900, "klaxon": 1350, "radar": 1600, "laser": 680, "owl": 1800,
-               "arcade": 760}
+               "arcade": 760, "quest": 1450, "hop": 1050, "robo": 1250}
     for key, (label, version, _make) in SYNTHS.items():
         tones.TONES[key] = (label, [(0, 0, lengths[key], key, version, "lin")])
     order = [t for t in tones.ORDER if t not in SYNTHS]

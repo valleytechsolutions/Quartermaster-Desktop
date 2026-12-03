@@ -253,7 +253,7 @@ def test_meshcore_channels_contacts_and_messages(hub):
     assert last["status"] == "delivered" and "2.3 s" in last["detail"]
     # Only contacts can be messaged, and a channel message has room for "<name>: " too.
     ok, why = hub.send(hub.conv_id(radio, "direct", "0a0b0c0d0e0f"), "hello")
-    assert not ok and "contacts" in why
+    assert not ok and "advert" in why
     assert radio.text_room("channel") == lora.MC_TEXT_BYTES - len("Pocket") - 2
     # New radio settings, keeping its repeat setting.
     ok, why = hub.apply(radio.real, freq=869.618, bw=62.5, sf=8, cr=8)

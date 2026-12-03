@@ -740,7 +740,11 @@ class MainWindow(QMainWindow):
         gone = [name for kind, name in changes if kind == "removed"]
         sticks = [name for kind, name in changes if kind == "stick"]
         messages = [name for kind, name in changes if kind == "message"]
-        if added:
+        forged = [name for kind, name in changes if kind == "forged"]
+        if forged:
+            # Someone sends adverts in another node's name: Kismet's MESHCOREBADSIG alert.
+            self.toast("LoRa · %s" % forged[-1], theme.RED, 8)
+        elif added:
             self.toast("Found %s. It is used automatically." % ", ".join(added), theme.GREEN, 5)
         elif gone:
             self.toast("Unplugged: %s" % ", ".join(gone), theme.AMBER, 4)

@@ -49,6 +49,9 @@ import time
 
 from quartermaster import faults, hardware, mesh, meshpackets, wigle
 
+from . import lorapipe, meshdecode
+from .meshdecode import loratap
+
 FORMAT = "quartermaster-lora-1"
 PACKET_GLOB = "quartermaster_*.lora.jsonl"
 PART_PREFIX = ".qmdesk-lora_"
@@ -70,8 +73,8 @@ GONE_AFTER = 3600.0
 GPS_NAME = re.compile(r"gps|gnss|u-blox|quectel|lc29|nmea", re.I)   # a USB product name that says GPS
 LORA_VIDS = frozenset({"239a", "2886", "303a", "1915", "2e8a", "10c4", "1a86", "1209"})
 
-MESHTASTIC, MESHCORE = "meshtastic", "meshcore"
-NETWORK_NAMES = {MESHTASTIC: "Meshtastic", MESHCORE: "MeshCore"}
+MESHTASTIC, MESHCORE, LORAPIPE = "meshtastic", "meshcore", "lorapipe"
+NETWORK_NAMES = {MESHTASTIC: "Meshtastic", MESHCORE: "MeshCore", LORAPIPE: "LoRaPipe"}
 
 # Meshtastic's protobufs (mesh.proto, portnums.proto, config.proto, telemetry.proto): the fields read here.
 PORTS = {1: "text", 3: "position", 4: "nodeinfo", 5: "routing", 6: "admin", 7: "text", 8: "waypoint", 10: "detection",
@@ -144,6 +147,7 @@ SPECIAL_NONCES = (69420, 69421)
 # MeshCore's companion protocol (examples/companion_radio/MyMesh.cpp): the commands sent and the replies read.
 MC_APP_START, MC_SEND_TXT, MC_SEND_CHANNEL_TXT, MC_GET_CONTACTS = 1, 2, 3, 4
 MC_SYNC_NEXT, MC_SET_RADIO, MC_DEVICE_QUERY, MC_GET_CHANNEL = 10, 11, 22, 31
+MC_SEND_ADVERT, MC_SET_NAME, MC_ADD_CONTACT, MC_SET_CHANNEL = 7, 8, 9, 32
 MC_OK, MC_ERR, MC_CONTACTS_START, MC_CONTACT, MC_END_CONTACTS, MC_SELF_INFO, MC_SENT = 0, 1, 2, 3, 4, 5, 6
 MC_CONTACT_MSG, MC_CHANNEL_MSG, MC_NO_MORE, MC_DEVICE_INFO = 7, 8, 10, 13
 MC_CONTACT_MSG3, MC_CHANNEL_MSG3, MC_CHANNEL_INFO = 16, 17, 18
@@ -157,7 +161,10 @@ MC_TEXT_BYTES = 160            # MAX_TEXT_LEN; a channel message also carries "<
 # Asking commands: none of them transmits. They ask the radio what it is, knows, hears and has been sent.
 MC_SAFE = frozenset({MC_APP_START, MC_GET_CONTACTS, MC_DEVICE_QUERY, MC_SYNC_NEXT, MC_GET_CHANNEL})
 # Sent only when you send a message or apply radio settings yourself, on the Messages or Radio tab.
-MC_YOURS = frozenset({MC_SEND_TXT, MC_SEND_CHANNEL_TXT, MC_SET_RADIO})
+MC_YOURS = frozenset({MC_SEND_TXT, MC_SEND_CHANNEL_TXT, MC_SET_RADIO, MC_SEND_ADVERT, MC_SET_NAME, MC_ADD_CONTACT,
+                      MC_SET_CHANNEL})
+MT_LONG_NAME_BYTES, MT_SHORT_NAME_BYTES, MT_CHANNEL_NAME_BYTES = 39, 4, 11
+MC_NAME_BYTES, MC_CHANNEL_NAME_BYTES = 31, 31
 
 STARTING, LISTENING, GONE, FAILED = "starting", "listening", "gone", "failed"
 
@@ -373,6 +380,21 @@ def meshtastic_packet(body, own=None):
             out.update(_telemetry(payload))
         elif port in (1, 7):
             out["length"] = len(payload)
+        # Everything else the packet says (every telemetry kind, traceroutes, neighbours, map reports, waypoints),
+        # read the way LORA Tunnel reads it, for the packet inspector and the node's details.
+        extra = meshdecode.data_details(decoded, source, dest)
+        if extra:
+            richer = meshdecode.packet_of(dict(extra, protocol=MESHTASTIC, decode_status="decoded",
+                                               source_id="!%08x" % source,
+                                               destination_id="!%08x" % (0xFFFFFFFF if dest is None else dest),
+                                               hop_start=hop_start, hop_limit=hop_limit), out["rssi"], out["snr"],
+                                          HW_MODELS)
+            for key in ("details", "telemetry", "neighbors", "firmware_version", "region", "modem_preset",
+                        "packet_id"):
+                if richer.get(key) and key not in out:
+                    out[key] = richer[key]
+            if extra.get("node_position") and "position" not in out and richer.get("position"):
+                out["position"] = richer["position"]
     elif _raw(f, 5) is not None:
         out["kind"] = "encrypted"
     if out["rssi"] is not None and out["snr"] is None:
@@ -418,12 +440,20 @@ def meshtastic_lora(body):
 
 
 def meshtastic_channel(body):
-    """One of the radio's channels: {"index", "name", "role"} (role 1 primary, 2 secondary), None when disabled."""
+    """One of the radio's channels: {"index", "name", "role", "key"} (role 1 primary, 2 secondary; key the AES key in
+    full, b"" for none), None when disabled. The key stays in memory: it decodes raw frames and is never logged."""
     f = _pb(body)
     index, role = _uint(f, 1) or 0, _uint(f, 3) or 0
     if role not in (1, 2) or not 0 <= index < 8:
         return None
-    return {"index": index, "name": _str(_pb(_raw(f, 2)), 3, 12), "role": role}
+    settings = _pb(_raw(f, 2))
+    out = {"index": index, "name": _str(settings, 3, 12), "role": role}
+    psk = _raw(settings, 2)
+    try:
+        out["key"] = meshdecode.decode._key_bytes(bytes(psk or b""), MESHTASTIC) if psk else b""
+    except ValueError:
+        pass
+    return out
 
 
 def meshtastic_inbound(body):
@@ -478,6 +508,27 @@ def lora_admin_packet(raw_lora, own, packet_id, region=None, preset=None, transm
     data = _ev(1, ADMIN_PORT) + _eb(2, admin)
     body = _ef(2, own) + _eb(4, data) + _ef(6, packet_id)
     return frame_meshtastic(_eb(1, body))
+
+
+def admin_packet(admin, own, packet_id):
+    """ToRadio with an AdminMessage for the radio itself."""
+    data = _ev(1, ADMIN_PORT) + _eb(2, admin)
+    return frame_meshtastic(_eb(1, _ef(2, own) + _eb(4, data) + _ef(6, packet_id)))
+
+
+def owner_admin(user_raw, own, long_name, short_name):
+    """AdminMessage set_owner: your long and short name. Every other field of your User (licensed, role, key) is kept
+    as the radio gave it, so that nothing else changes."""
+    keep = b"".join(raw for n, raw in _items(user_raw or b"") if n not in (1, 2, 3))
+    user = _eb(1, ("!%08x" % own).encode()) + _eb(2, long_name.encode("utf-8")) + \
+        _eb(3, short_name.encode("utf-8")) + keep
+    return _eb(32, user)
+
+
+def channel_admin(index, name, key, role):
+    """AdminMessage set_channel: a channel slot with its name and key (role 2 secondary, 0 to delete it)."""
+    settings = _eb(2, key) + (_eb(3, name.encode("utf-8")) if name else b"")
+    return _eb(33, _ev(1, index) + (_eb(2, settings) if role else b"") + _ev(3, role))
 
 
 def frame_meshtastic(payload):
@@ -640,7 +691,7 @@ def meshcore_channel(data):
     secret = bytes(data[34:50])
     if not name and not any(secret):
         return None
-    return {"index": data[1], "name": name or "Channel %d" % data[1]}
+    return {"index": data[1], "name": name or "Channel %d" % data[1], "key": secret}
 
 
 def meshcore_rx(data):
@@ -835,7 +886,8 @@ class Radio:
                 "notice": self.notice}
 
     def channel_list(self):
-        return [dict(c) for _, c in sorted(self.channels.items())]
+        """The radio's channels without their keys: what the page, the logs and the header may hold."""
+        return [{k: v for k, v in c.items() if k != "key"} for _, c in sorted(self.channels.items())]
 
     def can_send(self, kind="channel", ident=None):
         """(True, "") or (False, why not)."""
@@ -908,6 +960,8 @@ class MeshtasticRadio(Radio):
         self.ready = False
         self.lora = None           # meshtastic_lora() of the radio's settings
         self.pending = {}          # packet id: (message token, destination)
+        self.short = ""
+        self.user_raw = b""        # your User as the radio holds it
         self._beat = time.monotonic()
         self._refresh_at = None
         for payload in frames:
@@ -974,6 +1028,7 @@ class MeshtasticRadio(Radio):
             else:
                 self.channels[index] = channel
                 self._name_primary()
+            self.hub.keys_changed()
         if 11 in f:
             queue = _pb(_raw(f, 11))
             result, pid = _int(queue, 1) or 0, _uint(queue, 4)
@@ -986,7 +1041,9 @@ class MeshtasticRadio(Radio):
             if node is not None:
                 if node["node"] == self.own:
                     self.name = node.get("name") or self.name
+                    self.short = node.get("short") or self.short
                     self.model = node.get("hw") or self.model
+                    self.user_raw = _raw(_pb(_raw(f, 4) or b""), 2) or self.user_raw
                 else:
                     self.hub.known(self, node)
         if 2 in f:
@@ -998,12 +1055,33 @@ class MeshtasticRadio(Radio):
             packet = meshtastic_packet(body, own)
             if packet is not None:
                 self.packets += 1
-                self.hub.heard(self, packet)
+                frame = self._frame(body) if packet["kind"] == "encrypted" else None
+                if frame is not None:
+                    # The radio passed on a frame it holds no key for: try every key you hold.
+                    raw, channel = frame
+                    self.hub.heard_raw(self, raw, packet["rssi"], packet["snr"], channel)
+                else:
+                    self.hub.heard(self, packet)
         if _uint(f, 7) == self.nonce:
             self.ready = True
         if _uint(f, 8):
             # The radio restarted: ask again for what it knows.
             self.write(WAKE + want_config(self.nonce))
+
+    def _frame(self, body):
+        """An encrypted MeshPacket as the frame that went over the air, and the channel it came in on."""
+        f = _pb(body)
+        cipher, source = _raw(f, 5), _fixed(f, 1, "<I")
+        if not cipher or not source or self.lora is None:
+            return None
+        dest = _fixed(f, 2, "<I")
+        flags = (_uint(f, 9) or 0) & 7 | (1 << 3 if _uint(f, 10) else 0) | ((_uint(f, 15) or 0) & 7) << 5
+        header = struct.pack("<IIIBBBB", 0xFFFFFFFF if dest is None else dest, source, _fixed(f, 6, "<I") or 0,
+                             flags, (_uint(f, 3) or 0) & 0xFF, 0, 0)
+        channel = {"id": "meshtastic-%s" % self.settings.replace(" · ", "-"), "protocol": MESHTASTIC,
+                   "frequency_hz": 1, "bandwidth_hz": 250000, "spreading_factor": 11, "coding_rate": 5,
+                   "sync_word": lorapipe.MESHTASTIC_SYNC}
+        return header + bytes(cipher), channel
 
     def _name_primary(self):
         for channel in self.channels.values():
@@ -1090,6 +1168,57 @@ class MeshtasticRadio(Radio):
         self.notice = "Settings sent. The radio may restart to use them."
         self._refresh_at = time.monotonic() + 4.0
 
+    def _ready(self):
+        if self.state != LISTENING or self.port is None:
+            raise ValueError("The radio is not connected.")
+        if not self.own:
+            raise ValueError("Still reading the radio's settings.")
+
+    def set_identity(self, long_name, short_name):
+        """Your name on the mesh, as every Meshtastic app shows it, and the 4-letter short name on maps and screens."""
+        self._ready()
+        long_name, short_name = (long_name or "").strip(), (short_name or "").strip()
+        if not long_name or len(long_name.encode("utf-8")) > MT_LONG_NAME_BYTES:
+            raise ValueError("Your name must be 1 to %d bytes." % MT_LONG_NAME_BYTES)
+        if not short_name or len(short_name.encode("utf-8")) > MT_SHORT_NAME_BYTES:
+            raise ValueError("The short name must be 1 to 4 letters.")
+        self.outbox.append(admin_packet(owner_admin(self.user_raw, int(self.own, 16), long_name, short_name),
+                                        int(self.own, 16), random.randint(1, 0xFFFFFFFF)))
+        self.name, self.short = long_name, short_name
+        self.notice = "Name saved on the radio. It tells the mesh when it next announces itself."
+        self._refresh_at = time.monotonic() + 4.0
+
+    def set_channel(self, index, name, key):
+        """Put a channel in slot index (1 to 7; the primary stays as it is), with its name and key."""
+        self._ready()
+        if not 1 <= int(index) <= 7:
+            raise ValueError("Meshtastic radios have 7 channel slots besides the primary one.")
+        name = (name or "").strip()
+        if not name or len(name.encode("utf-8")) > MT_CHANNEL_NAME_BYTES:
+            raise ValueError("A channel name is 1 to %d bytes." % MT_CHANNEL_NAME_BYTES)
+        if len(key) not in (0, 1, 16, 32):
+            raise ValueError("A key is 16 or 32 bytes.")
+        self.outbox.append(admin_packet(channel_admin(int(index), name, bytes(key), 2), int(self.own, 16),
+                                        random.randint(1, 0xFFFFFFFF)))
+        self.channels[int(index)] = {"index": int(index), "name": name, "role": 2,
+                                     "key": meshdecode.decode._key_bytes(bytes(key), MESHTASTIC) if key else b""}
+        self.hub.keys_changed()
+        self.notice = "Channel %s saved on the radio." % name
+        self._refresh_at = time.monotonic() + 4.0
+
+    def remove_channel(self, index):
+        self._ready()
+        if not 1 <= int(index) <= 7:
+            raise ValueError("The primary channel cannot be removed.")
+        self.outbox.append(admin_packet(channel_admin(int(index), "", b"", 0), int(self.own, 16),
+                                        random.randint(1, 0xFFFFFFFF)))
+        self.channels.pop(int(index), None)
+        self.hub.keys_changed()
+        self._refresh_at = time.monotonic() + 4.0
+
+    def free_slot(self):
+        return next((i for i in range(1, 8) if i not in self.channels), None)
+
 
 class MeshCoreRadio(Radio):
     kind = MESHCORE
@@ -1097,7 +1226,8 @@ class MeshCoreRadio(Radio):
                 "channel": {MC_CHANNEL_INFO, MC_ERR}, "sync": {MC_CONTACT_MSG, MC_CHANNEL_MSG, MC_CONTACT_MSG3,
                                                                MC_CHANNEL_MSG3, MC_NO_MORE, MC_ERR},
                 "send_channel": {MC_OK, MC_ERR}, "send_direct": {MC_SENT, MC_ERR}, "radio": {MC_OK, MC_ERR},
-                "self": {MC_SELF_INFO, MC_ERR}}
+                "self": {MC_SELF_INFO, MC_ERR}, "name": {MC_OK, MC_ERR}, "advert": {MC_OK, MC_ERR},
+                "contact": {MC_OK, MC_ERR}, "set_channel": {MC_OK, MC_ERR}}
 
     def __init__(self, path, real, port, hub, product="", frames=(), deframer=None):
         super().__init__(path, real, port, hub, product)
@@ -1194,6 +1324,7 @@ class MeshCoreRadio(Radio):
             if channel is not None:
                 channel["role"] = 1 if channel["index"] == 0 else 2
                 self.channels[channel["index"]] = channel
+                self.hub.keys_changed()
         elif code in (MC_CONTACT_MSG, MC_CHANNEL_MSG, MC_CONTACT_MSG3, MC_CHANNEL_MSG3):
             message = meshcore_message(payload)
             if message is not None:
@@ -1215,11 +1346,21 @@ class MeshCoreRadio(Radio):
             if entry is not None:
                 trip = struct.unpack("<I", payload[5:9])[0] if len(payload) >= 9 else 0
                 self.hub.delivery(entry[0], "delivered", "%.1f s round trip" % (trip / 1000.0) if trip else "")
-        elif code == MC_PUSH_RX_LOG:
-            packet = meshcore_rx(payload)
-            if packet is not None and packet.get("node") != self.own:
+        elif code == MC_PUSH_RX_LOG and len(payload) >= 5:
+            # Every frame the radio heard, raw: decoded here like a LoRaPipe frame, with every key you hold.
+            snr = struct.unpack("<b", payload[1:2])[0] / 4.0
+            rssi = float(struct.unpack("<b", payload[2:3])[0])
+            values = self.radio or {}
+            channel = {"id": "meshcore-%s" % (self.settings or "companion"), "protocol": MESHCORE,
+                       "frequency_hz": int(round(values.get("freq", 0) * 1e6)),
+                       "bandwidth_hz": int(round(values.get("bw", 0) * 1000)), "spreading_factor": values.get("sf", 0),
+                       "coding_rate": values.get("cr", 0), "sync_word": lorapipe.MESHCORE_SYNC}
+            if not (channel["frequency_hz"] and 5 <= channel["spreading_factor"] <= 12 and
+                    5 <= channel["coding_rate"] <= 8):
+                channel.update(frequency_hz=1, bandwidth_hz=125000, spreading_factor=7, coding_rate=5)
+            if not self.public_key or bytes(payload[3:]).find(bytes.fromhex(self.public_key)) < 0:
                 self.packets += 1
-                self.hub.heard(self, packet)
+                self.hub.heard_raw(self, bytes(payload[3:]), rssi, snr, channel)
         if code < 0x80 and self._waiting is not None and code in self.TERMINAL.get(self._waiting[0][0], ()):
             self._finish(code, payload)
 
@@ -1258,15 +1399,30 @@ class MeshCoreRadio(Radio):
             self.notice = "Radio settings saved." if code == MC_OK else "The radio refused the settings: %s." % error
             if code == MC_OK:
                 self._cmd(APP_START, ("self",))   # read them back
+        elif what == "name":
+            self.notice = "Name saved on the radio." if code == MC_OK else "The radio refused the name: %s." % error
+            self._cmd(APP_START, ("self",))
+        elif what == "advert":
+            self.notice = "Announced: nodes in reach now have your name and key." if code == MC_OK else \
+                "The radio could not announce itself: %s." % error
+        elif what == "contact":
+            if code != MC_OK:
+                self.contacts.pop(tag[1], None)
+                self.notice = "The radio could not add that node as a contact: %s." % error
+        elif what == "set_channel":
+            self.notice = ("Channel saved on the radio." if code == MC_OK else
+                           "The radio refused the channel: %s." % error)
+            self._cmd(bytes([MC_GET_CHANNEL, tag[1]]), ("channel", 10 ** 6))   # read it back, and only it
 
     def can_send(self, kind="channel", ident=None):
         if self.state != LISTENING or self.port is None:
             return False, "The radio is not connected."
         if not self.own:
             return False, "Still reading the radio's settings."
-        if kind == "direct" and ident is not None and str(ident)[:12] not in self.contacts:
-            return False, ("MeshCore sends only to the radio's contacts. It adds a node once it hears the node's "
-                           "advert.")
+        if kind == "direct" and ident is not None and str(ident)[:12] not in self.contacts and \
+                not self.hub.public_key_of(MESHCORE, str(ident)):
+            return False, ("MeshCore needs a node's key to message it. It comes with the node's advert: wait until "
+                           "you hear one.")
         if kind == "channel" and ident is not None and (not str(ident).isdigit() or
                                                          int(ident) not in self.channels):
             return False, "The radio no longer has that channel."
@@ -1287,9 +1443,71 @@ class MeshCoreRadio(Radio):
         if kind == "channel":
             self._cmd(bytes([MC_SEND_CHANNEL_TXT, 0, int(ident)]) + stamp + body, ("send_channel", token), True)
         else:
-            self._cmd(bytes([MC_SEND_TXT, 0, 0]) + stamp + bytes.fromhex(str(ident)[:12]) + body,
+            prefix = str(ident)[:12]
+            if prefix not in self.contacts:
+                self.add_contact(self.hub.public_key_of(MESHCORE, prefix))
+            self._cmd(bytes([MC_SEND_TXT, 0, 0]) + stamp + bytes.fromhex(prefix) + body,
                       ("send_direct", token), True)
         return token
+
+    def add_contact(self, public_key):
+        """Make a node heard over the air one of the radio's contacts, so that it can be messaged: its key, name, kind
+        and place, from its signed advert."""
+        node = self.hub.node((MESHCORE, public_key[:16])) or {}
+        key = bytes.fromhex(public_key)
+        kinds = {v: k for k, v in MC_ROLES.items()}
+        place = node.get("position") or (0.0, 0.0)
+        frame = bytes([MC_ADD_CONTACT]) + key + bytes([kinds.get(node.get("role"), 1), 0, 0xFF]) + bytes(64) + \
+            (node.get("name") or "").encode("utf-8")[:31].ljust(32, b"\0") + struct.pack("<I", int(time.time())) + \
+            struct.pack("<ii", int(place[0] * 1e6), int(place[1] * 1e6))
+        self.contacts[public_key[:12]] = node.get("name") or ""
+        self._cmd(frame, ("contact", public_key[:12]), True)
+
+    def set_identity(self, long_name, short_name=None):
+        """Your name on MeshCore (one name, up to 31 bytes), then an advert so that nodes in reach learn it."""
+        if self.state != LISTENING or self.port is None or not self.own:
+            raise ValueError("The radio is not connected.")
+        name = (long_name or "").strip()
+        if not name or len(name.encode("utf-8")) > MC_NAME_BYTES:
+            raise ValueError("Your MeshCore name must be 1 to %d bytes." % MC_NAME_BYTES)
+        self._cmd(bytes([MC_SET_NAME]) + name.encode("utf-8"), ("name",), True)
+        self.name = name
+        self.announce()
+
+    def announce(self, flood=True):
+        """Send your advert: your name and key, so that others can message you. Only when you ask."""
+        if self.state != LISTENING or self.port is None:
+            raise ValueError("The radio is not connected.")
+        self._cmd(bytes([MC_SEND_ADVERT, 1 if flood else 0]), ("advert",), True)
+
+    def set_channel(self, index, name, key):
+        if self.state != LISTENING or self.port is None or not self.own:
+            raise ValueError("The radio is not connected.")
+        limit = self.max_channels or 8
+        if not 0 <= int(index) < limit:
+            raise ValueError("This radio has channel slots 0 to %d." % (limit - 1))
+        name = (name or "").strip()
+        if not name or len(name.encode("utf-8")) > MC_CHANNEL_NAME_BYTES:
+            raise ValueError("A channel name is 1 to %d bytes." % MC_CHANNEL_NAME_BYTES)
+        if len(key) != 16:
+            raise ValueError("MeshCore channel keys are 16 bytes.")
+        self._cmd(bytes([MC_SET_CHANNEL, int(index)]) + name.encode("utf-8").ljust(32, b"\0") + bytes(key),
+                  ("set_channel", int(index)), True)
+        self.channels[int(index)] = {"index": int(index), "name": name, "role": 1 if int(index) == 0 else 2,
+                                     "key": bytes(key)}
+        self.hub.keys_changed()
+
+    def remove_channel(self, index):
+        if self.state != LISTENING or self.port is None:
+            raise ValueError("The radio is not connected.")
+        if int(index) == 0:
+            raise ValueError("Public, the first channel, stays.")
+        self._cmd(bytes([MC_SET_CHANNEL, int(index)]) + bytes(48), ("set_channel", int(index)), True)
+        self.channels.pop(int(index), None)
+        self.hub.keys_changed()
+
+    def free_slot(self):
+        return next((i for i in range(1, self.max_channels or 8) if i not in self.channels), None)
 
     def apply(self, freq=None, bw=None, sf=None, cr=None):
         """New frequency (MHz), bandwidth (kHz), spreading factor and coding rate (5 to 8, for 4/5 to 4/8)."""
@@ -1310,6 +1528,147 @@ class MeshCoreRadio(Radio):
         self.notice = "Settings sent."
 
 
+class LoRaPipeRadio(Radio):
+    """A LoRaPipe radio: raw frames on whatever channel the capture plan says, decoded here with your keys. Listens
+    only: it never transmits, and its settings lapse by themselves five minutes after the last renewal."""
+
+    kind = LORAPIPE
+
+    def __init__(self, path, real, port, hub, product="", version=""):
+        super().__init__(path, real, port, hub, product)
+        self.firmware = version
+        self.model = "LoRaPipe" + (" on %s" % product if product else "")
+        self.transmit = False
+        self.reader = lorapipe.LineReader(port) if port is not None else None
+        self.plan, self.index, self.dwell = [], 0, lorapipe.DEFAULT_DWELL
+        self.channel = None
+        self.renew_at = self.hop_at = 0.0
+        self.hop_started = 0.0
+        self.counts = {}           # channel id: {"packets", "decoded", "last", "best"}
+        self.malformed = self.retunes = self.dropped = 0
+        self._want = None          # (plan, dwell): a new plan from the Capture tab, taken up by the radio's thread
+        self._hop = 0              # +1 / -1: hop by hand
+
+    # Settings, from any thread
+    def configure(self, plan, dwell):
+        plan = [c for c in plan if c is not None]
+        if plan:
+            self._want = (plan, lorapipe.dwell(dwell))
+
+    def hop(self, step=1):
+        self._hop = 1 if step >= 0 else -1
+
+    def info(self):
+        out = super().info()
+        now = time.monotonic()
+        out.update(channel=self.channel.id if self.channel else "", channel_label=self.channel.short if self.channel
+                   else "", channel_settings=self.channel.settings if self.channel else "",
+                   plan=[c.id for c in self.plan], dwell=self.dwell,
+                   hop_in=max(0.0, self.hop_at - now) if len(self.plan) > 1 and self.channel else None,
+                   counts={k: dict(v) for k, v in self.counts.items()}, malformed=self.malformed,
+                   retunes=self.retunes)
+        return out
+
+    # The radio's thread
+    def step(self):
+        want, self._want = self._want, None
+        if want is not None:
+            self.plan, self.dwell = want
+            self.index = 0
+            self._tune(self.plan[0])
+        if not self.plan:
+            want = self.hub.capture_plan()
+            if want:
+                self.plan, self.dwell = want
+                self.index = 0
+                self._tune(self.plan[0])
+            else:
+                time.sleep(0.25)
+                return
+        now = time.monotonic()
+        step, self._hop = self._hop, 0
+        if step and len(self.plan) > 1:
+            self.index = (self.index + step) % len(self.plan)
+            self._tune(self.plan[self.index])
+        elif len(self.plan) > 1 and now >= self.hop_at:
+            self.index = (self.index + 1) % len(self.plan)
+            self._tune(self.plan[self.index])
+        elif now >= self.renew_at:
+            self._tune(self.channel or self.plan[self.index % len(self.plan)])
+        line = self.reader.line(time.monotonic() + 0.25)
+        if line is None:
+            return
+        rx = lorapipe.parse_rxlog(line)
+        if rx is None:
+            if b"RXLOG" in line:
+                self.malformed += 1
+            return
+        _, rssi, snr, raw = rx
+        channel = self.channel
+        count = self.counts.setdefault(channel.id, {"packets": 0, "decoded": 0, "last": None, "best": None})
+        count["packets"] += 1
+        count["last"] = time.time()
+        if count["best"] is None or rssi > count["best"]:
+            count["best"] = rssi
+        self.packets += 1
+        packet = self.hub.heard_raw(self, raw, rssi, snr, channel)
+        if packet is not None and packet.get("status") == "decoded":
+            count["decoded"] += 1
+
+    def _command(self, command, expect):
+        """Send one CLI command and wait for its answer. Commands are built here from checked channels, never typed."""
+        self.write(command.encode("ascii") + b"\r\n")
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and not self._stop.is_set():
+            line = self.reader.line(deadline)
+            if line is None:
+                break
+            if b"RXLOG" in line:
+                self.dropped += 1          # a frame heard while changing channel would be labelled wrongly
+                continue
+            answer = lorapipe.reply_of(line)
+            if answer is None:
+                continue
+            if answer.startswith(("Error", "Unknown", "unknown")):
+                raise ValueError("LoRaPipe refused %s: %s" % (command.split()[0], answer[:60]))
+            if expect in answer:
+                return answer
+        if self._stop.is_set():
+            raise OSError("stopped")
+        raise ValueError("LoRaPipe did not answer %s" % command.split()[0])
+
+    def _tune(self, channel):
+        self._command("rxlog off", "rxlog off")
+        self._command(channel.command(), "OK")
+        # The firmware takes the new settings 2 s after it answers; frames until then belong to the old channel.
+        if self._stop.wait(lorapipe.SETTLE_SECONDS):
+            raise OSError("stopped")
+        self.reader.buf.clear()
+        try:
+            self.port.reset_input_buffer()
+        except Exception:
+            pass
+        self._command("rxlog on", "rxlog on")
+        now = time.monotonic()
+        if channel is not self.channel or now >= self.hop_at:
+            self.hop_started = now
+            self.hop_at = now + self.dwell
+        self.channel = channel
+        self.renew_at = now + lorapipe.RENEW_SECONDS
+        self.retunes += 1
+        self.settings = "%s · %s" % (channel.id, channel.settings)
+        self.error = ""
+
+    def _close(self):
+        port = self.port
+        if port is not None:
+            try:
+                port.write(b"rxlog off\r\n")
+            except Exception:
+                pass
+        super()._close()
+
+
 # What was heard
 class Node:
     """One node, heard here or known from a radio's memory."""
@@ -1326,6 +1685,10 @@ class Node:
         self.position = None                   # (lat, lon, when, altitude) as the node gave it
         self.heard = []                        # [(lat, lon, rssi, when)]: where you were when it was heard
         self.battery = self.voltage = self.temperature = None
+        self.telemetry = {}                    # the latest of every telemetry reading it sent
+        self.firmware = self.region = self.preset = ""   # from a Meshtastic map report
+        self.neighbors = []                    # the nodes it says it hears directly (Meshtastic neighbor info)
+        self.relayed = 0                       # MeshCore packets it passed on to you
         self.radios = set()
 
     @property
@@ -1341,6 +1704,13 @@ class Node:
         for key in ("battery", "voltage", "temperature"):
             if info.get(key) is not None:
                 setattr(self, key, info[key])
+        if isinstance(info.get("telemetry"), dict):
+            self.telemetry.update(info["telemetry"])
+        for key, attr in (("firmware_version", "firmware"), ("region", "region"), ("modem_preset", "preset")):
+            if isinstance(info.get(key), str) and info[key]:
+                setattr(self, attr, info[key][:40])
+        if isinstance(info.get("neighbors"), list):
+            self.neighbors = [str(n)[:16] for n in info["neighbors"][:32]]
         place = info.get("position")
         if place:
             stamp = info.get("last_heard") if info.get("last_heard") else when
@@ -1386,7 +1756,9 @@ class Node:
                 "rssi": self.rssi, "snr": self.snr, "best_rssi": self.best_rssi, "best_snr": self.best_snr,
                 "hops": self.hops, "min_hops": self.min_hops, "position": self.position,
                 "heard": list(self.heard), "strongest": self.strongest(), "battery": self.battery,
-                "voltage": self.voltage, "temperature": self.temperature, "public_key": self.public_key}
+                "voltage": self.voltage, "temperature": self.temperature, "public_key": self.public_key,
+                "telemetry": dict(self.telemetry), "firmware": self.firmware, "region": self.region,
+                "preset": self.preset, "neighbors": list(self.neighbors), "relayed": self.relayed}
 
 
 def _metres(a, b):
@@ -1398,7 +1770,7 @@ def _metres(a, b):
 
 def _stem(path):
     name = Path(path).name
-    for tail in (".wigle.csv", ".mesh.json.gz", ".lora.jsonl"):
+    for tail in (".wigle.csv", ".mesh.json.gz", ".lora.jsonl", ".lora.pcap"):
         if name.endswith(tail):
             return name[:-len(tail)]
     return name
@@ -1416,16 +1788,20 @@ class Segment:
         self.radios = list(radios)
         self.part = self.logs / ("%s%s.jsonl.part" % (PART_PREFIX, self.stem))
         self.journal = self.logs / ("%s%s.mesh.part" % (PART_PREFIX, self.stem))
+        self.pcap = self.logs / ("%s%s.pcap.part" % (PART_PREFIX, self.stem))
         self.lines = 0
+        self.frames = 0
         self._out = None
+        self._pcap = None
         self._journaled = time.monotonic()
 
     def _free_stem(self, epoch):
         serial = 0
         while True:
             stem = _stem(wigle.log_filename(epoch, serial))
-            names = (stem + ".wigle.csv", stem + ".mesh.json.gz", stem + ".lora.jsonl",
-                     "%s%s.jsonl.part" % (PART_PREFIX, stem), "%s%s.mesh.part" % (PART_PREFIX, stem))
+            names = (stem + ".wigle.csv", stem + ".mesh.json.gz", stem + ".lora.jsonl", stem + ".lora.pcap",
+                     "%s%s.jsonl.part" % (PART_PREFIX, stem), "%s%s.mesh.part" % (PART_PREFIX, stem),
+                     "%s%s.pcap.part" % (PART_PREFIX, stem))
             if not any((self.logs / name).exists() for name in names):
                 return stem
             serial += 1
@@ -1433,8 +1809,7 @@ class Segment:
     def final_stem(self):
         if self.drive is not None:
             stem = _stem(self.drive)
-            if not (self.logs / (stem + ".mesh.json.gz")).exists() and \
-                    not (self.logs / (stem + ".lora.jsonl")).exists():
+            if not any((self.logs / (stem + tail)).exists() for tail in (".mesh.json.gz", ".lora.jsonl", ".lora.pcap")):
                 return stem
         return self.stem
 
@@ -1450,6 +1825,17 @@ class Segment:
         self._out.flush()
         self.lines += 1
 
+    def capture(self, frame, packet, when):
+        """One raw frame into the segment's PCAP (LoRaTAP, which Wireshark reads)."""
+        if self._pcap is None:
+            self.logs.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if self.pcap.exists():
+                self.pcap.unlink()
+            self._pcap = loratap.PCAPWriter(self.pcap)
+        self._pcap.append({"timestamp": when, "raw_hex": frame["raw"].hex(), "profile": frame["profile"],
+                           "rssi_dbm": packet.get("rssi"), "snr_db": packet.get("snr") or 0.0, "crc_ok": True})
+        self.frames += 1
+
     def note_radio(self, radio):
         entry = {k: radio.get(k) for k in ("kind", "label", "name", "port", "settings", "firmware")}
         if entry not in self.radios:
@@ -1464,6 +1850,11 @@ class Segment:
                 os.fsync(self._out.fileno())
             except OSError:
                 pass
+        if self._pcap is not None:
+            try:
+                self._pcap.flush()
+            except (OSError, ValueError):
+                pass
         if self.mesh.changed and len(self.mesh):
             mesh.save_journal(self.journal, self.mesh, self.final_stem() + ".mesh.json.gz", now)
 
@@ -1473,6 +1864,12 @@ class Segment:
         if self._out is not None:
             self._out.close()
             self._out = None
+        if self._pcap is not None:
+            self._pcap.close()
+            self._pcap = None
+        if self.pcap.exists():
+            os.replace(self.pcap, self.logs / (stem + ".lora.pcap"))
+            done.append(self.logs / (stem + ".lora.pcap"))
         listened = sorted({r.get("settings") for r in self.radios if r.get("settings")})
         if len(self.mesh) and mesh.write(self.logs / (stem + ".mesh.json.gz"), self.mesh, now, listened):
             done.append(self.logs / (stem + ".mesh.json.gz"))
@@ -1503,6 +1900,7 @@ def recover(logs):
     try:
         journals = sorted(logs.glob(PART_PREFIX + "*.mesh.part"))
         parts = sorted(logs.glob(PART_PREFIX + "*.jsonl.part"))
+        pcaps = sorted(logs.glob(PART_PREFIX + "*.pcap.part"))
     except OSError:
         return done
     names = {}
@@ -1535,6 +1933,17 @@ def recover(logs):
             done.append(target)
         except OSError:
             faults.note("Finishing an earlier LoRa log")
+    for part in pcaps:
+        stem = part.name[len(PART_PREFIX):-len(".pcap.part")]
+        target = logs / (names.get(stem, stem) + ".lora.pcap")
+        if target.exists():
+            target = logs / (stem + ".lora.pcap")
+        try:
+            if not target.exists():
+                os.replace(part, target)
+                done.append(target)
+        except OSError:
+            faults.note("Finishing an earlier LoRa capture")
     return done
 
 
@@ -1561,7 +1970,7 @@ class Hub:
     def __init__(self, logs, gps=None, active_log=None, on_change=None, serial_factory=None,
                  sys_tty=hardware.SYS_TTY, dev=Path("/dev"), by_id=hardware.BY_ID, gps_source=None,
                  clock=time.time, threads=True, enabled=True, max_hdop=None, messages_path=None,
-                 sys_usb=SYS_USB, hosts=(), tcp_factory=TcpPort):
+                 sys_usb=SYS_USB, hosts=(), tcp_factory=TcpPort, capture=None, keys=()):
         self.logs = Path(logs)
         self.gps = gps or (lambda: {"valid": False})
         self.active_log = active_log or (lambda: None)
@@ -1611,6 +2020,14 @@ class Hub:
         self._msg_dirty = False
         self._msg_saved = 0.0
         self._load_messages()
+        # Raw capture (LoRaPipe radios, and the raw frames MeshCore companions pass on)
+        self.capture = {"region": "", "mode": "hop", "channel": "", "dwell": lorapipe.DEFAULT_DWELL}
+        self.capture.update({k: v for k, v in (capture or {}).items() if k in self.capture})
+        self.user_keys = [dict(k) for k in (keys or ()) if isinstance(k, dict)]
+        self._keyring = None
+        self._heard_texts = deque(maxlen=400)   # (network, sender, packet id or text hash): rebroadcasts heard again
+        self.forged = 0                          # MeshCore adverts whose signature does not match their key
+        self.decoded = Counter()                 # decode status: decoded, encrypted, ...
 
     # Life
     def start(self):
@@ -1755,7 +2172,7 @@ class Hub:
             count, after = self._tries.get(real, (0, 0.0))
             if not asked and (count >= len(RETRIES) or now < after):
                 if count >= len(RETRIES):
-                    self._report(real, name, usb_id, product, "No Meshtastic or MeshCore answer after %d tries"
+                    self._report(real, name, usb_id, product, "No Meshtastic, MeshCore or LoRaPipe answer after %d tries"
                                  % count, "none")
                 continue
             if self._factory() is None:
@@ -1767,7 +2184,7 @@ class Hub:
                 report = self.reports.get(real, {})
                 if report.get("state") == "wait":
                     again = RETRIES[min(count, len(RETRIES) - 1)]
-                    self._report(real, name, usb_id, product, "No Meshtastic or MeshCore answer (try %d of %d%s)" % (
+                    self._report(real, name, usb_id, product, "No Meshtastic, MeshCore or LoRaPipe answer (try %d of %d%s)" % (
                         count + 1, len(RETRIES), ", again in %s" % _span(again) if count + 1 < len(RETRIES) else ""),
                         "none")
 
@@ -1808,6 +2225,19 @@ class Hub:
                 answer = MeshCoreRadio.probe(port)
                 if answer is not None:
                     radio = MeshCoreRadio(path, real, port, self, product, *answer)
+                else:
+                    try:
+                        port.reset_input_buffer()
+                    except Exception:
+                        pass
+                    found = lorapipe.probe(port)
+                    if found is not None and found[1]:
+                        radio = LoRaPipeRadio(path, real, port, self, product, found[0])
+                    elif found is not None:
+                        report = self.reports.get(real)
+                        if report is not None:
+                            report.update(state="none", words="A MeshCore repeater or room server (%s): its command "
+                                          "line has no raw capture. Flash LoRaPipe to capture with it." % found[0])
         except (OSError, ValueError):
             radio = None
         if radio is None:
@@ -1977,8 +2407,9 @@ class Hub:
         accuracy = wigle.accuracy_m(fix)
         return fix["latitude"], fix["longitude"], accuracy if accuracy != "" else None
 
-    def heard(self, radio, packet):
-        """A packet heard over the air, from a radio's thread."""
+    def heard(self, radio, packet, frame=None):
+        """A packet heard over the air, from a radio's thread. frame: the raw frame and the channel it came in on
+        ({"raw", "profile"}), for the PCAP, when the radio gave the frame itself."""
         if packet.get("via_mqtt"):
             self.mqtt += 1
             return
@@ -1986,44 +2417,244 @@ class Hub:
             return
         when = self.clock()
         place = self._place(when)
-        record = {"rec": "packet", "t": round(when, 3), "network": packet["network"], "node": packet.get("node") or "",
-                  "name": packet.get("name", ""), "short": packet.get("short", ""), "role": packet.get("role", ""),
-                  "kind": packet.get("kind", "other"), "to": packet.get("to", ""), "channel": packet.get("channel"),
-                  "rssi": packet["rssi"], "snr": packet.get("snr"), "hops": packet.get("hops"),
-                  "lat": round(place[0], 7) if place else None, "lon": round(place[1], 7) if place else None,
-                  "acc": place[2] if place else None, "radio": radio.kind}
+        record = {"rec": "packet", "t": round(when, 3), "network": packet.get("network") or "",
+                  "node": packet.get("node") or "", "name": packet.get("name", ""), "short": packet.get("short", ""),
+                  "role": packet.get("role", ""), "kind": packet.get("kind", "other"), "to": packet.get("to", ""),
+                  "channel": packet.get("channel"), "rssi": packet["rssi"], "snr": packet.get("snr"),
+                  "hops": packet.get("hops"), "lat": round(place[0], 7) if place else None,
+                  "lon": round(place[1], 7) if place else None, "acc": place[2] if place else None,
+                  "radio": radio.kind}
         if packet.get("position"):
             record["node_lat"], record["node_lon"] = packet["position"]
         for key in ("battery", "voltage", "temperature", "length"):
             if packet.get(key) is not None:
                 record[key] = packet[key]
+        if frame is not None:
+            record["ch"] = frame["profile"].get("id", "")
+            record["freq"] = frame["profile"]["frequency_hz"]
+            record["dec"] = packet.get("status", "")
+            record["bytes"] = len(frame["raw"])
+        # What the page shows besides: the inspector's lines, the frame, and text heard on a channel (never logged).
+        shown = dict(record)
+        for key in ("details", "text", "channel_name", "sender", "path", "route", "packet_id", "telemetry",
+                    "neighbors", "public_key", "hw", "bad_signature", "status"):
+            if packet.get(key) not in (None, "", [], {}):
+                shown[key] = packet[key]
+        if frame is not None:
+            shown["raw"] = frame["raw"].hex()
+            shown["settings"] = frame["profile"]
         with self._lock:
             self.total += 1
-            node = self._node(packet["network"], packet.get("node"))
+            node = self._node(record["network"], packet.get("node"))
             if node is not None:
                 node.radios.add(radio.real)
                 node.hear(packet, when, place)
                 if not record["name"] and node.name:
-                    record["name"] = node.name
-            self.packets.append(record)
+                    record["name"] = shown["name"] = node.name
+            if record["network"] == MESHCORE and packet.get("path"):
+                self._credit_relay(packet["path"][-1])
+            self.packets.append(shown)
             if not self.enabled:
                 return
             segment = self._segment(when)
             try:
                 segment.write(record)
+                if frame is not None:
+                    segment.capture(frame, packet, when)
                 if segment.lines >= SEGMENT_LINES:
                     self._rotate(when)
-            except OSError:
+            except (OSError, ValueError):
                 self.error = "Cannot write the LoRa log"
                 faults.note("Writing the LoRa log")
-            if node is not None:
-                engine = {"network": packet["network"], "node": packet["node"], "hops": packet.get("hops"),
+            if node is not None and record["network"] in mesh.NETWORKS:
+                engine = {"network": record["network"], "node": packet["node"], "hops": packet.get("hops"),
                           "via_mqtt": False, "name": node.name, "short_name": node.short, "role": node.role}
-                if packet["network"] == MESHCORE and node.public_key:
+                if record["network"] == MESHCORE and node.public_key:
                     engine["public_key"] = node.public_key
                 if packet.get("position"):
                     engine["position"] = packet["position"]
                 segment.mesh.hear(engine, packet["rssi"], packet.get("snr") or 0.0, when, place)
+
+    def _credit_relay(self, prefix):
+        """The repeater that passed a MeshCore packet on to you is the last hash on its path: credit it, when the hash
+        names exactly one node you know."""
+        prefix = (prefix or "").lower()
+        if not prefix:
+            return
+        found = [n for (network, _), n in self.nodes.items() if network == MESHCORE and n.public_key and
+                 n.public_key.startswith(prefix)]
+        if len(found) == 1:
+            found[0].relayed += 1
+
+    # Raw frames
+    def keyring(self):
+        """The channel keys tried on raw frames: each protocol's public default keys (inside the decoder), the keys you
+        added on the Capture tab, and the channels of every radio plugged in. {"meshtastic": [...], "meshcore": [...]}
+        of {"name", "key" (bytes)}. Never logged."""
+        ring = self._keyring
+        if ring is not None:
+            return ring
+        ring = {MESHTASTIC: [], MESHCORE: []}
+        seen = set()
+        for item in self.user_keys:
+            protocol, name = item.get("protocol"), str(item.get("name") or "").strip()
+            if protocol not in ring or not name:
+                continue
+            try:
+                key = meshdecode.hashtag_secret(name) if item.get("hashtag") else \
+                    meshdecode.key_bytes(item.get("key", ""), protocol)
+            except ValueError:
+                continue
+            if (protocol, name, key) not in seen:
+                seen.add((protocol, name, key))
+                ring[protocol].append({"name": name[:32], "key": key})
+        for radio in list(self.radios.values()):
+            for channel in radio.channels.values():
+                key = channel.get("key")
+                if radio.kind in ring and isinstance(key, bytes) and channel.get("name") and \
+                        (radio.kind, channel["name"], key) not in seen:
+                    seen.add((radio.kind, channel["name"], key))
+                    ring[radio.kind].append({"name": channel["name"][:32], "key": key})
+        self._keyring = ring
+        return ring
+
+    def keys_changed(self, keys=None):
+        """New keys from the Capture tab, or a radio's channels changed: build the ring again on the next frame."""
+        if keys is not None:
+            self.user_keys = [dict(k) for k in keys if isinstance(k, dict)]
+        self._keyring = None
+
+    def heard_raw(self, radio, raw, rssi, snr, channel):
+        """A raw frame a radio heard on channel (a lorapipe.Channel, or a profile dict with "protocol"). It is decoded
+        with the key ring, put on the map and logged, and the frame itself goes to the PCAP. Returns the packet."""
+        profile = channel.profile() if hasattr(channel, "profile") else dict(channel)
+        protocol = profile.get("protocol")
+        ring = self.keyring()
+        result = meshdecode.decode_packet(bytes(raw), {"protocol": protocol}, meshtastic_keys=ring[MESHTASTIC],
+                                          meshcore_keys=ring[MESHCORE])
+        packet = meshdecode.packet_of(result, rssi, snr, HW_MODELS)
+        if not packet.get("network") and protocol in (MESHTASTIC, MESHCORE):
+            # A frame that does not parse: kept, counted and named by its header where it has one.
+            packet["network"] = protocol
+            packet["kind"] = MC_KINDS.get((raw[0] >> 2) & 15, "other") if protocol == MESHCORE and raw else "malformed"
+            packet["details"] = [("Frame", "does not parse as %s" % NETWORK_NAMES[protocol])]
+        self.decoded[packet.get("status") or "raw"] += 1
+        if packet.get("network") == MESHTASTIC and packet.get("node") and radio.kind != MESHTASTIC:
+            self._own_heard(packet)
+        if packet.get("bad_signature"):
+            self.forged += 1
+            self.on_change("forged", "A MeshCore advert with a forged signature")
+        self.heard(radio, packet, {"raw": bytes(raw), "profile": profile})
+        if packet.get("text") and radio.kind == LORAPIPE and packet.get("to") in ("broadcast", ""):
+            self._overheard(radio, packet)
+        return packet
+
+    def _own_heard(self, packet):
+        """A frame of your own Meshtastic radio, heard again by a LoRaPipe radio: a node passed your message on."""
+        try:
+            pid = int(packet.get("packet_id") or "0", 16)
+        except ValueError:
+            return
+        for other in list(self.radios.values()):
+            entry = getattr(other, "pending", {}).get(pid) if other.own == packet["node"] else None
+            if entry is not None and (packet.get("hops") or 0) > 0:
+                other.relays = getattr(other, "relays", Counter())
+                other.relays[pid] += 1
+                self.delivery(entry[0], "relayed", "heard relayed ×%d" % other.relays[pid])
+
+    def _overheard(self, radio, packet):
+        """Text a LoRaPipe radio decoded on a channel you hold the key to: shown in Messages, once however many
+        repeaters pass it on, and never written to the packet log."""
+        network = packet["network"]
+        who = packet.get("node") or packet.get("sender_prefix") or packet.get("sender") or ""
+        mark = (network, who, packet.get("packet_id") or packet["text"])
+        if mark in self._heard_texts:
+            return
+        self._heard_texts.append(mark)
+        name = packet.get("sender") or packet.get("name") or self._sender_name(network, packet.get("node"))
+        ident = "%s/%s" % (network, packet.get("channel_name") or "?")
+        with self._lock:
+            conv = self.conv_id(radio, "heard", ident)
+            self._add_message({"t": round(self.clock(), 3), "conv": conv, "dir": "in", "from": packet.get("node") or "",
+                               "name": name or "", "text": packet["text"][:400], "rssi": packet.get("rssi"),
+                               "snr": packet.get("snr"), "hops": packet.get("hops"), "status": "received",
+                               "detail": ""})
+            self.unread[conv] += 1
+
+    def capture_plan(self):
+        """(channels, dwell seconds) for LoRaPipe radios, or None until a region is picked."""
+        region = self.capture.get("region")
+        if region not in lorapipe.REGIONS:
+            return None
+        mode = self.capture.get("mode") if self.capture.get("mode") in lorapipe.MODES else "hop"
+        chosen = None
+        if self.capture.get("channel"):
+            try:
+                chosen = lorapipe.parse(self.capture["channel"], region)
+            except ValueError:
+                chosen = None
+        if mode == "lock" and chosen is None:
+            chosen = lorapipe.default_channel(region)
+        plan = lorapipe.hop_list(region, mode, chosen)
+        return (plan, lorapipe.dwell(self.capture.get("dwell"))) if plan else None
+
+    def set_capture(self, **settings):
+        """New capture settings from the Capture tab (region, mode, channel, dwell): every LoRaPipe radio retunes.
+        (True, "") or (False, why not)."""
+        new = dict(self.capture)
+        new.update({k: v for k, v in settings.items() if k in new})
+        if new["region"] and new["region"] not in lorapipe.REGIONS:
+            return False, "Unknown region."
+        if new["mode"] not in lorapipe.MODES:
+            return False, "Unknown capture mode."
+        if new["channel"]:
+            try:
+                new["channel"] = lorapipe.parse(new["channel"], new["region"]).id
+            except ValueError as exc:
+                return False, str(exc)
+        new["dwell"] = lorapipe.dwell(new["dwell"])
+        self.capture = new
+        plan = self.capture_plan()
+        if plan:
+            for radio in list(self.radios.values()):
+                if radio.kind == LORAPIPE:
+                    radio.configure(*plan)
+        return True, ""
+
+    def export(self, folder=None):
+        """nodes.csv, packets.csv and nodes.kml of this run, in the logs folder's lora-exports. Returns the paths."""
+        from . import loraexport
+        with self._lock:
+            segment = self.segment
+            if segment is not None and segment._out is not None:
+                segment._out.flush()
+            logs = [p for p in self.written if str(p).endswith(".lora.jsonl")]
+            if segment is not None:
+                logs.append(segment.part)
+        return loraexport.export(self.rows(), logs, folder or self.logs / "lora-exports")
+
+    def activity(self, seconds=120, now=None):
+        """Packets of the last two minutes, a bar a second: [(rssi of the strongest, count, decoded)]."""
+        now = self.clock() if now is None else now
+        bars = [[None, 0, 0] for _ in range(seconds)]
+        with self._lock:
+            for p in reversed(self.packets):
+                age = int(now - p["t"])
+                if age >= seconds:
+                    break
+                if age < 0:
+                    continue
+                bar = bars[seconds - 1 - age]
+                bar[1] += 1
+                bar[2] += p.get("dec", "decoded") == "decoded" or "dec" not in p
+                if bar[0] is None or p["rssi"] > bar[0]:
+                    bar[0] = p["rssi"]
+        return [tuple(b) for b in bars]
+
+    def hop(self, step=1):
+        for radio in list(self.radios.values()):
+            if radio.kind == LORAPIPE:
+                radio.hop(step)
 
     # Logs
     def _segment(self, when):
@@ -2075,7 +2706,7 @@ class Hub:
                     "placed": placed, "packets": self.total, "mqtt": self.mqtt, "error": self.error,
                     "logging": segment.final_stem() if segment is not None else "",
                     "lines": segment.lines if segment is not None else 0,
-                    "unread": sum(self.unread.values()), "messages": len(self.messages),
+                    "unread": self.unread_count(), "messages": len(self.messages),
                     "sticks": [dict(s) for s in self.sticks], "daemon": dict(self.daemon),
                     "hosts": list(self.hosts), "host_errors": dict(self.host_errors),
                     "ports": sorted((dict(r) for r in self.reports.values()), key=lambda r: r["port"])}
@@ -2107,6 +2738,94 @@ class Hub:
             return False, str(exc)
         return True, ""
 
+    # You on the mesh: your name, your channels
+    def public_key_of(self, network, prefix):
+        """The full public key of a node whose id or key starts with prefix, when exactly one is known."""
+        prefix = (prefix or "").lower()
+        if not prefix:
+            return ""
+        with self._lock:
+            found = {n.public_key for (net, _), n in self.nodes.items() if net == network and n.public_key and
+                     (n.public_key.startswith(prefix) or n.id.startswith(prefix))}
+        return found.pop() if len(found) == 1 else ""
+
+    def _act(self, real, method, *args):
+        radio = self.radios.get(real)
+        if radio is None:
+            return False, "That radio is not plugged in."
+        if not hasattr(radio, method):
+            return False, "%s radios cannot do that." % NETWORK_NAMES.get(radio.kind, "These")
+        try:
+            getattr(radio, method)(*args)
+        except (ValueError, TypeError, OSError) as exc:
+            return False, str(exc)
+        return True, ""
+
+    def set_identity(self, real, long_name, short_name=""):
+        """Your name (and Meshtastic short name) on one radio: (True, "") or (False, why not)."""
+        return self._act(real, "set_identity", long_name, short_name)
+
+    def announce(self, real):
+        return self._act(real, "announce")
+
+    def set_radio_channel(self, real, index, name, key):
+        return self._act(real, "set_channel", index, name, key)
+
+    def remove_radio_channel(self, real, index):
+        return self._act(real, "remove_channel", index)
+
+    def channel_key(self, real, index):
+        """A channel's key as base64, to share with the people you talk to on it. "" when there is none."""
+        radio = self.radios.get(real)
+        channel = radio.channels.get(int(index)) if radio is not None else None
+        key = channel.get("key") if channel else None
+        if not isinstance(key, bytes):
+            return ""
+        if radio.kind == MESHTASTIC and key == meshdecode.DEFAULT_MESHTASTIC_KEY:
+            return "AQ=="
+        return meshdecode.key_text(key) if key else ""
+
+    def channel_security(self, real, index):
+        """How private a channel of one radio is, in words: "default key", "no encryption", "hashtag", "private
+        key"... The key itself never leaves the hub but through channel_key."""
+        radio = self.radios.get(real)
+        channel = radio.channels.get(int(index)) if radio is not None else None
+        key = channel.get("key") if channel else None
+        if not isinstance(key, bytes):
+            return ""
+        if not key:
+            return "no encryption"
+        if radio.kind == MESHTASTIC:
+            if key == meshdecode.DEFAULT_MESHTASTIC_KEY:
+                return "default key (anyone on the preset can read it)"
+            if len(key) == 16 and key[:-1] == meshdecode.DEFAULT_MESHTASTIC_KEY[:-1]:
+                return "simple key (easy to guess)"
+            return "private key, AES-%d" % (len(key) * 8)
+        if key == meshdecode.PUBLIC_MESHCORE_KEY:
+            return "public key (anyone can read it)"
+        if channel.get("name", "").startswith("#") and key == meshdecode.hashtag_secret(channel["name"]):
+            return "hashtag channel (anyone who knows the name can read it)"
+        return "private key"
+
+    def identities(self):
+        """Every radio you can message from, with how it calls you: [{"real", "kind", "label", "name", "short",
+        "region", "preset", "transmit", "can_name", "max_name", "channels"}]."""
+        out = []
+        with self._lock:
+            radios = [r for r in self.radios.values() if r.kind in (MESHTASTIC, MESHCORE)]
+        for radio in sorted(radios, key=lambda r: (r.kind, r.real)):
+            cfg = getattr(radio, "lora", None) or {}
+            out.append({"real": radio.real, "kind": radio.kind, "label": radio.label, "name": radio.name,
+                        "short": getattr(radio, "short", ""), "own": radio.own or "",
+                        "region": cfg.get("region", "") if radio.kind == MESHTASTIC else "",
+                        "region_code": cfg.get("region_code"), "preset": cfg.get("preset", ""),
+                        "preset_code": cfg.get("preset_code"),
+                        "transmit": radio.transmit, "settings": radio.settings, "ready": bool(radio.own),
+                        "max_name": MT_LONG_NAME_BYTES if radio.kind == MESHTASTIC else MC_NAME_BYTES,
+                        "channels": radio.channel_list(), "free": radio.free_slot() if hasattr(radio, "free_slot")
+                        else None, "notice": radio.notice})
+        return out
+
     # Messages
     MESSAGE_LIMIT = 3000
     ORDER = {"sending": 0, "sent": 1, "relayed": 2, "heard": 3, "unconfirmed": 3, "delivered": 4, "failed": 4,
@@ -2121,7 +2840,7 @@ class Hub:
     @staticmethod
     def parse_conv(conv):
         parts = str(conv).split(":", 3)
-        if len(parts) != 4 or parts[0] not in NETWORK_NAMES or parts[2] not in ("channel", "direct"):
+        if len(parts) != 4 or parts[0] not in NETWORK_NAMES or parts[2] not in ("channel", "direct", "heard"):
             return None
         return parts
 
@@ -2166,6 +2885,8 @@ class Hub:
         if parts is None:
             return False, "Pick a channel or a node to message."
         network, own, kind, ident = parts
+        if kind == "heard":
+            return False, "This channel was overheard by a radio that only listens."
         text = (text or "").strip()
         if not text:
             return False, "Type a message first."
@@ -2210,6 +2931,12 @@ class Hub:
         with self._lock:
             return [dict(m) for m in self.messages if m["conv"] == conv][-limit:]
 
+    def unread_count(self):
+        """Messages for you or on your channels not read yet. What a listen-only radio overheard is not counted: it
+        has its own count in the list."""
+        with self._lock:
+            return sum(n for conv, n in self.unread.items() if ":heard:" not in conv)
+
     def mark_read(self, conv):
         with self._lock:
             self.unread.pop(conv, None)
@@ -2236,20 +2963,24 @@ class Hub:
         """Every conversation: each plugged-in radio's channels, then the direct ones, newest first."""
         with self._lock:
             out, seen = [], set()
-            last, count = {}, Counter()
+            last, count, preview = {}, Counter(), {}
             for m in self.messages:
                 last[m["conv"]] = m["t"]
                 count[m["conv"]] += 1
+                preview[m["conv"]] = m
             radios = sorted((r for r in self.radios.values() if r.own), key=lambda r: (r.kind, r.real))
             for radio in radios:
                 for channel in radio.channel_list():
                     conv = self.conv_id(radio, "channel", channel["index"])
                     seen.add(conv)
                     ok, why = radio.can_send("channel", str(channel["index"]))
-                    out.append({"id": conv, "kind": "channel", "label": "# " + channel["name"],
+                    name = channel["name"] or "Channel %d" % channel["index"]
+                    out.append({"id": conv, "kind": "channel", "label": name if name.startswith("#") else "# " + name,
                                 "network": radio.kind, "radio": radio.label, "live": True, "can_send": ok,
                                 "why": why, "unread": self.unread.get(conv, 0), "last": last.get(conv),
-                                "count": count.get(conv, 0), "room": self._room(radio, "channel")})
+                                "count": count.get(conv, 0), "room": self._room(radio, "channel"),
+                                "index": channel["index"], "real": radio.real,
+                                "preview": self._preview(preview.get(conv))})
             directs = [c for c in set(last) | set(self.opened) if c not in seen]
             for conv in directs:
                 parts = self.parse_conv(conv)
@@ -2261,17 +2992,52 @@ class Hub:
                     label = self.opened.get(conv) or self._sender_name(network, ident) or \
                         ("!" + ident if network == MESHTASTIC else ident[:8])
                     label = "@ " + label
+                elif kind == "heard":
+                    # "<network>/<channel name>": a channel a LoRaPipe radio overheard
+                    heard_net, _, name = ident.partition("/")
+                    network = heard_net if heard_net in NETWORK_NAMES else network
+                    name = name or "channel"
+                    label = name if name.startswith("#") else "# " + name
                 else:
                     label = "# channel %s" % ident
-                ok, why = radio.can_send(kind, ident) if radio is not None else (False, "That radio is not plugged in.")
+                if kind == "heard":
+                    ok, why = False, ("Overheard by a radio that only listens. To talk on this channel, add it to "
+                                      "your Meshtastic or MeshCore radio under Channels.")
+                elif radio is not None:
+                    ok, why = radio.can_send(kind, ident)
+                else:
+                    ok, why = False, "That radio is not plugged in."
                 out.append({"id": conv, "kind": kind, "label": label, "network": network,
                             "radio": radio.label if radio is not None else "radio not plugged in",
                             "live": radio is not None, "can_send": ok, "why": why,
                             "unread": self.unread.get(conv, 0), "last": last.get(conv),
-                            "count": count.get(conv, 0), "room": self._room(radio, kind)})
+                            "count": count.get(conv, 0), "room": self._room(radio, kind),
+                            "index": None, "real": radio.real if radio is not None else "",
+                            "preview": self._preview(preview.get(conv))})
             channels = [c for c in out if c["kind"] == "channel" and c["live"]]
             rest = sorted((c for c in out if c not in channels), key=lambda c: -(c["last"] or 9e12))
             return channels + rest
+
+    @staticmethod
+    def _preview(message):
+        """The last line of a conversation, for the list: (who, text, when)."""
+        if message is None:
+            return None
+        who = "You" if message["dir"] == "out" else (message.get("name") or message.get("from") or "")[:24]
+        return who, " ".join(message["text"].split())[:90], message["t"]
+
+    def forget_conversation(self, conv):
+        """Delete a direct or overheard conversation from this computer. A radio's channel stays (remove it under
+        Channels); its messages go."""
+        parts = self.parse_conv(conv)
+        if parts is None:
+            return False
+        with self._lock:
+            self.messages = [m for m in self.messages if m["conv"] != conv]
+            self.unread.pop(conv, None)
+            self.opened.pop(conv, None)
+            self._msg_dirty = True
+        return True
 
     @staticmethod
     def _room(radio, kind):
@@ -2346,9 +3112,40 @@ class DemoRadio(Radio):
         self.lora = {"region": "US", "preset": "LongFast", "transmit": True, "region_code": 1, "preset_code": 0,
                      "hop_limit": 3, "tx_power": 0, "raw": b""}
         self.settings, self.transmit = "US · LongFast", True
-        self.channels = {0: {"index": 0, "name": "LongFast", "role": 1}, 1: {"index": 1, "name": "Town", "role": 2}}
+        self.channels = {0: {"index": 0, "name": "LongFast", "role": 1, "key": meshdecode.DEFAULT_MESHTASTIC_KEY},
+                         1: {"index": 1, "name": "Town", "role": 2, "key": bytes(range(16, 32))}}
         self.firmware = "2.7.15 (demo)"
+        self.short = "QMD"
         self._later = []
+
+    def set_identity(self, long_name, short_name):
+        long_name, short_name = (long_name or "").strip(), (short_name or "").strip()
+        if not long_name or len(long_name.encode("utf-8")) > MT_LONG_NAME_BYTES:
+            raise ValueError("Your name must be 1 to %d bytes." % MT_LONG_NAME_BYTES)
+        if not short_name or len(short_name.encode("utf-8")) > MT_SHORT_NAME_BYTES:
+            raise ValueError("The short name must be 1 to 4 letters.")
+        self.name, self.short = long_name, short_name
+        self.notice = "Name saved on the radio. It tells the mesh when it next announces itself."
+
+    def set_channel(self, index, name, key):
+        if not 1 <= int(index) <= 7:
+            raise ValueError("Meshtastic radios have 7 channel slots besides the primary one.")
+        name = (name or "").strip()
+        if not name or len(name.encode("utf-8")) > MT_CHANNEL_NAME_BYTES:
+            raise ValueError("A channel name is 1 to %d bytes." % MT_CHANNEL_NAME_BYTES)
+        self.channels[int(index)] = {"index": int(index), "name": name, "role": 2,
+                                     "key": meshdecode.decode._key_bytes(bytes(key), MESHTASTIC) if key else b""}
+        self.hub.keys_changed()
+        self.notice = "Channel %s saved on the radio." % name
+
+    def remove_channel(self, index):
+        if not 1 <= int(index) <= 7:
+            raise ValueError("The primary channel cannot be removed.")
+        self.channels.pop(int(index), None)
+        self.hub.keys_changed()
+
+    def free_slot(self):
+        return next((i for i in range(1, 8) if i not in self.channels), None)
 
     def can_send(self, kind="channel", ident=None):
         if not self.lora["transmit"]:
@@ -2379,6 +3176,131 @@ class DemoRadio(Radio):
         self.notice = "Settings sent. The radio may restart to use them."
 
 
+class DemoCore(Radio):
+    """The demo's MeshCore companion: Public and a hashtag channel, a name, and adverts when you ask."""
+
+    kind = MESHCORE
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.state, self.own = LISTENING, "c0ffee11d00d4b1d"
+        self.public_key = self.own + "5a" * 24
+        self.name = "QM Rover"
+        self.model = "Elecrow ThinkNode M1 (demo)"
+        self.radio = {"freq": 910.525, "bw": 62.5, "sf": 7, "cr": 5}
+        self.settings, self.transmit = "910.525 MHz · 62.5 kHz · SF7 · CR4/5", True
+        self.firmware = "v1.11.0 (demo)"
+        self.channels = {0: {"index": 0, "name": "Public", "role": 1, "key": meshdecode.PUBLIC_MESHCORE_KEY},
+                         1: {"index": 1, "name": "#wardrive", "role": 2,
+                             "key": meshdecode.hashtag_secret("#wardrive")}}
+        self.max_channels = 8
+        self.adverts = 0
+        self._later = []
+
+    def can_send(self, kind="channel", ident=None):
+        if kind == "channel" and ident is not None and (not str(ident).isdigit() or int(ident) not in self.channels):
+            return False, "The radio no longer has that channel."
+        return True, ""
+
+    def text_room(self, kind):
+        if kind == "channel":
+            return max(20, MC_TEXT_BYTES - len(self.name.encode("utf-8")) - 2)
+        return MC_TEXT_BYTES
+
+    def send_text(self, token, kind, ident, text):
+        self._later.append((time.monotonic() + 1.5, token, "heard" if kind == "channel" else "delivered"))
+        return token
+
+    settle = DemoRadio.settle
+
+    def set_identity(self, long_name, short_name=None):
+        name = (long_name or "").strip()
+        if not name or len(name.encode("utf-8")) > MC_NAME_BYTES:
+            raise ValueError("Your MeshCore name must be 1 to %d bytes." % MC_NAME_BYTES)
+        self.name = name
+        self.announce()
+
+    def announce(self, flood=True):
+        self.adverts += 1
+        self.notice = "Advert sent: nodes in reach now know you as %s." % self.name
+
+    def set_channel(self, index, name, key):
+        if not 0 <= int(index) < self.max_channels:
+            raise ValueError("This radio has channel slots 0 to %d." % (self.max_channels - 1))
+        name = (name or "").strip()
+        if not name or len(name.encode("utf-8")) > MC_CHANNEL_NAME_BYTES:
+            raise ValueError("A channel name is 1 to %d bytes." % MC_CHANNEL_NAME_BYTES)
+        if len(key) != 16:
+            raise ValueError("MeshCore channel keys are 16 bytes.")
+        self.channels[int(index)] = {"index": int(index), "name": name, "role": 2, "key": bytes(key)}
+        self.hub.keys_changed()
+
+    def remove_channel(self, index):
+        if int(index) == 0:
+            raise ValueError("Public, the first channel, stays.")
+        self.channels.pop(int(index), None)
+        self.hub.keys_changed()
+
+    def free_slot(self):
+        return next((i for i in range(1, self.max_channels) if i not in self.channels), None)
+
+    def apply(self, freq=None, bw=None, sf=None, cr=None):
+        self.radio.update({k: v for k, v in (("freq", freq), ("bw", bw), ("sf", sf), ("cr", cr)) if v is not None})
+        r = self.radio
+        self.settings = "%.3f MHz · %g kHz · SF%d · CR4/%d" % (r["freq"], r["bw"], r["sf"], r["cr"])
+        self.notice = "Settings sent."
+
+
+class DemoPipe(LoRaPipeRadio):
+    """The demo's LoRaPipe radio: real frames of a made-up neighbourhood, on whatever channel the plan says."""
+
+    def __init__(self, hub, base, seed=11):
+        super().__init__("/dev/demo-pipe", "/dev/ttyACM8", None, hub, "Heltec V3 (demo)", "v1.9.1 (Build: demo)")
+        from .meshdecode import synth
+        self.synth = synth.Synth(random.Random(seed), base)
+        self.state = LISTENING
+
+    def _tune(self, channel):
+        now = time.monotonic()
+        if channel is not self.channel or now >= self.hop_at:
+            self.hop_started, self.hop_at = now, now + self.dwell
+        self.channel, self.renew_at = channel, now + lorapipe.RENEW_SECONDS
+        self.retunes += 1
+        self.settings = "%s · %s" % (channel.id, channel.settings)
+
+    def tick(self, rnd):
+        """One step of the demo: hop when it is time, and now and then a frame."""
+        if not self.plan:
+            want = self.hub.capture_plan()
+            if not want:
+                return
+            self.plan, self.dwell = want
+            self._tune(self.plan[0])
+        want, self._want = self._want, None
+        if want is not None:
+            self.plan, self.dwell = want
+            self.index = 0
+            self._tune(self.plan[0])
+        step, self._hop = self._hop, 0
+        if (step or time.monotonic() >= self.hop_at) and len(self.plan) > 1:
+            self.index = (self.index + (step or 1)) % len(self.plan)
+            self._tune(self.plan[self.index])
+        channel = self.channel
+        if channel.protocol not in (MESHTASTIC, MESHCORE) or rnd.random() > 0.8:
+            return
+        label = next((p[1] for p in lorapipe.PRESETS if channel.id.endswith("-" + p[0])), "LongFast")
+        raw = self.synth.next(channel.protocol, label if channel.protocol == MESHTASTIC else "")
+        rssi = float(rnd.randint(-124, -78))
+        count = self.counts.setdefault(channel.id, {"packets": 0, "decoded": 0, "last": None, "best": None})
+        count["packets"] += 1
+        count["last"] = time.time()
+        count["best"] = rssi if count["best"] is None else max(count["best"], rssi)
+        self.packets += 1
+        packet = self.hub.heard_raw(self, raw, rssi, round(rnd.uniform(-14, 9), 2), channel)
+        if packet.get("status") == "decoded":
+            count["decoded"] += 1
+
+
 class DemoLora:
     """A made-up town mesh for the demo and the pictures: nodes around the demo streets, heard as the car passes."""
 
@@ -2387,7 +3309,7 @@ class DemoLora:
              ("Garden Sensor", "GRDN", "SENSOR"), ("Fire Stn 4", "FS4", "ROUTER"), ("Corner Cafe", "CAFE", "CLIENT"),
              ("Ridge Repeater", "", "REPEATER"), ("North Room", "", "ROOM_SERVER"), ("Jo's Companion", "", "COMPANION"))
 
-    def __init__(self, hub, gps, seed=7):
+    def __init__(self, hub, gps, seed=7, pipe=True, core=True):
         rnd = random.Random(seed)
         self.hub, self.gps = hub, gps
         lats = [p[0] for p in gps.path]
@@ -2405,8 +3327,18 @@ class DemoLora:
         self.radio.model = "Heltec V3 (demo)"
         self.radio.name = "Quartermaster demo"
         hub.radios[self.radio.real] = self.radio
+        self.core = None
+        if core:
+            self.core = DemoCore("/dev/demo-core", "/dev/ttyACM7", None, hub, "ThinkNode M1 (demo)")
+            hub.radios[self.core.real] = self.core
         self._stop = threading.Event()
         self._rnd = rnd
+        self.pipe = None
+        if pipe:
+            self.pipe = DemoPipe(hub, (sum(lats) / len(lats), sum(lons) / len(lons)))
+            hub.radios[self.pipe.real] = self.pipe
+            if not hub.capture.get("region"):
+                hub.capture["region"] = "US"
         for node in self.nodes[:3]:
             info = dict(node, last_heard=time.time() - 3600)
             if node["shares"]:
@@ -2424,6 +3356,14 @@ class DemoLora:
                     hub._add_message({"t": round(time.time() - ago_s, 3), "conv": conv, "dir": "in",
                                       "from": node["node"], "name": node["name"], "text": text, "rssi": -101.0,
                                       "snr": 2.5, "hops": 1, "status": "received", "detail": ""})
+                    hub._msg_dirty = False
+            if self.core is not None:
+                jo = self.nodes[11]
+                conv = hub.conv_id(self.core, "channel", 1)
+                with hub._lock:
+                    hub._add_message({"t": round(time.time() - 420, 3), "conv": conv, "dir": "in", "from": jo["node"],
+                                      "name": jo["name"], "text": "Ridge repeater is busy tonight, 40 adverts an hour.",
+                                      "rssi": -104.0, "snr": 1.25, "hops": 2, "status": "received", "detail": ""})
                     hub._msg_dirty = False
 
     def start(self):
@@ -2458,6 +3398,11 @@ class DemoLora:
             self.hub.heard(self.radio, packet)
         self._steps += 1
         self.radio.settle(self._rnd)
+        if self.core is not None:
+            self.core.settle(self._rnd)
+        if self.pipe is not None:
+            for _ in range(2):
+                self.pipe.tick(self._rnd)
         if self._steps % 40 == 0:
             node = self._rnd.choice([n for n in self.nodes if n["network"] == MESHTASTIC])
             text = self._rnd.choice(("Heading out on the north loop.", "Copy, signal is solid here.",

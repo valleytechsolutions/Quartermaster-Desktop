@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QProcess, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QProgressBar, QWidget)
 
 from . import maplibre, offline, theme, tilemap
@@ -241,8 +241,8 @@ class MapsCard(QWidget):
         self._fill()
 
     def _add(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Add a map file", str(Path.home()), "Map files (*.mbtiles "
-                                              "*.pmtiles)")
+        from . import popups
+        path, _ = popups.open_file(self, "Add a map file", str(Path.home()), "Map files (*.mbtiles *.pmtiles)")
         if not path:
             return
         lib = self._library()

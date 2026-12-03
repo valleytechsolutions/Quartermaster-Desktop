@@ -474,7 +474,8 @@ class RadioTab(QWidget):
         config = stick["config"] or "lora-usb-meshtoad-e22.yaml"
         from .meshsetup import SetupDialog
         dialog = SetupDialog(self, config, stick["label"])
-        dialog.exec()
+        from . import popups
+        popups.run(dialog)
         if hub is not None:
             hub.retry_daemons()
 

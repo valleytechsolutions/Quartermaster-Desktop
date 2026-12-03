@@ -306,10 +306,16 @@ class MainWindow(QMainWindow):
         from .awake import KeepAwake
         self.awake = KeepAwake()
         QTimer.singleShot(800, self.keep_awake)
+        from . import popups
+        popups.keep_composited(self)     # before it is on screen, so the compositor knows from the start
         self.boot = None
         if splash and ctl.cfg.get("splash", True):
             self.boot = BootScreen(root)
             self.boot.finished.connect(self._booted)
+            # The once-a-second refresh of every chip and page waits under the boot screen (nothing it draws can be
+            # seen yet), so the animation has the screen to itself. Scanning itself is not held up.
+            self.timer.stop()
+            self._held_for_boot = True
             QTimer.singleShot(0, self.boot.start)
         else:
             QTimer.singleShot(0, self._booted)
@@ -364,6 +370,11 @@ class MainWindow(QMainWindow):
 
     def _booted(self):
         self.boot = None
+        if getattr(self, "_held_for_boot", False):
+            self._held_for_boot = False
+            if self.isVisible():        # not when the app was closed while the boot screen played
+                self.refresh()
+                self.timer.start(1000)
         if self.pages["Wardrive"].resume_guidance():
             self.toast("Directions picked up where you left the plan")
         if self.ctl.cfg.get("auto_start") and not self.ctl.wardriving:
@@ -563,16 +574,19 @@ class MainWindow(QMainWindow):
         """Every keyboard shortcut on one card (F1)."""
         if getattr(self, "_keys", None) is None:
             self._keys = KeysCard(self)
-        self._keys.show()
-        self._keys.raise_()
+        from . import popups
+        popups.show(self._keys)
 
     def show_drive_summary(self, st, metres, peak):
         from .drivesummary import DriveSummary
+        from . import popups
         if self.summary is not None:
-            self.summary.close()
+            try:
+                self.summary.close()
+            except RuntimeError:
+                pass
         self.summary = DriveSummary(self, st, metres, peak)
-        self.summary.show()
-        self.summary.raise_()
+        popups.show(self.summary)
 
     def map_full_screen(self, on):
         """For the Wardrive page's full-screen map: the side bar and the header step aside and the window fills
@@ -863,12 +877,13 @@ class MainWindow(QMainWindow):
         box = QMessageBox(QMessageBox.Icon.Question, "Update Quartermaster Desktop?", text,
                           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, self)
         box.button(QMessageBox.StandardButton.Yes).setText("Update now")
-        if box.exec() != QMessageBox.StandardButton.Yes:
+        from . import popups
+        if popups.answer(box) != QMessageBox.StandardButton.Yes:
             return
         if not updater.start_update(version):
             from PySide6.QtWidgets import QApplication
             QApplication.clipboard().setText(updater.command_line())
-            QMessageBox.information(self, "Update Quartermaster Desktop",
+            popups.tell(self, "Update Quartermaster Desktop",
                                     "No terminal window was found, so the update command is copied. Open a "
                                     "terminal, paste it (Ctrl+Shift+V), press Enter, then open the app again:"
                                     "\n\n" + updater.command_line())
@@ -892,7 +907,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         if (self.ctl.wardriving or self.ctl.recon_running) and not self._closing_for_update:
-            answer = QMessageBox.question(self, "Quit Quartermaster Desktop?",
+            from . import popups
+            answer = popups.ask(self, "Quit Quartermaster Desktop?",
                                           "The scan stops and its log is saved.",
                                           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
             if answer != QMessageBox.StandardButton.Yes:

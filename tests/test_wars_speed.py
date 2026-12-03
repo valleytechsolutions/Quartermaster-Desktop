@@ -9,13 +9,14 @@ import json
 import math
 import os
 import random
+import threading
 import time
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from quartermaster import config
 
@@ -257,6 +258,55 @@ def test_a_square_is_found_by_its_row_and_column(tmp_path, big):
     assert took < 100, took
 
 
+def test_squares_on_a_grid_of_another_size_are_squares_too(app, tmp_path):
+    """A grid that is not a whole number of billionths of a degree (30 arc seconds, a 120th of a degree, the corners
+    to six decimals as the site gives them; or a 48th): its squares are still looked up by row and column, drawn
+    with the rest and kept in short rows, none sent the slow way one by one, and a spot finds what a look through
+    every tile found."""
+    gangs = {"1": {"name": "Technocracy", "color": "#2ad4ff"}, "2": {"name": "Crusade", "color": "#ff4d5e"},
+             "3": {"name": "Night Owls", "color": "#ffb02e"}}
+    for size in (1 / 120, 1 / 48):
+        row0, col0 = math.floor(40.0 / size), math.floor(-105.3 / size)
+        answer = {"grid_lat": size, "grid_lng": size, "gangs": gangs,
+                  "cells": [{"lat": round((row0 + r) * size, 6), "lng": round((col0 + c) * size, 6),
+                             "gang_id": (r + c) % 3 + 1, "count": 5, "users": 1, "towers": 0}
+                            for r in range(60) for c in range(60) if (r * c) % 7]}
+        tiles, unread = wars.read_member_territories(answer)
+        assert unread == 0 and len(tiles) == len(answer["cells"])
+        index = wars.Index(tiles)
+        assert (index.glat, index.glng) == (size, size)
+        assert len(index.cells) == len(tiles) and not index.others, size
+        layer = layer_of(tmp_path / str(round(1 / size)), tiles)
+        rnd = random.Random(3)
+        spots = spots_on(tiles[::41]) + [(rnd.uniform(row0 * size, (row0 + 60) * size),
+                                          rnd.uniform(col0 * size, (col0 + 60) * size)) for _ in range(500)]
+        for lat, lon in spots:
+            assert layer.tile_at(lat, lon) == old_tile_at(layer, lat, lon), (size, lat, lon)
+        # Each square in its team's colour where it is.
+        m = wars_map(app, layer, 600, 600, 14, centre=((row0 + 30) * size, (col0 + 30) * size))
+        try:
+            image = layer_pixels(m)
+            for t in tiles[::7]:
+                s, w, n, e = t["box"]
+                at = m.to_screen((s + n) / 2, (w + e) / 2)
+                if 0 <= at.x() < 600 and 0 <= at.y() < 600:
+                    color = image.pixelColor(int(at.x()), int(at.y()))
+                    want = QColor(t["color"])
+                    assert color.alpha() == 72 and abs(color.red() - want.red()) <= 3 and \
+                        abs(color.blue() - want.blue()) <= 3, (size, t["box"], color.name(QColor.NameFormat.HexArgb))
+        finally:
+            m.hide()
+        # Kept in short rows, and read back the same.
+        path = tmp_path / ("grid%d" % round(1 / size)) / wars.CELLS
+        wars.save_cells(path, tiles, None, 0.0)
+        data = json.loads(path.read_text())
+        assert len(data["cells"]) == len(tiles) and not data["other"]
+        loaded, _area, _when, columns = wars.load_cells(path)
+        assert [plain(t) for t in loaded] == [plain(t) for t in tiles]
+        again = wars.Index(loaded, columns)
+        assert (again.glat, again.glng) == (size, size) and len(again.cells) == len(tiles) and not again.others
+
+
 def test_the_key_counts_what_a_count_of_every_tile_counted(app, tmp_path, big):
     """The map's key: the same teams, counts, colours and order as before, from numpy, and counted again only when
     an edge of the map reaches another row or column of squares, or another outline."""
@@ -391,6 +441,78 @@ def test_territory_json_reads_the_old_way_and_keeps_the_new_one_small(app, tmp_p
         (root / "wdgwars" / wars.CELLS).write_text(text)
         broken = wars.Wars(root, accounts=lambda: {})
         assert broken.territory == [] and broken.legend() == [] and broken.tile_at(40.0, -105.0) is None, text
+
+
+def test_territory_kept_the_old_way_is_read_quickly_and_written_the_new_way_after(app, tmp_path, big, monkeypatch):
+    """territory.json as 0.2.37 kept it (version 1), fifty thousand squares: read as the app starts as quickly as
+    0.2.37 read it; then, in the background, its Index made (never on the GUI thread) and, once the window is up, the
+    file written the new way, so that the next start reads it in a third of the time. An answer that comes in
+    meanwhile is newer: never written over by the old territory."""
+    monkeypatch.setattr(wars, "CONVERT_AFTER", 0.0)     # at once here
+    old = json.dumps({"cells": [dict(t, box=list(t["box"])) for t in big]})
+
+    def kept(name):
+        folder = tmp_path / name / "wdgwars"
+        folder.mkdir(parents=True)
+        (folder / wars.CELLS).write_text(old)
+        (folder / wars.FILE).write_text(json.dumps({"territory_area": [38.0, -107.0, 42.8, -101.8],
+                                                    "territory_when": 1000.0}))
+        return tmp_path / name
+
+    def settled(before):
+        """The background work of each Wars made since before (the threads then), done."""
+        for thread in set(threading.enumerate()) - before:
+            if thread.name == "wdgwars-load":
+                thread.join(60)
+
+    made = []
+    real_index, real_save = wars.Index, wars.save_cells
+
+    class Index(real_index):
+        def __init__(self, *args, **kwargs):
+            made.append(threading.current_thread().name)
+            super().__init__(*args, **kwargs)
+    monkeypatch.setattr(wars, "Index", Index)
+    took = []
+    for name in ("a", "b", "c"):
+        root = kept(name)
+        before = set(threading.enumerate())
+        t0 = time.perf_counter()
+        layer = wars.Wars(root, accounts=lambda: {})
+        took.append((time.perf_counter() - t0) * 1000)
+        assert len(layer.territory) == len(big) and layer.territory_area == (38.0, -107.0, 42.8, -101.8)
+        settled(before)
+    print("territory.json kept the old way, 50,000 squares: read at start in %.0f ms" % min(took))
+    assert min(took) < 700, took                    # about 170 ms in 0.2.37, here
+    assert made == ["wdgwars-load"] * 3, made       # each made in the background as it started
+    assert layer.index().tiles is layer.territory and len(made) == 3     # that one, not another made now
+    loaded, area_, when, columns = wars.load_cells(root / "wdgwars" / wars.CELLS)
+    assert columns is not None                      # written the new way
+    assert [plain(t) for t in loaded] == [plain(t) for t in big]
+    assert area_ == (38.0, -107.0, 42.8, -101.8) and when == 1000.0
+
+    # An answer comes in before the old territory is written the new way: the answer is what is kept, whichever is
+    # written last, the old territory's serial being taken as it was read, before any answer's.
+    gate = threading.Event()
+
+    def save_later(*args, **kwargs):
+        if threading.current_thread().name == "wdgwars-load":
+            gate.wait(30)
+        real_save(*args, **kwargs)
+    monkeypatch.setattr(wars, "save_cells", save_later)
+    root = kept("answer")
+    path = root / "wdgwars" / wars.CELLS
+    before = set(threading.enumerate())
+    layer = wars.Wars(root, accounts=lambda: {})
+    read, _columns, serial = layer._loaded
+    fresh = [cell(2000, -5262, "Crusade", "#ff4d5e", seen=2000.0)]
+    layer._put(fresh, real_index(fresh))
+    real_save(path, fresh, (39.9, -105.4, 40.1, -105.1), 2000.0, layer.index())
+    gate.set()
+    settled(before)
+    real_save(path, read, (38.0, -107.0, 42.8, -101.8), 1000.0, real_index(read, None, serial))   # even last
+    loaded, area_, when, _columns = wars.load_cells(path)
+    assert [plain(t) for t in loaded] == [plain(t) for t in fresh] and when == 2000.0
 
 
 def member_answer(rows, cols, row0, col0, seed=9):
@@ -540,6 +662,132 @@ def test_squares_are_their_team_colour_with_no_seams_and_nothing_spilt(app, tmp_
                 # The block's west side is edged in its colour, on the pixels where the fill begins.
                 west = pixels(left - 1, (top + bottom) // 2, left + 1, (top + bottom) // 2)
                 assert max(c.alpha() for c in west) > 150 and all(c.green() == 0 for c in west if c.alpha())
+    finally:
+        m.hide()
+
+
+def device_layer(m, dpr):
+    """The territory layer alone as a screen with dpr device pixels to the pixel shows it: its device pixels, each
+    (blue, green, red, alpha), the colours as they are (not premultiplied)."""
+    m.devicePixelRatioF = lambda: dpr               # the layer's picture is made at the screen's scale
+    try:
+        image = QImage(int(m.width() * dpr), int(m.height() * dpr), QImage.Format.Format_ARGB32_Premultiplied)
+        image.setDevicePixelRatio(dpr)
+        image.fill(Qt.GlobalColor.transparent)
+        p = QPainter(image)
+        m._layers.clear()
+        m._draw_layer(p, "wars", m._draw_wars_tiles, "test")
+        p.end()
+    finally:
+        del m.devicePixelRatioF
+    image = image.convertToFormat(QImage.Format.Format_ARGB32)
+    bgra = np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), image.bytesPerLine() // 4, 4)
+    return bgra[:, :image.width()].copy()
+
+
+def kinds(pixels):
+    """What each of a line of device_layer's pixels is: -1 nothing, 0, 1 or 2 a fill mostly red, green or blue, 9
+    an edge (over 150 strong)."""
+    pixels = pixels.astype(np.int32)
+    kind = np.argmax(pixels[:, [2, 1, 0]], axis=1)
+    return np.where(pixels[:, 3] == 0, -1, np.where(pixels[:, 3] > 150, 9, kind)).tolist()
+
+
+def sides_along(line, sides, edged):
+    """How far (device pixels) each side along a line of kinds is drawn from where it truly is, sides being
+    (where it truly is, the fill before it, the fill after it). The fill before is followed by the fill after on the
+    very next pixel, or zoomed in by an edge two pixels wide and then the fill after: the side is where the change
+    is, or the middle of the edge. inf: something else is there."""
+    out = []
+    for at, before, after in sides:
+        if not 12 < at < len(line) - 12:
+            continue
+        near = line[int(at) - 10:int(at) + 11]
+        last = max((i for i, k in enumerate(near) if k == before), default=None)
+        first = min((i for i, k in enumerate(near) if k == after and (last is None or i > last)), default=None)
+        if last is None or first is None:
+            out.append(math.inf)
+            continue
+        between = near[last + 1:first]
+        if list(between) != ([9, 9] if edged else []):
+            out.append(math.inf)
+            continue
+        out.append(abs(int(at) - 10 + (last + 1 + first) / 2.0 - at) if edged else abs(int(at) - 10 + first - at))
+    return out
+
+
+def test_each_side_is_where_its_square_is_on_any_screen(app, tmp_path):
+    """Every side of every square across a wide map and down it, fill and edge, on the device pixel nearest where the
+    square truly begins: on an ordinary screen and on high-resolution ones (1.5 and 2 device pixels to the pixel),
+    zoomed out where squares are only filled and zoomed in where they are edged too. Left to Qt to stretch, the fills
+    slid off their edges and off the squares, by up to 6 device pixels across a wide map. Squares are red, green and
+    blue in turn, so that every side is a change of colour."""
+    teams = (("Crusade", "#ff0000"), ("Night Owls", "#00ff00"), ("Technocracy", "#0000ff"))
+    g = wars.GRID
+    layer = layer_of(tmp_path, [])
+    # Zoomed right in, a side near each end of the map and one across it.
+    m = wars_map(app, layer, 1280, 760, 12, centre=(40.016, -105.2524))
+    worst = {}
+    try:
+        for zoom in (11, 12.5, 13, 14.5, 15, 16):
+            m.zoom = zoom
+            s, w, n, e = m.geo_bounds()
+            layer.territory = [cell(row, col, *teams[(row + col) % 3])
+                               for row in range(math.floor(s / g) - 2, math.floor(n / g) + 3)
+                               for col in range(math.floor(w / g) - 2, math.floor(e / g) + 3)]
+            mid_lat, mid_lon = m.to_latlon(QPointF(m.width() / 2, m.height() / 2))
+            row, col = math.floor(mid_lat / g), math.floor(mid_lon / g)
+            # Across the middle of the row of squares in the map's middle, and down the middle of its column.
+            y = (max(m.to_screen((row + 1) * g, mid_lon).y(), 0.0) + min(m.to_screen(row * g, mid_lon).y(),
+                                                                         m.height())) / 2
+            x = (max(m.to_screen(mid_lat, col * g).x(), 0.0) + min(m.to_screen(mid_lat, (col + 1) * g).x(),
+                                                                   m.width())) / 2
+            for dpr in (1.0, 1.5, 2.0):
+                pixels = device_layer(m, dpr)
+                across = [(m.to_screen(mid_lat, c * g).x() * dpr, (row + c - 1) % 3, (row + c) % 3)
+                          for c in range(math.floor(w / g) - 1, math.floor(e / g) + 2)]
+                down = [(m.to_screen((r + 1) * g, mid_lon).y() * dpr, (r + 1 + col) % 3, (r + col) % 3)
+                        for r in range(math.floor(n / g) + 1, math.floor(s / g) - 2, -1)]
+                off_across = sides_along(kinds(pixels[int(y * dpr)]), across, zoom >= 13)
+                off_down = sides_along(kinds(pixels[:, int(x * dpr)]), down, zoom >= 13)
+                assert len(off_across) >= 2 and len(off_down) >= 1, (zoom, dpr)
+                worst[(zoom, dpr)] = max(off_across + off_down)
+    finally:
+        m.hide()
+    print("sides, device pixels from where they are at most: " + ", ".join(
+        "z%g x%g %.2f" % (z, d, v) for (z, d), v in sorted(worst.items())))
+    assert max(worst.values()) <= 0.6, worst
+
+
+def test_far_out_a_pixel_is_the_squares_under_it_mixed(app, tmp_path):
+    """Zoomed far out, where a square is under a pixel and a pixel's worth of squares is laid down as one, it is their
+    colours mixed by how many of each it covers, as strong as the share of it held: as they blended when drawn one by
+    one, not all in the colour of one of them."""
+    red, blue = ("Crusade", "#ff0000"), ("Arcanum", "#0000ff")
+    rows = range(1990, 2050)
+    checks = [cell(r, c, *(red if (r + c) % 2 else blue)) for r in rows for c in range(-5300, -5240)]
+    stripes = [cell(r, c, *red) for r in rows if r % 2 == 0 for c in range(-5220, -5160)]   # every other row
+    layer = layer_of(tmp_path, checks + stripes)
+    m = wars_map(app, layer, 400, 300, 6, centre=(40.4, -104.6))
+    try:
+        image = layer_pixels(m)
+        g = wars.GRID
+
+        def inside(col0, col1):
+            """The pixels well inside the squares from column col0 to col1, all rows."""
+            top_left = m.to_screen((rows[-1] + 1) * g, col0 * g)
+            bottom_right = m.to_screen(rows[0] * g, col1 * g)
+            return [image.pixelColor(x, y) for y in range(int(top_left.y()) + 3, int(bottom_right.y()) - 3)
+                    for x in range(int(top_left.x()) + 3, int(bottom_right.x()) - 3)]
+
+        mixed = inside(-5300, -5240)
+        assert len(mixed) > 1000
+        assert all(c.alpha() == 95 and abs(c.red() - c.blue()) <= 3 and c.red() > 100 and c.green() == 0
+                   for c in mixed), {c.name(QColor.NameFormat.HexArgb) for c in mixed}
+        half = inside(-5220, -5160)
+        assert len(half) > 1000
+        assert all(45 <= c.alpha() <= 50 and c.red() > 240 and c.blue() < 10 for c in half), \
+            {c.name(QColor.NameFormat.HexArgb) for c in half}
     finally:
         m.hide()
 
@@ -742,3 +990,65 @@ def test_the_key_says_loading_updating_or_how_old_and_fits_a_small_screen(app, t
             m.show_wars = True
         finally:
             m.hide()
+
+
+def test_the_key_keeps_clear_of_the_wardrive_maps_own_controls(app, tmp_path):
+    """On the Wardrive page the key never lies under the map's own controls (the Follow me pill while the map is off
+    you, the readout, the zoom buttons) at every size the window is tried at turned each way, with five teams in it
+    or a few words: just above them where it fits, beside them on a short map. The pill came down over it on the
+    HackberryPi's 720 square screen."""
+    from test_rotation import SIZES
+    from qmdesk import theme
+    from qmdesk.window import MainWindow
+    app.setStyleSheet(theme.STYLE)                  # with the app's own padding and fonts, as people see it
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    ctl.prefs.set("wars_layer", True)
+    w = MainWindow(ctl, splash=False)
+    w.show()
+    page = w.pages["Wardrive"]
+    layer = page.wars
+    teams = TEAMS[:3] + (("Arcanum", "#b07cff"), ("Free Radicals", "#4dff88"))
+    drawn = {}
+    try:
+        w.open_page("Wardrive")
+        page.toggle()                               # driving: the radios' bars lie over the map too
+        for _ in range(3):
+            ctl.tick()
+            w.refresh()
+            settle(app, 0.05)
+        for size in dict.fromkeys(SIZES):
+            w.resize(*size)
+            settle(app, 0.1)
+            m = page.map
+            m.follow(False)                         # moved off you
+            w.refresh()
+            settle(app, 0.05)
+            assert page.b_back.isVisible(), size
+            lat, lon = m.center
+            row, col = math.floor(lat / wars.GRID), math.floor(lon / wars.GRID)
+            for teams_on_it in (True, False):
+                if teams_on_it:
+                    layer._put([cell(r, c, *teams[(r // 3 + c // 3) % len(teams)])
+                                for r in range(row - 15, row + 15) for c in range(col - 25, col + 25)], None)
+                    layer.territory_area, layer.territory_when = (lat - 1, lon - 1, lat + 1, lon + 1), time.time()
+                else:
+                    layer._put([], None)            # "Loading WDGWars squares…"
+                    layer.territory_area, layer.territory_when = None, 0.0
+                m.repaint()
+                key = m.wars_key_rect
+                controls = {(c.text() if callable(getattr(c, "text", None)) else type(c).__name__): QRectF(c.geometry())
+                            for c in m.children() if isinstance(c, QWidget) and c.isVisibleTo(m)}
+                under = [name for name, rect in controls.items() if key is not None and key.intersects(rect)]
+                assert not under, (size, teams_on_it, key, under)
+                drawn[(size, teams_on_it)] = key is not None and (key.width() > 120 if teams_on_it else True)
+        print("key drawn: " + ", ".join("%dx%d%s %s" % (size[0], size[1], " with teams" if t else "",
+                                                        "yes" if d else "no") for (size, t), d in drawn.items()))
+        # Drawn, and with its teams, wherever there is room: at every size but the shortest and narrowest map (the
+        # 480 x 800 window's), where with five teams it waits for the pill to go.
+        assert all(d for (size, t), d in drawn.items() if size != (480, 800)), drawn
+        assert drawn[((480, 800), False)], drawn
+    finally:
+        ctl.stop_wardrive()
+        w.close()
+        ctl.close()
+        app.setStyleSheet("")

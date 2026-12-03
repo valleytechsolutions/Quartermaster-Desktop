@@ -19,6 +19,7 @@ territory gets an Index (the cells by grid square, and numpy arrays to draw and 
 with the answer it came from. The window only swaps the new territory in.
 """
 
+import gc
 import hashlib
 import itertools
 import json
@@ -49,6 +50,7 @@ MOVED_KM = 1.5              # a new place this far away asks the game state agai
 FILE = "map.json"
 CELLS = "territory.json"    # every team's cells, kept apart: large, and written only when they change
 CELLS_VERSION = 2           # territory.json as a team table and short rows; version 1 was a list of tile dicts
+CONVERT_AFTER = 10.0        # seconds after it is read that a territory.json of version 1 is written anew
 MAX_TILES = 20000           # cells read from one answer
 MAX_KEPT = 50000            # cells kept on disk from every area seen, so the territory is there with no internet
 MAX_RABBITS = 500
@@ -79,7 +81,7 @@ def agent():
 def _num(value):
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return number if math.isfinite(number) else None
 
@@ -534,8 +536,11 @@ def km(a, b):
 # The territory, worked out once
 
 KEY = 1 << 32           # a grid square's (row, column) as one number: row * KEY + column
-ALIGN = 1e-6            # a box whose corner lies this close to the grid (a share of a square) is a grid cell
-EDGE = 2e-6             # a spot this close to a square's side (a share of a square) is looked for on both sides
+# A box whose corner and size are this close to the grid's (a share of a square) is a grid cell: the site gives
+# corners to six decimals, which on a grid of 1/120 of a degree is up to 6e-5 of a square off it.
+ALIGN = 1e-4
+EDGE = 3 * ALIGN        # a spot this close to a square's side (a share of a square) is looked for on both sides
+SAME = 1e-9             # a box this close to the grid's size (a share of a square) is kept on disk as a short row
 _SERIAL = itertools.count(1)
 _NOWHERE = (math.nan,) * 4
 
@@ -555,21 +560,34 @@ def _inside(tile, lat, lon):
     return inside
 
 
-def _mode(sizes):
-    """The commonest of some sizes in degrees (the answer's grid), or None."""
+def _grid_size(low, high):
+    """The grid's size in degrees from boxes' sides (numpy arrays, south and north or west and east), or None: the
+    size the answer gave, as near as the boxes tell it. Rounding finds the commonest size; then the size is the one
+    that makes the most boxes' far sides from their near ones, out of that size as a decimal (0.02), as a whole
+    fraction of a degree (1/120, which no decimal is) and the boxes' own average."""
+    sizes = high - low
     if not len(sizes):
         return None
     values, counts = np.unique(np.round(sizes, 9), return_counts=True)
     best = float(values[np.argmax(counts)])
-    return best if best > 0 else None
+    if not best > 0:
+        return None
+    alike = np.abs(sizes - best) <= 1e-9
+    choices = [best, float(np.mean(sizes[alike]))]
+    whole = round(1.0 / best)
+    if whole and abs(1.0 / whole - best) <= 1e-9:
+        choices.insert(1, 1.0 / whole)
+    low, high = low[alike], high[alike]
+    made = [int(np.count_nonzero(low + size == high)) for size in choices]
+    return choices[made.index(max(made))]
 
 
 def _on_grid(s, w, n, e, glat, glng):
-    """Which boxes are grid squares of this grid, and their rows and columns (numpy arrays)."""
-    rf, cf = s / glat, w / glng
-    row, col = np.rint(rf), np.rint(cf)
-    on = ((np.abs(rf - row) < ALIGN) & (np.abs(cf - col) < ALIGN) & (np.abs(n - s - glat) < 1e-9)
-          & (np.abs(e - w - glng) < 1e-9))
+    """Which boxes are grid squares of this grid, and their rows and columns (numpy arrays): a corner within ALIGN of
+    a square of the grid, measured in degrees (a share of a square), and the grid's size."""
+    row, col = np.rint(s / glat), np.rint(w / glng)
+    on = ((np.abs(s - row * glat) <= ALIGN * glat) & (np.abs(w - col * glng) <= ALIGN * glng)
+          & (np.abs(n - s - glat) <= ALIGN * glat) & (np.abs(e - w - glng) <= ALIGN * glng))
     return on, row, col
 
 
@@ -649,11 +667,12 @@ class Index:
 
     Made for one list of tiles and kept with it. A territory is never changed in place, only replaced, and the new
     one gets a new Index, made in the background with the answer it came from. serial tells one apart from the
-    next, for pictures and counts kept by the map. columns: the same tiles' _Columns, when known already."""
+    next, for pictures and counts kept by the map, and a newer territory from an older one (the one read at start
+    has its serial given). columns: the same tiles' _Columns, when known already."""
 
-    def __init__(self, tiles, columns=None):
+    def __init__(self, tiles, columns=None, serial=None):
         self.tiles = tiles
-        self.serial = next(_SERIAL)
+        self.serial = serial if serial is not None else next(_SERIAL)
         columns = columns if columns is not None else _Columns.read(tiles)
         if len(columns.kind) != len(tiles):
             columns = _Columns.read(tiles)
@@ -673,8 +692,8 @@ class Index:
         self.share, self.seen = columns.share, columns.seen
         self.columns = _Columns(columns.corners, kinds, self.style, self.styles, self.share, self.seen)
         # The grid: the commonest cell size among the boxes, as the answer gave it (GRID when there are none).
-        self.glat = _mode((self.n - self.s)[self.boxed]) or GRID
-        self.glng = _mode((self.e - self.w)[self.boxed]) or GRID
+        self.glat = _grid_size(self.s[self.boxed], self.n[self.boxed]) or GRID
+        self.glng = _grid_size(self.w[self.boxed], self.e[self.boxed]) or GRID
         on, row, col = _on_grid(self.s, self.w, self.n, self.e, self.glat, self.glng)
         on &= self.boxed
         where = np.flatnonzero(on)
@@ -831,24 +850,61 @@ def _saved_ring(value):
     return ring
 
 
+def _read_one(t):
+    """A tile as kept on disk, every part of it checked; None when it has no shape to draw."""
+    box, ring = _saved_box(t.get("box")), _saved_ring(t.get("ring"))
+    if box is None and ring is None:
+        return None
+    return {"box": box, "ring": ring, "team": t.get("team") or "", "strength": _num(t.get("strength")),
+            "owner": t.get("owner", ""), "aps": t.get("aps"), "state": t.get("state", ""),
+            "color": t.get("color") or "", "users": t.get("users"), "towers": t.get("towers"),
+            "seen": _num(t.get("seen")) or 0}
+
+
 def _read_saved(items):
-    """Tiles as kept on disk (a list of tile dicts: map.json, and territory.json before version 2)."""
+    """Tiles as kept on disk (a list of tile dicts: map.json, and territory.json before version 2), each as
+    _read_one reads it. Every user has tens of thousands kept this way, read as the app starts, so they are read as
+    quickly as 0.2.37 read them: the squares' corners are checked all together, not one by one, and a list with
+    anything odd in them is read again with care. An outline is read on its own."""
+    if not isinstance(items, list):
+        return []
     tiles = []
-    for t in items if isinstance(items, list) else []:
+    for t in items:
         if not isinstance(t, dict):
             continue
-        box, ring = _saved_box(t.get("box")), _saved_ring(t.get("ring"))
-        if box is None and ring is None:
+        box = t.get("box")
+        if type(box) is list and len(box) == 4 and not t.get("ring"):
+            strength, seen = t.get("strength"), t.get("seen")
+            tiles.append({"box": tuple(box), "ring": None, "team": t.get("team") or "",
+                          "strength": strength if strength is None else _num(strength), "owner": t.get("owner", ""),
+                          "aps": t.get("aps"), "state": t.get("state", ""), "color": t.get("color") or "",
+                          "users": t.get("users"), "towers": t.get("towers"),
+                          "seen": seen if type(seen) is float and seen - seen == 0 else _num(seen) or 0})
             continue
-        tiles.append({"box": box, "ring": ring, "team": t.get("team") or "", "strength": _num(t.get("strength")),
-                      "owner": t.get("owner", ""), "aps": t.get("aps"), "state": t.get("state", ""),
-                      "color": t.get("color") or "", "users": t.get("users"), "towers": t.get("towers"),
-                      "seen": _num(t.get("seen")) or 0})
+        tile = _read_one(t)
+        if tile is not None:
+            tiles.append(tile)
+    corners = list(itertools.chain.from_iterable(t["box"] for t in tiles if t["box"] is not None))
+    if not set(map(type, corners)) <= {float} or not np.isfinite(np.array(corners, dtype=np.float64)).all():
+        tiles = [tile for tile in (_read_one(t) for t in items if isinstance(t, dict)) if tile is not None]
     return tiles
 
 
 def _json(value):
     return json.dumps(value, separators=(",", ":"))
+
+
+def _all_at_once(read, *args):
+    """read(*args) with Python's cycle collector paused: a territory read from disk is a hundred thousand new objects
+    or more, none of them in a cycle, and the collector walks through all of them again and again while they are
+    made, a third of the time the reading takes. Other threads only miss a few collections meanwhile."""
+    paused = gc.isenabled()
+    gc.disable()
+    try:
+        return read(*args)
+    finally:
+        if paused:
+            gc.enable()
 
 
 _SAVING = threading.Lock()
@@ -866,11 +922,13 @@ def save_cells(path, tiles, area_=None, when=0.0, index=None):
             return
         try:
             glat, glng = index.glat, index.glng
+            near_lat, near_lng = SAME * glat, SAME * glng
             teams, cells, other = {}, [], []
             for i, t in enumerate(tiles):
                 box = t.get("box")
                 if (box and len(box) == 4 and not t.get("ring") and t.get("strength") is None and not t.get("owner")
-                        and not t.get("state") and box[2] == box[0] + glat and box[3] == box[1] + glng):
+                        and not t.get("state") and abs(box[2] - box[0] - glat) <= near_lat
+                        and abs(box[3] - box[1] - glng) <= near_lng):
                     team = teams.setdefault((t.get("team") or "", t.get("color") or ""), len(teams))
                     cells.append([box[0], box[1], team, t.get("aps"), t.get("users"), t.get("towers"),
                                   t.get("seen") or 0])
@@ -960,6 +1018,8 @@ class Wars(QObject):
 
     changed = Signal()
     _index = None                   # the Index of territory
+    _loaded = (None, None, None)    # the territory read at start: its tiles, their _Columns and its serial
+    _index_lock = threading.Lock()  # each Wars has its own (this one serves a Wars made without __init__)
     _own = None                     # and of tiles, your own cells wearing off
     asking = False                  # a question about the territory is out
     territory_failed = False        # the last question about the territory came to nothing
@@ -988,6 +1048,7 @@ class Wars(QObject):
         self._next_rabbits = self._next_state = 0.0
         self._busy = False
         self._lock = threading.Lock()
+        self._index_lock = threading.Lock()     # held while the territory's Index is made, here or in the background
         self._result = None
         self._load()
         self.timer = QTimer(self)
@@ -996,6 +1057,9 @@ class Wars(QObject):
 
     # On disk
     def _load(self):
+        """What was kept, read as the app starts. The territory's Index is made in the background just after, as an
+        answer's is (index() waits for it if it is wanted first), and a territory.json kept the old way (0.2.37 and
+        before) is written the new way there too, a little later, so the next start reads it in a third of the time."""
         try:
             data = json.loads(self.path.read_text())
         except (OSError, ValueError):
@@ -1004,17 +1068,39 @@ class Wars(QObject):
             data = {}
         self.rabbits = [r for r in data.get("rabbits", []) if isinstance(r, dict) and "lat" in r and "lon" in r]
         self.tiles = _read_saved(data.get("tiles"))
-        kept = load_cells(self.path.parent / CELLS)
+        kept = _all_at_once(load_cells, self.path.parent / CELLS)
         if kept is None:            # before territory.json, the cells were in map.json
-            kept = (_read_saved(data.get("territory")), None, 0.0, None)
+            kept = (_all_at_once(_read_saved, data.get("territory")), None, 0.0, None)
         tiles, area_, when, columns = kept
-        self.territory, self._index = tiles, Index(tiles, columns)
+        self.territory, self._index = tiles, None
         old = data.get("territory_area")
         self.territory_area = area_ or (tuple(old) if isinstance(old, list) and len(old) == 4 else None)
         self.territory_when = when or _num(data.get("territory_when")) or 0.0
         self.me = data.get("me") if isinstance(data.get("me"), dict) else {}
         self.when = _num(data.get("when")) or 0.0
         self.tiles_known = bool(data.get("tiles_known"))
+        # Its serial is taken now: any answer folded in from now on is newer, and is never written over by it.
+        self._loaded = (tiles, columns, next(_SERIAL))
+        if tiles:
+            threading.Thread(target=self._settle, args=(columns is None, self.territory_area, self.territory_when),
+                             daemon=True, name="wdgwars-load").start()
+
+    def _settle(self, convert, area_, when):
+        """In the background as the app starts: the Index of the territory read from disk, for the map's first paint.
+        Then, when it was kept the old way (convert), that territory written the new way once the window is up:
+        written at once, it held the window up by a tenth of a second, the two threads taking turns. Not when an
+        answer has replaced it by then: that is written anyway."""
+        tiles, columns, serial = self._loaded
+        with self._index_lock:
+            index = self._index
+            if index is None or index.tiles is not tiles:
+                index = Index(tiles, columns, serial)
+                if self.territory is tiles:
+                    self._index = index
+        if convert:
+            time.sleep(CONVERT_AFTER)
+            if self.territory is tiles:
+                save_cells(self.path.parent / CELLS, tiles, area_, when, index)
 
     def _save(self, state_shape, territory_shape=None, cells=False):
         """map.json: small, written here. The cells (territory.json) are written in the background with each
@@ -1157,7 +1243,7 @@ class Wars(QObject):
                     tiles, index = merge(self.territory, self._index, found["tiles"], asked, cells, when)
                     threading.Thread(target=save_cells, args=(self.path.parent / CELLS, tiles, asked, when, index),
                                      daemon=True, name="wdgwars-save").start()
-                self.territory, self._index = tiles, index
+                self._put(tiles, index)
                 self.territory_area = asked
                 self.territory_when = when
                 self._cells_zoom = cells
@@ -1305,7 +1391,7 @@ class Wars(QObject):
     # What the map asks
     def _merge(self, tiles, asked, cells, now):
         """Fold an answer in here and now, on this thread (answers asked by poll are folded in the background)."""
-        self.territory, self._index = merge(self.territory, self._index, tiles, asked, cells, now)
+        self._put(*merge(self.territory, self._index, tiles, asked, cells, now))
 
     def fetch_region(self, bounds):
         """Keep the territory of a whole region (an offline map being saved), asked in the background now."""
@@ -1322,12 +1408,23 @@ class Wars(QObject):
         return True
 
     def index(self):
-        """The territory's Index. An answer brings its own, made in the background; one is made here only when
-        territory was replaced by something else."""
+        """The territory's Index. An answer brings its own, made in the background, as does the territory read at
+        start (waited for, if it is not made yet); one is made here only when territory was replaced by something
+        else."""
         index = self._index
         if index is None or index.tiles is not self.territory:
-            index = self._index = Index(self.territory)
+            with self._index_lock:
+                index, tiles = self._index, self.territory
+                if index is None or index.tiles is not tiles:
+                    loaded, columns, serial = self._loaded
+                    index = Index(tiles, columns, serial) if tiles is loaded else Index(tiles)
+                    self._index = index
         return index
+
+    def _put(self, tiles, index):
+        """A new territory and its Index, in place together."""
+        with self._index_lock:
+            self.territory, self._index = tiles, index
 
     def own_index(self):
         """The Index of tiles, your own cells that are wearing off."""

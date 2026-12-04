@@ -341,8 +341,10 @@ def test_upgrade_puts_back_continuous_scanning_and_the_axon_siren():
     five = upgrade(cfg, 4)
     assert "flock" in five["drive_alert_types"] and "flock" in five["recon_categories"] and five["deep_scan"] is True
     assert five["drive_alert_sounds"] == {"flock": "crow", "axon": "siren"}
-    assert set(upgrade(cfg, 5)) == {"drive_alert_types", "recon_categories"}      # version 6 adds the 18+ kind
-    assert upgrade(cfg, 6) == {}
+    # Version 7 keeps ADULT DEVICE off and gives it the Oo la la.
+    assert set(upgrade(cfg, 5)) == {"drive_alert_types", "recon_categories"}       # version 7: ADULT DEVICE off
+    assert upgrade(dict(cfg, drive_alert_sounds={"adult": "scream"}), 6)["drive_alert_sounds"] == {"adult": "oolala"}
+    assert upgrade(cfg, 7) == {}
     fresh = upgrade(config.load(os.devnull), 0)
     assert fresh["wifi_pause"] == 0.0 and fresh["drive_alert_sounds"]["axon"] == "siren"
     assert fresh["drive_alert_sounds"]["flock"] == "crow"
@@ -362,20 +364,23 @@ def test_the_crow_is_a_real_sound_of_three_calls():
     assert "crow" in tones.ORDER
 
 
-def test_ten_more_tones_each_its_own_sound():
-    """AAAAAAAA, sonar, klaxon, radar lock, laser, owl, arcade and the three 8-bit jingles (quest chime, pixel hop,
-    robo charge): all made by the app, all different, none clipped,
+def test_more_tones_each_its_own_sound():
+    """AAAAAAAA, sonar, klaxon, radar lock, laser, owl, arcade, the three 8-bit jingles (quest chime, pixel hop,
+    robo charge), the two 80s arcade ones (high score, warp alarm) and the Oo la la: all made by the app, all different, none clipped,
     listed after the engine's tones with Silent last, and a changed list gets a new folder for its sound files."""
     import numpy as np
     from quartermaster import tones
     from qmdesk import deskwatch, sounds
     sounds.register()
     sounds.register()                                   # twice is the same as once
-    new = ("scream", "sonar", "klaxon", "radar", "laser", "owl", "arcade", "quest", "hop", "robo")
-    assert sounds.NEW == new and len(set(new)) == 10
+    new = ("scream", "sonar", "klaxon", "radar", "laser", "owl", "arcade", "quest", "hop", "robo", "hiscore", "warp",
+           "oolala")
+    assert sounds.NEW == new and len(set(new)) == 13
     assert tones.ORDER == ("crow", "siren", "yelp", "chirp", "shutter", "ping", "blip") + new + ("silent",)
     assert tones.name("scream") == "AAAAAAAA" and tones.name("radar") == "Radar lock"
     assert (tones.name("quest"), tones.name("hop"), tones.name("robo")) == ("Quest chime", "Pixel hop", "Robo charge")
+    assert (tones.name("hiscore"), tones.name("warp"), tones.name("oolala")) == ("High score", "Warp alarm",
+                                                                                 "Oo la la")
     heard = {}
     for tone in new:
         samples = tones.render(tone, "high")
@@ -388,7 +393,7 @@ def test_ten_more_tones_each_its_own_sound():
         spectrum = np.abs(np.fft.rfft(samples.astype(float)))
         heard[tone] = (round(seconds, 2), int(np.argmax(spectrum) * tones.RATE / len(samples)))
         assert tones.wav_bytes(tone)[:4] == b"RIFF"
-    assert len(set(heard.values())) == 10, heard                    # ten different sounds
+    assert len(set(heard.values())) == 13, heard                    # thirteen different sounds
     # The scream is one long held "ah": sound from start to end with no gap, strongest where a shouted "ah" is.
     scream = tones.render("scream", "high").astype(float)
     window = tones.RATE // 20
@@ -414,7 +419,7 @@ def test_the_8bit_jingles_sound_like_an_old_sound_chip():
     from qmdesk import sounds
     sounds.register()
     rate = tones.RATE
-    for tone, least in (("quest", 6), ("hop", 4), ("robo", 3)):
+    for tone, least in (("quest", 6), ("hop", 4), ("robo", 3), ("hiscore", 6), ("warp", 4)):
         raw = sounds.samples(tone)
         assert abs(float(np.mean(raw))) < 0.02, tone                       # no DC push on the cone
         # Count the notes: the strongest pitch in each 30 ms window, and how often it moves by a semitone or more.
@@ -500,3 +505,35 @@ def test_plane_detail_says_everything():
                   "hex A061D9", "United States", "34,000 ft", "450 kt", "270°", "descending 800 ft/min",
                   "12.0 km away", "squawk 1200", "1,234 messages"):
         assert words in text, words
+
+
+def test_oo_la_la_is_three_sung_syllables_rising_and_the_arcade_ones_are_loud():
+    """Oo la la: a long "ooh", then "la" and a higher "LAA", with a dip for each l, sung (its strongest pitch is a
+    voice's, not a whistle's). High score and Warp alarm are louder than the earlier 8-bit jingles, as asked."""
+    import numpy as np
+    from quartermaster import tones
+    from qmdesk import sounds
+    sounds.register()
+    rate = tones.RATE
+    voice = sounds.samples("oolala")
+    win = int(rate * 0.02)
+    level = np.array([np.abs(voice[i:i + win]).max() for i in range(0, len(voice) - win, win)])
+    on = level > 0.25
+    syllables = sum(1 for i in range(1, len(on)) if on[i] and not on[i - 1]) + int(on[0])
+    assert syllables == 3, syllables
+
+    def pitch(start, end):
+        seg = voice[int(rate * start):int(rate * end)]
+        seg = seg * np.hanning(len(seg))
+        # Autocorrelation: the period of the voice, between 150 and 900 Hz.
+        corr = np.correlate(seg, seg, "full")[len(seg) - 1:]
+        lo, hi = rate // 900, rate // 150
+        return rate / (lo + int(np.argmax(corr[lo:hi])))
+    oo, la, laa = pitch(0.05, 0.25), pitch(0.86, 1.0), pitch(1.2, 1.4)
+    assert 250 < oo < 420 and oo < la < laa < 800, (oo, la, laa)
+
+    def rms(tone):
+        x = tones.render(tone, "high").astype(float) / 32767
+        return float(np.sqrt(np.mean(x ** 2)))
+    for loud in ("hiscore", "warp"):
+        assert rms(loud) > 1.6 * max(rms("quest"), rms("hop"), rms("robo")), loud

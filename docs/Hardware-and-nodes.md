@@ -78,7 +78,7 @@ the node's Core MAC (C5 Wardriver firmware 2.4 or later has that setting; 2.3 do
 encrypted: they send in the clear, and a node not bound to a hub sends to every hub in reach.
 
 These nodes report Wi-Fi networks. A C5 Wardriver node also reports the addresses of Bluetooth devices, with no
-names or services; a Piglet node reports no Bluetooth. So Bluetooth alerts (trackers, Flock batteries, 18+) never
+names or services; a Piglet node reports no Bluetooth. So Bluetooth alerts (trackers, Flock batteries, adult devices) never
 come from them, but for an address you put in My alerts. A Quartermaster node sends Bluetooth names and maker
 numbers; alerts that need a service or the maker's data need a Bluetooth adapter on the computer itself.
 

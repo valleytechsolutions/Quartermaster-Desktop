@@ -1,4 +1,6 @@
-"""18+: adult toys (Lovense and some thirty other makers), told only from what they broadcast by themselves.
+"""ADULT DEVICE: adult toys (Lovense, We-Vibe, Satisfyer and some thirty other makers), and the remotes that drive
+the cheap broadcast-controlled ones, told only from what they broadcast by themselves. Off until it is switched on in
+Settings, in Recon and in wardrive alerts alike.
 
 Nothing is connected to and nothing is asked: a toy that is switched on and not paired with its app advertises a
 name, and some a service or a maker's mark, and that is all this reads. Every rule here is one where the string
@@ -6,7 +8,10 @@ carries the maker's own prefix or trademark, or says outright what the product i
 (Sync, Nova, Wand, Pearl, Launch), four-letter factory codes, chip makers' company numbers and stock serial
 services are left out on purpose, because they would flag things that are not toys. The identifiers come from the
 device list of the open buttplug.io project (BSD-3-Clause, config 5.57), each checked for whether it is seen
-before a connection; none of its code is used.
+before a connection; none of its code is used. The We-Vibe and Satisfyer services, the Lovense "LOVE-" names and the
+name-plus-serial-service rule follow the Dragon Detector firmware's adult mode (its docs/ADULT-MODE.md). The broadcast
+remote's 8-byte mark is the one written in the open Mayhem firmware's adult toys controller, read only as a fact:
+Mayhem sends it, this app only hears it.
 
 Names are compared exactly as broadcast: upper and lower case, padding spaces and all. Nothing here costs more
 than a look-up, so it runs on every Bluetooth sighting of a wardrive without slowing it.
@@ -14,7 +19,8 @@ than a look-up, so it runs on every Bluetooth sighting of a wardrive without slo
 
 from quartermaster import recon
 
-FAMILY, CATEGORY, LABEL, SHORT = "Adult", "adult", "18+", "18+"
+FAMILY, CATEGORY, LABEL, SHORT = "Adult", "adult", "ADULT DEVICE", "ADULT"
+NAMES = "Adult devices"
 LOVENSE = "Lovense or compatible"
 # Every Lovense toy carries a service from the maker's own family: the last 80 bits are theirs alone, and it stays
 # when the owner renames the toy in the app.
@@ -30,6 +36,22 @@ LOVENSE_MODELS = {
 # One Svakom model says who it is in its maker's data: twelve exact bytes that begin "SVA". The company number
 # they are filed under belongs to someone else, so it means nothing without them.
 SVAKOM_COMPANY, SVAKOM_DATA = 0x0027, bytes.fromhex("53 56 41 01 0B 12 01 33 44 55 CA 08")
+# Services a toy advertises before it is connected to, each its maker's own (buttplug.io's protocol notes, and the
+# Dragon Detector firmware's adult mode). We-Vibe's sits on TI's custom base, so all 128 bits are compared.
+WEVIBE_SERVICE = "f000bb03-0451-4000-b000-000000000000"
+SATISFYER_SERVICE = "51361500-c5e7-47c7-8a6e-47ebc99d80e8"
+SERVICES = {WEVIBE_SERVICE: "We-Vibe", SATISFYER_SERVICE: "Satisfyer"}
+# A second Lovense name family ("LOVE-" and letters or digits). Alone it means nothing. With a serial service beside
+# it (0xFFF0 or Nordic UART), as those toys send, it is medium evidence.
+LOVE_PREFIX = "LOVE-"
+SERIAL_SERVICE16 = 0xfff0
+NORDIC_UART = "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
+# Cheap "Love Spouse" style toys have no connection at all: the phone app (or a remote, or a hacking tool) broadcasts
+# each command in maker data under company 0x00FF, and every toy in range obeys. The eight bytes after the company
+# number never change; three more say which mode. Hearing it means a toy nearby is being driven right now.
+REMOTE_COMPANY = 0x00ff
+REMOTE_MARK = bytes.fromhex("6D B6 43 CE 97 FE 42 7C")
+REMOTE = "Love Spouse-style remote"
 
 _HISMITH = "Hismith or compatible"
 EXACT = {
@@ -89,19 +111,54 @@ def _service_lovense(uuid):
     return LOVENSE_MODELS.get(letters, "")
 
 
-def match(name="", uuids=(), manufacturer=None):
-    """(maker, confidence, evidence) for an adult toy, or None. name is the broadcast name untouched, uuids the
-    advertised services as 36 character strings, manufacturer {company number: bytes}."""
+_BASE_TAIL = "-0000-1000-8000-00805f9b34fb"
+
+
+def _serial_service(uuids, short):
+    if SERIAL_SERVICE16 in (short or ()):
+        return True
     for uuid in uuids or ():
-        if isinstance(uuid, str) and len(uuid) == 36 and uuid.lower().endswith(LOVENSE_SERVICE_TAIL):
-            model = _service_lovense(uuid.lower())
+        if isinstance(uuid, str):
+            uuid = uuid.lower()
+            if uuid == NORDIC_UART or (len(uuid) == 36 and uuid.endswith(_BASE_TAIL) and uuid[4:8] == "fff0"):
+                return True
+    return False
+
+
+def _love_name(name):
+    rest = name[len(LOVE_PREFIX):]
+    return name.startswith(LOVE_PREFIX) and rest.isascii() and rest.isalnum()
+
+
+def match(name="", uuids=(), manufacturer=None, short=()):
+    """(maker, confidence, evidence) for an adult toy, or None. name is the broadcast name untouched, uuids the
+    advertised services as 36 character strings, manufacturer {company number: bytes}, short the 16-bit services."""
+    for uuid in uuids or ():
+        if not isinstance(uuid, str) or len(uuid) != 36:
+            continue
+        uuid = uuid.lower()
+        if uuid.endswith(LOVENSE_SERVICE_TAIL):
+            model = _service_lovense(uuid)
             return (LOVENSE + (" (%s)" % model if model else ""), recon.STRONG,
                     "Lovense's own service in the advertisement")
+        if uuid in SERVICES:
+            return (SERVICES[uuid], recon.MEDIUM, "%s's own service in the advertisement; model, use and owner "
+                                                  "unknown" % SERVICES[uuid])
     if manufacturer:
         data = manufacturer.get(SVAKOM_COMPANY)
         if data is not None and SVAKOM_DATA in bytes(data):
             return ("Svakom", recon.STRONG, "Svakom's own mark in the advertisement")
+        data = manufacturer.get(REMOTE_COMPANY)
+        if data is not None and bytes(data[:len(REMOTE_MARK)]) == REMOTE_MARK and len(data) >= len(REMOTE_MARK) + 3:
+            return (REMOTE, recon.STRONG, "a broadcast toy command: a toy nearby is being driven right now; the "
+                                          "sender may be a phone, a remote or a hacking tool")
     if not name or name[0] not in _FIRST:
+        return None
+    if _love_name(name):
+        # Alone, a LOVE- name is too common a word to call anything (Dragon Detector keeps it as a quiet weak
+        # candidate; here, where a weak find can still sound in Recon, it says nothing).
+        if _serial_service(uuids, short):
+            return (LOVENSE, recon.MEDIUM, "Lovense-style LOVE- name + serial service; a name can be copied")
         return None
     if name.startswith(LOVENSE_PREFIX) and len(name) > len(LOVENSE_PREFIX):
         model = _named_lovense(name)

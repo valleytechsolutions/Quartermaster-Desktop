@@ -122,7 +122,8 @@ def fresh_drive(tmp_path):
     player = Player()
     watch = DeskWatch(cfg, Fix(), tmp_path, player=player, threads=False, monotonic=lambda: now[0])
     watch.start(time.time())
-    assert set(watch.settings["types"]) >= set(drive_watch.TYPES)
+    # A fresh install watches for every kind but the opt-in ADULT DEVICE.
+    assert set(watch.settings["types"]) == set(drive_watch.TYPES) - {"adult"}
     return watch, player, now
 
 

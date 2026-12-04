@@ -1,4 +1,4 @@
-"""The detections the desktop app adds to and corrects in the engine's: 18+ (adult toys), Flock cameras heard without
+"""The detections the desktop app adds to and corrects in the engine's: ADULT DEVICE (adult toys), Flock cameras heard without
 Deep scan, and the false alarms taken out (fleet routers as Axon, a desk sign as a Flipper Zero).
 
 Every rule has the sightings it must catch and, next to them, the look-alikes it must leave alone.
@@ -86,16 +86,64 @@ def test_look_alikes_are_not_18_plus():
     assert adult.match("", (), {0x005D: b"\x00\x00\x27\x15", 0x026C: b"\xff\x21"}) is None
 
 
-# 18+: in Recon's classifier, in a wardrive and in Settings
+# ADULT DEVICE: what Dragon Detector's adult mode and Mayhem's toy remote add
+
+SERIAL_FFF0 = "0000fff0-0000-1000-8000-00805f9b34fb"
+
+
+def test_we_vibe_and_satisfyer_by_their_own_services():
+    assert adult.match("", [adult.WEVIBE_SERVICE])[:2] == ("We-Vibe", recon.MEDIUM)
+    assert adult.match("Bedroom", [adult.SATISFYER_SERVICE.upper()])[:2] == ("Satisfyer", recon.MEDIUM)
+    assert graded(ble(None, [adult.WEVIBE_SERVICE])) == ("adult", recon.MEDIUM)
+    assert graded(ble(None, [adult.SATISFYER_SERVICE])) == ("adult", recon.MEDIUM)
+    # TI's other services on the same base (a SensorTag's, an OAD update) and a near miss are nothing.
+    for other in ("f000aa00-0451-4000-b000-000000000000", "f000ffc0-0451-4000-b000-000000000000",
+                  "f000bb04-0451-4000-b000-000000000000", "51361500-c5e7-47c7-8a6e-47ebc99d80e9"):
+        assert adult.match("", [other]) is None, other
+        assert ble(None, [other])["category"] is None, other
+
+
+def test_love_names_need_a_serial_service_beside_them():
+    assert adult.match("LOVE-Egg", [SERIAL_FFF0])[:2] == ("Lovense or compatible", recon.MEDIUM)
+    assert adult.match("LOVE-A1", [NORDIC_UART])[1] == recon.MEDIUM
+    assert adult.match("LOVE-A1", (), None, {0xfff0})[1] == recon.MEDIUM
+    assert graded(ble("LOVE-Egg", ["fff0"])) == ("adult", recon.MEDIUM)
+    for name in ("LOVE-Egg", "LOVE-", "LOVE-my car", "LOVE-ünï", "love-egg", "LOVELY"):
+        assert adult.match(name) is None, name
+    for name in ("LOVE-", "LOVE-my car", "love-egg"):
+        assert adult.match(name, [SERIAL_FFF0]) is None, name
+    assert ble("LOVE-Egg")["category"] is None and ble("Speaker", ["fff0"])["category"] is None
+
+
+def test_a_broadcast_toy_remote_in_use():
+    """The cheap toys driven by broadcast commands: the phone (or remote) sending one is heard, the toy itself is
+    not needed. A mode code is any three bytes after the fixed eight."""
+    command = adult.REMOTE_MARK + bytes.fromhex("E49C6C") + bytes.fromhex("038FAE")
+    maker, confidence, evidence = adult.match("", (), {adult.REMOTE_COMPANY: command})
+    assert maker == adult.REMOTE and confidence == recon.STRONG and "being driven" in evidence
+    assert graded(ble(None, (), {adult.REMOTE_COMPANY: command})) == ("adult", recon.STRONG)
+    stop = adult.REMOTE_MARK + bytes.fromhex("E5157D")
+    assert graded(ble(None, (), {adult.REMOTE_COMPANY: stop})) == ("adult", recon.STRONG)
+    for data in (adult.REMOTE_MARK, adult.REMOTE_MARK[:7] + b"\x00" + b"\x01\x02\x03",
+                 b"\x00" + adult.REMOTE_MARK + b"\x01\x02\x03"):
+        assert adult.match("", (), {adult.REMOTE_COMPANY: data}) is None, data.hex()
+    assert adult.match("", (), {0x0006: command}) is None                    # another company's number
+    assert drive_watch.ble_hint(sighting("", (), {adult.REMOTE_COMPANY: command})) == "adult"
+    assert drive_watch.ble_hint(sighting("", [adult.WEVIBE_SERVICE])) == "adult"
+    assert drive_watch.ble_hint(sighting("LOVE-Egg", [SERIAL_FFF0])) == "adult"
+    assert drive_watch.ble_hint(sighting("LOVE-Egg")) is None
+
+
+# ADULT DEVICE: in Recon's classifier, in a wardrive and in Settings
 
 def test_18_plus_is_a_kind_of_its_own():
-    assert recon.CATEGORY_LABELS["adult"] == "18+" and recon.CATEGORY_SHORT["adult"] == "18+"
+    assert recon.CATEGORY_LABELS["adult"] == "ADULT DEVICE" and recon.CATEGORY_SHORT["adult"] == "ADULT"
     assert "adult" in recon.CATEGORIES and "adult" in drive_watch.TYPES
-    assert drive_watch.LABELS["adult"] == "18+" and drive_watch.NAMES["adult"] == "18+ devices"
-    assert drive_watch.DEFAULT_TONES["adult"] == "scream" and "scream" in tones.TONES
+    assert drive_watch.LABELS["adult"] == "ADULT DEVICE" and drive_watch.NAMES["adult"] == "Adult devices"
+    assert drive_watch.DEFAULT_TONES["adult"] == "oolala" and tones.name("oolala") == "Oo la la"
     assert "adult" not in drive_watch.FIRST_HIT          # one stray advert never alerts
     found = ble("LVS-Lush36")
-    assert graded(found) == ("adult", recon.MEDIUM) and found["label"] == "18+"
+    assert graded(found) == ("adult", recon.MEDIUM) and found["label"] == "ADULT DEVICE"
     assert found["vendor"] == "Lovense or compatible (Lush)" and found["name"] == "LVS-Lush36"
     renamed = ble("Kitchen speaker", [LOVENSE_LUSH])
     assert graded(renamed) == ("adult", recon.STRONG) and renamed["confidence_name"] == "Strong signature"
@@ -118,16 +166,35 @@ def test_18_plus_survives_the_settings_file_and_an_update(tmp_path):
     back = config.load(path)
     assert "adult" in back["drive_alert_types"] and "adult" in back["recon_categories"]
     assert back["drive_alert_sounds"]["adult"] == "owl"
-    # An install from before 18+ gets it added once, and nothing else changes.
+    # ADULT DEVICE is off by default: an install that had the 18+ kind switched on by version 6 has it taken off
+    # once, gets the Oo la la in place of the scream, and nothing else changes.
     old = config.load(os.devnull)
-    old.update(drive_alert_types=["flock", "mine"], recon_categories=["flock", "ring"])
-    changes = upgrade(old, 5)
-    assert changes == {"drive_alert_types": ["flock", "mine", "adult"],
-                       "recon_categories": ["flock", "ring", "adult"]}
-    assert upgrade(old, 6) == {}
+    old.update(drive_alert_types=["flock", "mine", "adult"], recon_categories=["flock", "ring", "adult"],
+               drive_alert_sounds={"flock": "crow", "adult": "scream"})
+    changes = upgrade(old, 6)
+    assert changes == {"drive_alert_types": ["flock", "mine"], "recon_categories": ["flock", "ring"],
+                       "drive_alert_sounds": {"flock": "crow", "adult": "oolala"}}
+    assert "drive_alert_sounds" not in upgrade(dict(old, drive_alert_sounds={"adult": "owl"}), 6)     # your pick stays
+    assert upgrade(old, 7) == {}                           # ticked again after the update: it stays on
+    for applied in (0, 1, 2, 5):
+        fresh = upgrade(config.load(os.devnull), applied)
+        assert "adult" not in fresh["drive_alert_types"] and "adult" not in fresh["recon_categories"], applied
+        assert fresh.get("drive_alert_sounds", {}).get("adult", "oolala") == "oolala"
     fresh = upgrade(config.load(os.devnull), 0)
-    assert "adult" in fresh["drive_alert_types"] and "adult" in fresh["recon_categories"]
-    assert fresh["drive_alert_sounds"]["adult"] == "scream"
+    assert fresh["drive_alert_sounds"]["adult"] == "oolala"
+    assert "flock" in fresh["drive_alert_types"] and "axon" in fresh["recon_categories"]
+
+
+def test_watch_for_everything_leaves_adult_device_to_you():
+    """It is opt-in: "Watch for everything" neither switches it on nor turns it off, and does not need it."""
+    from qmdesk.settingspage import everything, watching_everything
+    cfg = config.load(os.devnull)
+    on = everything(dict(cfg, drive_alert_types=[], recon_categories=[]))
+    assert "adult" not in on["drive_alert_types"] and "adult" not in on["recon_categories"]
+    assert "flock" in on["drive_alert_types"] and "hacker" in on["recon_categories"]
+    assert watching_everything(dict(cfg, **on))
+    kept = everything(dict(cfg, drive_alert_types=["adult"], recon_categories=["adult"]))
+    assert "adult" in kept["drive_alert_types"] and "adult" in kept["recon_categories"]
 
 
 class Player:
@@ -165,7 +232,7 @@ def sighting(name="", uuids=(), manufacturer=None, address="D0:11:22:33:44:55", 
             "manufacturer": dict(manufacturer or {}), "service_data": {}, "rssi": rssi}
 
 
-def test_a_wardrive_alerts_on_18_plus_with_its_tone(tmp_path):
+def test_a_wardrive_alerts_on_adult_device_with_its_tone(tmp_path):
     watch, player, now = drive(tmp_path)
     watch.offer_ble(sighting("LVS-Lush36"))
     watch.drain()
@@ -175,8 +242,8 @@ def test_a_wardrive_alerts_on_18_plus_with_its_tone(tmp_path):
     watch.drain()
     assert [a["category"] for a in watch.alerts] == ["adult"]
     shown = watch.alerts[0]
-    assert shown["label"] == "18+" and shown["vendor"] == "Lovense or compatible (Lush)"
-    assert player.played == [("scream", "adult")]
+    assert shown["label"] == "ADULT DEVICE" and shown["vendor"] == "Lovense or compatible (Lush)"
+    assert player.played == [("oolala", "adult")]
     now[0] += 2
     watch.offer_ble(sighting("LVS-Lush36"))
     watch.drain()
@@ -202,20 +269,20 @@ def test_18_plus_turned_off_does_not_alert_and_other_gadgets_are_not_even_graded
     watch.stop()
 
 
-def test_recon_lists_18_plus_and_sounds_its_tone(tmp_path):
+def test_recon_lists_adult_device_and_sounds_its_tone(tmp_path):
     cfg = config.load(os.devnull)
     cfg["recon_categories"] = list(recon.CATEGORIES)
     scan = Recon(cfg, Fix(), root=tmp_path, adapters=[], ble=None)
     scan.observe("ble", sighting("Kitchen", [LOVENSE_LUSH]), now=100.0)
     device = scan.devices[("ble", "D0:11:22:33:44:55")]
-    assert device["category"] == "adult" and device["label"] == "18+"
-    assert scan.alerts and scan.alerts[0]["category"] == "adult" and scan.alerts[0]["label"] == "18+"
+    assert device["category"] == "adult" and device["label"] == "ADULT DEVICE"
+    assert scan.alerts and scan.alerts[0]["category"] == "adult" and scan.alerts[0]["label"] == "ADULT DEVICE"
     player = Player()
     sound = ReconSound(player, lambda: scan, clock=lambda: 50.0)
     sound.play()
-    assert player.played == [("scream", "adult")]
-    # Its tone turned off in Drive Alerts, in any of the three ways: Recon's ordinary beep, not the scream.
-    assert sound.tone_for("adult", cfg) == "scream" and sound.tone_for("adult", None) == "scream"
+    assert player.played == [("oolala", "adult")]
+    # Its tone turned off in Drive Alerts, in any of the three ways: Recon's ordinary beep, not the Oo la la.
+    assert sound.tone_for("adult", cfg) == "oolala" and sound.tone_for("adult", None) == "oolala"
     for change in ({"drive_alert_mute": ["adult"]}, {"drive_alert_tones": False},
                    {"drive_alert_sounds": {"adult": "silent"}}):
         assert sound.tone_for("adult", dict(cfg, **change)) == "beep", change

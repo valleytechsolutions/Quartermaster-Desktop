@@ -58,7 +58,7 @@ def rtl_command(binary, prefix=(), _original=adsb.rtl_command):
 def apply():
     from . import adsbfit, deskwatch, detectfit, skyfit
     deskwatch.register()
-    detectfit.apply()       # after the tones are registered: the 18+ kind takes one of them
+    detectfit.apply()       # after the tones are registered: ADULT DEVICE takes one of them
     skyfit.apply()
     adsbfit.apply()
     if adsb.rtl_command is not rtl_command:

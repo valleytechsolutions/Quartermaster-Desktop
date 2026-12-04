@@ -66,7 +66,7 @@ of it sits a desktop app.
   device that climbs as you get closer. Its History tab charts every past session from the logs: what was found, when
   in the week, what keeps coming back and how close it came.
 - **[What it detects](docs/Detections.md)**: Flock and other plate cameras (with or without Deep scan), Axon body
-  cameras, trackers, drones, skimmers, Wi-Fi Pineapples, Flipper Zeros, Biscuits, Pwnagotchis, 18+ adult toys, deauth
+  cameras, trackers, drones, skimmers, Wi-Fi Pineapples, Flipper Zeros, Biscuits, Pwnagotchis, adult devices (off until you turn them on), deauth
   floods and evil twins, plus wireless IDS checks: networks that drop their security, spoofed copies of your own
   networks, Karma access points and malformed network names. All on from the start, each with a tone you choose:
   a crow for Flock, a siren for Axon, and thirteen more.

@@ -44,7 +44,7 @@ on a live camera yet; tell us what yours hears.
 
 ## Alert sounds
 
-A **Flock camera caws like a crow**, an **Axon body camera sounds a siren** and an **18+ device gets the scream**,
+A **Flock camera caws like a crow**, an **Axon body camera sounds a siren** and an **ADULT DEVICE gets the Oo la la**,
 while you wardrive and in Recon. Every one of these sounds is made by the app itself (no recording is shipped). Pick
 another tone for any kind in **Settings > Drive Alerts**; Recon uses the same choice for these three kinds. A kind
 whose tone is turned off there (unticked, set to Silent, or all alert tones off) makes no sound in a wardrive, and
@@ -56,7 +56,7 @@ and one siren 20 seconds. Most other kinds wait out the first minute of a drive 
 street of trackers stays quiet.
 
 The tones to pick from, each with a ▶ button beside it to hear it: Siren, Yelp, Chirp, Shutter, Ping, Blip and Beep from
-Quartermaster, the **Crow caw**, and ten more made for the desktop app:
+Quartermaster, the **Crow caw**, and thirteen more made for the desktop app:
 
 | Tone | What you hear |
 | --- | --- |
@@ -70,9 +70,14 @@ Quartermaster, the **Crow caw**, and ten more made for the desktop app:
 | **Quest chime** | An 8-bit "you found something hidden" moment from an old adventure game: notes climbing with an echo, then a bright ring |
 | **Pixel hop** | An 8-bit platform hero jumping up and landing on something good: a slide up, a thump, a happy bouncing arpeggio |
 | **Robo charge** | An 8-bit robot powering up: a whirling arpeggio that climbs, a blast, and two quick ready blips |
+| **High score** | Loud. An 80s arcade cabinet flashing a new high score: a square-wave run up two octaves, three hammered top notes over a snare, a held wobbling chord |
+| **Warp alarm** | Loud. An 80s space shooter's "fleet incoming" warning: four diving square-wave whoops, each answered by a rising blip, over a throbbing bass |
+| **Oo la la** | A sung, teasing "Ooh la la": a swooping "ooh", then "la" and a higher held "LAA". ADULT DEVICE's own sound |
 
-The three 8-bit jingles are written for this app in the style of an old games console's sound chip (pulse, triangle and
-noise voices). They are original tunes, not copies of any game's music or sound effects.
+The 8-bit jingles and the two 80s arcade sounds are written for this app in the style of an old games console's and
+arcade cabinet's sound chips (pulse, triangle and noise voices). They are original tunes, not copies of any game's
+music or sound effects. High score and Warp alarm are pushed into a soft limiter, as a cabinet's small amplifier
+was, so they are much louder than the others at the same volume setting.
 
 Every alert says how sure it is. A **strong** match is a signature that is hard to fake. A **weak** match is a name or
 an address pattern, which anyone can copy, so treat it as a hint.
@@ -95,7 +100,7 @@ an address pattern, which anyone can copy, so treat it as a hint.
 | Hacker hardware | Wi-Fi Pineapple, Pwnagotchi, Flipper Zero, Biscuit, Nyanbox, Halehound and Fox |
 | Proximity beacon | iBeacons in shops and venues. Quartermaster leaves it off because they are everywhere |
 | Smart speaker | Smart speakers and their setup hotspots. Quartermaster leaves it off for the same reason |
-| 18+ | Adult toys: Lovense and about thirty other makers. See [18+](#18) below |
+| ADULT DEVICE | Adult toys (Lovense, We-Vibe, Satisfyer and about thirty other makers) and broadcast toy remotes. **Off until you tick it.** See [ADULT DEVICE](#adult-device) below |
 | Following you? | Any device seen again in several places along your route |
 
 About the hacker hardware:
@@ -109,23 +114,40 @@ About the hacker hardware:
 - **Biscuit** is matched by its Bluetooth service together with its name. Whether it is a Pro or another model
   cannot be told over the air.
 
-## 18+
+## ADULT DEVICE
 
-Adult toys that are switched on and not connected to their app say who they are to anyone listening. The **18+**
-kind lists them in Recon and alerts while you wardrive, with the long "AAAAAAAA" scream unless you pick another tone.
+Adult toys that are switched on and not connected to their app say who they are to anyone listening. The **ADULT
+DEVICE** kind lists them in Recon and alerts while you wardrive, with a sung **Oo la la** unless you pick another tone.
+The alert comes up as **ADULT DEVICE**.
+
+**It is off by default**, in Recon and in Drive Alerts. Turn it on by ticking **ADULT DEVICE** in **Settings > Alert
+me about** (wardriving) and in Recon's list of kinds. **Watch for everything** does not switch it on, and does not
+switch it off if you have. Updating from a version that had the old **18+** kind turns it off once and swaps its
+scream for the Oo la la (a tone you picked yourself stays).
+
+What it hears:
 
 - **Lovense** and compatible toys: by the maker's own Bluetooth service (a strong match, and it still works when the
-  owner has renamed the toy) or by a name that starts `LVS-` (medium). The model is shown when it can be told.
+  owner has renamed the toy) or by a name that starts `LVS-` (medium). A `LOVE-` name counts only with the serial
+  service those toys send beside it (medium). The model is shown when it can be told.
+- **We-Vibe** and **Satisfyer** by their own control services, when the toy advertises them before it is connected
+  (medium).
 - **About thirty other makers** by their own product names, exactly as broadcast: Hismith, The Handy, OhMiBod,
   Kiiroo, LELO, Lovehoney, MysteryVibe, Vorze, Vibratissimo, ZALO, Je Joue, PicoBong, Magic Motion, Svakom and more.
+- **A broadcast toy remote in use** (strong): the cheap "Love Spouse" style toys have no connection at all. The
+  phone app, a remote or a hacking tool broadcasts each command and every toy in range obeys. Hearing that command
+  means a toy nearby is being driven right now. The remote is what is found, not the toy.
 - Left out on purpose, because they would flag things that are not toys: everyday words many gadgets use as a name
-  (Sync, Nova, Wand, Pearl, Launch), four-letter factory codes, chip makers' company numbers and the stock serial
-  service half of all gadgets carry. So some toys are not found. None is guessed.
+  (Sync, Nova, Wand, Pearl, Launch), a `LOVE-` name on its own, four-letter factory codes, chip makers' company
+  numbers and the stock serial service half of all gadgets carry. So some toys are not found. None is guessed.
 
-It is a kind like any other: turn it off under **Settings > Alert me about** and **Settings > Watch list**. While
-you wardrive, one advert never alerts: a toy has to be heard twice. Recon lists it, and sounds, the first time it
-hears it, as it does for every kind. The app never connects to a toy and never sends it a command: it reads what
-the toy tells every scanner nearby. An update turns the kind on once and leaves the kinds you chose as they are.
+While you wardrive, one advert never alerts: a toy has to be heard twice. Recon lists it, and sounds, the first time
+it hears it, as it does for every kind. The app never connects to a toy and never sends it anything: it reads what
+the toy (or its remote) tells every scanner nearby.
+
+Sources: the open protocol notes of the buttplug.io project, the adult mode of the Dragon Detector firmware, and the
+command format written in the open Mayhem firmware's toy controller, used here only as a fact to listen for (Mayhem
+sends it; Quartermaster only hears it). No code was copied from any of them.
 
 ## False alarms taken out
 

@@ -6,7 +6,8 @@ sighting, once, at start. Every rule here either needs two things to agree or re
 so that none of them alerts on a neighbour's gadget.
 
 Added
-- 18+: adult toys (adult.py), a kind of its own in Recon and in wardrive alerts.
+- ADULT DEVICE: adult toys and their broadcast remotes (adult.py), a kind of its own in Recon and in wardrive
+  alerts, off until it is switched on.
 - Flock cameras without Deep scan. An ordinary Wi-Fi scan cannot hear a camera's probes, but it does hear what
   follows. These find a camera that is being set up, an older one and the batteries; flock-you's own notes say
   that newer cameras have the setup network switched off, so Deep scan stays the way to hear those.
@@ -48,6 +49,10 @@ XUNTONG = 0x09c8
 # these three cannot meet any rule here: classify_ble hands the engine's answer back without reading it again.
 XUNTONG_MARK = bytes((XUNTONG & 0xff, XUNTONG >> 8))
 LOVENSE_MARK = bytes.fromhex(adult.LOVENSE_SERVICE_TAIL.replace("-", ""))[::-1]
+# The rest of the adult kind's marks as they lie in an advertisement: the two makers' services (little-endian) and
+# the broadcast remote's fixed bytes.
+ADULT_MARKS = (LOVENSE_MARK, adult.SVAKOM_DATA, adult.REMOTE_MARK) + tuple(
+    bytes.fromhex(uuid.replace("-", ""))[::-1] for uuid in adult.SERVICES)
 SERIAL_DIGITS = 8           # TN and at least this many digits: fewer could be chance
 PENGUIN = re.compile(r"Penguin-(?:20|21|30|31)[0-9]{8}")
 FLIPPER_ZERO = frozenset((0x3081, 0x3082, 0x3083))      # black, white and transparent
@@ -56,7 +61,7 @@ BUSY_BAR_SERVICE, BUSY_BAR_COMPANY, BUSY_BAR_BLOCK = 0x3080, 0x0e29, 0x0cfa22
 AXON_WORD = re.compile(r"(?<![A-Za-z])(?:axon|bodyworn)|^AB[234](?:$|[ _-])", re.IGNORECASE)
 FLEET_BLOCKS = tuple(prefix for prefix, family, _, _ in VENDOR_PREFIXES if family == "Fleet")
 ADULT_PRIORITY = 40         # on the Recon list: below hacker hardware, above the trackers
-ADULT_NAMES = "18+ devices"
+ADULT_NAMES = adult.NAMES
 # The engine cuts a maker's name at 31 characters for the Cardputer's screen. Here there is room for the whole of
 # "Lovense or compatible (Mini Sex Machine)": cut at 31, a Mission 2 read as a Mission.
 VENDOR_ROOM = 64
@@ -213,7 +218,7 @@ def classify_ble(address, address_type, ad, adv_length=0):
     known = result.get("category") is not None
     if not known and "name" not in result:
         raw = bytes(ad)
-        if XUNTONG_MARK not in raw and LOVENSE_MARK not in raw and adult.SVAKOM_DATA not in raw:
+        if XUNTONG_MARK not in raw and not any(mark in raw for mark in ADULT_MARKS):
             return result                               # most adverts: a phone, a watch, a beacon
     name, wide, short, makers = fields(ad, adv_length)
     # The address is read only where a rule looks at it: a correction, or the battery's name.
@@ -256,7 +261,7 @@ def classify_ble(address, address_type, ad, adv_length=0):
         if flock is not None:
             return _made(FLOCK, recon.MEDIUM, flock[0], flock[1], result.get("name", ""))
     if confidence < recon.STRONG:
-        toy = adult.match(name, wide, makers)
+        toy = adult.match(name, wide, makers, short)
         if toy is not None and toy[1] > confidence:
             return _made(adult.CATEGORY, toy[1], toy[2], toy[0], result.get("name", ""))
     return result
@@ -292,7 +297,7 @@ def classify_wifi(address, ssid="", frame=None, hopping=False):
 
 
 def ble_hint(item):
-    """drive_watch.ble_hint, and the 18+ kind: whether a wardrive should grade this sighting at all."""
+    """drive_watch.ble_hint, and the adult kind: whether a wardrive should grade this sighting at all."""
     found = _ENGINE["hint"](item)
     if found is None and adult.heard(item):
         return adult.CATEGORY
@@ -300,7 +305,7 @@ def ble_hint(item):
 
 
 def register():
-    """The 18+ kind in the engine's tables, and the false hints out of its quick look-ups. Safe to call again."""
+    """The adult kind in the engine's tables, and the false hints out of its quick look-ups. Safe to call again."""
     from . import sounds
     kind = adult.CATEGORY
     recon.CATEGORY_LABELS.setdefault(kind, adult.LABEL)
@@ -313,7 +318,7 @@ def register():
     drive_watch.NAMES.setdefault(kind, ADULT_NAMES)
     drive_watch.FLOOD_NAMES.setdefault(kind, ADULT_NAMES)
     drive_watch.PRIORITY.setdefault(kind, ADULT_PRIORITY)
-    drive_watch.DEFAULT_TONES.setdefault(kind, sounds.SCREAM if sounds.SCREAM in drive_watch.tones.TONES else "blip")
+    drive_watch.DEFAULT_TONES[kind] = sounds.OOLALA if sounds.OOLALA in drive_watch.tones.TONES else "blip"
     if kind not in drive_watch.TYPES:
         drive_watch.TYPES = tuple(drive_watch.TYPES) + (kind,)
     for prefix in FLEET_BLOCKS + (BUSY_BAR_BLOCK,):

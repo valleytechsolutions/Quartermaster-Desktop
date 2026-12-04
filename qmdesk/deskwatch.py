@@ -133,7 +133,7 @@ class DeskWatch(drive_watch.DriveWatch):
 
 
 class ReconSound:
-    """Recon's alert sound: the siren for an Axon body camera, the crow for a Flock camera and the 18+ kind's own
+    """Recon's alert sound: the siren for an Axon body camera, the crow for a Flock camera and ADULT DEVICE's own
     tone (or whatever tone Settings gives those kinds in Drive Alerts), the usual beep for everything else."""
 
     # The kinds that sound as they do in a wardrive, with how long to wait before the same kind sounds again.

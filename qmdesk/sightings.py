@@ -64,7 +64,7 @@ SHORT = {"flock": "Flock", "alpr": "ALPR", "axon": "Axon", "ring": "Ring", "came
          "google_tag": "Find Hub tags", "tile": "Tile", "ibeacon": "Beacons", "hacker": "Hacker gear",
          "listener": "Speakers", "deauth": "Deauth", "eviltwin": "Evil twins", "lorawan": "LoRaWAN", "mine": "Mine",
          "follower": "Following cars", "spoof": "Spoofed", "karma": "Karma", "cryptodrop": "Security drops",
-         "badname": "Bad names", "adult": "18+"}
+         "badname": "Bad names", "adult": "Adult devices"}
 
 # What each kind is, in a sentence or two, for the details of a device: what was found, and what it means.
 ABOUT = {
@@ -106,8 +106,8 @@ ABOUT = {
     "cryptodrop": "An access point that was protected now offers the same network with weaker or no security.",
     "badname": "A network name with control characters, format strings or script in it, made to break or take over "
                "whatever shows it.",
-    "adult": "An adult toy that is switched on and not connected to its app: it gives its maker's name or service to "
-             "anyone listening. Nothing was sent to it.",
+    "adult": "An adult toy that is switched on and not connected to its app, giving its maker's name or service to "
+             "anyone listening, or a broadcast remote driving one nearby right now. Nothing was sent to it.",
 }
 
 

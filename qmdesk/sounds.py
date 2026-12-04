@@ -8,6 +8,8 @@ Every sound here is synthesized, sample by sample, so nothing recorded or licens
 - sonar, klaxon, radar, laser, owl, arcade: see each function.
 - quest, hop, robo: three short 8-bit jingles, written for this app in the style of an old games console's sound chip
   (pulse, triangle and noise voices). Original tunes: none of them copies a melody or effect from any game.
+- hiscore, warp: two louder ones in the style of an 80s arcade cabinet, written for this app the same way.
+- oolala: a sung, teasing "Ooh la la", ADULT DEVICE's own sound.
 
 register() adds them to the engine's tones, so any of them can be picked for any alert kind. No Qt here.
 """
@@ -373,6 +375,123 @@ def robo_samples(rate=tones.RATE):
     return _unit(np, out * _fade(np, n, rate, 1, 30))
 
 
+def _loud(np, samples, drive=2.2):
+    """Pushed hard into a soft limit, as an arcade cabinet's little amplifier did: the quiet parts come up so the
+    whole sound is loud, and the peaks round off instead of clipping flat."""
+    return np.tanh(_unit(np, samples) * drive) / math.tanh(drive)
+
+
+def hiscore_samples(rate=tones.RATE):
+    """High score: an 80s arcade cabinet flashing NEW HIGH SCORE. A square-wave run races up two octaves of C major,
+    hammers the top note three times over a noise snare, and lands on a held, wobbling major chord while a triangle
+    bass bounces in octaves underneath. Loud on purpose. Written for this app."""
+    np = _np()
+    n = int(rate * 1.5)
+    out = np.zeros(n)
+    run = (523.25, 659.25, 783.99, 1046.50, 1318.51, 1567.98, 2093.00)       # C5 E5 G5 C6 E6 G6 C7
+    at, step = 0, int(rate * 0.052)
+    for f in run:
+        _mix_at(np, out, _note(np, rate, f, 50, duty=0.5, decay=2.0), at, 0.6)
+        _mix_at(np, out, _note(np, rate, f / 2, 50, duty=0.25, decay=2.0), at, 0.3)
+        at += step
+    for i in range(3):                                                    # da-da-da on the top note
+        _mix_at(np, out, _note(np, rate, 1760.0 if i < 2 else 1975.53, 70, duty=0.5, decay=1.5), at, 0.6)
+        snare_n = int(rate * 0.05)
+        snare = _chip_noise(np, snare_n, rate, 11000, seed=5 + i) * np.exp(-45 * np.arange(snare_n) / rate)
+        _mix_at(np, out, snare, at, 0.35)
+        at += int(rate * 0.09)
+    hold_ms = (n - at) / rate * 1000 - 5
+    for f, level, duty in ((2093.00, 0.55, 0.5), (1567.98, 0.35, 0.25), (1318.51, 0.3, 0.125)):   # C major, held
+        _mix_at(np, out, _note(np, rate, f, hold_ms, duty=duty, decay=0.9, vibrato=0.012), at, level)
+    bass_t = np.arange(n) / rate
+    bass_f = np.where((bass_t // 0.104) % 2 == 0, 130.81, 261.63)            # C3, C4, C3, C4...
+    _mix_at(np, out, _triangle(np, bass_f, rate) * _fade(np, n, rate, 3, 250), 0, 0.35)
+    return _unit(np, _loud(np, out, 3.0) * _fade(np, n, rate, 1, 60))
+
+
+def warp_samples(rate=tones.RATE):
+    """Warp alarm: the "enemy fleet incoming" warning of an 80s space shooter. Four hard square-wave whoops dive from
+    high to low, each answered by a quick rising blip, over a throbbing low pulse and a burst of rough noise at the
+    start of each whoop. Loud on purpose. Written for this app."""
+    np = _np()
+    n = int(rate * 1.6)
+    out = np.zeros(n)
+    whoop_n, every = int(rate * 0.27), int(rate * 0.38)
+    t = np.arange(whoop_n) / whoop_n
+    for i in range(4):
+        at = i * every
+        dive = _pulse(np, 1900.0 * (0.16 ** t), rate, 0.5) * _fade(np, whoop_n, rate, 2, 25)
+        _mix_at(np, out, dive, at, 0.65)
+        burst_n = int(rate * 0.04)
+        burst = _chip_noise(np, burst_n, rate, 7000, seed=9 + i) * np.exp(-70 * np.arange(burst_n) / rate)
+        _mix_at(np, out, burst, at, 0.3)
+        blip_n = int(rate * 0.07)
+        bt = np.arange(blip_n) / blip_n
+        blip = _pulse(np, 880.0 * (2.0 ** bt), rate, 0.25) * _fade(np, blip_n, rate, 1, 10)
+        _mix_at(np, out, blip, at + whoop_n + int(rate * 0.015), 0.45)
+    throb_t = np.arange(n) / rate
+    throb = _pulse(np, np.full(n, 98.0), rate, 0.5) * (0.6 + 0.4 * np.sin(2 * math.pi * 7.9 * throb_t))
+    _mix_at(np, out, throb * _fade(np, n, rate, 5, 200), 0, 0.22)
+    return _unit(np, _loud(np, out, 2.6) * _fade(np, n, rate, 1, 60))
+
+
+def _sung(np, rate, f0, formants, tilt=0.9, harmonics=36):
+    """A sung vowel whose formants move: like _voice, but each formant centre (and width) may be one value per
+    sample, so a vowel can glide into another (the l of "la" opening into the a)."""
+    phase = 2 * math.pi * np.cumsum(f0) / rate
+    out = np.zeros(len(f0))
+    for k in range(1, harmonics + 1):
+        freq = f0 * k
+        if float(freq.min()) > rate * 0.45:
+            break
+        gain = np.zeros(len(f0))
+        for centre, width, level in formants:
+            gain += level / (1.0 + ((freq - centre) / (width / 2.0)) ** 2)
+        gain = np.where(freq < rate * 0.45, gain, 0.0)
+        out += np.sin(k * phase) * gain / k ** tilt
+    return out
+
+
+def oolala_samples(rate=tones.RATE):
+    """Ooh la la: a teasing, sung "Ooooh" that swoops up and settles, then "la" and a higher, held "LAAA" with a
+    playful wobble that tips down at the end. A synthesized singing voice (vowel formants over a pitch track): nothing
+    recorded. Written for this app as ADULT DEVICE's sound."""
+    np = _np()
+    n = int(rate * 1.75)
+    t = np.arange(n) / rate
+    # Where each syllable starts and ends, in seconds.
+    oo, la1, la2 = (0.0, 0.72), (0.80, 1.02), (1.08, 1.75)
+    pitch = np.interp(t, [0.0, 0.16, 0.42, 0.66, 0.72, 0.80, 1.02, 1.08, 1.5, 1.75],
+                      [300, 330, 500, 400, 405, 523.25, 523.25, 659.25, 659.25, 560])
+    sway = np.where(t > 1.15, 0.03 * np.sin(2 * math.pi * 6.2 * t) * np.minimum(1.0, (t - 1.15) / 0.2), 0.0)
+    pitch = pitch * (1 + sway + 0.006 * _wander(np, n, rate, 21))
+
+    def glide(points):
+        return np.interp(t, [p for p, _ in points], [v for _, v in points])
+
+    # "oo" (F1 low, F2 low), then an l before each a (F2 up, F1 low), opening into "ah".
+    f1 = glide([(0.0, 320), (0.72, 330), (0.80, 360), (0.85, 760), (1.02, 760), (1.08, 360), (1.14, 780),
+                (1.75, 780)])
+    f2 = glide([(0.0, 760), (0.72, 800), (0.80, 1350), (0.85, 1220), (1.02, 1220), (1.08, 1350), (1.14, 1230),
+                (1.75, 1230)])
+    f3 = glide([(0.0, 2500), (0.80, 2700), (0.85, 2600), (1.08, 2700), (1.14, 2600), (1.75, 2600)])
+    voice = _sung(np, rate, pitch, ((f1, 130, 1.0), (f2, 170, 0.6), (f3, 260, 0.28), (3500, 400, 0.12)))
+    # Each vowel resonates differently with the pitch (the "oo" booms where its pitch meets its low formant), so the
+    # voice is evened out first and then given the loudness each syllable is sung with.
+    win = max(1, int(rate * 0.03))
+    power = np.convolve(voice ** 2, np.ones(win) / win, "same")
+    voice = voice / np.sqrt(np.maximum(power, float(np.max(power)) * 1e-3))
+    loud = np.zeros(n)
+    for (start, end), level in zip((oo, la1, la2), (0.85, 0.8, 1.0)):
+        a, b = int(rate * start), min(n, int(rate * end))
+        loud[a:b] = _fade(np, b - a, rate, 35 if start == 0 else 18, 70) * level
+    # The l: a short dip as the tongue touches, before each "a" opens.
+    for start in (la1[0], la2[0]):
+        loud *= 1 - 0.55 * np.exp(-(((t - start - 0.015) / 0.02) ** 2))
+    breath = np.random.default_rng(22).uniform(-1.0, 1.0, n) * 0.02
+    return _unit(np, (_unit(np, voice) * 0.9 + breath) * loud)
+
+
 def _crow_array(rate=tones.RATE):
     return _np().asarray(crow_samples(rate), dtype=float)
 
@@ -380,6 +499,7 @@ def _crow_array(rate=tones.RATE):
 # key: (name shown in Settings, version, what makes it). Bump a version when its sound changes: tone_folder() hashes
 # the tone list, so an old copy of the sound is never played.
 SCREAM = "scream"
+OOLALA = "oolala"
 SYNTHS = {
     CROW: ("Crow caw", CROW_VERSION, _crow_array),
     SCREAM: ("AAAAAAAA", 1, scream_samples),
@@ -392,8 +512,12 @@ SYNTHS = {
     "quest": ("Quest chime", 1, quest_samples),
     "hop": ("Pixel hop", 1, hop_samples),
     "robo": ("Robo charge", 1, robo_samples),
+    "hiscore": ("High score", 1, hiscore_samples),
+    "warp": ("Warp alarm", 1, warp_samples),
+    OOLALA: ("Oo la la", 1, oolala_samples),
 }
-NEW = (SCREAM, "sonar", "klaxon", "radar", "laser", "owl", "arcade", "quest", "hop", "robo")      # shown after the engine's own tones
+NEW = (SCREAM, "sonar", "klaxon", "radar", "laser", "owl", "arcade", "quest", "hop", "robo", "hiscore", "warp",
+       OOLALA)      # shown after the engine's own tones
 
 _engine_render = tones.render
 _made = {}
@@ -422,7 +546,8 @@ def register():
     # The segments say nothing to the engine's renderer; render() above makes the sound. They are there so that the
     # tone list hashes to a new folder when a sound changes, and so that a tone has a length to be read.
     lengths = {CROW: 1180, SCREAM: 2500, "sonar": 1900, "klaxon": 1350, "radar": 1600, "laser": 680, "owl": 1800,
-               "arcade": 760, "quest": 1450, "hop": 1050, "robo": 1250}
+               "arcade": 760, "quest": 1450, "hop": 1050, "robo": 1250, "hiscore": 1500, "warp": 1600,
+               OOLALA: 1750}
     for key, (label, version, _make) in SYNTHS.items():
         tones.TONES[key] = (label, [(0, 0, lengths[key], key, version, "lin")])
     order = [t for t in tones.ORDER if t not in SYNTHS]

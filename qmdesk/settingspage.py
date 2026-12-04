@@ -73,17 +73,25 @@ if WINDOWS:
         profile.update(deep_scan=False, direct_scan=False, radio_tuning=False, power_guard=False, adsb=False)
 # Every kind Recon knows, and every Drive Alert, each with its own tone.
 # Every detection, each with its sound: the desktop app's defaults, and what "Watch for everything" brings back.
-EVERYTHING = {"recon_categories": list(recon.CATEGORIES), "drive_alert_types": list(drive_watch.TYPES),
+# Kinds that are never switched on for you, not by the defaults and not by "Watch for everything": only by ticking
+# them in Recon's or Drive Alerts' list. ADULT DEVICE is one (as in the Dragon Detector firmware's adult mode).
+OPT_IN = ("adult",)
+EVERYTHING = {"recon_categories": [c for c in recon.CATEGORIES if c not in OPT_IN],
+              "drive_alert_types": [k for k in drive_watch.TYPES if k not in OPT_IN],
               "drive_alerts": True, "drive_alert_tones": True, "recon_sound": True}
 
 
 def everything(cfg):
-    """EVERYTHING, with a tone for every kind that was set to silent."""
+    """EVERYTHING, with a tone for every kind that was set to silent. An opt-in kind already ticked stays ticked."""
     sounds = dict(cfg.get("drive_alert_sounds") or {})
     for kind, tone in drive_watch.DEFAULT_TONES.items():
         if sounds.get(kind) in (None, "silent"):
             sounds[kind] = tone if tone != "silent" else "blip"
-    return dict(EVERYTHING, drive_alert_sounds=sounds)
+    kept_recon = set(cfg.get("recon_categories") or ()) & set(OPT_IN)
+    kept_drive = set(cfg.get("drive_alert_types") or ()) & set(OPT_IN)
+    return dict(EVERYTHING, drive_alert_sounds=sounds,
+                recon_categories=[c for c in recon.CATEGORIES if c not in OPT_IN or c in kept_recon],
+                drive_alert_types=[k for k in drive_watch.TYPES if k not in OPT_IN or k in kept_drive])
 
 
 def with_new_kinds(cfg):
@@ -118,19 +126,26 @@ def upgrade(cfg, applied):
             changes.update({key: MAXIMUM[key] for key in CONTINUOUS})
     if applied < 5:
         changes.update(flock_everywhere(dict(cfg, **changes)))
-    if applied < 6:
-        changes.update(with_18_plus(dict(cfg, **changes)))
+    if applied < 7:
+        changes.update(adult_off(dict(cfg, **changes)))
     return changes
 
 
-def with_18_plus(cfg):
-    """Version 6: the 18+ kind (adult toys) is watched for like every other kind, in a wardrive and in Recon. The
-    kinds you chose stay as they are, and it can be turned off again like any of them."""
+def adult_off(cfg):
+    """Version 7: ADULT DEVICE (the old 18+ kind, which version 6 had switched on) is off until you tick it, in a
+    wardrive and in Recon, and its sound is the Oo la la unless you had picked another one. Every other kind you
+    chose stays as it is."""
+    from . import sounds
     from .adult import CATEGORY
-    types = list(cfg.get("drive_alert_types") or ())
-    categories = list(cfg.get("recon_categories") or ())
-    return {"drive_alert_types": [k for k in drive_watch.TYPES if k in types or k == CATEGORY],
-            "recon_categories": [c for c in recon.CATEGORIES if c in categories or c == CATEGORY]}
+    changes = {"drive_alert_types": [k for k in drive_watch.TYPES if k in (cfg.get("drive_alert_types") or ())
+                                     and k != CATEGORY],
+               "recon_categories": [c for c in recon.CATEGORIES if c in (cfg.get("recon_categories") or ())
+                                    and c != CATEGORY]}
+    tones_now = dict(cfg.get("drive_alert_sounds") or {})
+    if tones_now.get(CATEGORY) == sounds.SCREAM:        # the old default; a sound left unset is the new one already
+        tones_now[CATEGORY] = sounds.OOLALA
+        changes["drive_alert_sounds"] = tones_now
+    return changes
 
 
 def flock_everywhere(cfg):
@@ -155,10 +170,10 @@ def flock_everywhere(cfg):
 
 def watching_everything(cfg):
     sounds = cfg.get("drive_alert_sounds") or {}
-    return set(cfg.get("recon_categories") or ()) >= set(recon.CATEGORIES) and \
-        set(cfg.get("drive_alert_types") or ()) >= set(drive_watch.TYPES) and cfg.get("drive_alerts") is True and \
-        cfg.get("drive_alert_tones") is True and cfg.get("recon_sound") is True and \
-        all(sounds.get(kind, "blip") != "silent" for kind in drive_watch.TYPES)
+    return set(cfg.get("recon_categories") or ()) >= set(EVERYTHING["recon_categories"]) and \
+        set(cfg.get("drive_alert_types") or ()) >= set(EVERYTHING["drive_alert_types"]) and \
+        cfg.get("drive_alerts") is True and cfg.get("drive_alert_tones") is True and cfg.get("recon_sound") is True \
+        and all(sounds.get(kind, "blip") != "silent" for kind in EVERYTHING["drive_alert_types"])
 
 
 class ListEditor(QDialog):
@@ -338,11 +353,11 @@ class SettingsPage(Page):
         kinds = ("Enable all Recon and Drive Alert categories that use Wi-Fi and Bluetooth LE observations."
                  if WINDOWS else "Recon and Drive Alerts look for every kind they know: Flock and other ALPR cameras, Axon "
                            "body cameras, Raven sensors, Ring cameras, drones, Meta glasses, card skimmers, AirTags, "
-                           "Samsung, Google and Tile trackers, beacons, smart speakers, 18+ devices, and hacker hardware "
+                           "Samsung, Google and Tile trackers, beacons, smart speakers, and hacker hardware "
                            "(WiFi Pineapple, Flipper Zero, Pwnagotchi, Biscuit and more), with deauth floods and evil "
                            "twins when Deep scan listens, networks that drop their security, spoofed copies of "
                            "your own networks, Karma access points, malformed network names and cars that follow "
-                           "you.")
+                           "you. ADULT DEVICE stays off until you tick it in Recon's or Drive Alerts' list.")
         pl.addWidget(label(kinds, "help", 9, wrap=True), 3, 1)
         self.b_all = button("Watch for everything", "primary", self._everything)
         pl.addWidget(self.b_all, 3, 2)

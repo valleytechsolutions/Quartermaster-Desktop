@@ -15,7 +15,7 @@ Quartermaster’s live radio views, maps and logs in a desktop app.
 On Windows 10 or 11 (x64), extract the Windows ZIP and open `Quartermaster-Desktop.exe` inside the extracted folder.
 See [Windows setup and hardware support](docs/Install.md#windows-10-and-11).
 
-On Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS, Armbian or Fedora, open a terminal, paste this line and press Enter:
+On Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS, Armbian, Fedora or Arch (Omarchy too), open a terminal, paste this line and press Enter:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/install.sh | bash
@@ -128,7 +128,7 @@ of it sits a desktop app.
 
 ## Runs on
 
-Parrot OS, Kali, Debian 12 and 13 (trixie), Ubuntu 22.04 and later, Raspberry Pi OS, Armbian and Fedora 44 and later,
+Parrot OS, Kali, Debian 12 and 13 (trixie), Ubuntu 22.04 and later, Raspberry Pi OS, Armbian, Fedora 44 and later, Arch and Omarchy,
 on x86-64 and 64-bit ARM. It is tuned for small screens from 8 inches up and for low-power CPUs such as the Intel N100: the maps, radar and
 plane views are drawn without a browser engine.
 

@@ -5,6 +5,7 @@
   - [HackberryPi CM5](HackberryPi.md)
 - [Getting started](Getting-started.md)
 - [Wardrive](Wardrive.md)
+  - [GPS](GPS.md)
 - [Recon and Foxhunt](Recon-and-Foxhunt.md)
 - [What it detects](Detections.md)
 - [RTL-SDR](RTL-SDR.md)

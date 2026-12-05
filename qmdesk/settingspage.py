@@ -45,6 +45,9 @@ def same(a, b):
     return isinstance(a, bool) == isinstance(b, bool) and a == b
 
 
+OTHER_PORT = "other-port"     # the GPS choice that asks for a device path
+
+
 def choices_for(key, choices, gps_ports=(), source="auto"):
     if key == "gps_source":
         if WINDOWS:
@@ -53,7 +56,15 @@ def choices_for(key, choices, gps_ports=(), source="auto"):
             if isinstance(source, str) and hardware.COM_PORT.fullmatch(source) and all(v != source for v, _ in choices):
                 choices.append((source, source + " (disconnected)"))
             return choices
-        return [(v, n) for v, n in choices if v != "/dev/ttyS0"]
+        found = [(v, n) for v, n in choices if v != "/dev/ttyS0"]
+        for port in gps_ports:
+            path = port.get("path", "")
+            if config.gps_port(path) and all(v != path for v, _ in found):
+                found.append((path, "%s (%s)" % (port.get("label") or "Serial", path.rsplit("/", 1)[-1])))
+        if config.gps_port(source) and all(v != source for v, _ in found):
+            found.append((source, source))
+        found.append((OTHER_PORT, "Other port..."))
+        return found
     if key == "deep_scan_adapter":
         try:
             usb = [a for a in hardware.wifi_adapters() if a.get("external")]
@@ -443,7 +454,7 @@ class SettingsPage(Page):
                     combo = QComboBox()
                     combo.setMinimumWidth(190)
                     found = choices_for(key, choices, ctl.hw.gps_ports, ctl.cfg.get("gps_source", "auto"))
-                    if WINDOWS and key == "gps_source":
+                    if key == "gps_source":
                         self._gps_choices = choices
                     for value, text in found:
                         combo.addItem(text)
@@ -714,8 +725,37 @@ class SettingsPage(Page):
         if self.ctl.wardriving and key in LOCKED_WHILE_SCANNING:
             self.refresh()
             return
+        if value == OTHER_PORT:
+            value = self._ask_gps_port()
+            if value is None:
+                self.refresh()
+                return
         if not self.ctl.change(key, value):
             self.window().toast("The settings could not be saved", theme.RED)
+
+    def _ask_gps_port(self):
+        """Asks for the device path of a GPS on a port the list does not show, such as a pty that a bridge makes
+        (with gpsd off) or /dev/serial/by-id/... Returns the path, or None when cancelled or not a device path."""
+        dlg = QDialog(self)
+        dlg.setWindowTitle("GPS port")
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(label("The device the GPS sends NMEA on, such as /dev/ttyUSB1, /dev/rfcomm0 or a "
+                            "/dev/serial/by-id/ name. For a receiver that gpsd reads, choose gpsd instead.",
+                            "help", 9.5, wrap=True))
+        edit = QLineEdit(self.ctl.cfg.get("gps_source", "") if config.gps_port(self.ctl.cfg.get("gps_source"))
+                         else "/dev/")
+        lay.addWidget(edit)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        lay.addWidget(buttons)
+        if not popups.run(dlg) == QDialog.DialogCode.Accepted.value:
+            return None
+        path = edit.text().strip()
+        if not config.gps_port(path):
+            self.window().toast("Not a device path: it must start with /dev/", theme.RED)
+            return None
+        return path
 
     def _open(self, key):
         cfg = self.ctl.cfg
@@ -792,7 +832,7 @@ class SettingsPage(Page):
             if combo.currentIndex() != index:
                 combo.setCurrentIndex(index)
         for key, combo in self.combos.items():
-            if WINDOWS and key == "gps_source":
+            if key == "gps_source":
                 found = choices_for(key, self._gps_choices, self.ctl.hw.gps_ports, cfg.get(key, "auto"))
                 if found != [(v, combo.itemText(i)) for i, v in enumerate(combo.values)]:
                     combo.clear()

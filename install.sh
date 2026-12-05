@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs Quartermaster Desktop for you, adds it to your apps menu and your desktop, and installs or updates it in
-# place when run again. Works on Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS, Armbian and Fedora.
+# place when run again. Works on Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS, Armbian, Fedora,
+# Arch Linux and the systems built on it (Omarchy, EndeavourOS, Manjaro, CachyOS, Garuda).
 #
 #   From a copy of the repository:   ./install.sh
 #   Or straight from GitHub:         curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/install.sh | bash
@@ -36,20 +37,35 @@ fail() { printf '\n\033[1;31mInstall stopped:\033[0m %s\n' "$*" >&2; exit 1; }
 if [ "$(id -u)" = "0" ]; then
     fail "run it as your own user, without sudo: ./install.sh  (it asks for your password when it needs it)"
 fi
-# Which package manager: apt on Debian and its kin, dnf on Fedora and its kin.
+# Which package manager: apt on Debian and its kin, dnf on Fedora and its kin, pacman on Arch and its kin.
 if command -v apt-get >/dev/null; then
     PM=apt
 elif command -v dnf >/dev/null; then
     PM=dnf
+elif command -v pacman >/dev/null; then
+    PM=pacman
 else
-    fail "this installer needs a Debian based system (Parrot, Kali, Debian, Ubuntu, Raspberry Pi OS, Armbian) or Fedora."
+    fail "this installer needs a Debian based system (Parrot, Kali, Debian, Ubuntu, Raspberry Pi OS, Armbian), Fedora or Arch (Omarchy, EndeavourOS, Manjaro)."
 fi
 sudo -v || fail "sudo is needed to install the system packages."
+# A fresh Arch system (or container) has no package lists yet. pacman needs them, and Arch supports no partial
+# upgrade, so the first fetch is a whole upgrade. A system that already has its lists is left as it is.
+if [ "$PM" = pacman ] && ! ls /var/lib/pacman/sync/*.db >/dev/null 2>&1; then
+    sudo pacman -Syu --noconfirm -q || fail "could not fetch the package lists (sudo pacman -Syu)."
+fi
 
 # Installs packages, quietly. A package this system does not have is skipped, never a stop.
 pkg_install() {
     if [ "$PM" = apt ]; then
         sudo apt-get install -y -q "$@"
+    elif [ "$PM" = pacman ]; then
+        # pacman stops on the first name it does not know, so a failed batch is tried one package at a time.
+        sudo pacman -S --needed --noconfirm -q "$@" 2>/dev/null && return 0
+        local pkg ok=0
+        for pkg in "$@"; do
+            sudo pacman -S --needed --noconfirm -q "$pkg" >/dev/null 2>&1 && ok=1
+        done
+        [ "$ok" = 1 ]
     else
         # dnf 5 (Fedora 41 and newer) skips what it cannot find when asked to; dnf 4 does with strict off.
         sudo dnf install -y -q --skip-unavailable "$@" 2>/dev/null || sudo dnf install -y -q --setopt=strict=0 "$@"
@@ -59,13 +75,19 @@ pkg_install() {
 pkg_have() {
     if [ "$PM" = apt ]; then
         dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "ok installed"
+    elif [ "$PM" = pacman ]; then
+        pacman -T "$1" >/dev/null 2>&1      # installed, by its own name or one it provides
     else
         rpm -q --quiet "$1" 2>/dev/null || rpm -q --quiet --whatprovides "$1" 2>/dev/null
     fi
 }
 # Whether a file belongs to an installed package (a Quartermaster package that keeps it up to date itself).
 pkg_owns() {
-    if [ "$PM" = apt ]; then dpkg -S "$1" >/dev/null 2>&1; else rpm -qf "$1" >/dev/null 2>&1; fi
+    case "$PM" in
+        apt) dpkg -S "$1" >/dev/null 2>&1 ;;
+        pacman) pacman -Qo "$1" >/dev/null 2>&1 ;;
+        *) rpm -qf "$1" >/dev/null 2>&1 ;;
+    esac
 }
 
 # 1. Where the app comes from: this folder when it holds the app, or a fresh copy from GitHub.
@@ -130,6 +152,26 @@ libxcb-image0 libnss3 fonts-inter fonts-dejavu-core"
             >/dev/null 2>&1; then
         system_qt=1
     fi
+elif [ "$PM" = pacman ]; then
+    # Arch: the same tools under Arch's names. Python comes with venv and pip; qt6-base brings the X and GL
+    # libraries, and qt6-wayland lets it draw natively on Wayland desktops such as Omarchy's Hyprland. Inter is not
+    # just looks: the app is laid out in it (the side bar and the Recon key outgrow their boxes in a wider face).
+    pkg_install python >/dev/null || command -v python3 >/dev/null || fail "could not install Python 3."
+    wanted="python-pyserial python-cryptography python-dbus python-numpy python-pillow iw iproute2 networkmanager
+bluez bluez-utils alsa-utils rtl-sdr rtl_433 gpsd usb_modeswitch ca-certificates qt6-wayland inter-font ttf-dejavu
+hicolor-icon-theme diffutils
+polkit"
+    # shellcheck disable=SC2086
+    pkg_install $wanted >/dev/null
+    for pkg in $wanted; do
+        pkg_have "$pkg" || missing="$missing $pkg"
+    done
+
+    # 3. Qt for Python: Arch packages it (pyside6), and PyPI has nothing older than 6.9 for Arch's Python.
+    say "Setting up the window toolkit (Qt for Python)"
+    if pkg_install pyside6 >/dev/null 2>&1 && pkg_have pyside6; then
+        system_qt=1
+    fi
 else
     # Fedora: the same tools under Fedora's names. venv comes with python3 itself.
     pkg_install python3 python3-pip >/dev/null || command -v python3 >/dev/null || fail "could not install Python 3."
@@ -155,8 +197,10 @@ if [ -x "$VENV/bin/python3" ] && ! "$VENV/bin/python3" -c "import sys" >/dev/nul
 fi
 [ -x "$VENV/bin/python3" ] || python3 -m venv --system-site-packages "$VENV" || fail "could not make the Python environment."
 # PySide6 6.9 and later crash at start on Python 3.11 and older (as on Parrot 6 and Debian 12), so the copy from PyPI
-# is held to 6.8, which is tested. A system copy is used as it comes.
+# is held to 6.8, which is tested. 6.8 has no build for Python 3.14 and newer, which takes 6.9 or later. A system copy
+# is used as it comes.
 QT_SPEC="PySide6-Essentials>=6.7,<6.9"
+"$VENV/bin/python3" -c "import sys; sys.exit(sys.version_info < (3, 14))" 2>/dev/null && QT_SPEC="PySide6-Essentials>=6.9"
 if [ "$system_qt" = 1 ] && "$VENV/bin/python3" -c "import PySide6.QtWidgets" >/dev/null 2>&1 \
         && ! "$VENV/bin/python3" -m pip show -q PySide6-Essentials >/dev/null 2>&1; then
     : # the system's own Qt for Python
@@ -197,11 +241,19 @@ if ! QT_QPA_PLATFORM=offscreen "$BIN/quartermaster-desktop" --check; then
     fail "the app was installed but does not start. Send the lines above to the developers."
 fi
 
-# 5. The apps menu and the desktop. Full paths everywhere, which every menu (Plasma, MATE, GNOME, Xfce) accepts.
+# 5. The apps menu and the desktop. The command by its full path, which every menu (Plasma, MATE, GNOME, Xfce)
+# accepts. The icon by its name in the icon theme: some launchers (Omarchy's quickshell) only look icons up by name
+# and show a blank glyph for a path. Without the hicolor theme to look it up in, the path is the safe choice.
 say "Adding it to your apps menu and desktop"
 mkdir -p "$MENU" "$ICONS/256x256/apps" "$ICONS/scalable/apps"
 cp "$APP/qmdesk/assets/icon.png" "$ICONS/256x256/apps/quartermaster-desktop.png"
-icon="$ICONS/256x256/apps/quartermaster-desktop.png"
+icon="quartermaster-desktop"
+hicolor=0
+IFS=: read -r -a data_dirs <<< "$DATA:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+for dir in "${data_dirs[@]}"; do
+    [ -n "$dir" ] && [ -f "${dir%/}/icons/hicolor/index.theme" ] && hicolor=1
+done
+[ "$hicolor" = 1 ] || icon="$ICONS/256x256/apps/quartermaster-desktop.png"
 sed -e "s|^Exec=.*|Exec=$BIN/quartermaster-desktop|" -e "s|^Icon=.*|Icon=$icon|" \
     "$APP/packaging/$ENTRY" > "$MENU/$ENTRY"
 chmod 755 "$MENU/$ENTRY"
@@ -251,7 +303,7 @@ fi
 
 # 6b. A USB LoRa stick that is a USB-to-SPI bridge (Elecrow MeshStick, MeshToad, Glytch Mesh Mod) needs meshtasticd,
 # Meshtastic's Linux service. When one is plugged in and meshtasticd is not there yet, set it up now.
-if [ "${QMDESK_NO_MESHTASTICD:-0}" != "1" ] && ! command -v meshtasticd >/dev/null 2>&1; then
+if [ "${QMDESK_NO_MESHTASTICD:-0}" != "1" ] && [ "$PM" != pacman ] && ! command -v meshtasticd >/dev/null 2>&1; then
     stick=""
     for dev in /sys/bus/usb/devices/*; do
         [ "$(cat "$dev/idVendor" 2>/dev/null):$(cat "$dev/idProduct" 2>/dev/null)" = "1a86:5512" ] || continue
@@ -290,9 +342,12 @@ if [ "${QMDESK_NO_HELPER:-0}" != "1" ] && ! cmp -s "$APP/qmdesk/assets/71-quarte
 fi
 
 # 7. Permission for radios, GPS and Bluetooth. Debian uses all of these groups; Fedora has dialout (serial GPS and LoRa
-# radios) and gives the rest to whoever is at the screen. A group this system does not have is skipped.
+# radios) and gives the rest to whoever is at the screen. Arch names its serial group uucp, and polkit hands
+# NetworkManager and BlueZ to whoever is at the screen. A group this system does not have is skipped.
 me="$(id -un)"
-for grp in quartermaster-radio dialout netdev plugdev bluetooth rtlsdr; do
+groups="quartermaster-radio dialout netdev plugdev bluetooth rtlsdr"
+[ "$PM" = pacman ] && groups="$groups uucp"
+for grp in $groups; do
     if getent group "$grp" >/dev/null 2>&1 && ! id -nG "$me" | tr ' ' '\n' | grep -qx "$grp"; then
         sudo usermod -aG "$grp" "$me" && relogin=1
     fi
@@ -304,6 +359,15 @@ note "To update later, run this installer again. To remove it: $APP/uninstall.sh
 [ -n "$missing" ] && warn "Not available on this system, so skipped:$missing"
 [ "$PM" = dnf ] && ! command -v rtl_433 >/dev/null && \
     note "Fedora has no rtl_433 package. For the Sensors page, build it from https://github.com/merbanan/rtl_433"
+if [ "$PM" = pacman ]; then
+    # dump1090 and meshtasticd are only in the AUR, which this installer does not build from for you.
+    aur="$(basename "$(command -v yay || command -v paru || echo yay)")"
+    if ! command -v dump1090 >/dev/null && ! command -v dump1090-fa >/dev/null && ! command -v readsb >/dev/null; then
+        note "Aircraft use rtl_adsb. dump1090 hears more planes; it is in the AUR:  $aur -S dump1090-fa"
+    fi
+    command -v meshtasticd >/dev/null || \
+        note "A USB LoRa stick such as the MeshStick needs meshtasticd, from the AUR:  $aur -S meshtasticd"
+fi
 if [ "$relogin" = 1 ]; then
     printf '\n\033[1;33m    Log out and back in once\033[0m so it can use your radios, GPS and Bluetooth.\n'
 fi

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 from quartermaster import config, drive_watch, hardware, radio_helper, recon, tones
 
 from . import WINDOWS, __version__, display, enginefit, popups, sensors, theme, wids
+from .battery import LAST_STOP_AT
 from .deskwatch import NEW_TYPES
 from .mapsettings import MapsCard
 from .themepicker import AppearanceCard
@@ -19,7 +20,7 @@ from .widgets import Page, Reflow, Regrid, button, card, ease, label
 enginefit.apply()   # the desktop app's own alert kinds are in drive_watch.TYPES before anything reads them
 
 UNITS = (("auto", "Automatic"), ("metric", "Kilometres"), ("imperial", "Miles"))
-SIDEBAR = (("auto", "Automatic"), ("wide", "Names"), ("narrow", "Icons only"))
+SIDEBAR = (("auto", "Automatic"), ("wide", "Wide"), ("narrow", "Compact"), ("icons", "Icons only"))
 ROTATION = (("system", "Leave it to the system"), ("auto", "Automatic (sensor)")) + tuple(
     (str(a), "%s  %d°" % (display.NAMES[a], a)) for a in display.ANGLES)
 
@@ -397,8 +398,9 @@ class SettingsPage(Page):
             lambda _i: self.ctl.prefs.set("units", self.units_box.currentData()))
         pl.addWidget(self.units_box, 5, 2)
         pl.addWidget(label("Side bar", None, 10.5, QFont.Weight.DemiBold), 6, 0)
-        pl.addWidget(label("Names and icons, or icons only for more room. Automatic folds it on screens under "
-                           "1100 pixels wide. Ctrl+B or the logo switches it at any time.", "help", 9, wrap=True),
+        pl.addWidget(label("Wide shows big names, Compact smaller names beside the icons (under them on a portrait "
+                           "screen), Icons only the most room. Automatic is compact under 1100 pixels wide. Drag the "
+                           "side bar's right edge, Ctrl+B or the logo to switch at any time.", "help", 9, wrap=True),
                      6, 1)
         self.side_box = QComboBox()
         for key, text in SIDEBAR:
@@ -422,6 +424,14 @@ class SettingsPage(Page):
         self.ground_box.setChecked(ctl.prefs.get("wars_ground_alerts", True))
         self.ground_box.toggled.connect(lambda on: self.ctl.prefs.set("wars_ground_alerts", bool(on)))
         pl.addWidget(self.ground_box, 10, 2)
+        pl.addWidget(label("Low battery", None, 10.5, QFont.Weight.DemiBold), 11, 0)
+        pl.addWidget(label("On battery at 10%% or less, the wardrive is saved and stopped before the battery runs "
+                           "out, so nothing is lost. Started again, it is saved and stopped once more at %d%%."
+                           % LAST_STOP_AT, "help", 9, wrap=True), 11, 1)
+        self.low_battery_box = QCheckBox("On")
+        self.low_battery_box.setChecked(ctl.prefs.get("low_battery_stop", True))
+        self.low_battery_box.toggled.connect(lambda on: self.ctl.prefs.set("low_battery_stop", bool(on)))
+        pl.addWidget(self.low_battery_box, 11, 2)
         self.helper = label("", "help", 9, wrap=True)
         pl.addWidget(self.helper, 8, 0, 1, 3)
         lay.addWidget(prof)

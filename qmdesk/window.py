@@ -6,9 +6,9 @@ import time
 import html
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
-                               QMainWindow,
+                               QMainWindow, QStyle, QStyleOptionButton, QStylePainter,
                                QGraphicsOpacityEffect, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpacerItem, QStackedWidget,
                                QVBoxLayout, QWidget)
 
@@ -36,8 +36,16 @@ NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt
        ("Stats", "▲", StatsPage),
        ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),
        ("About", "ℹ", AboutPage))
-SIDE_WIDE, SIDE_RAIL = 212, 62
+SIDE_WIDE = 212
+# Folded, the side bar still names every page: under 1100 px a slimmer bar of small icons with their names beside
+# them ("row"), and on a portrait screen a narrow one with each name under a bigger icon ("stack"). Both widths are
+# worked out from the names in the font in use (window.side_width), so no name is ever cut; these are the bounds.
+# Where a font is so big that the names do not fit even a size or two smaller, the bar shows icons only, as before.
+SIDE_ROW = (104, 140)
+SIDE_STACK = (76, 96)
+SIDE_ICONS = 58             # icons only, when chosen (drag the side bar's edge in, or Settings > Side bar)
 TOAST_ICONS = {"GREEN": "✓", "AMBER": "!", "RED": "✕", "GOLD": "●"}   # looked up in the theme in use
+SIDE_MARGINS = {"wide": (12, 16, 12, 12), "row": (5, 10, 5, 8), "stack": (3, 10, 3, 8), "icons": (6, 10, 6, 8)}
 SIDE_AUTO = 1100            # narrower windows start with the side bar folded to icons
 KEYS = (("Anywhere", (("F5", "Start or stop the wardrive"), ("Alt+1 … Alt+0", "Go to a page"),
                       ("Alt+N  /  Alt+P", "The next or the last page"),
@@ -103,14 +111,15 @@ class MainWindow(QMainWindow):
         side.setFixedWidth(SIDE_WIDE)
         self.side = side
         self._side_labels = {}
-        self._rail = False
+        self._rail = False           # folded: "row" or "stack" (see SIDE_ROW, names still shown), or "icons"
+        self._side_mode = "wide"
         sl = QVBoxLayout(side)
         sl.setContentsMargins(12, 16, 12, 12)
         sl.setSpacing(4)
         self.side_layout = sl
         brand = QHBoxLayout()
         brand.setSpacing(8)
-        # The logo folds the side bar to icons and back (Ctrl+B); on a small screen it starts folded.
+        # The logo switches the side bar between wide and compact (Ctrl+B); on a small screen it starts compact.
         self.logo = QPushButton()
         self.logo.setObjectName("logo")
         self.logo.setIcon(QIcon(QPixmap(str(ASSETS / "icon.png"))))
@@ -197,6 +206,8 @@ class MainWindow(QMainWindow):
         self.b_quit.clicked.connect(self.close)
         sl.addWidget(self.b_quit)
         outer.addWidget(side)
+        # Its right edge drags: in for icons only, out for the names (Kal, 0.2.56).
+        self.side_grip = SideGrip(self)
 
         # Header and pages
         main = QVBoxLayout()
@@ -244,6 +255,8 @@ class MainWindow(QMainWindow):
                           hackberry.detect((size.width(), size.height()) if size is not None else None))
         self._battery_percent = None
         self._battery_shown = False
+        from .battery import STOP_AT
+        self._battery_stop_at = STOP_AT    # the charge a running wardrive is saved and stopped at
         for chip in (self.chip_gps, self.chip_scan, self.chip_up, self.chip_battery, self.chip_clock):
             chips.addWidget(chip, 0, Qt.AlignmentFlag.AlignVCenter)
         self.top.addWidget(self.chips, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -506,12 +519,24 @@ class MainWindow(QMainWindow):
     # Side bar
     def _fit_sidebar(self):
         choice = self.ctl.prefs.get("sidebar", "auto")
-        rail = choice == "narrow" or (choice == "auto" and (self.width() < SIDE_AUTO or self.portrait))
-        if rail != self._rail:
-            self.set_rail(rail)
+        if choice == "icons":
+            mode = "icons"
+        else:
+            folded = choice == "narrow" or (choice == "auto" and (self.width() < SIDE_AUTO or self.portrait))
+            mode = ("stack" if self.portrait else "row") if folded else "wide"
+            if mode == "wide" and self.side_width(mode) is None:
+                mode = "stack" if self.portrait else "row"
+            if mode != "wide" and self.side_width(mode) is None:
+                mode = "icons"          # names too big for any side bar here: icons, each named in its tool tip
+        if mode != self._side_mode:
+            self.set_side(mode)
 
     def toggle_sidebar(self):
-        self.ctl.prefs.set("sidebar", "wide" if self._rail else "narrow")
+        self.choose_sidebar("wide" if self._rail else "narrow")
+
+    def choose_sidebar(self, choice):
+        """Keep a side bar choice ("auto", "wide", "narrow" for compact names, or "icons") and show it."""
+        self.ctl.prefs.set("sidebar", choice)
         self._fit_sidebar()
         box = getattr(self.pages.get("Settings"), "side_box", None)
         if box is not None:
@@ -520,17 +545,49 @@ class MainWindow(QMainWindow):
             box.blockSignals(False)
 
     def set_rail(self, rail):
-        """Icons only (rail) or icons with names. The names stay in each button's tool tip."""
-        self._rail = rail
-        self.side.setFixedWidth(SIDE_RAIL if rail else SIDE_WIDE)
-        self.side_layout.setContentsMargins(*((8, 10, 8, 8) if rail else (12, 16, 12, 12)))
-        self.side_layout.setSpacing(2 if rail else 4)
-        self.nav_list.layout().setSpacing(2 if rail else 3)
-        self.brand_gap.changeSize(0, 6 if rail else 14)
-        self.brand_names.setVisible(not rail)
+        """Folded (compact, names kept) or wide."""
+        self.set_side(("stack" if self.portrait else "row") if rail else "wide")
+
+    def side_width(self, mode):
+        """The side bar's width in a mode: room for the longest name in the font in use, within its bounds. The
+        names are made a little smaller where they need it (by NavButton.SHRINK points at most); None when even
+        that is too wide, as with a big font on a high-DPI screen: then the bar shows icons only."""
+        if mode == "icons":
+            return SIDE_ICONS
+        names = [name for _glyph, name in self._side_labels.values()] + list(NavButton.SPARE_NAMES)
+        low, high = {"wide": (SIDE_WIDE, SIDE_WIDE), "row": SIDE_ROW, "stack": SIDE_STACK}[mode]
+        margins = 2 * SIDE_MARGINS[mode][0]
+        size = NavButton.FONTS[mode][1]
+        least = max(8.0, size - NavButton.SHRINK)
+        while size >= least:
+            NavButton.NAME_SIZE[mode] = size
+            need = max((NavButton.room_for(mode, name) for name in names), default=0) + margins
+            if need <= high:
+                return int(max(low, need))
+            size -= 0.5
+        NavButton.NAME_SIZE[mode] = NavButton.FONTS[mode][1]
+        return None
+
+    def set_side(self, mode):
+        """The side bar wide (big names), in a row (small names beside small icons), or stacked (names under icons).
+        A page's name is always on its button: the tool tip only repeats it."""
+        width = self.side_width(mode)
+        if width is None:
+            mode, width = "icons", SIDE_ICONS
+        self._side_mode = mode
+        self._rail = mode != "wide"
+        self.side.setFixedWidth(width)
+        self.side_layout.setContentsMargins(*SIDE_MARGINS[mode])
+        self.side_layout.setSpacing({"wide": 4, "row": 2, "stack": 2, "icons": 2}[mode])
+        self.nav_list.layout().setSpacing({"wide": 3, "row": 1, "stack": 2, "icons": 1}[mode])
+        self.brand_gap.changeSize(0, 14 if mode == "wide" else 6)
+        self.side_grip.place()
+        self.brand_names.setVisible(mode == "wide")
+        self.side_layout.invalidate()
         for b in self._side_labels:
+            b.setProperty("rail", self._rail)
+            b.set_mode(mode)
             self._side_text(b)
-            b.setProperty("rail", rail)
             b.style().unpolish(b)
             b.style().polish(b)
         self._rec_text()
@@ -539,16 +596,20 @@ class MainWindow(QMainWindow):
         old = self._side_labels.get(b, ("", ""))
         glyph, name = glyph or old[0], name or old[1]
         self._side_labels[b] = (glyph, name)
-        b.setText(glyph if self._rail else "%s   %s" % (glyph, name))
+        b.set_label(glyph, name)
         if b in self.navs.values():
-            b.setToolTip(name if self._rail else "")
+            b.setToolTip(name)
 
     def _rec_text(self, text=None, color=None):
         if text is not None:
             self._rec = (text, color)
         text, color = getattr(self, "_rec", ("", None))
-        if self._rail and text:
+        if self._side_mode == "icons" and text:
             self.rec.setText(text.split()[0])
+            self.rec.setToolTip(text)
+            self.rec.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        elif self._side_mode == "stack" and text:
+            self.rec.setText(" ".join(text.split()[:2]))     # "● REC", "◎ RECON"
             self.rec.setToolTip(text)
             self.rec.setAlignment(Qt.AlignmentFlag.AlignCenter)
         else:
@@ -832,10 +893,36 @@ class MainWindow(QMainWindow):
         if not self._battery_shown:
             self._battery_shown = True
             self._fit_header()
-        warn = battery.warning(self._battery_percent, state)
+        if self._battery_low_stop(state):
+            warn = None                 # the stop's own message says it all
+        else:
+            warn = battery.warning(self._battery_percent, state)
         if warn:
             self.toast(warn, theme.RED if state["percent"] <= 10 else theme.AMBER, 8)
         self._battery_percent = state["percent"]
+
+    def _battery_low_stop(self, state):
+        """At 10% or less on battery, save the running wardrive and stop it, so the battery dying loses nothing.
+        True when it stopped one."""
+        from . import battery
+        self._battery_stop_at, due = battery.stop_level(state, self._battery_stop_at)
+        # With nothing running (or the stop turned off in Settings) the level is used up all the same, so a drive
+        # started on a low battery is stopped at the last level, not the moment it starts.
+        if not due or not self.ctl.prefs.get("low_battery_stop", True) or not self.ctl.wardriving:
+            return False
+        try:
+            self.ctl.stop_wardrive()            # saved, as when you press Stop: its log, summary and uploads
+        except Exception as exc:
+            self.toast("Battery at %d%%. Could not stop the wardrive: %s" % (state["percent"], exc), theme.RED, 12)
+            return False
+        if self._battery_stop_at is not None:
+            after = " If you start it again, it is saved and stopped once more at %d%%." % self._battery_stop_at
+        else:
+            after = ""
+        self.toast("Battery at %d%%: the wardrive was saved and stopped before the battery runs out. Plug in the "
+                   "charger to drive on.%s" % (state["percent"], after), theme.RED, 15)
+        self.pages["Wardrive"].refresh()
+        return True
 
     # Updates
     def _update_found(self, version):
@@ -933,7 +1020,22 @@ class MainWindow(QMainWindow):
 
 
 class NavButton(QPushButton):
-    """A side bar button with a gold edge when its page is open and a dot while something runs there."""
+    """A side bar button: its icon and its page's name, in every mode of the side bar (wide, row or stack), with
+    a gold edge when its page is open and a dot while something runs there.
+
+    The button draws its own words so the icon can be bigger than the name. text() is always "icon   name", so
+    the name is there for screen readers and tests even where it is drawn under the icon."""
+
+    # (icon size, name size) in points, for each mode of the side bar
+    FONTS = {"wide": (14.0, 10.5), "row": (13.0, 9.5), "stack": (17.0, 8.5), "icons": (15.0, 9.5)}
+    HEIGHT = {"wide": 36, "row": 28, "stack": 48, "icons": 28}
+    NAME_SIZE = {}              # the name's size in each mode where it had to be made smaller to fit (side_width)
+    SHRINK = 1.5
+    PAD = {"wide": 12, "row": 6, "stack": 2, "icons": 2}      # left and right, inside the button
+    ICON_W = {"wide": 26, "row": 20}            # the icon's column, beside the name
+    GAP = {"wide": 10, "row": 6}
+    # Names the bottom buttons take on later: the side bar is made wide enough for them from the start.
+    SPARE_NAMES = ("Full screen", "Window", "Update", "Quit")
 
     def __init__(self, text):
         super().__init__(text)
@@ -942,30 +1044,236 @@ class NavButton(QPushButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFont(theme.ui_font(10.5, QFont.Weight.DemiBold))
         self.badge = None
+        self.mode = "wide"
+        glyph, _, name = text.partition("   ")
+        self.glyph, self.name = glyph, name
+
+    @staticmethod
+    def fonts(mode):
+        icon, name = NavButton.FONTS[mode]
+        return theme.ui_font(icon), theme.ui_font(NavButton.NAME_SIZE.get(mode, name), QFont.Weight.DemiBold)
+
+    @staticmethod
+    def short(name):
+        """The words a folded side bar shows: an update's version number goes to the tool tip, and a check for one
+        says how it went in a message of its own."""
+        return "Update" if name.startswith("Update to ") or name == "Checking…" else name
+
+    @staticmethod
+    def room_for(mode, name):
+        """The width a button needs to show `name` whole in `mode`, the dot's room included."""
+        _icon_font, name_font = NavButton.fonts(mode)
+        # A few pixels spare: eliding measures the words a little differently from horizontalAdvance.
+        if mode == "icons":
+            return SIDE_ICONS - 2 * SIDE_MARGINS["icons"][0]
+        words = QFontMetrics(name_font).horizontalAdvance(NavButton.short(name)) + 4
+        if mode == "stack":
+            return words + 2 * NavButton.PAD[mode]
+        # Wide, the running dot sits after the name; in a row it sits on the icon's corner.
+        dot = 12 if mode == "wide" else 0
+        return NavButton.PAD[mode] * 2 + NavButton.ICON_W[mode] + NavButton.GAP[mode] + words + dot
+
+    def set_mode(self, mode):
+        self.mode = mode
+        self.setMinimumHeight(self.HEIGHT[mode])
+        self.updateGeometry()
+        self.update()
+
+    def set_label(self, glyph, name):
+        self.glyph, self.name = glyph, name
+        self.setText("%s   %s" % (glyph, name))
+        self.update()
+
+    def shown_name(self):
+        """The name drawn on the button: none with icons only (it is in the tool tip)."""
+        if self.mode == "icons":
+            return ""
+        return self.name if self.mode == "wide" else self.short(self.name)
+
+    def sizeHint(self):
+        width = self.room_for(self.mode, self.shown_name())
+        return QSize(width, self.HEIGHT[self.mode])
+
+    def minimumSizeHint(self):
+        return QSize(0, self.HEIGHT[self.mode])
+
+    def ink(self):
+        """The colour of the icon and the name, as the side bar's style gives the button's words."""
+        if self.objectName() == "update" and self.property("available"):
+            return QColor(theme.ON_ACCENT)
+        if self.objectName() == "quit":
+            return QColor(theme.RED)
+        if not self.isEnabled():
+            return QColor(theme.FAINT)
+        if self.isChecked():
+            return QColor(theme.GOLD)
+        if self.underMouse() or self.isDown():
+            return QColor(theme.TEXT)
+        return QColor(theme.MUTED)
+
+    def name_rect(self):
+        """Where the name is drawn, in the button."""
+        r = QRectF(self.rect())
+        pad = self.PAD[self.mode]
+        if self.mode == "icons":
+            return QRectF()
+        if self.mode == "stack":
+            line = QFontMetrics(self.fonts(self.mode)[1]).height()
+            return QRectF(pad, r.height() - line - 5, r.width() - 2 * pad, line)
+        left = pad + self.ICON_W[self.mode] + self.GAP[self.mode]
+        right = pad + (12 if self.badge and self.mode == "wide" else 0)
+        return QRectF(left, 0, r.width() - left - right, r.height())
+
+    def paintEvent(self, event):
+        # The button's face from the style (hover, open page, update), then the icon and the name over it.
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        opt.text = ""
+        sp = QStylePainter(self)
+        sp.drawControl(QStyle.ControlElement.CE_PushButton, opt)
+        sp.end()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        icon_font, name_font = self.fonts(self.mode)
+        ink = self.ink()
+        p.setPen(ink)
+        r = QRectF(self.rect())
+        words = self.name_rect()
+        name = QFontMetrics(name_font).elidedText(self.shown_name(), Qt.TextElideMode.ElideRight,
+                                                  int(words.width()))
+        if self.mode == "icons":
+            p.setFont(icon_font)
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, self.glyph)
+        elif self.mode == "stack":
+            p.setFont(icon_font)
+            p.drawText(QRectF(0, 3, r.width(), words.top() - 3), Qt.AlignmentFlag.AlignCenter, self.glyph)
+            p.setFont(name_font)
+            p.drawText(words, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter, name)
+        else:
+            pad = self.PAD[self.mode]
+            p.setFont(icon_font)
+            p.drawText(QRectF(pad, 0, self.ICON_W[self.mode], r.height()), Qt.AlignmentFlag.AlignCenter, self.glyph)
+            p.setFont(name_font)
+            p.drawText(words, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, name)
+        p.setPen(Qt.PenStyle.NoPen)
+        if self.isChecked():
+            p.setBrush(QColor(theme.GOLD))
+            p.drawRoundedRect(QRectF(0, 7, 3, self.height() - 14), 1.5, 1.5)
+        if self.badge:
+            rad = 4.0
+            if self.mode == "wide":
+                x, y = self.width() - 10, self.height() / 2
+            elif self.mode == "row":
+                x, y = self.PAD["row"] + self.ICON_W["row"] - 1, 7      # on the icon's top right corner
+            else:
+                x, y = self.width() - 8, 8      # stacked, and icons only: the top right corner
+            p.setBrush(QColor(theme.PANEL))
+            p.drawEllipse(QPointF(x, y), rad + 1.5, rad + 1.5)
+            p.setBrush(QColor(self.badge))
+            p.drawEllipse(QPointF(x, y), rad, rad)
+        p.end()
 
     def set_badge(self, color):
         if color != self.badge:
             self.badge = color
             self.update()
 
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.update()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.update()
+
+
+class SideGrip(QWidget):
+    """The side bar's right edge, to drag with a finger or the mouse: in for icons only, out for compact names, further
+    for the wide bar with big names. It snaps to whichever of the three is nearest as it goes, so a name is never
+    left cut half way, and the choice is kept (Settings > Side bar shows it)."""
+
+    WIDTH = 8
+
+    def __init__(self, window):
+        super().__init__(window.side)
+        self.win = window
+        self.setCursor(Qt.CursorShape.SizeHorCursor)
+        self.setToolTip("Drag to show the page names or icons only")
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self._drag = None
+        self._hover = False
+        window.side.installEventFilter(self)
+        self.place()
+
+    def place(self):
+        side = self.parentWidget()
+        self.setGeometry(side.width() - self.WIDTH, 0, self.WIDTH, side.height())
+        self.raise_()
+
+    def eventFilter(self, watched, event):
+        if event.type() == event.Type.Resize:
+            self.place()
+        return False
+
+    def widths(self):
+        """The width of the side bar for each choice, in this window."""
+        w = self.win
+        compact = "stack" if w.portrait else "row"
+        widths = {"icons": SIDE_ICONS, "narrow": w.side_width(compact), "wide": w.side_width("wide")}
+        return {k: v for k, v in widths.items() if v is not None}     # names too big to fit: icons only
+
+    def choice_at(self, width):
+        widths = self.widths()
+        return min(widths, key=lambda k: abs(widths[k] - width))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag = (event.globalPosition().x(), self.win.side.width())
+            self.update()
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self._drag is None:
+            return
+        start, width = self._drag
+        choice = self.choice_at(width + event.globalPosition().x() - start)
+        if choice != self._current():
+            self.win.choose_sidebar(choice)
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        self._drag = None
+        self.update()
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event):
+        # A double tap: names when there are none, icons only when there are.
+        self.win.choose_sidebar("narrow" if self.win._side_mode == "icons" else "icons")
+        event.accept()
+
+    def _current(self):
+        mode = self.win._side_mode
+        return "icons" if mode == "icons" else ("wide" if mode == "wide" else "narrow")
+
+    def enterEvent(self, event):
+        self._hover = True
+        self.update()
+
+    def leaveEvent(self, event):
+        self._hover = False
+        self.update()
+
     def paintEvent(self, event):
-        super().paintEvent(event)
-        if not self.isChecked() and not self.badge:
+        if not (self._hover or self._drag):
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
-        if self.isChecked():
-            p.setBrush(QColor(theme.GOLD))
-            p.drawRoundedRect(QRectF(0, 7, 3, self.height() - 14), 1.5, 1.5)
-        if self.badge:
-            r = 4.0
-            x = self.width() - 10 if self.property("rail") is not True else self.width() - 9
-            y = self.height() / 2 if self.property("rail") is not True else 8
-            p.setBrush(QColor(theme.PANEL))
-            p.drawEllipse(QPointF(x, y), r + 1.5, r + 1.5)
-            p.setBrush(QColor(self.badge))
-            p.drawEllipse(QPointF(x, y), r, r)
+        p.setBrush(QColor(theme.GOLD))
+        p.drawRoundedRect(QRectF(self.width() - 3, 0, 3, self.height()), 1.5, 1.5)
+        # A little handle in the middle, as on the Wardrive map's grip
+        p.drawRoundedRect(QRectF(self.width() - 6, self.height() / 2 - 18, 6, 36), 3, 3)
         p.end()
 
 

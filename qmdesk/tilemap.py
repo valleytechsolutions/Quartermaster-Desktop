@@ -1370,7 +1370,7 @@ class TileMap(QWidget):
         if squeeze and note and used + more_w + note_w > room + 4:
             pad = 16 if chips else 12
             note = fm.elidedText(note, Qt.TextElideMode.ElideRight, int(room + 4 - used - more_w - pad))
-            if len(note) < 6:               # a letter or four and "…" say nothing
+            if len(note) < 5:               # a letter or three and "…" say nothing ("Load…" still does)
                 note = ""
             note_w = fm.horizontalAdvance(note) + pad if note else 0
         if squeeze and not (shown if chips else note):

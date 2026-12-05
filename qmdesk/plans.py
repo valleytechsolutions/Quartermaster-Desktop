@@ -1434,17 +1434,32 @@ class PlanPage(Page):
         """The mode buttons and Wars on one line when they fit, else Wars on a line of its own under them, so no
         button ever cuts its own name; and the WDGWars line no wider than the map."""
         buttons = list(self.modes.values()) + [self.b_wars]
-        need = sum(b.sizeHint().width() for b in buttons) + 6 * len(buttons) + 6 + 16
-        down = need > self.map.width()
-        self.hint.setMaximumWidth(max(120, self.map.width() - 16))
+        room = self.map.width() - 16
+        need = sum(b.sizeHint().width() for b in buttons) + 6 * len(buttons) + 6
+        self.hint.setMaximumWidth(max(120, room))
         self._fit_note()
-        if down == (self.tools_more.indexOf(self.b_wars) >= 0):
-            return
-        (self.tools_row if down else self.tools_more).removeWidget(self.b_wars)
-        if down:
-            self.tools_more.insertWidget(0, self.b_wars)
+        # On a very narrow map (a 480 px portrait screen) the last mode buttons join Wars on the second line too.
+        if need <= room:
+            first = buttons
         else:
-            self.tools_row.insertWidget(len(self.modes) + 1, self.b_wars)
+            first, used = [], 0
+            for b in buttons[:-1]:
+                used += b.sizeHint().width() + 6
+                if used > room and first:
+                    break
+                first.append(b)
+        second = [b for b in buttons if b not in first]
+        if [self.tools_row.itemAt(i).widget() for i in range(self.tools_row.count())
+                if self.tools_row.itemAt(i).widget() is not None] == first:
+            return
+        for b in buttons:
+            self.tools_row.removeWidget(b)
+            self.tools_more.removeWidget(b)
+        for i, b in enumerate(first):
+            # Wars after the little gap that sets it apart from the modes, before the stretch
+            self.tools_row.insertWidget(self.tools_row.count() - 1 if b is self.b_wars else i, b)
+        for i, b in enumerate(second):
+            self.tools_more.insertWidget(i, b)
 
     def _fit_note(self):
         """The WDGWars line on one line when the map has room for it, else wrapped to the room there is. (A label

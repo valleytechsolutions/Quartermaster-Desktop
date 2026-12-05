@@ -136,6 +136,28 @@ def describe(battery):
     return "%d%%" % p, "", tip
 
 
+# Kal (0.2.56): on battery at this charge or less, a running wardrive is saved and stopped before the battery dies.
+STOP_AT = 10
+# A wardrive started again below STOP_AT (the charger is far away) is saved and stopped once more here.
+LAST_STOP_AT = 3
+
+
+def stop_level(battery, armed):
+    """The level a running wardrive is stopped at from now on, and whether to stop it now.
+
+    `armed` is the level the last call returned (STOP_AT to begin with; None once both stops are used). Charged
+    back above STOP_AT, it is STOP_AT again. Only a battery running down stops a drive: on the charger it never does.
+    """
+    if not battery:
+        return armed, False
+    percent = battery["percent"]
+    if percent > STOP_AT:
+        return STOP_AT, False
+    if battery["state"] != "discharging" or armed is None or percent > armed:
+        return armed, False
+    return (LAST_STOP_AT if percent > LAST_STOP_AT else None), True
+
+
 # Warnings while on battery: once each time the charge falls past one of these.
 WARN_AT = (20, 10, 5)
 

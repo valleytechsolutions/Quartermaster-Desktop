@@ -493,6 +493,13 @@ class LogsPage(Page):
         self.b_more.setVisible(not roomy)
         self.b_more.setToolTip("Drive report, Export, Import, which logs to show, and the logs folder" if narrow
                                else "Which logs to show, and the logs folder")
+        # The list is hidden while a log is open: its layout would keep the width of the tools as they were, and that
+        # stale width held the whole page wider than a 960 x 600 screen leaves it beside the side bar.
+        self.tools.invalidate()
+        holder = self.tools.parentWidget()
+        if holder is not None and holder.layout() is not None:
+            holder.layout().invalidate()
+            holder.updateGeometry()
 
     def _more(self):
         m = QMenu(self)
@@ -1157,6 +1164,8 @@ class AboutPage(Page):
                                  ("Report a problem", None, lambda: self._open(REPO + "/issues")),
                                  ("Release notes", None, lambda: self._open(REPO + "/releases"))):
             actions.add(button(text, name, call))
+        # As wide as the longest button's words need, so a narrow screen puts them under each other, never cut.
+        actions.set_min_width(max([170] + [b.sizeHint().width() for b in actions.widgets()]))
         lay.addWidget(actions)
 
         # What it does

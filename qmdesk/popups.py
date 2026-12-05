@@ -355,6 +355,12 @@ def open_files(parent, caption, start="", filters=""):
                   QFileDialog.AcceptMode.AcceptOpen)
 
 
+def open_folder(parent, caption, start=""):
+    """A folder to read, or "" when the person backs out."""
+    files, _ = _files(parent, caption, start, "", QFileDialog.FileMode.Directory, QFileDialog.AcceptMode.AcceptOpen)
+    return files[0] if files else ""
+
+
 def save_file(parent, caption, start="", filters=""):
     files, chosen = _files(parent, caption, start, filters, QFileDialog.FileMode.AnyFile,
                            QFileDialog.AcceptMode.AcceptSave)

@@ -6,13 +6,14 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QGuiApplication, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
-                               QMessageBox, QStackedWidget, QTableWidget, QTableWidgetItem,
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
+                               QLineEdit, QMenu, QMessageBox, QProgressBar, QStackedWidget, QTableWidget,
+                               QTableWidgetItem,
                                QTableWidgetSelectionRange, QVBoxLayout, QWidget)
 
 from quartermaster import accounts
 
-from . import __version__, logbook, sendlogs, sightings, theme
+from . import __version__, importlogs, logbook, sendlogs, sightings, theme
 from .logview import LogAnalyzer
 from .widgets import Chip, ElideLabel, EmptyHint, FitLabel, Page, button, card, filling, fmt_size, label
 
@@ -159,6 +160,60 @@ class UploadBar(QFrame):
         self.b_all.setEnabled(bool(pending) and not busy)
 
 
+class ImportBar(QFrame):
+    """Over the logs while an import runs: what it is reading, how far it is, and Stop."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.page = page
+        self.setObjectName("card")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 8, 8, 8)
+        row.setSpacing(10)
+        words = QVBoxLayout()
+        words.setSpacing(4)
+        self.head = ElideLabel("Importing…")
+        self.head.setFont(theme.ui_font(10, QFont.Weight.DemiBold))
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 1000)
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(6)
+        words.addWidget(self.head)
+        words.addWidget(self.bar)
+        row.addLayout(words, 1)
+        self.b_stop = button("Stop", None, page.stop_import)
+        self.b_stop.setToolTip("Stop importing. Logs already finished stay; the one being read is left out.")
+        row.addWidget(self.b_stop)
+        self.hide()
+
+    def show_progress(self, text, fraction):
+        self.head.setText(text)
+        if fraction is None:
+            self.bar.setRange(0, 0)         # busy: unpacking a big archive
+        else:
+            self.bar.setRange(0, 1000)
+            self.bar.setValue(int(max(0.0, min(1.0, fraction)) * 1000))
+
+
+def imported_tip(f):
+    """What an imported log is: where it came from and what it holds."""
+    m = f.get("imported") or {}
+    lines = ["Imported %s" % (m.get("format") or "log")]
+    if m.get("drive"):
+        lines.append("Drive: %s" % m["drive"])
+    if m.get("device"):
+        lines.append("Device: %s" % m["device"])
+    if m.get("from"):
+        lines.append("From: %s" % m["from"])
+    if m.get("rows"):
+        lines.append("{:,} sightings: {:,} Wi-Fi, {:,} Bluetooth{}".format(
+            m.get("rows", 0), m.get("wifi", 0), m.get("bluetooth", 0),
+            ", {:,} cell towers".format(m["cells"]) if m.get("cells") else ""))
+    if m.get("start"):
+        lines.append("Started %s" % time.strftime("%Y-%m-%d %H:%M", time.localtime(m["start"])))
+    return "\n".join(lines)
+
+
 class LogsPage(Page):
     """Every log on this computer. Open one (or pick several to merge them) to analyze everything in it, one kind of
     radio at a time; delete the ones you no longer want."""
@@ -177,9 +232,12 @@ class LogsPage(Page):
         lay.addWidget(label("Open a log to see everything in it: Wi-Fi, Bluetooth, cell towers, LoRa, aircraft and "
                             "every alert, each with its own list, filters and map. Pick several to merge them. "
                             "WiGLE logs upload to WiGLE, WDGWars and Wardrift; aircraft and mesh logs to WDGWars "
-                            "and Wardrift.", "help", 9.5, wrap=True))
+                            "and Wardrift. Import brings in logs from your other devices and other wardrivers.",
+                            "help", 9.5, wrap=True))
         self.bar = UploadBar(self)
         lay.addWidget(self.bar)
+        self.import_bar = ImportBar(self)
+        lay.addWidget(self.import_bar)
         self.table = table(("Log", "Kind", "Size", "Saved", "WiGLE", "WDGWars", "Wardrift"))
         # The name ends in … (middle) before a site's column steps aside: what is uploaded matters more.
         fit_columns(self.table, (0, 4, 5, 6, 3, 1, 2), widths={0: 230})
@@ -204,13 +262,23 @@ class LogsPage(Page):
         self.b_export.setToolTip("Save the picked Wi-Fi logs for Google Earth (KML), GPS tools (GPX) or web maps "
                                  "(GeoJSON)")
         self.b_folder = button("Open folder", None, self.open_folder)
+        self.b_import = button("Import…", None, self._import_menu)
+        self.b_import.setToolTip("Bring in wardrive logs from your other devices or other wardrivers: WiGLE CSV, "
+                                 "Kismet, NetStumbler, GPX, KML, Biscuit backups and more, zipped or not")
+        self.show_pick = QComboBox()
+        for text, data in (("All logs", "all"), ("This computer", "own"), ("Imported", "imported")):
+            self.show_pick.addItem(text, data)
+        self.show_pick.setToolTip("Which logs to list: all of them, the ones this computer made, or imported ones")
+        self.show_pick.currentIndexChanged.connect(self._show_changed)
         for b in (self.b_open, self.b_upload, self.b_report, self.b_export, self.b_delete):
             tools.addWidget(b)
         tools.addStretch(1)
+        tools.addWidget(self.show_pick)
+        tools.addWidget(self.b_import)
         tools.addWidget(self.b_folder)
         # A portrait screen: Drive report, Export and Open folder go under More, so the tools keep to one line.
         self.b_more = button("More", None, self._more)
-        self.b_more.setToolTip("Drive report, Export and the logs folder")
+        self.b_more.setToolTip("Drive report, Export, Import, which logs to show, and the logs folder")
         self.b_more.hide()
         tools.addWidget(self.b_more)
         lay.addLayout(tools)
@@ -241,6 +309,7 @@ class LogsPage(Page):
         self._paths = []
         self._sendable = set()
         self._asks = []             # (ticket, names, what was said) of uploads asked for here and not yet over
+        self._importing = None      # {"progress": (text, fraction), "result", "error", "cancel"} while one runs
         self._selection_changed()
 
     def _selected(self):
@@ -402,13 +471,44 @@ class LogsPage(Page):
         self.b_more.setVisible(narrow)
         self.tools.setSpacing(6 if narrow else 8)
         self.b_delete.setText("Delete" if narrow else "Delete…")
+        self.b_import.setVisible(not narrow)         # under More on a portrait screen
         self.analyzer.set_narrow(narrow)
+        self._fit_tools()
         self._selection_changed()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_tools()
+
+    def _fit_tools(self):
+        """On a landscape screen too small for every tool (800 x 480), which logs to show and the logs folder go
+        under More."""
+        narrow = self.shape == "narrow"
+        full = [self.b_open, self.b_upload, self.b_report, self.b_export, self.b_delete, self.show_pick,
+                self.b_import, self.b_folder]
+        need = sum(w.sizeHint().width() for w in full) + 8 * (len(full) - 1) + 32 + 24
+        roomy = not narrow and need <= self.width()
+        self.show_pick.setVisible(roomy)
+        self.b_folder.setVisible(roomy)
+        self.b_more.setVisible(not roomy)
+        self.b_more.setToolTip("Drive report, Export, Import, which logs to show, and the logs folder" if narrow
+                               else "Which logs to show, and the logs folder")
 
     def _more(self):
         m = QMenu(self)
-        m.addAction("Drive report", self.analyze).setEnabled(self.b_report.isEnabled())
-        m.addAction("Export…", self.export).setEnabled(self.b_export.isEnabled())
+        if self.shape == "narrow":
+            m.addAction("Drive report", self.analyze).setEnabled(self.b_report.isEnabled())
+            m.addAction("Export…", self.export).setEnabled(self.b_export.isEnabled())
+            m.addSeparator()
+            busy = self._importing is not None
+            m.addAction("Import log files or archives…", self.import_files).setEnabled(not busy)
+            m.addAction("Import a whole folder…", self.import_folder).setEnabled(not busy)
+            m.addSeparator()
+        for i in range(self.show_pick.count()):
+            a = m.addAction("Show: %s" % self.show_pick.itemText(i),
+                            lambda i=i: self.show_pick.setCurrentIndex(i))
+            a.setCheckable(True)
+            a.setChecked(i == self.show_pick.currentIndex())
         m.addSeparator()
         m.addAction("Open the logs folder", self.open_folder)
         m.exec(self.b_more.mapToGlobal(self.b_more.rect().bottomLeft()))
@@ -495,6 +595,12 @@ class LogsPage(Page):
         except Exception:
             pass
         deleted, failed = logbook.delete_logs([f["path"] for f in files], active=self.ctl.active_log())
+        gone = [f["name"] for f in files if f.get("imported") is not None]
+        if gone:
+            try:
+                importlogs.forget(self.ctl.root, gone)    # so the same file can be imported again
+            except OSError:
+                pass
         self._sig = None
         self.refresh()
         if failed:
@@ -525,6 +631,107 @@ class LogsPage(Page):
         d.setEnabled(not all(f["active"] for f in picked))
         m.exec(self.table.viewport().mapToGlobal(pos))
 
+    # Importing
+    def _listed(self, files):
+        show = self.show_pick.currentData()
+        if show == "own":
+            return [f for f in files if f.get("imported") is None]
+        if show == "imported":
+            return [f for f in files if f.get("imported") is not None]
+        # Everything, newest drive first: imported drives take their place among this computer's own.
+        own = [f for f in files if f.get("imported") is None]
+        imported = [f for f in files if f.get("imported") is not None]
+        if not imported:
+            return own
+        return sorted(own + imported, key=lambda f: (f["active"], f["mtime"]), reverse=True)
+
+    def _show_changed(self, _index=None):
+        self._sig = None
+        self.refresh()
+
+    def _import_menu(self):
+        if self._importing is not None:
+            self.window().toast("An import is already running", theme.AMBER)
+            return
+        m = QMenu(self)
+        m.addAction("Log files or archives…", self.import_files)
+        m.addAction("A whole folder (an SD card, a backup)…", self.import_folder)
+        m.exec(self.b_import.mapToGlobal(self.b_import.rect().bottomLeft()))
+
+    def import_files(self):
+        from . import popups
+        paths, _ = popups.open_files(self, "Import wardrive logs", str(Path.home()), importlogs.FILE_FILTER)
+        if paths:
+            self.import_paths(paths)
+
+    def import_folder(self):
+        from . import popups
+        target = popups.open_folder(self, "Import every log in a folder", str(Path.home()))
+        if target:
+            self.import_paths([target])
+
+    def import_paths(self, paths, wait=False):
+        """Import these files, folders or archives in a worker (or here, with wait, for tests and scripts)."""
+        if self._importing is not None:
+            return None
+        state = self._importing = {"progress": ("Getting ready to import…", 0.0), "result": None, "error": None,
+                                   "cancel": threading.Event()}
+        self.import_bar.show_progress(*state["progress"])
+        self.import_bar.show()
+        self.b_import.setEnabled(False)
+
+        def progress(text, fraction):
+            state["progress"] = (text, fraction)
+
+        def work():
+            try:
+                state["result"] = self.ctl.import_logs(paths, progress=progress, cancel=state["cancel"])
+            except importlogs.Cancelled:
+                state["error"] = "stopped"
+            except Exception as exc:        # a strange file must never take the window down
+                state["error"] = str(exc) or exc.__class__.__name__
+            state["done"] = True
+
+        if wait:
+            work()
+            self._import_tick()
+            return state
+        threading.Thread(target=work, daemon=True, name="import").start()
+        return state
+
+    def stop_import(self):
+        if self._importing is not None:
+            self._importing["cancel"].set()
+            self.import_bar.show_progress("Stopping…", None)
+
+    def _import_tick(self):
+        state = self._importing
+        if state is None:
+            return
+        if not state.get("done"):
+            if not state["cancel"].is_set():
+                self.import_bar.show_progress(*state["progress"])
+            return
+        self._importing = None
+        self.import_bar.hide()
+        self.b_import.setEnabled(True)
+        self._sig = None
+        window = self.window()
+        toast = getattr(window, "toast", None)
+        if state["error"] == "stopped":
+            words, color = "Import stopped", theme.AMBER
+        elif state["error"]:
+            words, color = "Import failed: %s" % state["error"], theme.RED
+        else:
+            r = state["result"]
+            words = r.words()
+            color = theme.GREEN if r.logs else theme.AMBER
+            if r.logs and self.show_pick.currentData() == "own":
+                self.show_pick.setCurrentIndex(self.show_pick.findData("all"))
+        self.last_import = state
+        if toast is not None:
+            toast(words, color, 8)
+
     def open_folder(self):
         self.ctl.logs_dir.mkdir(parents=True, exist_ok=True)
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.ctl.logs_dir.resolve()))):
@@ -535,11 +742,14 @@ class LogsPage(Page):
             self._report_uploads()
         if self.stack.currentIndex() == 0:
             self.bar.show_state(*self._bar_state())
-        files = self.ctl.log_files()
+        if self._importing is not None:
+            self._import_tick()
+        files = self._listed(self.ctl.log_files())
         up = self.ctl.uploader
         accounts_now = self.ctl.accounts()
         self._sendable = up.sendable()
-        cells = {f["name"]: up.cells(f["name"], accounts_now) for f in files}
+        cells = {f["name"]: ({} if f.get("imported") is not None else up.cells(f["name"], accounts_now))
+                 for f in files}
         sig = [(f["name"], f["size"], f["active"], tuple(cells[f["name"]].items())) for f in files]
         if sig == self._sig:
             return
@@ -551,11 +761,17 @@ class LogsPage(Page):
             for i, f in enumerate(files):
                 self.table.setItem(i, 0, cell(f["name"] + ("  (recording)" if f["active"] else ""),
                                               theme.GOLD if f["active"] else None, mono=True))
-                self.table.setItem(i, 1, cell(f["kind"], KIND_COLORS.get(f["kind"])))
+                if f.get("imported") is not None:
+                    self.table.item(i, 0).setToolTip(imported_tip(f))
+                    kind = cell("Imported", theme.VIOLET)
+                    kind.setToolTip(imported_tip(f))
+                    self.table.setItem(i, 1, kind)
+                else:
+                    self.table.setItem(i, 1, cell(f["kind"], KIND_COLORS.get(f["kind"])))
                 self.table.setItem(i, 2, cell(fmt_size(f["size"])))
                 self.table.setItem(i, 3, cell(time.strftime("%Y-%m-%d %H:%M", time.localtime(f["mtime"]))))
                 for col, service in SITE_COLUMNS:
-                    self.table.setItem(i, col, self._site_cell(f, service, cells[f["name"]][service]))
+                    self.table.setItem(i, col, self._site_cell(f, service, cells[f["name"]].get(service)))
         if picked:
             self.table.blockSignals(True)
             for i, f in enumerate(files):
@@ -566,6 +782,11 @@ class LogsPage(Page):
         self._selection_changed()
 
     def _site_cell(self, f, service, state):
+        if f.get("imported") is not None:
+            item = cell("—", theme.FAINT)
+            item.setToolTip("Imported from another device: it stays on this computer. The device that made it "
+                            "uploads it.")
+            return item
         word, detail = state
         site = accounts.SERVICE_NAMES[service]
         if f["kind"] == "LoRa packets" or (word == sendlogs.NOT_FOR and not detail):

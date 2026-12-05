@@ -26,7 +26,42 @@ each taken them.
   everywhere yet. The log being recorded can't be deleted. Alerts found in a deleted log stay on the
   [Sightings](Sightings.md#past-alerts-stay) map.
 - Right-click a log for the same, and to copy its path.
-- On a portrait screen, **Drive report**, **Export** and **Open folder** are under **More**.
+- **Import…** brings in logs from your other devices and other wardrivers (see below).
+- On a portrait screen, **Drive report**, **Export**, **Import**, **Show** and **Open folder** are under **More**.
+  On a small landscape screen (800×480), **Show** and **Open folder** are.
+
+## Import logs from other devices
+
+**Import…** (on a portrait screen, under **More**) brings wardrive logs made somewhere else into your own log
+library: your phone, an ESP32 wardriver, a Biscuit, Kismet on another laptop, or another wardriver's logs. Pick log
+files or archives, or **a whole folder** (an SD card, a backup folder): every log in it is found, archives inside
+archives too. A bar over the list shows how far it is; **Stop** stops it, and nothing half-read is kept.
+
+What it reads, plain or inside `.zip`, `.gz`, `.bz2`, `.xz`, `.tar` and `.tar.gz`:
+
+| From | Files |
+|---|---|
+| WiGLE WiFi Wardriving and every WiGLE-format logger (phones, ESP32 wardrivers, the CardputerZero, Kismet's wiglecsv) | WiGLE CSV, any version |
+| Kismet | `.kismet` (its SQLite log), `.netxml` with its `.gpsxml`, `.nettxt`, and the old semicolon `.csv` |
+| NetStumbler | `.ns1` and the wi-scan text export |
+| inSSIDer, WiFiFoFum, G-Mon and other mapping apps | GPX and KML waypoints that carry a MAC address |
+| Apple | `consolidated.db` (WifiLocation) |
+| Biscuit (the Biscuit Manager phone app) | the `.biscuitbackup` backup file, or the `.zip` the app shares: **every drive becomes one log**, named after when it started, with its name, its Biscuit and its counts |
+| Anything else | CSV, TSV or JSON logs with a MAC address and a position, matched by their column names (BSSID, SSID, RSSI, Lat, Lon …) |
+
+Each one is saved as a WigleWifi-1.6 log in `~/quartermaster/logs/imported/`, so the log analyzer, **Drive report**,
+**Export**, [Analyze](Analyze.md) (**All logs**) and [Sightings](Sightings.md) read it like one of your own drives.
+
+- Imported logs show **Imported** in the Kind column; hold the pointer over it for where the log came from (the
+  device, the drive's name, the original file and what is in it). **Show** (beside Import; under More on a small
+  screen) lists all logs, only this computer's, or only imported ones.
+- Importing the same file again does nothing. A newer Biscuit backup brings only the drives that are not here yet.
+  Delete an imported log and its file can be imported again.
+- Imported logs are **not uploaded**: the device that made them uploads them (Biscuit Manager already does).
+- Only wardrive data is read. A Biscuit backup also holds the app's saved Wi-Fi passwords and WiGLE, WDGWars and
+  Wardrift keys: Import never opens that part. Files such as `creds.csv` on a device's SD card are passed over.
+- Kismet logs every packet: Import keeps a row for a device each time it moved on 15 m or 5 seconds, and for access
+  points and Bluetooth devices only (clients and probes are left out), like WiGLE.
 
 ## The log analyzer
 

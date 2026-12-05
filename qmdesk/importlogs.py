@@ -1677,12 +1677,13 @@ class Result:
             if self.skipped:
                 return "Nothing imported: %s, %s" % (Path(self.skipped[0][0]).name, self.skipped[0][1])
             return "Nothing to import"
-        wifi = sum(l["wifi"] for l in self.logs)
-        bt = sum(l["bluetooth"] for l in self.logs)
         formats = sorted({l["format"] for l in self.logs})
         n = len(self.logs)
-        text = "Imported {} log{} ({}): {:,} Wi-Fi, {:,} Bluetooth, {:,} rows".format(
-            n, "" if n == 1 else "s", ", ".join(formats), wifi, bt, self.rows)
+        text = "Imported {} log{} ({}): {:,} sightings".format(n, "" if n == 1 else "s", ", ".join(formats),
+                                                                self.rows)
+        if n == 1:          # across several logs the same device counts once a log: say it only for one
+            text += " of {:,} Wi-Fi and {:,} Bluetooth devices".format(self.logs[0]["wifi"],
+                                                                       self.logs[0]["bluetooth"])
         if self.already:
             text += " · %d already there" % len(self.already)
         if self.skipped:

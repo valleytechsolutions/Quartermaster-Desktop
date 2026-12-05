@@ -1063,7 +1063,7 @@ class Controller:
         return exports.export(paths, fmt, out_path, root=self.root)
 
     # Logs and uploads
-    def log_files(self):
+    def log_files(self, imported=True):
         active, files = self.active_log(), []
         try:
             paths = sorted(list(self.logs_dir.glob(wigle.LOG_GLOB)) + list(self.logs_dir.glob(adsb.FILE_GLOB)) +
@@ -1080,7 +1080,39 @@ class Controller:
                     "LoRa packets" if path.name.endswith(".lora.jsonl") else "Wi-Fi + BT")
             files.append({"path": path, "name": path.name, "size": stat.st_size, "mtime": stat.st_mtime,
                           "active": path == active, "kind": kind})
+        if imported:
+            files += self.imported_files()
         return files
+
+    def imported_files(self):
+        """Logs imported from other devices and other wardrivers (Logs › Import): kind Wi-Fi + BT, with
+        "imported" holding what the index knows of each (format, device, drive, counts). Their time is when the
+        drive started, so they sort among the app's own drives."""
+        from . import importlogs
+        index_path = importlogs.folder(self.root) / importlogs.INDEX
+        try:
+            stamp = index_path.stat().st_mtime_ns
+        except OSError:
+            stamp = None
+        if getattr(self, "_import_index", (None, None))[0] != stamp or stamp is None:
+            self._import_index = (stamp, importlogs.about(self.root))
+        index = self._import_index[1]
+        out = []
+        for path in importlogs.log_paths(self.root):
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            meta = index.get(path.name) or {"format": "WiGLE CSV"}
+            out.append({"path": path, "name": path.name, "size": stat.st_size,
+                        "mtime": meta.get("start") or stat.st_mtime, "active": False, "kind": "Wi-Fi + BT",
+                        "imported": meta})
+        return out
+
+    def import_logs(self, paths, progress=None, cancel=None):
+        """Logs from other devices into this computer's library (see importlogs). Returns an importlogs.Result."""
+        from . import importlogs
+        return importlogs.import_paths(paths, self.root, progress=progress, cancel=cancel)
 
     def upload_status(self):
         return self.uploader.status()

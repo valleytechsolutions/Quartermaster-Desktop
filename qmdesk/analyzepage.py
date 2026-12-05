@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout
                                QHeaderView, QLabel, QLineEdit, QScrollArea, QSizePolicy, QSplitter, QStackedWidget,
                                QTableView, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
-from . import analysis, popups, theme
+from . import analysis, importlogs, popups, theme
 from .analysis import BLE, BT, SECURITY_NOTES, WIFI
 from .charts import (Bars, Columns, Curve, GradeBadge, Ring, RouteSketch, Timeline, category_color, heat_color,
                      security_color)
@@ -23,7 +23,7 @@ from .oui import RANDOM, UNKNOWN, VENDORS
 from .tilemap import TileMap
 from .widgets import Page, Reflow, button, card, filling, fmt_time, label
 
-LATEST, EVERY = "latest", "every"
+LATEST, EVERY, EVER = "latest", "every", "ever"   # the newest drive, every drive of this computer, every log ever
 COLOR_MODES = ("Band", "Security", "Signal")
 FINDING_COLORS = theme.Tokens({"bad": "RED", "warn": "AMBER", "ok": "GREEN", "info": "BLUE"})
 FINDING_MARKS = {"bad": "▲", "warn": "●", "ok": "✓", "info": "•"}
@@ -484,6 +484,12 @@ def section(title, widget=None, hint=""):
     return box, lay
 
 
+def retitle(box, title):
+    """A section() card's title, changed."""
+    head = box.layout().itemAt(0).layout()
+    head.itemAt(0).widget().setText(title.upper())
+
+
 def fit_table(t, max_rows=12):
     """Tall enough for its rows, up to max_rows; the rest scroll inside it."""
     rows = max(3, min(max_rows, t.rowCount()))
@@ -508,6 +514,8 @@ def scroller(inner):
 class AnalyzePage(Page):
     title = "Analyze"
     loaded = Signal(object, object)   # report, error
+    working = Signal(str)             # what a long read is doing now
+    imported = Signal(object, str)    # paths, error: files opened here that had to be imported first
     vendors_ready = Signal(str)
 
     def __init__(self, ctl, parent=None):
@@ -521,6 +529,8 @@ class AnalyzePage(Page):
         self._loaded_sig = None
         self.color_mode = "Band"
         self.loaded.connect(self._loaded)
+        self.working.connect(self._working)
+        self.imported.connect(self._imported)
         self.vendors_ready.connect(self._vendors_done)
 
         root = QVBoxLayout(self)
@@ -536,7 +546,14 @@ class AnalyzePage(Page):
         self.picker.setMaximumWidth(420)
         self.picker.activated.connect(self._picked_log)
         bar.addWidget(self.picker, 1)
-        bar.addWidget(button("Open file…", None, self.open_files))
+        self.b_ever = button("All logs", None, self.analyze_everything)
+        self.b_ever.setToolTip("Analyze every log ever saved: this computer's drives and every imported log, "
+                               "from every device, together")
+        bar.addWidget(self.b_ever)
+        self.b_open_file = button("Open file…", None, self.open_files)
+        self.b_open_file.setToolTip("Analyze a log from anywhere: WiGLE CSV, Kismet, NetStumbler, GPX, KML, a "
+                                    "Biscuit backup … (other formats are imported into your logs first)")
+        bar.addWidget(self.b_open_file)
         self.state = Elide("", "muted", 9)
         bar.addWidget(self.state, 2)
         root.addLayout(bar)
@@ -604,7 +621,8 @@ class AnalyzePage(Page):
         """Portrait: the map tab puts the map on top and what is picked under it."""
         super().set_shape(shape)
         narrow = shape == "narrow"
-        self.picker.setMinimumWidth(140 if narrow else 220)
+        self.picker.setMinimumWidth(120 if narrow else 220)
+        self.b_open_file.setText("Open…" if narrow else "Open file…")
         self.map_split.setOrientation(Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal)
         self.map_side.setMinimumWidth(0 if narrow else 236)
         self.map_side.setMaximumWidth(16777215 if narrow else 340)
@@ -954,11 +972,23 @@ class AnalyzePage(Page):
 
     # Loading
     def wifi_logs(self):
-        return [f for f in self.ctl.log_files() if f["kind"] == "Wi-Fi + BT"]
+        """This computer's own Wi-Fi logs (imported ones are in every_log())."""
+        return [f for f in self.ctl.log_files(imported=False) if f["kind"] == "Wi-Fi + BT"]
+
+    def imported_logs(self):
+        return self.ctl.imported_files() if hasattr(self.ctl, "imported_files") else []
+
+    def analyze_everything(self):
+        """Every log ever saved, this computer's and every imported one, as one report."""
+        self.choice = EVER
+        self._files_sig = None
+        self._fill_picker()
+        self.load(force=True)
 
     def _fill_picker(self):
         files = self.wifi_logs()
-        sig = [(f["name"], f["size"]) for f in files] + [str(p) for p in self.extra]
+        imported = self.imported_logs()
+        sig = [(f["name"], f["size"]) for f in files] + [str(p) for p in self.extra] + [len(imported)]
         if sig == self._files_sig:
             return False
         self._files_sig = sig
@@ -976,6 +1006,10 @@ class AnalyzePage(Page):
             self.picker.addItem("%s  (opened)" % Path(p).name, str(p))
         if len(files) > 1:
             self.picker.addItem("Every drive together (%d logs)" % len(files), EVERY)
+        if imported or len(files) > 1:
+            self.picker.addItem("Every log ever saved (%d)" % (len(files) + len(imported)), EVER)
+            self.picker.setItemData(self.picker.count() - 1, "%d from this computer, %d imported from other devices"
+                                    % (len(files), len(imported)), Qt.ItemDataRole.ToolTipRole)
         index = self.picker.findData(self.choice)
         self.picker.setCurrentIndex(max(0, index))
         self.picker.blockSignals(False)
@@ -988,6 +1022,8 @@ class AnalyzePage(Page):
             return [done[0]["path"]] if done else []
         if self.choice == EVERY:
             return [f["path"] for f in self.wifi_logs()]
+        if self.choice == EVER:
+            return [f["path"] for f in self.wifi_logs()] + [f["path"] for f in self.imported_logs()]
         if isinstance(self.choice, list):
             return [Path(p) for p in self.choice]
         return [Path(self.choice)]
@@ -998,10 +1034,40 @@ class AnalyzePage(Page):
 
     def open_files(self):
         start = str(self.ctl.logs_dir if self.ctl.logs_dir.exists() else Path.home())
-        paths, _ = popups.open_files(self, "Open WiGLE logs", start,
-                                      "WiGLE CSV logs (*.csv *.csv.gz *.gz);;All files (*)")
-        if paths:
+        paths, _ = popups.open_files(self, "Open wardrive logs", start, importlogs.FILE_FILTER)
+        if not paths:
+            return
+        other = [p for p in paths if not importlogs.is_wigle(p)]
+        if not other:
             self.open_paths(paths)
+            return
+        # Kismet, NetStumbler, a Biscuit backup …: into the log library first, then analyzed from there.
+        ready = [p for p in paths if p not in other]
+        self.state.setText("Importing %s…" % (Path(other[0]).name if len(other) == 1 else "%d files" % len(other)))
+        self.state.setStyleSheet("")
+
+        def work():
+            try:
+                result = self.ctl.import_logs(other, progress=lambda text, f: self.working.emit(text))
+                got = ready + [str(l["path"]) for l in result.logs] + [str(p) for p in result.already_paths]
+                error = None if got else result.words()
+            except Exception as exc:
+                got, error = [], str(exc) or exc.__class__.__name__
+            self.imported.emit(got, error or "")
+
+        threading.Thread(target=work, daemon=True, name="import").start()
+
+    def _imported(self, paths, error):
+        if error:
+            self.state.setText("Could not open it: %s" % error)
+            self.state.setStyleSheet("color: %s;" % theme.RED)
+            return
+        self._files_sig = None
+        self.open_paths(paths)
+
+    def _working(self, text):
+        if self._loading or text:
+            self.state.setText(text)
 
     def open_paths(self, paths):
         """Analyze these files, which can come from anywhere (another wardriver, a phone, a friend)."""
@@ -1033,9 +1099,12 @@ class AnalyzePage(Page):
         self.state.setText("Reading %s…" % (Path(paths[0]).name if len(paths) == 1 else "%d logs" % len(paths)))
         root = self.ctl.root
 
+        many = len(paths) > 8
+
         def work():
             try:
-                report, error = analysis.analyze(paths, root=root), None
+                report, error = analysis.analyze(paths, root=root, progress=(lambda text, f: self.working.emit(
+                    "%s… %d%%" % (text, round(100 * f)) if f < 1 else "Almost there…")) if many else None), None
             except Exception as exc:     # a broken file must never take the window down
                 report, error = None, exc
             self.loaded.emit(report, error)
@@ -1104,10 +1173,26 @@ class AnalyzePage(Page):
                         else "")
         self.s_dist.set(metres(r.distance_m), ("avg %.0f km/h" % sm["avg_kmh"] if sm["avg_kmh"] else "") +
                         (" · top %.0f" % sm["top_kmh"] if sm["top_kmh"] else ""))
-        self.s_time.set(fmt_time(r.duration), "%s – %s" % (when(r.started, "%H:%M"), when(r.ended, "%H:%M")))
+        days = r.days() if r.duration > 86400 else 1
+        if days > 1:
+            # Many drives over weeks or years: the time spent driving, not the calendar between the first and last.
+            self.s_time.set(fmt_time(r.moving_s), "driving, over %d days" % days)
+            self.s_time.setToolTip("%s to %s" % (when(r.started, "%d %b %Y"), when(r.ended, "%d %b %Y")))
+        else:
+            self.s_time.set(fmt_time(r.duration), "%s – %s" % (when(r.started, "%H:%M"), when(r.ended, "%H:%M")))
+            self.s_time.setToolTip("")
         names = ", ".join(p.name for p in r.files[:2]) + (" and %d more" % (len(r.files) - 2) if len(r.files) > 2
                                                          else "")
+        if self.choice == EVER:
+            there = importlogs.folder(self.ctl.root)
+            inside = sum(1 for p in r.files if Path(p).parent == there)
+            names = "every log ever: %d%s" % (len(r.files), ", %d imported" % inside if inside else "")
         self.state.setText("{:,} rows · {:,} devices · {}".format(r.rows, len(r.devices), names))
+        many = len(r.files) > 1
+        retitle(self.findings_box, "What these logs found" if many else "What this drive found")
+        retitle(self.ov_alerts_box, "Alerts in these logs" if many else "Alerts on this drive")
+        self.ov_alerts.empty = "Nothing a Recon signature knows was heard in %s" % ("these logs" if many else
+                                                                                     "this drive")
         self._fill_overview()
         self._fill_map()
         self._fill_security()
@@ -1683,5 +1768,6 @@ class AnalyzePage(Page):
     def refresh(self):
         self.alerts_view.tick()
         # A finished drive appears by itself when "Latest drive" is picked.
+        # Every log ever is not read again by itself: it takes a while, and Reload is there.
         if self._fill_picker() and self.choice in (LATEST, EVERY):
             self.load()

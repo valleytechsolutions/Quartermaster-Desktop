@@ -49,15 +49,19 @@ What it reads, plain or inside `.zip`, `.gz`, `.bz2`, `.xz`, `.tar` and `.tar.gz
 | Biscuit (the Biscuit Manager phone app) | the `.biscuitbackup` backup file, or the `.zip` the app shares: **every drive becomes one log**, named after when it started, with its name, its Biscuit and its counts |
 | Anything else | CSV, TSV or JSON logs with a MAC address and a position, matched by their column names (BSSID, SSID, RSSI, Lat, Lon …) |
 
-Each one is saved as a WigleWifi-1.6 log in `~/quartermaster/logs/imported/`, so the log analyzer, **Drive report**,
-**Export**, [Analyze](Analyze.md) (**All logs**) and [Sightings](Sightings.md) read it like one of your own drives.
+Each one is saved as a WigleWifi-1.6 log in `~/quartermaster/logs/imported/`, your local database of everything
+you ever wardrove: the log analyzer, **Drive report**, **Export**, [Analyze](Analyze.md) (each imported drive, and
+**All logs**), Analyze's **Alerts** map and [Sightings](Sightings.md) read it like one of your own drives.
 
 - Imported logs show **Imported** in the Kind column; hold the pointer over it for where the log came from (the
   device, the drive's name, the original file and what is in it). **Show** (beside Import; under More on a small
   screen) lists all logs, only this computer's, or only imported ones.
 - Importing the same file again does nothing. A newer Biscuit backup brings only the drives that are not here yet.
   Delete an imported log and its file can be imported again.
-- Imported logs are **not uploaded**: the device that made them uploads them (Biscuit Manager already does).
+- Imported logs are **never uploaded**, to WiGLE or any other site: the device that made them most likely did
+  already (Biscuit Manager does), and the same drive twice would count twice. The same goes for a WiGLE log copied
+  into the logs folder by hand from another device: only logs whose first line says *Quartermaster Desktop* are
+  uploaded, and the others show **—** with the reason in each site's cell.
 - Only wardrive data is read. A Biscuit backup also holds the app's saved Wi-Fi passwords and WiGLE, WDGWars and
   Wardrift keys: Import never opens that part. Files such as `creds.csv` on a device's SD card are passed over.
 - Kismet logs every packet: Import keeps a row for a device each time it moved on 15 m or 5 seconds, and for access

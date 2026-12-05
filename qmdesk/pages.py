@@ -936,6 +936,8 @@ class AboutPage(Page):
                                  ("Report a problem", None, lambda: self._open(REPO + "/issues")),
                                  ("Release notes", None, lambda: self._open(REPO + "/releases"))):
             actions.add(button(text, name, call))
+        # As wide as the longest button's words need, so a narrow screen puts them under each other, never cut.
+        actions.set_min_width(max([170] + [b.sizeHint().width() for b in actions.widgets()]))
         lay.addWidget(actions)
 
         # What it does

@@ -34,8 +34,11 @@ you quit.
 **Distance units**: Automatic uses miles where the roads do (the US, the UK and a few others, from the Wi-Fi country),
 else kilometres. Or pick one.
 
-**Side bar**: Automatic shows icons only on screens under 1100 pixels wide, like an 8" laptop at 960x600, and names
-on wider ones. Ctrl+B or the logo switches it at any time.
+**Side bar**: Wide gives big names beside the icons. Compact is slimmer, with smaller names beside the icons, or under
+bigger icons on a portrait screen. Icons only gives the pages the most room (each name is in its tool tip). Automatic
+is compact on screens under 1100 pixels wide, like an 8" laptop at 960x600, and wide on bigger ones. Drag the side
+bar's right edge (in for icons only, out for the names; double-tap it to flip), or press Ctrl+B or the logo, at any
+time: the choice is kept.
 
 **Drive summary**: the card shown when a wardrive stops. See [Wardrive](Wardrive.md#when-the-drive-stops).
 

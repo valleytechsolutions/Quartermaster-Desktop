@@ -220,13 +220,15 @@ def test_plan_a_drive(app, tmp_path):
     while (page.pending or page._soon.isActive()) and time.time() < end:
         app.processEvents()
         time.sleep(0.02)
-    assert page.points == plan          # no street map here: straight between the stops
+    # From where you are, then straight between the destinations: there is no street map here.
+    fix = ctl.gps_fix()
+    assert page.points[1:] == plan and distance_m(page.points[0], (fix["latitude"], fix["longitude"])) < 50
     page.name.setText("Test drive")
     page._save()
     page._use()
     assert ctl.prefs["plan"].endswith("Test drive.geojson") and ctl.prefs["show_plan"] is True
     window.open_page("Wardrive")
-    assert window.pages["Wardrive"]._plan_points() == plan
+    assert window.pages["Wardrive"]._plan_points()[1:] == plan
     ctl.close()
 
 

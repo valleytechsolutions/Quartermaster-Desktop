@@ -185,7 +185,7 @@ def num(value, cast=float):
 
 
 def coord(value, kind):
-    """A latitude or longitude from 38.88, '38.88', 'N 38.88', '38.88 N' or '-77.02 W'."""
+    """A latitude or longitude from 51.5, '51.5', 'N 51.5', '51.5 N' or '-0.12 W'."""
     if value is None:
         return None
     if isinstance(value, (int, float)):
@@ -1258,7 +1258,7 @@ def _biscuit_drives(con):
 
 
 def _biscuit_devices(con):
-    """{session id: 'ValleytechXBiscuit'}: the Biscuit that made each drive, when the backup says."""
+    """{session id: 'MyBiscuit'}: the Biscuit that made each drive, when the backup says."""
     out = {}
     if "capture_sources" not in _tables(con):
         return out

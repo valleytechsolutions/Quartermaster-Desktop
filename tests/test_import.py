@@ -59,7 +59,7 @@ def test_values():
     assert I.epoch_of("2026-10-24T16:00:00+02:00") == 1792850400.0
     assert I.epoch_of(1792850400123) == 1792850400.123
     assert I.epoch_of("0") is None and I.epoch_of("") is None
-    assert I.coord("W 77.21", "lon") == -77.21 and I.coord("38.5 S", "lat") == -38.5
+    assert I.coord("W 100.34", "lon") == -100.34 and I.coord("38.5 S", "lat") == -38.5
     assert I.freq_mhz(2437000) == 2437 and I.freq_mhz(5.18) == 5180 and I.channel_freq(44) == 5220
 
 
@@ -111,7 +111,7 @@ def test_every_format_comes_in(library):
     assert rows[2][1] == "FreeNet" and rows[2][2] == "[ESS]"
 
     _, rows = one(r, I.NETTXT)
-    assert rows == [rows[0]] and rows[0][1] == "TxtNet" and rows[0][7] == "38.7910000"
+    assert rows == [rows[0]] and rows[0][1] == "TxtNet" and rows[0][7] == "40.1210000"
 
     _, rows = one(r, I.KISMET_CSV)
     assert rows[0][1] == "LegacyNet" and rows[0][2] == "[WEP][ESS]" and rows[0][6] == "-61"
@@ -119,7 +119,7 @@ def test_every_format_comes_in(library):
     _, rows = one(r, I.WISCAN)
     assert rows[0][2] == "[WEP][ESS]" and rows[0][6] == "-70" and rows[0][4] == "6"
     assert rows[1][3] == "2026-10-25 00:00:05"                 # past midnight, the next day
-    assert rows[1][8] == "-77.2110000"
+    assert rows[1][8] == "-100.3410000"
 
     _, rows = one(r, I.NS1)
     assert {row[1] for row in rows} == {"NsWpa2", "NsWep"}
@@ -127,7 +127,7 @@ def test_every_format_comes_in(library):
 
     _, rows = one(r, I.GPX)
     assert rows == [["00:ee:00:ee:00:01", "GpxNet", "[WPA2-PSK-CCMP][ESS]", "2026-10-24 12:00:00", "36", "5180",
-                     "-66", "38.7930000", "-77.2130000", "", "", "", "", "WIFI"]]
+                     "-66", "40.1230000", "-100.3430000", "", "", "", "", "WIFI"]]
     _, rows = one(r, I.KML)
     assert rows[0][:7] == ["00:ff:00:ff:00:01", "KmlNet", "[WEP][ESS]", "2026-10-24 13:00:00", "11", "2462", "-71"]
     _, rows = one(r, I.APPLE)
@@ -135,7 +135,7 @@ def test_every_format_comes_in(library):
     _, rows = one(r, I.CSV_LOG)
     assert len(rows) == 1 and rows[0][:3] == ["00:12:34:56:78:9a", "Marauder", "[WPA2-PSK-CCMP][ESS]"]
     _, rows = one(r, I.JSON_LOG)
-    assert rows[0][1] == "JsonNet" and rows[0][7] == "38.7970000"
+    assert rows[0][1] == "JsonNet" and rows[0][7] == "40.1270000"
 
     # Every one reads in Analyze as it is.
     report = analysis.analyze([l["path"] for l in r.logs])
@@ -145,7 +145,7 @@ def test_every_format_comes_in(library):
 def test_archives_nested_and_never_the_passwords(library, tmp_path):
     src, root = library
     inner = F.zipped(tmp_path / "inner.zip", {"deep/wardrive.csv": F.WIGLE_HEADER +
-                     "ab:cd:ef:00:00:01,Deep,[ESS],2026-10-24 10:00:00,1,2412,-50,38.79,-77.21,0,0,,,WIFI\n"})
+                     "ab:cd:ef:00:00:01,Deep,[ESS],2026-10-24 10:00:00,1,2412,-50,40.12,-100.34,0,0,,,WIFI\n"})
     F.zipped(src / "sdcard.zip", {"logs/run.netxml": F.NETXML, "logs/run.gpsxml": F.GPSXML,
                                   "creds.csv": "ssid,password\nhome,hunter2\n", "nested.zip": inner.read_bytes(),
                                   "__MACOSX/._run.netxml": "x"})
@@ -225,20 +225,20 @@ def test_biscuit_backup_becomes_one_log_a_drive(library):
     assert (first["wifi"], first["bluetooth"], first["cells"]) == (38, 10, 3)   # two Wi-Fi kept out by the drive
     rows = rows_of(first["path"])
     macs = {row[0] for row in rows}
-    assert "e2:db:d1:00:00:01" not in macs                    # the drive's own privacy list
-    assert "e2:db:d1:00:00:04" not in macs                    # and the backup's privacy facts
+    assert "02:00:5e:00:00:01" not in macs                    # the drive's own privacy list
+    assert "02:00:5e:00:00:04" not in macs                    # and the backup's privacy facts
     assert r.logs[1]["wifi"] == 39
-    assert "e2:db:d1:99:99:99" not in macs                    # no position
-    wifi = next(row for row in rows if row[0] == "e2:db:d1:00:00:00")
-    assert wifi[1:9] == ["Net-0-0", "[WPA2-PSK-CCMP][ESS]", wifi[3], "1", "2412", "-60", "38.7900000",
-                         "-77.2100000"]
+    assert "02:00:5e:99:99:99" not in macs                    # no position
+    wifi = next(row for row in rows if row[0] == "02:00:5e:00:00:00")
+    assert wifi[1:9] == ["Net-0-0", "[WPA2-PSK-CCMP][ESS]", wifi[3], "1", "2412", "-60", "40.1200000",
+                         "-100.3400000"]
     assert wifi[9:11] == ["48.5", "4.6"]
     ch44 = next(row for row in rows if row[1] == "Net-0-3")
     assert ch44[4] == "44" and ch44[5] == "5220"              # frequency worked out from the channel
-    ble = next(row for row in rows if row[1] == "Govee_H6099_01")
+    ble = next(row for row in rows if row[1] == "Lamp_01")
     assert ble[13] == "BLE" and ble[12] == str(0x004C) and ble[2] == "Misc [LE]"
     cell = next(row for row in rows if row[13] == "LTE")
-    assert cell[0] == "310410_5383_166487560" and cell[1] == "AT&T"
+    assert cell[0] == "00101_1234_1000000" and cell[1] == "TestNet"
     # The saved passwords and keys in the backup are never read.
     for l in r.logs:
         blob = gzip.decompress(l["path"].read_bytes())

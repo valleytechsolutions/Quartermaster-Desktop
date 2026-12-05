@@ -1,4 +1,4 @@
-"""Made-up wardrive logs in every format Import reads, for the tests. Every place is near Fairfax, VA."""
+"""Made-up wardrive logs in every format Import reads, for the tests. Every place is in one made-up place."""
 
 import gzip
 import json
@@ -9,7 +9,7 @@ import time
 import zipfile
 
 T0 = 1792942487.0            # 2026-10-25 UTC
-LAT, LON = 38.79, -77.21
+LAT, LON = 40.12, -100.34
 
 
 def biscuit(path, drives=3, per_drive=40, bluetooth=10, cells=3, index=True, settings=True, hidden=False):
@@ -44,11 +44,11 @@ def biscuit(path, drives=3, per_drive=40, bluetooth=10, cells=3, index=True, set
                                                        "biscuit.otaWifi.password": "hunter2"}}),))
     ids = []
     for d in range(drives + (1 if hidden else 0)):
-        sid = "8109D34B-0000-0000-0000-%012d" % d
+        sid = "0000ABCD-0000-0000-0000-%012d" % d
         ids.append(sid)
         start = T0 + d * 86400
         header = {"id": sid, "name": "All Oct %02d, 17:59" % (25 + d), "isImported": False,
-                  "preflightExcludedWifiBSSIDs": ["E2:DB:D1:00:00:%02X" % 1] if d == 0 else [],
+                  "preflightExcludedWifiBSSIDs": ["02:00:5E:00:00:%02X" % 1] if d == 0 else [],
                   "preflightExcludedBluetoothMACs": []}
         summary = {"wifiCount": per_drive, "btCount": bluetooth, "name": header["name"]}
         visible = 0 if hidden and d == drives else 1
@@ -57,35 +57,35 @@ def biscuit(path, drives=3, per_drive=40, bluetooth=10, cells=3, index=True, set
         con.execute("INSERT INTO capture_sources VALUES (?, 0, ?)",
                     (sid, json.dumps({"deviceName": "TestBiscuit", "source": "BISCUIT"})))
         con.execute("INSERT INTO privacy_facts VALUES (?, 'wifi', ?, 'preflight', ?, 0)",
-                    (sid, "E2:DB:D1:%02X:00:04" % d, start))
+                    (sid, "02:00:5E:%02X:00:04" % d, start))
         seq = 0
         for i in range(per_drive):
             seq += 1
-            mac = "E2:DB:D1:%02X:%02X:%02X" % (d, i >> 8, i & 255)
+            mac = "02:00:5E:%02X:%02X:%02X" % (d, i >> 8, i & 255)
             sec = ("[WPA2_PSK]", "[OPEN]", "[WPA_WPA2_PSK]", "[WPA3_SAE]", "[WEP]")[i % 5]
             con.execute("INSERT INTO observations (session_id, namespace, identity_key, original_identifier, "
                         "sequence, timestamp, rssi, latitude, longitude, altitude, accuracy, source_node, name, "
                         "security, channel, captured_frequency_mhz) VALUES (?, 'wifi', ?, ?, ?, ?, ?, ?, ?, 48.5, "
-                        "4.6, 'D0:CF:13:E2:0D:F0', ?, ?, ?, ?)",
+                        "4.6, '02:00:00:00:00:AA', ?, ?, ?, ?)",
                         (sid, mac, mac, seq, start + i * 2.0, -60 - i % 30, LAT + i * 0.0004, LON + d * 0.01,
                          "Net-%d-%d" % (d, i), sec, (1, 6, 11, 44, 149)[i % 5], None if i % 2 else
                          (2412, 2437, 2462, 5220, 5745)[i % 5]))
         con.execute("INSERT INTO observations (session_id, namespace, identity_key, sequence, timestamp, rssi, "
-                    "latitude, longitude, name, security, channel) VALUES (?, 'wifi', 'E2:DB:D1:99:99:99', 0, ?, -70, "
+                    "latitude, longitude, name, security, channel) VALUES (?, 'wifi', '02:00:5E:99:99:99', 0, ?, -70, "
                     "0, 0, 'NoFix', '[OPEN]', 6)", (sid, start))
         for i in range(bluetooth):
             seq += 1
-            mac = "D3:2D:%02X:%02X:%02X:%02X" % (0x41, d, i >> 8, i & 255)
+            mac = "02:BB:%02X:%02X:%02X:%02X" % (0x41, d, i >> 8, i & 255)
             con.execute("INSERT INTO observations (session_id, namespace, identity_key, sequence, timestamp, rssi, "
                         "latitude, longitude, name, manufacturer) VALUES (?, 'bluetooth', ?, ?, ?, ?, ?, ?, ?, ?)",
                         (sid, mac, seq, start + i * 3.0, -90, LAT, LON + d * 0.01,
-                         "Govee_H6099_%02d" % i if i % 2 else "", "004C" if i % 2 else None))
+                         "Lamp_%02d" % i if i % 2 else "", "004C" if i % 2 else None))
         for i in range(cells):
             con.execute("INSERT INTO cell_observations (session_id, identity_key, network_key, timestamp, rssi, "
                         "latitude, longitude, technology, operator_name, mcc, mnc, area_code, cell_id, channel) "
-                        "VALUES (?, ?, ?, ?, -112, ?, ?, 'LTE', 'AT&T', '310', '410', 5383, ?, 850)",
-                        (sid, "310410_5383_%d" % (166487560 + i), "310410_5383_%d" % (166487560 + i),
-                         start + i * 5.0, LAT, LON, 166487560 + i))
+                        "VALUES (?, ?, ?, ?, -112, ?, ?, 'LTE', 'TestNet', '001', '01', 1234, ?, 850)",
+                        (sid, "00101_1234_%d" % (1000000 + i), "00101_1234_%d" % (1000000 + i),
+                         start + i * 5.0, LAT, LON, 1000000 + i))
     con.commit()
     con.close()
     return ids
@@ -130,11 +130,11 @@ def kismet_db(path, packets=True):
                "dot11.device": {"dot11.device.last_beaconed_ssid_record": {"dot11.advertisedssid.ssid": ssid}}}
         con.execute("INSERT INTO devices VALUES (?, ?, 'k', 'IEEE802.11', ?, -40, 0, 0, 0, 0, ?, ?, 0, 'Wi-Fi AP', ?)",
                     (t, t + 60, mac, LAT + 0.01, LON + 0.01, json.dumps(dev)))
-    con.execute("INSERT INTO devices VALUES (?, ?, 'k', 'IEEE802.11', 'AA:00:00:00:00:09', -40, 0, 0, 0, 0, 38.8, "
-                "-77.2, 0, 'Wi-Fi Client', '{}')", (t, t + 60))
+    con.execute("INSERT INTO devices VALUES (?, ?, 'k', 'IEEE802.11', 'AA:00:00:00:00:09', -40, 0, 0, 0, 0, 40.1, "
+                "-100.3, 0, 'Wi-Fi Client', '{}')", (t, t + 60))
     bt = {"kismet.device.base.macaddr": "C0:FF:EE:00:00:01", "kismet.device.base.name": "Watch"}
-    con.execute("INSERT INTO devices VALUES (?, ?, 'k', 'Bluetooth', 'C0:FF:EE:00:00:01', -70, 0, 0, 0, 0, 38.8, "
-                "-77.2, 0, 'BTLE', ?)", (t, t + 60, json.dumps(bt)))
+    con.execute("INSERT INTO devices VALUES (?, ?, 'k', 'Bluetooth', 'C0:FF:EE:00:00:01', -70, 0, 0, 0, 0, 40.1, "
+                "-100.3, 0, 'BTLE', ?)", (t, t + 60, json.dumps(bt)))
     if packets:
         for i in range(40):
             mac = aps[i % 2][0]
@@ -151,23 +151,23 @@ NETXML = """<?xml version="1.0" encoding="ISO-8859-1"?>
 <SSID><type>Beacon</type><encryption>WPA+PSK</encryption><encryption>WPA+AES-CCM</encryption><essid cloaked="false">NetXmlHome</essid></SSID>
 <BSSID>00:AA:BB:CC:DD:01</BSSID><channel>11</channel><freqmhz>2462 30</freqmhz>
 <snr-info><max_signal_dbm>-48</max_signal_dbm></snr-info>
-<gps-info><min-lat>38.79</min-lat><min-lon>-77.21</min-lon><peak-lat>38.7912</peak-lat><peak-lon>-77.2111</peak-lon><avg-lat>38.791</avg-lat><avg-lon>-77.211</avg-lon></gps-info>
+<gps-info><min-lat>40.12</min-lat><min-lon>-100.34</min-lon><peak-lat>40.1212</peak-lat><peak-lon>-100.3411</peak-lon><avg-lat>40.121</avg-lat><avg-lon>-100.341</avg-lon></gps-info>
 <wireless-client number="1" type="fromds"><client-mac>11:11:11:11:11:11</client-mac></wireless-client>
 </wireless-network>
 <wireless-network number="2" type="probe" first-time="Sat Oct 24 10:00:00 2026"><BSSID>22:22:22:22:22:22</BSSID></wireless-network>
 <wireless-network number="3" type="infrastructure" first-time="Sat Oct 24 10:01:00 2026">
 <SSID><type>Beacon</type><encryption>None</encryption><essid cloaked="false">FreeNet</essid></SSID>
 <BSSID>00:AA:BB:CC:DD:02</BSSID><channel>1</channel>
-<gps-info><peak-lat>38.7920</peak-lat><peak-lon>-77.2120</peak-lon></gps-info>
+<gps-info><peak-lat>40.1220</peak-lat><peak-lon>-100.3420</peak-lon></gps-info>
 </wireless-network>
 </detection-run>
 """
 
 GPSXML = """<?xml version="1.0" encoding="ISO-8859-1"?>
 <gps-run gps-version="5" start-time="Sat Oct 24 10:00:00 2026">
-<gps-point bssid="GP:SD:TR:AC:KL:OG" time-sec="1792836000" time-usec="0" lat="38.79" lon="-77.21" spd="1" heading="0" fix="3" alt="50"/>
-<gps-point bssid="00:AA:BB:CC:DD:01" source="00:AA:BB:CC:DD:01" time-sec="1792836001" time-usec="0" lat="38.7901" lon="-77.2101" spd="1" heading="0" fix="3" alt="50" signal_dbm="-60" noise_dbm="0"/>
-<gps-point bssid="00:AA:BB:CC:DD:01" source="00:AA:BB:CC:DD:01" time-sec="1792836009" time-usec="0" lat="38.7905" lon="-77.2105" spd="1" heading="0" fix="3" alt="50" signal_dbm="-50" noise_dbm="0"/>
+<gps-point bssid="GP:SD:TR:AC:KL:OG" time-sec="1792836000" time-usec="0" lat="40.12" lon="-100.34" spd="1" heading="0" fix="3" alt="50"/>
+<gps-point bssid="00:AA:BB:CC:DD:01" source="00:AA:BB:CC:DD:01" time-sec="1792836001" time-usec="0" lat="40.1201" lon="-100.3401" spd="1" heading="0" fix="3" alt="50" signal_dbm="-60" noise_dbm="0"/>
+<gps-point bssid="00:AA:BB:CC:DD:01" source="00:AA:BB:CC:DD:01" time-sec="1792836009" time-usec="0" lat="40.1205" lon="-100.3405" spd="1" heading="0" fix="3" alt="50" signal_dbm="-50" noise_dbm="0"/>
 </gps-run>
 """
 
@@ -189,10 +189,10 @@ Network 1: BSSID 00:CC:BB:AA:00:01
  Channel    : 6
  Frequency  : 2437 - 120 packets, 100.00%
  Max Seen   : 54000000
- Min Pos    : Lat 38.790000 Lon -77.210000 Alt 50.0 Spd 0.0
- Max Pos    : Lat 38.792000 Lon -77.212000 Alt 50.0 Spd 0.0
- Peak Pos   : Lat 38.791000 Lon -77.211000 Alt 50.0
- Avg Pos    : AvgLat 38.791 AvgLon -77.211 AvgAlt 50.0
+ Min Pos    : Lat 40.120000 Lon -100.340000 Alt 50.0 Spd 0.0
+ Max Pos    : Lat 40.122000 Lon -100.342000 Alt 50.0 Spd 0.0
+ Peak Pos   : Lat 40.121000 Lon -100.341000 Alt 50.0
+ Avg Pos    : AvgLat 40.121 AvgLon -100.341 AvgAlt 50.0
 
 Network 2: BSSID 00:CC:BB:AA:00:02
  Type       : probe
@@ -204,29 +204,29 @@ KISMET_CSV = ("Network;NetType;ESSID;BSSID;Info;Channel;Cloaked;Encryption;Decry
               "GPSMinLat;GPSMinLon;GPSMinAlt;GPSMinSpd;GPSMaxLat;GPSMaxLon;GPSMaxAlt;GPSMaxSpd;GPSBestLat;GPSBestLon;"
               "GPSBestAlt;DataSize;IPType;IP;\n"
               "1;infrastructure;LegacyNet;00:DD:EE:FF:00:01;;6;No;WEP;No;54.0;0;10;0;0;0;0;10;IEEE 802.11b+;;"
-              "Sat Oct 24 10:00:00 2026;Sat Oct 24 10:05:00 2026;0;-61;0;38.79;-77.21;0;0;38.79;-77.21;0;0;"
-              "38.7903;-77.2103;0;0;None;0.0.0.0;\n")
+              "Sat Oct 24 10:00:00 2026;Sat Oct 24 10:05:00 2026;0;-61;0;40.12;-100.34;0;0;40.12;-100.34;0;0;"
+              "40.1203;-100.3403;0;0;None;0.0.0.0;\n")
 
 WISCAN = """# $Creator: Network Stumbler Version 0.4.0
 # $Format: wi-scan summary with extensions
 # Latitude	Longitude	( SSID )	Type	( BSSID )	Time (GMT)	[ SNR Sig Noise ]	# ( Name )	Flags	Channelbits	BcnIntvl	DataRate	LastChannel
 # $DateGMT: 2026-10-24
-N 38.7900000	W 77.2100000	( StumbleNet )	BSS	( 00:06:25:d7:ab:4c )	23:59:58 (GMT)	[ 30 79 49 ]	# (  )	0011	0040	100	110	6
-N 38.7910000	W 77.2110000	( OpenStumble )	BSS	( 00:06:25:d7:ab:4d )	00:00:05 (GMT)	[ 20 69 49 ]	# (  )	0001	0002	100	110	1
+N 40.1200000	W 100.3400000	( StumbleNet )	BSS	( 00:06:25:d7:ab:4c )	23:59:58 (GMT)	[ 30 79 49 ]	# (  )	0011	0040	100	110	6
+N 40.1210000	W 100.3410000	( OpenStumble )	BSS	( 00:06:25:d7:ab:4d )	00:00:05 (GMT)	[ 20 69 49 ]	# (  )	0001	0002	100	110	1
 """
 
 GPX = """<?xml version="1.0"?>
 <gpx version="1.1" creator="inSSIDer" xmlns="http://www.topografix.com/GPX/1/1">
-<wpt lat="38.7930" lon="-77.2130"><time>2026-10-24T12:00:00Z</time><name>GpxNet</name>
+<wpt lat="40.1230" lon="-100.3430"><time>2026-10-24T12:00:00Z</time><name>GpxNet</name>
 <extensions><MAC>00:EE:00:EE:00:01</MAC><SSID>GpxNet</SSID><RSSI>-66</RSSI><ChannelID>36</ChannelID><privacy>WPA2-Personal</privacy></extensions></wpt>
-<wpt lat="38.7931" lon="-77.2131"><name>No mac here</name></wpt>
+<wpt lat="40.1231" lon="-100.3431"><name>No mac here</name></wpt>
 </gpx>
 """
 
 KML = """<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2"><Document>
 <Placemark><name>KmlNet</name><description><![CDATA[BSSID: 00:FF:00:FF:00:01<br>RSSI: -71<br>Channel: 11<br>Encryption: WEP]]></description>
-<TimeStamp><when>2026-10-24T13:00:00Z</when></TimeStamp><Point><coordinates>-77.2140,38.7940,0</coordinates></Point></Placemark>
+<TimeStamp><when>2026-10-24T13:00:00Z</when></TimeStamp><Point><coordinates>-100.3440,40.1240,0</coordinates></Point></Placemark>
 </Document></kml>
 """
 
@@ -240,11 +240,11 @@ def ns1(path, version=12):
         out += bytes([len(ssid)]) + ssid + bytes([0, 0x0f, 0xb5, 0, 0, k + 1])
         out += struct.pack("<iiiII", -45, -95, 50, flags, 100)
         out += struct.pack("<QQ", filetime(T0 + 30000), filetime(T0 + 30060))
-        out += struct.pack("<dd", 38.795, -77.215)
+        out += struct.pack("<dd", 40.125, -100.345)
         out += struct.pack("<I", 2)
         for j in range(2):
             out += struct.pack("<Qiii", filetime(T0 + 30000 + j * 10), -50 - j, -95, 1)
-            out += struct.pack("<dddIdddd", 38.795 + j * 0.001, -77.215, 40.0, 7, 0.0, 0.0, 0.0, 1.0)
+            out += struct.pack("<dddIdddd", 40.125 + j * 0.001, -100.345, 40.0, 7, 0.0, 0.0, 0.0, 1.0)
         out += bytes([0])                                   # name
         out += struct.pack("<QII", 1 << 6, 6, 0)            # channels, last channel, ip
         out += struct.pack("<iiI", -80, -95, 540)           # min signal, max noise, data rate
@@ -259,7 +259,7 @@ def apple(path):
     con = sqlite3.connect(path)
     con.execute("CREATE TABLE WifiLocation (MAC TEXT, Timestamp FLOAT, Latitude FLOAT, Longitude FLOAT, "
                 "HorizontalAccuracy FLOAT)")
-    con.execute("INSERT INTO WifiLocation VALUES ('0:1a:2b:3c:4d:5e', ?, 38.79, -77.21, 30)", (T0 - 978307200,))
+    con.execute("INSERT INTO WifiLocation VALUES ('0:1a:2b:3c:4d:5e', ?, 40.12, -100.34, 30)", (T0 - 978307200,))
     con.commit()
     con.close()
     return path
@@ -267,14 +267,14 @@ def apple(path):
 
 def generic_csv(path):
     Path(path).write_text("Timestamp,BSSID,ESSID,Signal,Channel,Security,Lat,Lng\n"
-                          "2026-10-24T14:00:00Z,00-12-34-56-78-9A,Marauder,-58,6,WPA2,38.796,-77.216\n"
+                          "2026-10-24T14:00:00Z,00-12-34-56-78-9A,Marauder,-58,6,WPA2,40.126,-100.346\n"
                           "2026-10-24T14:00:01Z,00-12-34-56-78-9B,,-77,1,OPEN,0,0\n")
     return path
 
 
 def jsonl(path):
     Path(path).write_text(json.dumps({"bssid": "00:77:77:77:77:01", "ssid": "JsonNet", "rssi": -61,
-                                      "gps": {"lat": 38.797, "lon": -77.217}, "time": int(T0) + 40000}) + "\n")
+                                      "gps": {"lat": 40.127, "lon": -100.347}, "time": int(T0) + 40000}) + "\n")
     return path
 
 

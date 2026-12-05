@@ -528,6 +528,7 @@ def test_a_turned_screen_never_reaches_a_deleted_window(app, tmp_path, monkeypat
         sentinel.ctl.close()
 
 
+@pytest.mark.linux_fonts
 def test_side_bar_names_every_page_in_every_shape(app, tmp_path):
     """Kal (0.2.52): the folded side bar was icons only, and small. Every button names its page in every shape,
     the whole name fits, and the icons are bigger than the names."""
@@ -575,6 +576,7 @@ def test_side_bar_names_every_page_in_every_shape(app, tmp_path):
         app.setStyleSheet("")
 
 
+@pytest.mark.linux_fonts
 def test_side_bar_edge_drags_between_icons_and_names(app, tmp_path):
     """Kal (0.2.52): drag the side bar's edge in for icons only and out for the names, and it is kept."""
     from PySide6.QtCore import QPoint, Qt
@@ -631,3 +633,22 @@ def test_side_bar_edge_drags_between_icons_and_names(app, tmp_path):
     finally:
         w.close()
         app.setStyleSheet("")
+
+
+def test_names_too_big_for_any_side_bar_fall_back_to_icons(app, tmp_path, monkeypatch):
+    """A font far bigger than the bar was made for (a high-DPI screen with no Inter, as on Windows): rather than cut
+    the names, the bar shows icons only, each named in its tool tip, and the pages keep their room."""
+    from qmdesk.window import NavButton, SIDE_ICONS
+    monkeypatch.setattr(NavButton, "FONTS", {mode: (icon, 30.0) for mode, (icon, _n) in NavButton.FONTS.items()})
+    monkeypatch.setattr(NavButton, "NAME_SIZE", {})
+    w = window_with(tmp_path, app)
+    try:
+        for size in ((960, 600), (600, 960), (1280, 800)):
+            w.resize(*size)
+            for _ in range(5):
+                app.processEvents()
+            assert w._side_mode == "icons" and w.side.width() == SIDE_ICONS, size
+            assert w.navs["Wardrive"].toolTip() == "Wardrive"
+        assert set(w.side_grip.widths()) == {"icons"}
+    finally:
+        w.close()

@@ -40,8 +40,9 @@ SIDE_WIDE = 212
 # Folded, the side bar still names every page: under 1100 px a slimmer bar of small icons with their names beside
 # them ("row"), and on a portrait screen a narrow one with each name under a bigger icon ("stack"). Both widths are
 # worked out from the names in the font in use (window.side_width), so no name is ever cut; these are the bounds.
-SIDE_ROW = (104, 168)
-SIDE_STACK = (76, 104)
+# Where a font is so big that the names do not fit even a size or two smaller, the bar shows icons only, as before.
+SIDE_ROW = (104, 140)
+SIDE_STACK = (76, 96)
 SIDE_ICONS = 58             # icons only, when chosen (drag the side bar's edge in, or Settings > Side bar)
 TOAST_ICONS = {"GREEN": "✓", "AMBER": "!", "RED": "✕", "GOLD": "●"}   # looked up in the theme in use
 SIDE_MARGINS = {"wide": (12, 16, 12, 12), "row": (5, 10, 5, 8), "stack": (3, 10, 3, 8), "icons": (6, 10, 6, 8)}
@@ -523,6 +524,10 @@ class MainWindow(QMainWindow):
         else:
             folded = choice == "narrow" or (choice == "auto" and (self.width() < SIDE_AUTO or self.portrait))
             mode = ("stack" if self.portrait else "row") if folded else "wide"
+            if mode == "wide" and self.side_width(mode) is None:
+                mode = "stack" if self.portrait else "row"
+            if mode != "wide" and self.side_width(mode) is None:
+                mode = "icons"          # names too big for any side bar here: icons, each named in its tool tip
         if mode != self._side_mode:
             self.set_side(mode)
 
@@ -544,23 +549,34 @@ class MainWindow(QMainWindow):
         self.set_side(("stack" if self.portrait else "row") if rail else "wide")
 
     def side_width(self, mode):
-        """The side bar's width in a mode: room for the longest name in the font in use, within its bounds."""
-        if mode == "wide":
-            return SIDE_WIDE
+        """The side bar's width in a mode: room for the longest name in the font in use, within its bounds. The
+        names are made a little smaller where they need it (by NavButton.SHRINK points at most); None when even
+        that is too wide, as with a big font on a high-DPI screen: then the bar shows icons only."""
         if mode == "icons":
             return SIDE_ICONS
         names = [name for _glyph, name in self._side_labels.values()] + list(NavButton.SPARE_NAMES)
-        need = max((NavButton.room_for(mode, name) for name in names), default=0)
-        side = SIDE_ROW if mode == "row" else SIDE_STACK
+        low, high = {"wide": (SIDE_WIDE, SIDE_WIDE), "row": SIDE_ROW, "stack": SIDE_STACK}[mode]
         margins = 2 * SIDE_MARGINS[mode][0]
-        return int(max(side[0], min(side[1], need + margins)))
+        size = NavButton.FONTS[mode][1]
+        least = max(8.0, size - NavButton.SHRINK)
+        while size >= least:
+            NavButton.NAME_SIZE[mode] = size
+            need = max((NavButton.room_for(mode, name) for name in names), default=0) + margins
+            if need <= high:
+                return int(max(low, need))
+            size -= 0.5
+        NavButton.NAME_SIZE[mode] = NavButton.FONTS[mode][1]
+        return None
 
     def set_side(self, mode):
         """The side bar wide (big names), in a row (small names beside small icons), or stacked (names under icons).
         A page's name is always on its button: the tool tip only repeats it."""
+        width = self.side_width(mode)
+        if width is None:
+            mode, width = "icons", SIDE_ICONS
         self._side_mode = mode
         self._rail = mode != "wide"
-        self.side.setFixedWidth(self.side_width(mode))
+        self.side.setFixedWidth(width)
         self.side_layout.setContentsMargins(*SIDE_MARGINS[mode])
         self.side_layout.setSpacing({"wide": 4, "row": 2, "stack": 2, "icons": 2}[mode])
         self.nav_list.layout().setSpacing({"wide": 3, "row": 1, "stack": 2, "icons": 1}[mode])
@@ -1013,6 +1029,8 @@ class NavButton(QPushButton):
     # (icon size, name size) in points, for each mode of the side bar
     FONTS = {"wide": (14.0, 10.5), "row": (13.0, 9.5), "stack": (17.0, 8.5), "icons": (15.0, 9.5)}
     HEIGHT = {"wide": 36, "row": 28, "stack": 48, "icons": 28}
+    NAME_SIZE = {}              # the name's size in each mode where it had to be made smaller to fit (side_width)
+    SHRINK = 1.5
     PAD = {"wide": 12, "row": 6, "stack": 2, "icons": 2}      # left and right, inside the button
     ICON_W = {"wide": 26, "row": 20}            # the icon's column, beside the name
     GAP = {"wide": 10, "row": 6}
@@ -1033,7 +1051,7 @@ class NavButton(QPushButton):
     @staticmethod
     def fonts(mode):
         icon, name = NavButton.FONTS[mode]
-        return theme.ui_font(icon), theme.ui_font(name, QFont.Weight.DemiBold)
+        return theme.ui_font(icon), theme.ui_font(NavButton.NAME_SIZE.get(mode, name), QFont.Weight.DemiBold)
 
     @staticmethod
     def short(name):
@@ -1202,7 +1220,8 @@ class SideGrip(QWidget):
         """The width of the side bar for each choice, in this window."""
         w = self.win
         compact = "stack" if w.portrait else "row"
-        return {"icons": SIDE_ICONS, "narrow": w.side_width(compact), "wide": SIDE_WIDE}
+        widths = {"icons": SIDE_ICONS, "narrow": w.side_width(compact), "wide": w.side_width("wide")}
+        return {k: v for k, v in widths.items() if v is not None}     # names too big to fit: icons only
 
     def choice_at(self, width):
         widths = self.widths()

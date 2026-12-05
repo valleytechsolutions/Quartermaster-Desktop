@@ -123,8 +123,9 @@ def test_menu_icon_by_name_only_with_a_theme(tmp_path):
         if theme_there:
             (system / "icons" / "hicolor").mkdir(parents=True)
             (system / "icons" / "hicolor" / "index.theme").write_text("[Icon Theme]\n")
-        script = 'DATA=%s; ICONS=$DATA/icons/hicolor; XDG_DATA_DIRS=%s; icon="quartermaster-desktop"%s echo "$icon"' \
-            % (data, system, step)
+        # XDG_DATA_DIRS holds several folders, the theme in the last one, as on a real desktop.
+        script = 'DATA=%s; ICONS=$DATA/icons/hicolor; XDG_DATA_DIRS=%s:%s/; icon="quartermaster-desktop"%s echo "$icon"' \
+            % (data, tmp_path / "nothing", system, step)
         out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout.strip()
         assert out == ("quartermaster-desktop" if theme_there else
                        str(data / "icons/hicolor/256x256/apps/quartermaster-desktop.png")), out

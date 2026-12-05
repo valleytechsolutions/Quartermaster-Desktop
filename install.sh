@@ -159,7 +159,7 @@ elif [ "$PM" = pacman ]; then
     pkg_install python >/dev/null || command -v python3 >/dev/null || fail "could not install Python 3."
     wanted="python-pyserial python-cryptography python-dbus python-numpy python-pillow iw iproute2 networkmanager
 bluez bluez-utils alsa-utils rtl-sdr rtl_433 gpsd usb_modeswitch ca-certificates qt6-wayland inter-font ttf-dejavu
-hicolor-icon-theme
+hicolor-icon-theme diffutils
 polkit"
     # shellcheck disable=SC2086
     pkg_install $wanted >/dev/null
@@ -249,8 +249,9 @@ mkdir -p "$MENU" "$ICONS/256x256/apps" "$ICONS/scalable/apps"
 cp "$APP/qmdesk/assets/icon.png" "$ICONS/256x256/apps/quartermaster-desktop.png"
 icon="quartermaster-desktop"
 hicolor=0
-for dir in "$DATA/icons" ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do
-    [ -f "${dir%/}/hicolor/index.theme" ] || [ -f "${dir%/}/icons/hicolor/index.theme" ] && hicolor=1
+IFS=: read -r -a data_dirs <<< "$DATA:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+for dir in "${data_dirs[@]}"; do
+    [ -n "$dir" ] && [ -f "${dir%/}/icons/hicolor/index.theme" ] && hicolor=1
 done
 [ "$hicolor" = 1 ] || icon="$ICONS/256x256/apps/quartermaster-desktop.png"
 sed -e "s|^Exec=.*|Exec=$BIN/quartermaster-desktop|" -e "s|^Icon=.*|Icon=$icon|" \

@@ -561,7 +561,7 @@ class Page(QWidget):
             # map or radar under them a strip.
             square = is_square(event.size().width(), event.size().height())
             tight = event.size().height() < 520 or square
-            # (0.2.52: a little less than before, since the folded side bar names its pages and takes 50-60 px
+            # (0.2.55: a little less than before, since the folded side bar names its pages and takes 50-60 px
             # more: the counters still make one row on the 8" laptop's 960 x 600, the 800 x 480 and 720 x 720.)
             self.counters.set_min_width(72 if square else 84 if tight else 106)
             self.counters.set_compact(tight)

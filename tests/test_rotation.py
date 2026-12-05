@@ -530,7 +530,7 @@ def test_a_turned_screen_never_reaches_a_deleted_window(app, tmp_path, monkeypat
 
 @pytest.mark.linux_fonts
 def test_side_bar_names_every_page_in_every_shape(app, tmp_path):
-    """Kal (0.2.52): the folded side bar was icons only, and small. Every button names its page in every shape,
+    """Kal (0.2.55): the folded side bar was icons only, and small. Every button names its page in every shape,
     the whole name fits, and the icons are bigger than the names."""
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QFontMetrics
@@ -578,7 +578,7 @@ def test_side_bar_names_every_page_in_every_shape(app, tmp_path):
 
 @pytest.mark.linux_fonts
 def test_side_bar_edge_drags_between_icons_and_names(app, tmp_path):
-    """Kal (0.2.52): drag the side bar's edge in for icons only and out for the names, and it is kept."""
+    """Kal (0.2.55): drag the side bar's edge in for icons only and out for the names, and it is kept."""
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
     from qmdesk import theme

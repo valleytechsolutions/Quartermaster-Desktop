@@ -70,3 +70,41 @@ jobs:
           VENV=/home/tester/.local/share/quartermaster-desktop/venv
           su - tester -c "$VENV/bin/python3 -m pip install -q pytest pyflakes"
           su - tester -c "cd ~/src && QMDESK_DISTRO= $VENV/bin/python3 -m pytest -q tests"
+
+  # Arch (and Omarchy, which is Arch): the one-line installer run as a normal user (pacman packages, Arch's own
+  # PySide6 on Arch's Python, the menu entry, the start check), then the whole test suite on that Python and Qt.
+  arch:
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Tools the checkout needs
+        run: pacman -Syu --noconfirm --needed git sudo tar findutils which procps-ng util-linux shadow
+      - uses: actions/checkout@v4
+      - name: Install as a user
+        run: |
+          useradd -m tester
+          echo 'tester ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tester
+          cp -r "$GITHUB_WORKSPACE" /home/tester/src
+          chown -R tester: /home/tester/src
+          su - tester -c 'cd ~/src && QMDESK_NO_DESKTOP_ICON=1 ./install.sh' 2>&1 | tee /tmp/install.log
+          grep -q "is installed" /tmp/install.log
+          # The packages the app leans on must not be among the skipped ones.
+          if grep "Not available on this system" /tmp/install.log \
+                  | grep -wE "iw|bluez|rtl-sdr|rtl_433|python-pyserial|inter-font"; then
+              exit 1
+          fi
+          pacman -Q pyside6 python
+          su - tester -c 'QT_QPA_PLATFORM=offscreen ~/.local/bin/quartermaster-desktop --check'
+          entry=/home/tester/.local/share/applications/quartermaster-desktop.desktop
+          grep -qx "Icon=quartermaster-desktop" "$entry"
+          test -f /home/tester/.local/share/icons/hicolor/256x256/apps/quartermaster-desktop.png
+          test -f /usr/lib/quartermaster/radiod.py
+          id -nG tester | grep -qw uucp
+      - name: Test
+        run: |
+          VENV=/home/tester/.local/share/quartermaster-desktop/venv
+          su - tester -c "$VENV/bin/python3 -m pip install -q pytest pyflakes"
+          su - tester -c "cd ~/src && QMDESK_DISTRO= $VENV/bin/python3 -m pytest -q tests"

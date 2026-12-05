@@ -6,7 +6,11 @@ blue in WDGWars, and so on.
 The theme is chosen in Settings, kept in desktop.json as "theme", and applied at start, before any page is built.
 """
 
+from pathlib import Path
+
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
+
+from . import WINDOWS
 
 # What each name is for. Every theme gives all of them; the ones after the blank line are worked out when left out.
 TOKENS = ("BG", "PANEL", "RAISED", "LINE", "TEXT", "MUTED", "FAINT", "GOLD", "GOLD_DIM", "ON_ACCENT",
@@ -239,6 +243,23 @@ def mono_font(size=10, bold=False):
     font.setPointSizeF(size)
     font.setBold(bold)
     return font
+
+
+FONTS = Path(__file__).resolve().parent.parent / "engine" / "quartermaster" / "assets" / "fonts"
+
+
+def load_fonts(folder=FONTS, database=QFontDatabase):
+    """Registers the Inter that ships with the app when this computer has none. The app is laid out in Inter: in the
+    wider face a desktop would put in its place (Adwaita Sans on Omarchy) the side bar and the Recon key outgrow their
+    boxes. A system Inter is left to do the job. Windows keeps its own face. Returns the families added."""
+    if WINDOWS or "Inter" in database.families():
+        return []
+    added = set()
+    for path in sorted(Path(folder).glob("Inter-*.otf")):
+        font_id = database.addApplicationFont(str(path))
+        if font_id >= 0:
+            added.update(database.applicationFontFamilies(font_id))
+    return sorted(added)
 
 
 def ui_font(size=10, weight=QFont.Weight.Normal):

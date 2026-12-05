@@ -12,7 +12,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QScrollArea, QSplitter, QVBoxLayout
 
-from . import WINDOWS, sdrtools, theme, units
+from . import WINDOWS, distro, sdrtools, theme, units
 from .pages import cell, filling, fit_columns, table
 from .tilemap import TileMap
 from .widgets import EmptyHint, Chip, ElideLabel, Page, button, card, label
@@ -552,7 +552,7 @@ def empty_map_words(status, quiet, heard, placed, shown, here, program=""):
         words = "No aircraft message heard yet. Check the antenna is screwed onto the stick and stands upright " \
                 "with a clear view of the sky: by a window, or outdoors. Gain is on the Stick tab (Max hears most)."
         if program == "rtl_adsb":
-            words += " dump1090 hears far more than rtl_adsb: install it with  sudo apt install dump1090-mutability"
+            words += " dump1090 hears far more than rtl_adsb: " + distro.dump1090_hint()
         return words
     return "Listening for aircraft. Planes show here as soon as they are heard."
 

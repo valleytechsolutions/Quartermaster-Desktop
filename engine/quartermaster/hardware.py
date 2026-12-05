@@ -541,20 +541,42 @@ RPM_FIRMWARE = {"firmware-realtek": "realtek-firmware", "firmware-atheros": "ath
                 "firmware-mediatek": "mt7xxx-firmware", "firmware-misc-nonfree": "linux-firmware"}
 
 
-def package_installed(package, dpkg_info=Path("/var/lib/dpkg/info"), runner=subprocess.run):
-    """Whether a (Debian named) package is installed: through dpkg, or through rpm on Fedora and its kin."""
+# And by their Arch names (linux-firmware is split by maker there), for a computer that installs packages with pacman.
+PACMAN_FIRMWARE = {"firmware-realtek": "linux-firmware-realtek", "firmware-atheros": "linux-firmware-atheros",
+                   "firmware-mediatek": "linux-firmware-mediatek", "firmware-misc-nonfree": "linux-firmware-other"}
+
+
+def _pacman(pacman_db):
+    return Path(pacman_db).is_dir()
+
+
+def firmware_package(package, dpkg_info=Path("/var/lib/dpkg/info"), pacman_db=Path("/var/lib/pacman/local")):
+    """This computer's name for a (Debian named) firmware package."""
+    if Path(dpkg_info).is_dir():
+        return package
+    if _pacman(pacman_db):
+        return PACMAN_FIRMWARE.get(package, package)
+    return RPM_FIRMWARE.get(package, package)
+
+
+def package_installed(package, dpkg_info=Path("/var/lib/dpkg/info"), runner=subprocess.run,
+                      pacman_db=Path("/var/lib/pacman/local")):
+    """Whether a (Debian named) package is installed: through dpkg, through pacman on Arch and its kin, or through rpm
+    on Fedora and its kin."""
     if Path(dpkg_info).is_dir():
         return any((Path(dpkg_info) / (package + suffix)).is_file() for suffix in (".list", ":arm64.list"))
-    name = RPM_FIRMWARE.get(package, package)
+    name = firmware_package(package, dpkg_info, pacman_db)
+    argv = ["pacman", "-T", name] if _pacman(pacman_db) else ["rpm", "-q", "--quiet", name]
     try:
-        result = runner(["rpm", "-q", "--quiet", name], capture_output=True, timeout=5, check=False)
+        result = runner(argv, capture_output=True, timeout=5, check=False)
     except (OSError, subprocess.SubprocessError):
         return False
     return result.returncode == 0
 
 
 def explain(item, modules=Path("/lib/modules"), firmware=Path("/lib/firmware"), release=None,
-            runner=subprocess.run, hwmon=Path("/sys/class/hwmon"), dpkg_info=Path("/var/lib/dpkg/info")):
+            runner=subprocess.run, hwmon=Path("/sys/class/hwmon"), dpkg_info=Path("/var/lib/dpkg/info"),
+            pacman_db=Path("/var/lib/pacman/local")):
     """Why a stalled adapter has no interface: the item with "why" set, and "needs" or "package" when they help.
     "package" is only set when that package is not installed yet."""
     item = dict(item, needs="", package="")
@@ -571,8 +593,8 @@ def explain(item, modules=Path("/lib/modules"), firmware=Path("/lib/firmware"), 
             return dict(item, why=NO_DRIVER, needs="%d.%d" % first if too_old else "")
         return dict(item, why=TOO_NEW)
     if chip is not None and chip[2] and not has_firmware(chip[2], firmware):
-        return dict(item, why=FIRMWARE, package="" if package_installed(chip[3], dpkg_info, runner) else
-                    chip[3] if Path(dpkg_info).is_dir() else RPM_FIRMWARE.get(chip[3], chip[3]))
+        return dict(item, why=FIRMWARE, package="" if package_installed(chip[3], dpkg_info, runner, pacman_db) else
+                    firmware_package(chip[3], dpkg_info, pacman_db))
     if power_trouble(item["port"], runner, hwmon, item.get("plugged", "")):
         return dict(item, why=POWER)
     return dict(item, why=STALLED)

@@ -83,13 +83,18 @@ def test_small_screen_side_bar_and_list(app, tmp_path):
     window.resize(960, 600)
     window.show()
     run(app, 0.5, window)
-    # Compact, and every page still named on its button (0.2.56: it used to be icons only).
-    assert window._side_mode == "row" and SIDE_ROW[0] <= window.side.width() <= SIDE_ROW[1]
-    assert window.navs["Wardrive"].text() == "◉   Wardrive" and window.navs["Wardrive"].shown_name() == "Wardrive"
-    window.toggle_sidebar()
-    assert window.side.width() == SIDE_WIDE and ctl.prefs["sidebar"] == "wide"
-    window.toggle_sidebar()
-    assert window._side_mode == "row" and window.side.width() < SIDE_WIDE
+    assert window.navs["Wardrive"].text() == "◉   Wardrive" and window.navs["Wardrive"].toolTip() == "Wardrive"
+    if window.side_width("row") is None:
+        # A font too big for any bar to name the pages (Windows CI): icons only, named in their tool tips.
+        assert window._side_mode == "icons"
+    else:
+        # Compact, and every page still named on its button (0.2.56: it used to be icons only).
+        assert window._side_mode == "row" and SIDE_ROW[0] <= window.side.width() <= SIDE_ROW[1]
+        assert window.navs["Wardrive"].shown_name() == "Wardrive"
+        window.toggle_sidebar()
+        assert window.side.width() == SIDE_WIDE and ctl.prefs["sidebar"] == "wide"
+        window.toggle_sidebar()
+        assert window._side_mode == "row" and window.side.width() < SIDE_WIDE
 
     page = window.pages["Wardrive"]
     page.toggle()

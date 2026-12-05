@@ -999,7 +999,7 @@ class StatsPage(Page):
         return need <= self.area.width() - 14         # less the scroll bar down the side
 
     def _fit_cards(self):
-        narrow = self.shape == "narrow" or not self._cards_fit()
+        narrow = self.shape == "narrow" or (self.shape == "short" and not self._cards_fit())
         if narrow != getattr(self, "_cards_stacked", None):
             self._stack_cards(narrow)
 
@@ -1007,7 +1007,7 @@ class StatsPage(Page):
         """Portrait: the three sites under each other, scrolling down, instead of side by side. So are they on a short
         landscape page too narrow for the three (800 x 480 with the side bar)."""
         super().set_shape(shape)
-        self._stack_cards(shape == "narrow" or not self._cards_fit())
+        self._stack_cards(shape == "narrow" or (shape == "short" and not self._cards_fit()))
 
     def _stack_cards(self, narrow):
         self._cards_stacked = narrow

@@ -94,7 +94,20 @@ def security_of(auth):
     return "Open"
 
 
+_FLAGS = {}
+
+
 def flags_of(auth):
+    """Shared, read-only: a long log has hundreds of thousands of networks and a handful of AuthMode strings."""
+    got = _FLAGS.get(auth)
+    if got is None:
+        got = _FLAGS[auth] = _flags_of(auth)
+        if len(_FLAGS) > 4096:
+            _FLAGS.clear()
+    return got
+
+
+def _flags_of(auth):
     a = (auth or "").upper()
     return {"wps": "[WPS]" in a, "tkip": "TKIP" in a and "CCMP" not in a, "adhoc": "[IBSS]" in a,
             "mesh": "[MESH]" in a}
@@ -161,13 +174,14 @@ def epoch_of(text):
 class Device:
     """One radio across every row that saw it."""
 
-    __slots__ = ("kind", "mac", "names", "auth", "security", "flags", "channel", "freq", "band", "first", "last",
+    __slots__ = ("kind", "mac", "_names", "_seen", "auth", "security", "flags", "channel", "freq", "band", "first", "last",
                  "count", "best", "best_at", "sum_w", "sum_lat", "sum_lon", "start", "spread", "far_at", "mfgr",
-                 "vendor", "random", "detection", "logs")
+                 "vendor", "random", "detection", "_logs")
 
     def __init__(self, kind, mac):
         self.kind, self.mac = kind, mac
-        self.names = Counter()
+        self._names = None           # one name (a str) until a second one is heard, then a Counter
+        self._seen = 0               # how often the one name was heard
         self.auth = ""
         self.security = ""
         self.flags = {}
@@ -185,11 +199,51 @@ class Device:
         self.vendor = ""
         self.random = False
         self.detection = None
-        self.logs = set()
+        self._logs = None            # one log's name (a str) until a second log, then a set: every log ever
+                                     # can hold a million devices, and most are heard under one name in one log
 
     @property
     def name(self):
-        return self.names.most_common(1)[0][0] if self.names else ""
+        n = self._names
+        if n is None:
+            return ""
+        return n if n.__class__ is str else n.most_common(1)[0][0]
+
+    @property
+    def names(self):
+        n = self._names
+        if n is None:
+            return Counter()
+        return Counter({n: self._seen}) if n.__class__ is str else n
+
+    def heard_name(self, ssid):
+        n = self._names
+        if n is None:
+            self._names, self._seen = ssid, 1
+        elif n.__class__ is str:
+            if n == ssid:
+                self._seen += 1
+            else:
+                self._names = Counter({n: self._seen, ssid: 1})
+        else:
+            n[ssid] += 1
+
+    @property
+    def logs(self):
+        n = self._logs
+        if n is None:
+            return set()
+        return {n} if n.__class__ is str else n
+
+    def in_log(self, name):
+        n = self._logs
+        if n is None:
+            self._logs = name
+        elif n.__class__ is str:
+            if n != name:
+                self._logs = {n, name}
+        else:
+            n.add(name)
 
     @property
     def where(self):
@@ -253,6 +307,19 @@ class Report:
     @property
     def duration(self):
         return (self.ended - self.started) if self.started is not None else 0.0
+
+    def days(self):
+        """On how many different days (local time) the logs were made: one for a drive, hundreds for every log."""
+        days = set()
+        for piece in self.route:
+            for p in (piece[0], piece[-1]):
+                if p[2] is not None:
+                    days.add(time.localtime(p[2])[:3])
+        if not days:
+            for d in self.devices.values():
+                if d.first is not None:
+                    days.add(time.localtime(d.first)[:3])
+        return len(days)
 
     @property
     def bounds(self):
@@ -554,6 +621,7 @@ def read_log(path, report, fixes):
     width = max(col.values()) + 1
     name = Path(path).name
     devices = report.devices
+    auths = {}
     rows = 0
     last_fix = None
     for row in reader:
@@ -582,16 +650,18 @@ def read_log(path, report, fixes):
                 last_fix = fix
         key = (kind, mac)
         d = devices.get(key)
+        at = (lat, lon, when)        # one tuple for start, best and furthest: every log ever holds a million devices
         if d is None:
             d = devices[key] = Device(kind, mac)
-            d.start = (lat, lon, when)
+            d.start = at
         d.count += 1
-        d.logs.add(name)
+        d.in_log(name)
         ssid = row[i_ssid].strip() if i_ssid is not None else ""
         if ssid:
-            d.names[ssid] += 1
+            d.heard_name(ssid)
         if i_auth is not None and row[i_auth] and (not d.auth or kind == WIFI):
-            d.auth = row[i_auth]
+            auth = row[i_auth]
+            d.auth = auths.setdefault(auth, auth)
         if kind == WIFI:
             ch = _num(row[i_ch], int) if i_ch is not None else None
             if ch:
@@ -606,17 +676,17 @@ def read_log(path, report, fixes):
             d.last = when if d.last is None else max(d.last, when)
         if rssi is not None:
             if d.best is None or rssi > d.best:
-                d.best, d.best_at = rssi, (lat, lon, when)
+                d.best, d.best_at = rssi, at
             w = 10 ** ((max(-110, min(-20, rssi)) + 110) / 20.0)
             d.sum_w += w
             d.sum_lat += lat * w
             d.sum_lon += lon * w
         elif d.best_at is None:
-            d.best_at = (lat, lon, when)
+            d.best_at = at
         if d.start is not None and d.count % 3 == 1:
             gone = distance_m(d.start[:2], (lat, lon))
             if gone > d.spread:
-                d.spread, d.far_at = gone, (lat, lon, when)
+                d.spread, d.far_at = gone, at
     report.rows += rows
     return rows
 
@@ -707,7 +777,8 @@ def _route(report, fixes):
             report.route_heat.append((lat, lon, min(1.0, v / top_v) if top_v else 0.0))
 
 
-BIN_STEPS = (10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400)
+BIN_STEPS = (10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800,
+             1209600, 2592000)     # up to 30 days a bar: every log ever saved can span years
 MAX_BARS = 90
 
 
@@ -722,7 +793,13 @@ def span_name(seconds):
         return "one hour"
     if seconds < 86400:
         return "%d hours" % (seconds // 3600)
-    return "one day"
+    if seconds == 86400:
+        return "one day"
+    if seconds == 604800:
+        return "one week"
+    if seconds % 604800 == 0:
+        return "%d weeks" % (seconds // 604800)
+    return "%d days" % (seconds // 86400)
 
 
 def _timeline(report):

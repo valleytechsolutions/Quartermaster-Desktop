@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-__version__ = "0.2.50"
+__version__ = "0.2.53"
 WINDOWS = sys.platform == "win32"
 
 # The Quartermaster engine ships in engine/ beside this package (see tools/sync-engine.sh). An engine installed

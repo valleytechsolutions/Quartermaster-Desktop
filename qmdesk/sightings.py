@@ -221,11 +221,14 @@ def live_logs(root):
 
 
 def wigle_logs(root):
+    """This computer's WiGLE logs, then every log imported from other devices (Logs › Import)."""
+    from . import importlogs
     folder = Path(root) / "logs"
     try:
-        return sorted(set(folder.glob(wigle.LOG_GLOB)) | set(folder.glob(wigle.LOG_GLOB + ".gz")))
+        own = sorted(set(folder.glob(wigle.LOG_GLOB)) | set(folder.glob(wigle.LOG_GLOB + ".gz")))
     except OSError:
-        return []
+        own = []
+    return own + sorted(importlogs.log_paths(root))
 
 
 class Cache:

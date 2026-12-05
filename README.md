@@ -101,6 +101,9 @@ of it sits a desktop app.
   connection.
 - **[Logs and uploads](docs/Logs-and-uploads.md)**: WigleWifi-1.6 CSV logs, uploaded to WiGLE, WDGWars and Wardrift
   with Quartermaster's own uploader, and exports to KML (Google Earth), GPX and GeoJSON.
+- **[Import](docs/Logs-and-uploads.md#import-logs-from-other-devices)**: logs from your other devices and other
+  wardrivers in every format WiGLE takes (WiGLE CSV, Kismet, NetStumbler, GPX, KML …, zipped or not) and Biscuit
+  backups, into one library that Analyze reads as a whole.
 - **[Stats](docs/Stats.md)**: your own numbers, ranks and a month of growth on WiGLE, WDGWars and Wardrift, side by
   side.
 - **[Themes](docs/Themes.md)**: Dark (the standard Quartermaster look), Light, BWM (black and red), WDGWars

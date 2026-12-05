@@ -46,7 +46,7 @@ convertibles), leave the app on **Leave it to the system**: the pages follow eit
 The window decides a shape from its size, and every page lays itself out for it:
 
 - **Wide** (a landscape laptop): side by side, as in the other screenshots.
-- **Narrow** (any portrait screen, or a window under 640 pixels wide): the side bar shows icons only, the status chips
+- **Narrow** (any portrait screen, or a window under 640 pixels wide): the side bar puts each page's name under its icon, the status chips
   get a row of their own under the page title when they need it, counters go in even rows (two rows of three, not five
   and one), and side-by-side parts go under each other with the map or radar on top: the Recon radar above its lists,
   the Foxhunt map above the device list, the Aircraft map above the plane list, the Plan map above its plans, the

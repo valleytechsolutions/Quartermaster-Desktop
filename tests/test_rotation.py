@@ -526,3 +526,108 @@ def test_a_turned_screen_never_reaches_a_deleted_window(app, tmp_path, monkeypat
     finally:
         sentinel.close()
         sentinel.ctl.close()
+
+
+def test_side_bar_names_every_page_in_every_shape(app, tmp_path):
+    """Kal (0.2.52): the folded side bar was icons only, and small. Every button names its page in every shape,
+    the whole name fits, and the icons are bigger than the names."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QFontMetrics
+    from qmdesk import theme
+    from qmdesk.window import NavButton, SIDE_ROW, SIDE_STACK, SIDE_WIDE
+    app.setStyleSheet(theme.STYLE)
+    w = window_with(tmp_path, app)
+    try:
+        w._update_found("9.9.9")
+        w.navs["Recon"].set_badge(theme.AMBER)          # the running dot takes room from the name
+        for size in SIZES:
+            w.resize(*size)
+            for _ in range(5):
+                app.processEvents()
+            mode = w._side_mode
+            want = "stack" if size[1] > size[0] else ("wide" if size[0] >= 1100 else "row")
+            assert mode == want, (size, mode)
+            low, high = {"wide": (SIDE_WIDE, SIDE_WIDE), "row": SIDE_ROW, "stack": SIDE_STACK}[mode]
+            assert low <= w.side.width() <= high
+            for b in list(w.navs.values()) + [w.b_window, w.b_update, w.b_quit]:
+                name = b.shown_name()
+                assert name and b.name in b.text(), (size, b.text())
+                icon_font, name_font = NavButton.fonts(mode)
+                assert icon_font.pointSizeF() > name_font.pointSizeF() >= 8
+                room = b.name_rect().width()
+                fm = QFontMetrics(name_font)
+                assert fm.horizontalAdvance(name) <= room, (size, mode, name, room)
+                # As it is drawn: whole, never "Full scre…"
+                assert fm.elidedText(name, Qt.TextElideMode.ElideRight, int(room)) == name, (size, mode, name)
+                assert b.width() <= w.side.width()
+            assert w.b_update.shown_name() == ("Update to 9.9.9" if mode == "wide" else "Update")
+            # The page's name is in its tool tip too, in every mode.
+            assert w.navs["Wardrive"].toolTip() == "Wardrive"
+        # Compact chosen on a big screen: names still there.
+        w.ctl.prefs["sidebar"] = "narrow"
+        w.resize(1280, 800)
+        for _ in range(5):
+            app.processEvents()
+        w._fit_sidebar()
+        assert w._side_mode == "row" and w.navs["Settings"].shown_name() == "Settings"
+    finally:
+        w.close()
+        app.setStyleSheet("")
+
+
+def test_side_bar_edge_drags_between_icons_and_names(app, tmp_path):
+    """Kal (0.2.52): drag the side bar's edge in for icons only and out for the names, and it is kept."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from qmdesk import theme
+    from qmdesk.window import SIDE_ICONS, SIDE_WIDE
+    app.setStyleSheet(theme.STYLE)
+    w = window_with(tmp_path, app)
+    try:
+        for _ in range(5):
+            app.processEvents()
+        grip = w.side_grip
+        assert w._side_mode == "row" and grip.isVisible()
+        assert grip.geometry().right() == w.side.width() - 1          # on the edge, whatever the bar's width
+
+        def drag(dx):
+            start = QPoint(grip.width() // 2, grip.height() // 2)
+            QTest.mousePress(grip, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start)
+            # In steps, as a finger moves: the bar snaps as it goes, under the finger.
+            origin = grip.mapToGlobal(start)
+            # (The finger stays where it is on the screen while the edge snaps under it: each step is placed from
+            # where the drag began, not from where the edge is now.)
+            for step in range(1, 5):
+                QTest.mouseMove(grip, grip.mapFromGlobal(origin + QPoint(dx * step // 4, 0)))
+                app.processEvents()
+            QTest.mouseRelease(grip, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                               grip.mapFromGlobal(origin + QPoint(dx, 0)))
+            app.processEvents()
+
+        drag(-60)
+        assert w._side_mode == "icons" and w.side.width() == SIDE_ICONS and w.ctl.prefs["sidebar"] == "icons"
+        assert w.navs["Wardrive"].shown_name() == "" and w.navs["Wardrive"].toolTip() == "Wardrive"
+        assert w.pages["Settings"].side_box.currentData() == "icons"
+        # Icons only fits every shape: no scrolling at 960 x 600, the old icon bar's way.
+        for size in SIZES:
+            w.resize(*size)
+            for _ in range(5):
+                app.processEvents()
+            assert w._side_mode == "icons" and w.side.width() == SIDE_ICONS
+            assert not overflow(w.pages["Wardrive"]), size
+        w.resize(960, 600)
+        for _ in range(5):
+            app.processEvents()
+        assert not w.nav_area.verticalScrollBar().isVisible()
+        grip = w.side_grip
+        drag(70)
+        assert w._side_mode == "row" and w.ctl.prefs["sidebar"] == "narrow"
+        drag(200)
+        assert w._side_mode == "wide" and w.side.width() == SIDE_WIDE and w.ctl.prefs["sidebar"] == "wide"
+        # A double tap: from names to icons only, and back.
+        QTest.mouseDClick(grip, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                          QPoint(grip.width() // 2, 40))
+        assert w._side_mode == "icons"
+    finally:
+        w.close()
+        app.setStyleSheet("")

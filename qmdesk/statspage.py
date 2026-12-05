@@ -990,11 +990,27 @@ class StatsPage(Page):
         # A very narrow screen keeps the two numbers that matter most beside your name.
         for holder, _value in self.profile.kpis[2:]:
             holder.setVisible(event.size().width() >= 560)
+        self._fit_cards()
+
+    def _cards_fit(self):
+        """Whether the three sites fit side by side in the room there is, without scrolling sideways."""
+        need = sum(max(c.minimumWidth(), c.minimumSizeHint().width()) for c in self.cards.values())
+        need += self.card_row.spacing() * (len(self.cards) - 1)
+        return need <= self.area.width() - 14         # less the scroll bar down the side
+
+    def _fit_cards(self):
+        narrow = self.shape == "narrow" or not self._cards_fit()
+        if narrow != getattr(self, "_cards_stacked", None):
+            self._stack_cards(narrow)
 
     def set_shape(self, shape):
-        """Portrait: the three sites under each other, scrolling down, instead of side by side."""
+        """Portrait: the three sites under each other, scrolling down, instead of side by side. So are they on a short
+        landscape page too narrow for the three (800 x 480 with the side bar)."""
         super().set_shape(shape)
-        narrow = shape == "narrow"
+        self._stack_cards(shape == "narrow" or not self._cards_fit())
+
+    def _stack_cards(self, narrow):
+        self._cards_stacked = narrow
         stack(self.card_row, narrow)
         for c in self.cards.values():
             c.setMinimumHeight(390 if narrow else 0)

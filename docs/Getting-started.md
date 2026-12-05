@@ -45,7 +45,7 @@
 | --- | --- |
 | F5 | Start or stop the wardrive, from any page |
 | Alt+1 to Alt+9, Alt+0 | Open the first ten pages, in the order of the sidebar |
-| Ctrl+B, or the logo | Side bar with names, or icons only. Under 1100 pixels wide it starts as icons. |
+| Ctrl+B, or the logo | Wide or compact side bar (both keep every name). Under 1100 pixels wide it starts compact. Drag its right edge in for icons only. |
 | F1 | Every shortcut on one card |
 | Ctrl+Shift+R | Turn the screen a quarter, clockwise. See [Screen rotation](Screen-rotation.md). |
 | F11 | Full screen on and off |

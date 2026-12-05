@@ -12,7 +12,7 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             "map_files": [], "keep_awake": True,
             # Look and feel
             "theme": "default",         # one of theme.ORDER: default, light, dark, wdgwars, tactical, arctic, night
-            "sidebar": "auto",          # "auto" (narrow under 1100 px), "wide" or "narrow"
+            "sidebar": "auto",          # "auto" (compact under 1100 px), "wide", "narrow" (compact, names kept) or "icons"
             "units": "auto",            # "auto" (from the Wi-Fi country), "metric" or "imperial"
             "drive_summary": True,      # the summary of a drive when it stops
             "live_hidden": [],          # live list columns turned off by the user
@@ -24,6 +24,7 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             # country), "hop", "lock", "meshtastic" or "meshcore", the channel to stay on, seconds on each channel
             "lorapipe_region": "", "lorapipe_mode": "hop", "lorapipe_channel": "", "lorapipe_dwell": 30,
             "lora_keys": [],            # channel keys to decode with: {"protocol", "name", "key" or "hashtag"}
+            "low_battery_stop": True,   # save and stop a wardrive at 10% battery or less (battery.STOP_AT)
             "rotation": "system",       # "system", "auto" or 0, 90, 180, 270 (display.py)
             "recon_radar": "all",       # what the Recon radar shows: "all", "flagged", "wifi" or "ble"
             "alerts_scope": "every",    # Analyze's Alerts tab: "every" drive, or the "drive" open in Analyze

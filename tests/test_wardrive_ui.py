@@ -77,18 +77,19 @@ def test_summary_facts():
 
 
 def test_small_screen_side_bar_and_list(app, tmp_path):
-    from qmdesk.window import MainWindow, SIDE_RAIL, SIDE_WIDE
+    from qmdesk.window import MainWindow, SIDE_ROW, SIDE_WIDE
     ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
     window = MainWindow(ctl, splash=False)
     window.resize(960, 600)
     window.show()
     run(app, 0.5, window)
-    assert window.side.width() == SIDE_RAIL
-    assert window.navs["Wardrive"].text() == "◉" and window.navs["Wardrive"].toolTip() == "Wardrive"
+    # Compact, and every page still named on its button (0.2.52: it used to be icons only).
+    assert window._side_mode == "row" and SIDE_ROW[0] <= window.side.width() <= SIDE_ROW[1]
+    assert window.navs["Wardrive"].text() == "◉   Wardrive" and window.navs["Wardrive"].shown_name() == "Wardrive"
     window.toggle_sidebar()
     assert window.side.width() == SIDE_WIDE and ctl.prefs["sidebar"] == "wide"
     window.toggle_sidebar()
-    assert window.side.width() == SIDE_RAIL
+    assert window._side_mode == "row" and window.side.width() < SIDE_WIDE
 
     page = window.pages["Wardrive"]
     page.toggle()

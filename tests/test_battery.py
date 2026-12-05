@@ -108,3 +108,76 @@ def test_chip_in_the_top_bar(app, tmp_path):
         assert window.title.width() >= window.title.minimumSizeHint().width() or window.title.text() == ""
     window.close()
     ctl.close()
+
+
+def test_stop_level():
+    """Kal (0.2.52): at 10% or less on battery the wardrive is saved and stopped; started again, once more at 3%."""
+    low = lambda p, state="discharging": {"percent": p, "state": state, "minutes": None}
+    armed = battery.STOP_AT
+    assert battery.stop_level(low(11), armed) == (10, False)
+    assert battery.stop_level(low(9, "charging"), armed) == (10, False)     # on the charger: never
+    assert battery.stop_level(low(9, "plugged"), armed) == (10, False)
+    assert battery.stop_level(None, armed) == (10, False)
+    armed, due = battery.stop_level(low(10), armed)
+    assert (armed, due) == (3, True)
+    assert battery.stop_level(low(7), armed) == (3, False)
+    armed, due = battery.stop_level(low(3), armed)
+    assert (armed, due) == (None, True)
+    assert battery.stop_level(low(1), armed) == (None, False)
+    # Charged back past 10%: armed again.
+    assert battery.stop_level(low(40, "charging"), armed) == (10, False)
+    # Opened on an almost flat battery: the one stop, and no more.
+    assert battery.stop_level(low(2), 10) == (None, True)
+
+
+def test_low_battery_saves_and_stops_the_wardrive(app, tmp_path):
+    from qmdesk.core import Controller
+    from qmdesk.window import MainWindow
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path / "home", demo=True)
+    window = MainWindow(ctl, splash=False)
+    power = tmp_path / "power"
+    bat = supply(power, "BAT0", type="Battery", status="Discharging", capacity=15)
+    window.battery_root = power
+    window.show()
+    try:
+        ctl.start_wardrive()
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            app.processEvents()
+            time.sleep(0.05)
+        assert ctl.wardriving
+        window.refresh_battery(force=True)
+        assert ctl.wardriving                       # 15%: only the chip
+        # On the charger at 8%: it keeps going.
+        (bat / "capacity").write_text("8\n")
+        (bat / "status").write_text("Charging\n")
+        window.refresh_battery(force=True)
+        assert ctl.wardriving
+        # Unplugged at 8%: saved and stopped, with a message that says so.
+        (bat / "status").write_text("Discharging\n")
+        window.refresh_battery(force=True)
+        assert not ctl.wardriving
+        assert ctl.last_summary is not None          # saved, not thrown away
+        assert window.toast_label.isVisible() and "saved and stopped" in window.toast_label.text()
+        assert "8%" in window.toast_label.text()
+        # Started again on purpose: it runs on, then is stopped once more at 3%.
+        ctl.start_wardrive()
+        (bat / "capacity").write_text("6\n")
+        window.refresh_battery(force=True)
+        assert ctl.wardriving
+        (bat / "capacity").write_text("3\n")
+        window.refresh_battery(force=True)
+        assert not ctl.wardriving
+        # Turned off in Settings: never stopped.
+        (bat / "capacity").write_text("50\n")
+        window.refresh_battery(force=True)
+        ctl.prefs["low_battery_stop"] = False
+        ctl.start_wardrive()
+        (bat / "capacity").write_text("5\n")
+        window.refresh_battery(force=True)
+        assert ctl.wardriving
+    finally:
+        if ctl.wardriving:
+            ctl.stop_wardrive(save=False)
+        window.close()
+        ctl.close()

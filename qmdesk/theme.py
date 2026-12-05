@@ -280,7 +280,7 @@ QPushButton#nav {
 }
 QPushButton#nav:hover { background: %(RAISED)s; color: %(TEXT)s; }
 QPushButton#nav:checked { background: %(ACCENT_TINT)s; color: %(GOLD)s; }
-QPushButton#nav[rail="true"] { text-align: center; padding: 2px 0; font-size: 11.5pt; }
+QPushButton#nav[rail="true"] { padding: 2px 0; }
 QPushButton#logo { background: transparent; border: none; padding: 0; border-radius: 8px; }
 QPushButton#logo:hover { background: %(RAISED)s; }
 QPushButton#quit { color: %(RED)s; }

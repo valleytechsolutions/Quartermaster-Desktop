@@ -8,7 +8,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QScrollArea,
                                QSpinBox, QVBoxLayout, QWidget)
 
-from . import sdrcheck, sdrset, sdrtools, theme
+from . import distro, sdrcheck, sdrset, sdrtools, theme
 from .widgets import Chip, Page, Regrid, button, card, label
 
 
@@ -282,8 +282,8 @@ class StickPage(Page):
         words = "The program that turns the stick's signal into aircraft. dump1090 hears far more planes than " \
                 "rtl_adsb and mends damaged messages. "
         if not dump:
-            words += "dump1090 is not installed, so rtl_adsb is used: install it with  " \
-                     "sudo apt install dump1090-mutability  (or run the installer again)."
+            words += "dump1090 is not installed, so rtl_adsb is used: %s  (or run the installer again)." \
+                % distro.dump1090_hint()
         elif now:
             words += "In use: %s." % now
             if now == "rtl_adsb" and self.ctl.prefs.get("sdr_bias_tee") and \

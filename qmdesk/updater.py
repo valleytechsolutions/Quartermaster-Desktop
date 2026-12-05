@@ -25,9 +25,10 @@ EVERY = 6 * 3600.0           # seconds between checks while the app is open
 FIRST = 15.0                 # the first check waits until the app has settled
 
 # Terminal windows, each with the word that comes before the command it should run.
-TERMINALS = (("x-terminal-emulator", "-e"), ("konsole", "-e"), ("ptyxis", "--"), ("gnome-terminal", "--"), ("kgx", "--"),
+# xdg-terminal-exec opens whichever terminal the user picked (Omarchy, and other desktops that follow the spec).
+TERMINALS = (("x-terminal-emulator", "-e"), ("xdg-terminal-exec", ""), ("konsole", "-e"), ("ptyxis", "--"), ("gnome-terminal", "--"), ("kgx", "--"),
              ("xfce4-terminal", "-x"), ("mate-terminal", "-x"), ("qterminal", "-e"), ("lxterminal", "-e"),
-             ("terminator", "-x"), ("tilix", "-e"), ("kitty", ""), ("alacritty", "-e"), ("foot", ""),
+             ("terminator", "-x"), ("tilix", "-e"), ("kitty", ""), ("alacritty", "-e"), ("ghostty", "-e"), ("foot", ""),
              ("xterm", "-e"))
 
 UP_TO_DATE, AVAILABLE, OFFLINE, UNKNOWN = "latest", "available", "offline", "unknown"

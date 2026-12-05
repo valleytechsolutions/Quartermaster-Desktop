@@ -1,8 +1,9 @@
 # Install
 
 Quartermaster Desktop runs on **Parrot OS, Kali, Debian 12 and 13 (trixie), Ubuntu 22.04 and later, Raspberry Pi OS,
-Armbian and Fedora (44 and later)**, on x86-64 (Intel N100 and up) and 64-bit ARM (Raspberry Pi 4 and 5, most Armbian
-boards). The same line installs it on all of them: it uses `apt` on the Debian family and `dnf` on Fedora.
+Armbian, Fedora (44 and later) and Arch (with Omarchy, EndeavourOS, Manjaro, CachyOS and Garuda)**, on x86-64 (Intel
+N100 and up) and 64-bit ARM (Raspberry Pi 4 and 5, most Armbian boards). The same line installs it on all of them: it
+uses `apt` on the Debian family, `dnf` on Fedora and `pacman` on Arch.
 
 On a **HackberryPi CM5**, use the [Hackberry app](HackberryPi.md) line instead.
 
@@ -59,14 +60,15 @@ It asks for your password once, then:
    clicks), `rtl-sdr` (aircraft), `gpsd-clients` and the Qt libraries. A package your system does not have is skipped
    and named at the end; it never stops the install.
 2. Sets up Qt for Python (PySide6) from your system's packages, or from PyPI where there are none (Parrot 6 and other
-   Debian 12 based releases). On Fedora that is `python3-pyside6`.
+   Debian 12 based releases). On Fedora that is `python3-pyside6`, on Arch `pyside6`.
 3. Copies the app to `~/.local/share/quartermaster-desktop/app`, so nothing depends on the folder you downloaded.
 4. Checks that the app starts.
 5. Puts **Quartermaster Desktop** in your apps menu (Internet or Utilities) and on your desktop.
 6. Installs the **radio helper**: a small root-owned service with only the network capabilities, which Maximum
    coverage, Deep scan and radio tuning use. The app reaches it through a socket only your user's group can open.
 7. Adds you to the `quartermaster-radio`, `dialout`, `netdev`, `plugdev`, `bluetooth` and `rtlsdr` groups where they
-   exist. Fedora has `dialout` (serial GPS and LoRa radios) and gives the rest to whoever is at the screen.
+   exist. Fedora has `dialout` (serial GPS and LoRa radios) and gives the rest to whoever is at the screen. On Arch the
+   serial group is `uucp`.
 
 When it finishes, **log out and back in once** if it says so. Then open the app from the menu or the desktop.
 
@@ -88,6 +90,29 @@ The one line above works on Fedora Workstation, the KDE edition and the other sp
 - **Update** opens Fedora's own terminal (Ptyxis on Workstation, Konsole on KDE) to install the new version.
 - Some USB Wi-Fi adapters need drivers Fedora does not ship (it has no out-of-tree drivers such as the old 8812au).
   The Hardware page names the firmware package to install when only firmware is missing.
+
+### Arch and Omarchy
+
+The one line above works on Arch and the systems built on it, Omarchy included. What is different:
+
+- Packages come from `pacman` under Arch's names: `python-pyserial`, `networkmanager`, `bluez-utils`, `rtl_433`,
+  `usb_modeswitch`, `gpsd`, `inter-font`, `pyside6`, and `linux-firmware-realtek` and its kin for firmware. Every
+  install hint in the app gives the `pacman` line on Arch.
+- A system that already has its package lists is not upgraded. A brand-new one with none (a fresh container) gets
+  one `pacman -Syu` first, because Arch does not support partial upgrades.
+- **Qt for Python** is Arch's own `pyside6` (6.9 or later), because Arch's Python (3.14) has no older build on PyPI.
+  `qt6-wayland` is installed too, so the app draws natively on Wayland (Hyprland on Omarchy).
+- **Inter**, the face the app is laid out in, comes from `inter-font`. If it is missing the app loads the copy it
+  ships with, so the side bar and the Recon key never overflow in a wider face.
+- **dump1090** and **meshtasticd** are only in the AUR, which the installer does not build from. Without dump1090,
+  aircraft come from `rtl_adsb` (in `rtl-sdr`), which works. With an AUR helper: `yay -S dump1090-fa` and
+  `yay -S meshtasticd` (needed for USB-to-SPI LoRa sticks such as the MeshStick); then the LoRa page's Radio tab
+  turns the stick's config on.
+- **Omarchy's launcher** looks icons up by name only, so the menu entry names its icon `quartermaster-desktop`
+  (installed in the hicolor theme), not a file path. Every other desktop accepts that too.
+- **Update** opens your terminal through `xdg-terminal-exec` (Omarchy), or Alacritty, Ghostty, Kitty or foot.
+- Deep scan and monitor mode need a USB Wi-Fi adapter on every distribution; an internal PCIe card (Intel AX200 and
+  the like) does ordinary scanning only.
 
 ### From a copy of the repository
 

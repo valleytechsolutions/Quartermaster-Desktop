@@ -163,6 +163,14 @@ _LED = re.compile(r"none|(gpio|ws2812),([0-9]|[1-3][0-9]|4[0-8])(,[01])?")
 _KEY = re.compile(r"[0-9a-f]{32}")
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _IFACE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}")
+# A GPS on a port the list does not name: /dev/serial/by-id/..., /dev/rfcomm0, a pty a bridge made. The engine reads
+# any such path (gnss.GPS treats it as a custom port).
+GPS_PORT = re.compile(r"/dev/[A-Za-z0-9_.:+@-]+(?:/[A-Za-z0-9_.:+@-]+){0,4}")
+
+
+def gps_port(value):
+    """Whether value is a device path the GPS may be pointed at."""
+    return isinstance(value, str) and len(value) <= 200 and bool(GPS_PORT.fullmatch(value)) and ".." not in value
 HELPER_SETTINGS = ("deep_scan", "direct_scan", "radio_tuning")
 
 
@@ -261,6 +269,8 @@ def load(path=PATH):
             cfg["gps_source"] = source.upper()
         elif cfg["gps_source"].startswith("/dev/"):
             cfg["gps_source"] = "auto"
+    elif gps_port(data.get("gps_source")):
+        cfg["gps_source"] = data["gps_source"]
     adapter = data.get("deep_scan_adapter")
     if isinstance(adapter, str) and _IFACE.fullmatch(adapter):
         cfg["deep_scan_adapter"] = adapter

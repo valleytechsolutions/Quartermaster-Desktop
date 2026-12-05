@@ -1,5 +1,6 @@
 # The window. PySide6-Essentials holds QtWidgets, QtGui and QtNetwork, which is all the app needs.
-PySide6-Essentials>=6.7,<6.9   # 6.9 and later crash at start on Python 3.11 and older
+PySide6-Essentials>=6.7,<6.9; python_version < "3.14"   # 6.9 and later crash at start on Python 3.11 and older
+PySide6-Essentials>=6.9; python_version >= "3.14"       # 6.8 has no build for Python 3.14 (Arch, Omarchy)
 # The Quartermaster engine, in engine/.
 pyserial
 cryptography   # LoRa: Meshtastic default-channel names and positions, and MeshCore's signed adverts

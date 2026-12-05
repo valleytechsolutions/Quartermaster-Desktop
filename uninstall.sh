@@ -24,6 +24,7 @@ done
 # The radio helper, unless a Quartermaster package owns it.
 owned() {
     if command -v dpkg >/dev/null 2>&1; then dpkg -S "$1" >/dev/null 2>&1
+    elif command -v pacman >/dev/null 2>&1; then pacman -Qo "$1" >/dev/null 2>&1
     elif command -v rpm >/dev/null 2>&1; then rpm -qf "$1" >/dev/null 2>&1
     else return 1; fi
 }

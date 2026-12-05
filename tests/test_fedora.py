@@ -72,14 +72,14 @@ def test_firmware_check_through_rpm(tmp_path):
         asked.append(argv)
         return subprocess.CompletedProcess(argv, 0 if argv[-1] == "realtek-firmware" else 1)
 
-    no_dpkg = tmp_path / "no-dpkg"
-    assert hardware.package_installed("firmware-realtek", no_dpkg, runner)
-    assert not hardware.package_installed("firmware-atheros", no_dpkg, runner)
+    no_dpkg, no_pacman = tmp_path / "no-dpkg", tmp_path / "no-pacman"
+    assert hardware.package_installed("firmware-realtek", no_dpkg, runner, no_pacman)
+    assert not hardware.package_installed("firmware-atheros", no_dpkg, runner, no_pacman)
     assert asked == [["rpm", "-q", "--quiet", "realtek-firmware"], ["rpm", "-q", "--quiet", "atheros-firmware"]]
 
     def broken(argv, **kw):
         raise OSError("no rpm")
-    assert not hardware.package_installed("firmware-realtek", no_dpkg, broken)
+    assert not hardware.package_installed("firmware-realtek", no_dpkg, broken, no_pacman)
 
     # dpkg's own list still decides on Debian.
     info = tmp_path / "dpkg"
@@ -94,7 +94,7 @@ def test_missing_firmware_named_by_fedora(tmp_path):
     def runner(argv, **kw):
         return subprocess.CompletedProcess(argv, 1, "", "")
     got = hardware.explain(item, modules=tmp_path, firmware=tmp_path, release="6.15.0", runner=runner,
-                           hwmon=tmp_path, dpkg_info=tmp_path / "no-dpkg")
+                           hwmon=tmp_path, dpkg_info=tmp_path / "no-dpkg", pacman_db=tmp_path / "no-pacman")
     assert got["why"] == hardware.FIRMWARE and got["package"] == "realtek-firmware"
     assert hardware.stall_words(got)[1] == "Firmware missing. Install realtek-firmware."
 

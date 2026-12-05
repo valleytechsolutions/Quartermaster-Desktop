@@ -305,6 +305,7 @@ DRIVE_SKY_WORDS = {"busy": "The stick is in use by another program", "no_tools":
                    "No permission for the stick yet: unplug it and plug it in again", "driver":
                    "The TV driver holds the stick: restart once", "starting": "Starting"}
 
+NOFIX_WARN = 45.0           # seconds a running drive may go without a GPS fix before the page says it logs nothing
 STALL_SECONDS = 25          # a Wi-Fi adapter with no sweep finished this long is said to be stuck
 SHORT_MAP = 330             # below this height the map hides its readout at the bottom
 FOLLOW_AGAIN = 15           # seconds after the map was last dragged or pinched before it follows you again
@@ -423,6 +424,8 @@ def glass(widget, radius=8):
 class WardrivePage(Page):
     title = "Wardrive"
     _radio_look = None
+    _nofix_since, _nofix_told = None, False
+    _clock = staticmethod(time.monotonic)
 
     def __init__(self, ctl, parent=None):
         super().__init__(ctl, parent)
@@ -949,6 +952,28 @@ class WardrivePage(Page):
         self.search.setFocus()
         self.search.selectAll()
 
+    def _watch_fix(self, fix, running):
+        """Times how long a running drive has gone without a GPS fix. Wi-Fi and Bluetooth need a position to be
+        logged, so a drive with no fix looks busy and writes nothing: after NOFIX_WARN seconds the page says so in
+        red, and once a drive it says so out loud too (a toast), again each time the fix is lost for that long."""
+        now = self._clock()
+        if not running or fix.get("valid"):
+            self._nofix_since, self._nofix_told = None, False
+            return
+        if self._nofix_since is None:
+            self._nofix_since = now
+        if not self._nofix_told and now - self._nofix_since >= NOFIX_WARN:
+            self._nofix_told = True
+            win = self.window()
+            if hasattr(win, "toast"):
+                win.toast("No GPS fix: this drive is not logging anything. See the Hardware page.", theme.RED)
+
+    def _nofix_words(self, now):
+        if self._nofix_since is None or now - self._nofix_since < NOFIX_WARN:
+            return ""
+        return "No GPS fix for %s  ·  nothing is being logged  ·  Hardware page shows why" % fmt_time(
+            now - self._nofix_since)
+
     def _radio_line(self, st, running):
         """Each Wi-Fi adapter's state in a few words. All well: one short line, every adapter in its tool tip.
         Trouble: one line per adapter, with the fix."""
@@ -1008,6 +1033,11 @@ class WardrivePage(Page):
                                                                      else "LE") for a in adapters))
         if st.get("waiting_for_fix") and st.get("skipped_no_fix"):
             lines.append("{:,} sightings heard; counting starts at the GPS fix".format(st["skipped_no_fix"]))
+            trouble = True
+        nofix = self._nofix_words(self._clock())
+        if nofix:
+            # First, and never folded into the short line: a drive that writes nothing must say so.
+            lines.insert(0, nofix)
             trouble = True
         if trouble:
             text = "\n".join(lines)
@@ -1645,9 +1675,15 @@ class WardrivePage(Page):
         speed = units.speed(fix.get("speed"), miles) if fix.get("valid") and running else None
         self.s_time.set(fmt_time(st.get("elapsed", 0)), dist + ("  ·  " + speed if speed else ""))
 
+        self._watch_fix(fix, running)
         if fix.get("valid"):
             self.gps_chip.hide()
             self.map.set_position(fix["latitude"], fix["longitude"], ctl.heading())
+        elif running and self._nofix_since is not None and self._clock() - self._nofix_since >= NOFIX_WARN:
+            self.gps_chip.set("No GPS fix · not logging", "bad")
+            self.gps_chip.setToolTip("Wi-Fi and Bluetooth are heard but not written to the log until the GPS has "
+                                     "a position. The Hardware page says why the GPS is not reading.")
+            self.gps_chip.show()
         elif running and st.get("waiting_for_fix"):
             self.gps_chip.set("Waiting for GPS fix", "warn")
             self.gps_chip.setToolTip("Nothing is counted or logged until your position is known")

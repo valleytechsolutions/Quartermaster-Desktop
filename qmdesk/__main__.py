@@ -62,6 +62,7 @@ def main(argv=None):
     if not WINDOWS:
         app.setDesktopFileName("quartermaster-desktop")
     app.setWindowIcon(QIcon(str(ASSETS / "icon.png")))
+    theme.load_fonts()
     app.setFont(theme.ui_font(10))
     app.setStyleSheet(theme.STYLE)
     app.setPalette(theme.qt_palette())

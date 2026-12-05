@@ -10,7 +10,7 @@
 #
 # It installs meshtasticd from Meshtastic's own package repository when it is missing (Debian, Parrot, Kali,
 # Raspberry Pi OS and Armbian through openSUSE's build service; Ubuntu through its Launchpad PPA; Fedora through
-# Meshtastic's COPR), turns on the
+# Meshtastic's COPR; on Arch it must already be there, from the AUR), turns on the
 # stick's config, reloads the USB permissions and starts the service. Run again, it only puts right what is missing.
 
 set -euo pipefail
@@ -19,8 +19,8 @@ say() { printf '\n==> %s\n' "$*"; }
 fail() { printf '\nSetup stopped: %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" = "0" ] || fail "this needs root. Run it with sudo or pkexec."
-command -v apt-get >/dev/null || command -v dnf >/dev/null \
-    || fail "this needs a Debian or Fedora based system (Debian, Parrot, Kali, Ubuntu, Raspberry Pi OS, Fedora)."
+command -v apt-get >/dev/null || command -v dnf >/dev/null || command -v pacman >/dev/null \
+    || fail "this needs a Debian, Fedora or Arch based system (Debian, Parrot, Kali, Ubuntu, Raspberry Pi OS, Fedora, Arch)."
 case "$CONFIG" in
     "" ) ;;
     *[!A-Za-z0-9._-]* | *..* ) fail "that is not a meshtasticd config file name: $CONFIG" ;;
@@ -55,7 +55,10 @@ repo_name() {
 
 if ! command -v meshtasticd >/dev/null 2>&1 && [ ! -x /usr/bin/meshtasticd ] && [ ! -x /usr/sbin/meshtasticd ]; then
     . /etc/os-release
-    if ! command -v apt-get >/dev/null; then
+    if ! command -v apt-get >/dev/null && ! command -v dnf >/dev/null; then
+        # Arch: meshtasticd is only in the AUR, which is built as a normal user, never as root.
+        fail "meshtasticd is in the AUR on Arch. Install it as yourself (yay -S meshtasticd), then press Set up again."
+    elif ! command -v apt-get >/dev/null; then
         say "Adding Meshtastic's package repository for Fedora (copr @meshtastic/beta)"
         dnf install -y -q 'dnf-command(copr)' >/dev/null 2>&1 || true
         dnf copr enable -y @meshtastic/beta || fail "could not add Meshtastic's COPR repository."

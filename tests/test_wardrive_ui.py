@@ -83,7 +83,7 @@ def test_small_screen_side_bar_and_list(app, tmp_path):
     window.resize(960, 600)
     window.show()
     run(app, 0.5, window)
-    # Compact, and every page still named on its button (0.2.55: it used to be icons only).
+    # Compact, and every page still named on its button (0.2.56: it used to be icons only).
     assert window._side_mode == "row" and SIDE_ROW[0] <= window.side.width() <= SIDE_ROW[1]
     assert window.navs["Wardrive"].text() == "◉   Wardrive" and window.navs["Wardrive"].shown_name() == "Wardrive"
     window.toggle_sidebar()

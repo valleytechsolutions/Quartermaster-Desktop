@@ -111,7 +111,7 @@ def test_chip_in_the_top_bar(app, tmp_path):
 
 
 def test_stop_level():
-    """Kal (0.2.55): at 10% or less on battery the wardrive is saved and stopped; started again, once more at 3%."""
+    """Kal (0.2.56): at 10% or less on battery the wardrive is saved and stopped; started again, once more at 3%."""
     low = lambda p, state="discharging": {"percent": p, "state": state, "minutes": None}
     armed = battery.STOP_AT
     assert battery.stop_level(low(11), armed) == (10, False)

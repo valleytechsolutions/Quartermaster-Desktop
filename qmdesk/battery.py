@@ -136,7 +136,7 @@ def describe(battery):
     return "%d%%" % p, "", tip
 
 
-# Kal (0.2.55): on battery at this charge or less, a running wardrive is saved and stopped before the battery dies.
+# Kal (0.2.56): on battery at this charge or less, a running wardrive is saved and stopped before the battery dies.
 STOP_AT = 10
 # A wardrive started again below STOP_AT (the charger is far away) is saved and stopped once more here.
 LAST_STOP_AT = 3

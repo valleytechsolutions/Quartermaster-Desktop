@@ -206,7 +206,7 @@ class MainWindow(QMainWindow):
         self.b_quit.clicked.connect(self.close)
         sl.addWidget(self.b_quit)
         outer.addWidget(side)
-        # Its right edge drags: in for icons only, out for the names (Kal, 0.2.55).
+        # Its right edge drags: in for icons only, out for the names (Kal, 0.2.56).
         self.side_grip = SideGrip(self)
 
         # Header and pages

@@ -791,8 +791,8 @@ class LogsPage(Page):
     def _site_cell(self, f, service, state):
         if f.get("imported") is not None:
             item = cell("—", theme.FAINT)
-            item.setToolTip("Imported from another device: it stays on this computer. The device that made it "
-                            "uploads it.")
+            item.setToolTip("Imported from another device: it feeds Analyze, the Alerts map and Sightings here, but it "
+                            "is never uploaded. The device that made it most likely uploaded it already.")
             return item
         word, detail = state
         site = accounts.SERVICE_NAMES[service]

@@ -975,6 +975,15 @@ class AnalyzePage(Page):
         """This computer's own Wi-Fi logs (imported ones are in every_log())."""
         return [f for f in self.ctl.log_files(imported=False) if f["kind"] == "Wi-Fi + BT"]
 
+    def in_library(self, path):
+        """True for a log already in this computer's library: its own logs folder or the imported ones."""
+        try:
+            where = Path(path).resolve().parent
+        except OSError:
+            return False
+        own = Path(self.ctl.logs_dir).resolve()
+        return where == own or where == own / "imported"
+
     def imported_logs(self):
         return self.ctl.imported_files() if hasattr(self.ctl, "imported_files") else []
 
@@ -988,7 +997,7 @@ class AnalyzePage(Page):
     def _fill_picker(self):
         files = self.wifi_logs()
         imported = self.imported_logs()
-        sig = [(f["name"], f["size"]) for f in files] + [str(p) for p in self.extra] + [len(imported)]
+        sig = [(f["name"], f["size"]) for f in files] + [str(p) for p in self.extra] + [f["name"] for f in imported]
         if sig == self._files_sig:
             return False
         self._files_sig = sig
@@ -1002,6 +1011,13 @@ class AnalyzePage(Page):
             except ValueError:
                 stamp = name
             self.picker.addItem("%s%s" % (stamp, "  (recording)" if f["active"] else ""), str(f["path"]))
+        # Imported drives, newest first, each on its own: a friend's drive or one from the Biscuit can be read alone.
+        for f in sorted(imported, key=lambda f: f["mtime"], reverse=True):
+            m = f.get("imported") or {}
+            when = time.strftime("%a %d %b %Y, %H:%M", time.localtime(m["start"])) if m.get("start") else f["name"]
+            source = m.get("device") or m.get("app") or m.get("format") or "another device"
+            self.picker.addItem("%s  (imported, %s)" % (when, source), str(f["path"]))
+            self.picker.setItemData(self.picker.count() - 1, "Imported from %s" % source, Qt.ItemDataRole.ToolTipRole)
         for p in self.extra:
             self.picker.addItem("%s  (opened)" % Path(p).name, str(p))
         if len(files) > 1:
@@ -1037,11 +1053,13 @@ class AnalyzePage(Page):
         paths, _ = popups.open_files(self, "Open wardrive logs", start, importlogs.FILE_FILTER)
         if not paths:
             return
-        other = [p for p in paths if not importlogs.is_wigle(p)]
+        # Anything from outside the log library (a friend's WiGLE CSV, Kismet, NetStumbler, a Biscuit backup …) goes
+        # into it first, so the drive also feeds the Alerts map and Sightings, then it is analyzed from there.
+        # Imported logs are never uploaded (sendlogs.py).
+        other = [p for p in paths if not self.in_library(p)]
         if not other:
             self.open_paths(paths)
             return
-        # Kismet, NetStumbler, a Biscuit backup …: into the log library first, then analyzed from there.
         ready = [p for p in paths if p not in other]
         self.state.setText("Importing %s…" % (Path(other[0]).name if len(other) == 1 else "%d files" % len(other)))
         self.state.setStyleSheet("")

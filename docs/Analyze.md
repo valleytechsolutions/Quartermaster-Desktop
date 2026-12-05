@@ -9,15 +9,17 @@ detection placed on the map.
 ## Open a drive
 
 - **Latest drive** is picked by itself. When a wardrive stops, Analyze shows it the next time you open the page.
-- Pick any earlier drive from the **Log** list, or **Every drive together** to see all of them as one.
+- Pick any earlier drive from the **Log** list, or **Every drive together** to see all of them as one. Imported
+  drives are in the list too, marked *imported* with the device they came from.
 - **All logs** (or **Every log ever saved** in the list) reads every log this computer made and every log you
   [imported](Logs-and-uploads.md#import-logs-from-other-devices) from your other devices, as one report: every
   network you ever logged, where, and how it is secured. With many logs this takes a while (a few minutes for
   millions of sightings); the line under the list says how far it is. **Time** then shows the time spent driving and
   over how many days. It is not read again by itself: press **Reload** after a new drive or import.
-- **Open file…** reads any WiGLE CSV log, plain or gzipped (`.csv.gz`), from another wardriver, a phone app or a
-  friend. Any other format [Import](Logs-and-uploads.md#import-logs-from-other-devices) reads (Kismet, NetStumbler, a
-  Biscuit backup …) is imported into your logs first, then shown. Several files can be picked at once.
+- **Open file…** reads any log [Import](Logs-and-uploads.md#import-logs-from-other-devices) reads (a WiGLE CSV from
+  another wardriver, a phone app or a friend, Kismet, NetStumbler, a Biscuit backup …). A file from outside your logs
+  is imported first, so it also shows on the Alerts map and in Sightings, then it is shown. It is never uploaded.
+  Several files can be picked at once.
 - On the **Logs** page, pick a Wi-Fi log and press **Drive report** (double-click opens the
   [log analyzer](Logs-and-uploads.md#the-log-analyzer) instead).
 

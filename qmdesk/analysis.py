@@ -152,13 +152,32 @@ def distance_m(a, b):
 _STAMPS = {}
 
 
+_DAYS = {}
+
+
+def _fast_stamp(text):
+    """ "YYYY-MM-DD HH:MM:SS" without strptime, which costs most of reading a big imported library: the day is worked
+    out once, the time of day by hand. None when the text has another shape."""
+    if len(text) < 19 or text[4] != "-" or text[10] not in " T" or text[13] != ":" or text[16] != ":":
+        return None
+    day = _DAYS.get(text[:10])
+    if day is None:
+        day = _DAYS[text[:10]] = calendar.timegm(time.strptime(text[:10], "%Y-%m-%d"))
+    h, m, sec = int(text[11:13]), int(text[14:16]), int(text[17:19])
+    if h > 23 or m > 59 or sec > 60:
+        raise ValueError(text)
+    return float(day + h * 3600 + m * 60 + sec)
+
+
 def epoch_of(text):
     """UTC "YYYY-MM-DD HH:MM:SS" (WiGLE's FirstSeen) to seconds, or None."""
     got = _STAMPS.get(text)
     if got is not None or text in _STAMPS:
         return got
     try:
-        value = float(calendar.timegm(time.strptime(text.strip()[:19], "%Y-%m-%d %H:%M:%S")))
+        value = _fast_stamp(text)
+        if value is None:
+            value = float(calendar.timegm(time.strptime(text.strip()[:19], "%Y-%m-%d %H:%M:%S")))
     except (ValueError, AttributeError):
         try:
             value = float(text)
@@ -700,7 +719,19 @@ def _finish_devices(report, classify=True):
             d.flags = flags_of(d.auth)
             d.band = band_of(d.freq, d.channel)
         if classify:
-            d.detection = _classify(d)
+            key = (d.kind, d.mac, d.name, d.mfgr, d.random)
+            got = _CLASSIFIED.get(key, _CLASSIFIED)
+            if got is _CLASSIFIED:
+                got = _classify(d)
+                if len(_CLASSIFIED) > 500000:
+                    _CLASSIFIED.clear()
+                _CLASSIFIED[key] = got
+            d.detection = dict(got) if got else got
+
+
+# What the signatures said about a device, for the next log that holds the same one: every log ever saved hears most
+# devices on many drives (one imported Biscuit backup: 4 million rows, 400 thousand devices).
+_CLASSIFIED = {}
 
 
 def _classify(d):

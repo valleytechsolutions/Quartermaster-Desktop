@@ -6,8 +6,14 @@ ask so the Logs page can say how it went once the pass that took it is over. No 
 
 A file you ask for again is given another chance: a site that refused it before is tried once more, and a site
 whose key was refused is tried again too (the key may have been fixed since).
+
+Only what this computer wardrove is ever uploaded. Imported logs (Logs › Import, kept in logs/imported/) never are,
+and neither is a WiGLE log someone copied into the logs folder by hand from another device: its first line names the
+app that made it, and only "Quartermaster Desktop" logs go. The device that made a log most likely uploaded it
+already, and the same drive twice would count twice on WiGLE and the war sites.
 """
 
+import gzip
 import threading
 
 from quartermaster import accounts as keys, uploads
@@ -15,6 +21,25 @@ from quartermaster import accounts as keys, uploads
 # What the Logs page shows in a site's cell for a file.
 SENT, REFUSED, WAITING, NO_KEY, NOT_FOR, SENDING, QUEUED = ("sent", "refused", "waiting", "no key", "", "sending",
                                                             "queued")
+OTHER_DEVICE = "Made on another device, so it is not uploaded from here: that device most likely uploaded it already"
+OWN_APP = "appRelease=Quartermaster Desktop"
+
+
+def made_here(path):
+    """True for a WiGLE log this app wrote (its first line says so); anything else that is not a WiGLE log (aircraft,
+    mesh) is left to the engine. A log that cannot be read counts as not made here."""
+    name = path.name
+    if ".wigle.csv" not in name:
+        return True
+    try:
+        with (gzip.open(path, "rt", encoding="utf-8", errors="replace") if name.endswith(".gz")
+              else open(path, encoding="utf-8", errors="replace")) as f:
+            first = f.readline(2048)
+    except OSError:
+        return False
+    if not first.startswith("WigleWifi"):
+        return False
+    return any(part.strip().startswith(OWN_APP) for part in first.split(","))
 
 
 class Uploader(uploads.Uploader):
@@ -30,6 +55,34 @@ class Uploader(uploads.Uploader):
         self._served = 0
         self._taking = None         # (names this pass is limited to, or None for all; names to send first)
         self._pass_thread = None
+        self._made_here = {}         # name: (size, mtime_ns, answer)
+
+    # Only this computer's own wardriving
+    def own(self, files):
+        """The files this computer made, from the engine's list (which only looks in the logs folder itself, so
+        logs/imported/ is never in it)."""
+        out = []
+        for path in files:
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            got = self._made_here.get(path.name)
+            if got is None or got[:2] != (st.st_size, st.st_mtime_ns):
+                got = (st.st_size, st.st_mtime_ns, made_here(path))
+                self._made_here[path.name] = got
+            if got[2]:
+                out.append(path)
+        return out
+
+    def from_elsewhere(self, name):
+        got = self._made_here.get(name)
+        if got is None:
+            path = self.logs_dir / name
+            if path.exists():
+                self.own([path])
+                got = self._made_here.get(name)
+        return got is not None and not got[2]
 
     # Asking
     def send(self, names=None):
@@ -78,7 +131,7 @@ class Uploader(uploads.Uploader):
 
     def logs(self):
         """In a pass: the logs asked for go first, and alone when Automatic upload is off. Otherwise as the engine."""
-        files = super().logs()
+        files = self.own(super().logs())
         taking = self._taking
         if taking is None or self._pass_thread != threading.get_ident():
             return files
@@ -91,13 +144,13 @@ class Uploader(uploads.Uploader):
     # What the page shows
     def sendable(self):
         """The names of the logs that can go somewhere: finished, with rows, and of a kind some site takes."""
-        return {path.name for path in super().logs()}
+        return {path.name for path in self.own(super().logs())}
 
     def pending(self, accounts=None):
         """The sendable logs that a site with a key still lacks (refused ones included: Upload all tries again)."""
         accounts = accounts if accounts is not None else keys.load(self.accounts_path)
         ready = keys.ready(accounts)
-        return [path.name for path in super().logs()
+        return [path.name for path in self.own(super().logs())
                 if any(s in ready and self.ledger.state(path.name, s) not in (uploads.DONE, uploads.DUPLICATE,
                                                                                uploads.NOTHING)
                        for s in uploads.sites(path.name))]
@@ -109,7 +162,11 @@ class Uploader(uploads.Uploader):
         current = self.current
         queued = name in self.asked()
         out = {}
+        elsewhere = self.from_elsewhere(name)
         for service in uploads.SERVICES:
+            if elsewhere and service in uploads.sites(name):
+                out[service] = (NOT_FOR, OTHER_DEVICE)
+                continue
             entry = self.ledger.entry(name, service)
             state = entry.get("state", "")
             if service not in uploads.sites(name) or state == uploads.NOTHING:

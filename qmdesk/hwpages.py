@@ -134,7 +134,7 @@ class HardwarePage(Page):
         gl.addStretch(1)
         row.addWidget(gps, 1)
         radios, rl = card()
-        rl.addWidget(label("BLUETOOTH, AIRCRAFT AND LORA RADIOS", "section", 9.5))
+        rl.addWidget(label("BLUETOOTH, AIRCRAFT AND LORA RADIOS", "section", 9.5, wrap=True))   # two lines on a 480 px screen
         self.bt = label("", None, 10, wrap=True)
         self.sdr = label("", None, 10, wrap=True)
         rl.addWidget(self.bt)

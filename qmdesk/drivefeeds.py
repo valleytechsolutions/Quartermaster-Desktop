@@ -288,8 +288,11 @@ class FeedBar(QWidget):
         title, parts, _ = self._measure()
         return title, parts
 
-    def _fixed_width(self):
+    KEEP = 2        # counts a squeezed bar always shows; any after them wait for room (all are in its tool tip)
+
+    def _fixed_width(self, keep=None):
         title, parts = self._widths()
+        parts = parts if keep is None else parts[:keep]
         return 10 + 22 + 8 + title + 10 + sum(parts) + 17 * max(0, len(parts) - 1) + 12
 
     def sizeHint(self):
@@ -299,7 +302,7 @@ class FeedBar(QWidget):
         return QSize(width, self.HEIGHT)
 
     def minimumSizeHint(self):
-        return QSize(self._fixed_width(), self.HEIGHT)
+        return QSize(self._fixed_width(self.KEEP), self.HEIGHT)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
@@ -345,6 +348,8 @@ class FeedBar(QWidget):
         p.drawText(QRectF(x, 0, title_w + 1, self.height()), int(Qt.AlignmentFlag.AlignVCenter), self.title)
         x += title_w + 10
         for i, ((value, word), width, vw) in enumerate(zip(self.values, parts, numbers)):
+            if i >= self.KEEP and x + width > right + 1:
+                break           # a squeezed bar (beside the others on a small screen): this count waits for room
             if i:
                 p.setPen(QPen(QColor(theme.LINE), 1))
                 p.drawLine(QPointF(x - 9, box.top() + 9), QPointF(x - 9, box.bottom() - 9))

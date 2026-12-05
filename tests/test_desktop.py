@@ -809,12 +809,13 @@ def test_side_bar_scrolls_on_a_short_screen(app, tmp_path):
     for b in window.navs.values():
         bottom = b.mapTo(viewport, b.rect().bottomLeft()).y()
         assert bottom <= viewport.height()
-    # With the names kept, the page buttons scroll instead.
+    # With the big names of the wide bar, the page buttons scroll instead (where the font lets the wide bar name
+    # them: a font too big for it, as on Windows CI, gives icons only, which fit).
     ctl.prefs["sidebar"] = "wide"
     window._fit_sidebar()
     run(app, 0.3)
     bar = window.nav_area.verticalScrollBar()
-    assert bar.isVisible()
+    assert bar.isVisible() == (window._side_mode == "wide")
     # Window, Update and Quit stay inside the window, below the page buttons.
     for b in (window.b_window, window.b_update, window.b_quit):
         assert b.isVisible() and b.mapTo(window, b.rect().bottomLeft()).y() <= window.height()

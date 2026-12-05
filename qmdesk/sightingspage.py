@@ -1367,7 +1367,8 @@ class SightingsPage(Page):
 
     def _reshape(self):
         w, h = self.width(), self.height()
-        portrait = w < 720 or w < h * 1.05
+        # A short landscape page (800 x 480) keeps the map beside the list: stacked, the two would not fit its height.
+        portrait = w < 560 or w < h * 1.05 or (w < 720 and h >= 480)
         if portrait == self._portrait:
             return
         self._portrait = portrait
@@ -1379,7 +1380,7 @@ class SightingsPage(Page):
         else:
             self.split.setOrientation(Qt.Orientation.Horizontal)
             self.side.setMinimumHeight(0)
-            self.side.setMinimumWidth(250)
+            self.side.setMinimumWidth(300)        # room for "‹  Every device" and "Copy address" side by side
             self.split.setSizes([int(w * 0.6), int(w * 0.4)])
 
     def minimumSizeHint(self):

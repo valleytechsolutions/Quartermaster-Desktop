@@ -3,7 +3,12 @@
 ![Plan a drive](screenshots/plan.png)
 
 The Plan page is made for taking ground on WDGWars: pick the squares you want, and the app plans **one drive down
-every street in them**, then gives you spoken turn-by-turn directions while you wardrive it.
+their streets** (as much of each square as you choose), or drop pins on the places you want to go and it plans the
+way there, sweeping the squares on the way if you like. Then it gives you spoken turn-by-turn directions while you
+wardrive it.
+
+The buttons over the map choose what a tap does: **Squares**, **Territory**, **Route** (destinations), **Start**
+and **End** pins. The top of the panel holds the one choice that matters for that mode.
 
 ## Take whole squares
 
@@ -14,7 +19,17 @@ every street in them**, then gives you spoken turn-by-turn directions while you 
 3. Optional: press **Start** and tap where you will set off (else the drive starts from where you are), then tap
    where it should end (**End**). Under **How it goes**, choose to finish back at the start, at the end pin, or
    anywhere (the shortest).
-4. Press **▶ Start drive**. The plan is saved, the wardrive starts and the Wardrive map gives the directions.
+4. Under **How much of each square**, choose:
+   - **Quick**: a fast pass. Only enough streets that no street of the square is more than about 250 m from the
+     drive: long runs side by side, linked up into a sweep.
+   - **Thorough**: skips dead ends and side streets already in Wi-Fi range (about 100 m) of a street driven.
+   - **Complete** (the default): every street of every block, the whole square.
+5. Press **▶ Start drive**. The plan is saved, the wardrive starts and the Wardrive map gives the directions.
+
+With Quick or Thorough the panel says how much of the squares' street the drive takes (for example "38% of the
+52 km of street there, none of it more than about 250 m from the drive"). Streets are kept or left whole, so the
+drive is a few long passes, not a scatter of blocks. **Plan the rest** of a Quick or Thorough plan drives every
+street it left.
 
 The panel says how long the drive is, about how long it takes at a wardriving pace, how many streets it covers, and
 how much of the driving goes over a street a second time to link the streets up.
@@ -55,10 +70,26 @@ to go back for them.
 With no squares picked, set a **Start** and an **End** pin: the drive goes down every street within the **sweep**
 either side of the line between them (narrow 200 m, medium 400 m or wide 800 m), from the start to the end.
 
-## Stops
+## Drive to destinations (Route)
 
-Choose **Stops** and tap the places to pass: the drive takes the quickest streets through them, in order (straight
-lines where there is no street map).
+Choose **Route** and tap the map to drop destination pins, as many as you like: they are numbered in the order you
+drop them, and the drive goes to each in turn. Tap a destination again to take it out, or press **Undo**. The drive
+starts where you are (or at the **Start** pin, if you set one); with no GPS fix and no Start pin, the first
+destination is where it starts. An **End** pin is the last destination.
+
+Under **How to get there**, choose:
+
+- **Direct**: the quickest way to each destination, along the streets.
+- **Detour**: still heads to each destination, but on the way it sweeps every WDGWars square the quickest way runs
+  through: a Quick sweep of each (no street of the square more than about 250 m from the drive).
+- **Max**: every street of every block of each square on the way, as Complete does.
+
+A square the quickest way only clips a corner of (less than 150 m through it) is not swept, and a square swept on
+the way to one destination is not swept again on the way to the next. The squares are swept a few at a time, each
+sweep ending on the side of the next destination, so the drive keeps moving the right way. Squares swept show on
+the map, with the street in each, and fill in on the Wardrive map as you drive them. One trip sweeps up to 60
+squares: for a longer one, add a destination part way, or use Direct. Straight lines are drawn where there is no
+street map.
 
 ## Driving it
 

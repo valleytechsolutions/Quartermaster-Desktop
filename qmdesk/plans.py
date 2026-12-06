@@ -54,9 +54,19 @@ FINISHES = (("start", "Finish back at the start"), ("end", "Finish at the end pi
 # HackberryPi's 720 x 720.
 MODES = (("squares", "Squares", "Tap squares to drive every street in them"),
          ("territory", "Territory", "Tap a team's square for all its ground"),
+         ("stops", "Route", "Tap destinations, in order"),
          ("start", "Start", "Tap where the drive starts"),
-         ("end", "End", "Tap where the drive ends"),
-         ("stops", "Stops", "Tap stops to pass, in order"))
+         ("end", "End", "Tap where the drive ends"))
+# How a drive to destinations goes: (key, name, what it does). Detour and Max sweep the WDGWars squares the quickest
+# way passes through (each one it runs PASS_INSIDE_M through), a few squares at a time, then go on to the destination.
+ROUTE_STYLES = (("direct", "Direct", "The quickest way to each destination, in order"),
+                ("detour", "Detour", "Through every square on the way, a Quick sweep of each"),
+                ("max", "Max", "Every street of every block of each square on the way"))
+STYLE_REACH = {"detour": roads.REACH["quick"], "max": 0.0}
+PASS_INSIDE_M = 150.0   # a square the quickest way only clips a corner of is not swept
+CHUNK = 6               # squares on the way swept as one drive: few enough that the streets read stay near the way
+TRIP_SQUARES_MOST = 60  # squares one trip sweeps at most
+STOP_TAP_PX = 22        # a tap this close to a destination on the map takes it out
 PATH_ROLE = 256         # Qt.ItemDataRole.UserRole: a plan's file, in the list of plans
 DETAIL_ROLE = 257       # the second, smaller line of a list row
 NAME_MOST = 60          # characters of a plan's name kept in its file's name
@@ -114,7 +124,13 @@ def plan_extra(result, squares=(), finish="start", start=None, end=None, stops=(
     squares), how long it is, and the plan it is the rest of. corridor: the sweep (a, b, half width) when it is not
     the one between the pins (the rest of a sweep starts where you are). result: run_job's answer with "kind" and
     "plan"."""
+    if result["kind"] == "route" and result["facts"].get("swept"):
+        squares = result["facts"]["swept"]          # the squares a Detour or Max drive sweeps on the way
     extra = {"kind": result["kind"], "finish": finish, "squares": [list(square_corner(k)) for k in squares]}
+    if result["kind"] == "route":
+        extra["route_style"] = result["facts"].get("style") or "direct"
+    elif result["facts"].get("reach"):
+        extra["coverage"] = next((k for k, m, _n, _w in roads.COVERAGES if m == result["facts"]["reach"]), None)
     for key, pin in (("start", start), ("end", end)):
         if pin is not None:
             extra[key] = [pin[1], pin[0]]
@@ -123,12 +139,14 @@ def plan_extra(result, squares=(), finish="start", start=None, end=None, stops=(
     facts = result["facts"]
     if "street_m" in facts:
         extra.update(street_m=round(facts["street_m"]), streets=facts["streets"])
+        if facts.get("area_m"):
+            extra["area_m"] = round(facts["area_m"])
         per = facts.get("per_square") or {}
         if squares and per:
             extra["square_m"] = [round(per.get(tuple(k), 0.0)) for k in squares]
-        if not squares and sweep:
+        if not squares and sweep and result["kind"] == "cover":
             extra["sweep"] = int(sweep)
-        if not squares and corridor is not None:
+        if not squares and corridor is not None and result["kind"] == "cover":
             (alat, alon), (blat, blon), half = corridor
             extra["corridor"] = [[alon, alat], [blon, blat], float(half)]
     if result.get("plan") is not None:
@@ -927,8 +945,8 @@ def connected(squares, key):
 
 # Planning, away from the window
 def run_job(job, net, progress=None):
-    """Plans one drive. job: {"kind": "cover", "squares", "start", "end", "finish", "sweep"[, "todo", "corridor"]}
-    or {"kind": "route", "stops"}. todo: only the streets near these points (the rest of a plan); corridor: the
+    """Plans one drive. job: {"kind": "cover", "squares", "start", "end", "finish", "sweep"[, "todo", "corridor",
+    "coverage" (roads.COVERAGES)]} or {"kind": "route", "stops"[, "style" (ROUTE_STYLES)]}. todo: only the streets near these points (the rest of a plan); corridor: the
     sweep (a, b, half width) when it is not the one between start and end. Returns {"ok", "why", "points",
     "names", "junctions", "stops", "facts"}."""
     if job["kind"] == "cover":
@@ -937,32 +955,116 @@ def run_job(job, net, progress=None):
             corridor = (job["start"], job["end"], float(job.get("sweep") or 400))
         area = Area(job["squares"], corridor)
         points, names, junctions, facts = net.cover(area, job.get("start"), job.get("end"), job.get("finish", "start"),
-                                                    progress=progress, todo=job.get("todo"))
+                                                    progress=progress, todo=job.get("todo"),
+                                                    reach=roads.REACH.get(job.get("coverage"), 0.0))
         if points is None:
             return {"ok": False, "why": facts}
-        return {"ok": True, "points": points, "names": names, "junctions": junctions, "stops": [], "facts": facts}
-    stops = job["stops"]
-    points, names, junctions, index, straight = [stops[0]], [], [None], [], 0
-    for a, b in zip(stops, stops[1:]):
+        return {"ok": True, "kind": "cover", "points": points, "names": names, "junctions": junctions, "stops": [],
+                "facts": facts}
+    return _route_job(job, net, progress)
+
+
+def squares_along(points, size=SQUARE, inside=PASS_INSIDE_M, step=25.0):
+    """The squares a line runs through, in the order it reaches them: each it runs at least `inside` metres through,
+    and those its first and last points are in."""
+    if not points:
+        return []
+    order, metres = [], {}
+    for a, b in zip(points, points[1:]):
+        d = distance_m(a, b)
+        n = max(1, int(d // step))
+        for k in range(n):
+            t = (k + 0.5) / n
+            key = square_key(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, size)
+            if key not in metres:
+                metres[key] = 0.0
+                order.append(key)
+            metres[key] += d / n
+    ends = {square_key(*points[0], size), square_key(*points[-1], size)}
+    return [k for k in order if metres[k] >= inside or k in ends]
+
+
+class _Line:
+    """A drive put together leg by leg: its points, the street name of each piece and which points are junctions."""
+
+    def __init__(self, first):
+        self.points, self.names, self.junctions = [first], [], [None]
+
+    def add(self, points, names, junctions):
+        if len(points) < 2:
+            return
+        if distance_m(self.points[-1], points[0]) > 1.0:
+            self.names.append("")
+            self.points.append(points[0])
+            self.junctions.append(junctions[0])
+        self.names += list(names)
+        self.points += list(points[1:])
+        self.junctions += list(junctions[1:])
+
+
+def _quickest(net, a, b):
+    """(points, names, junctions) of the quickest way along the streets, or None (no street map there)."""
+    try:
+        leg = net.route(a, b)
+    except Exception:
         leg = None
-        try:
-            leg = net.route(a, b)
-        except Exception:
-            leg = None
-        if leg is None or len(leg[0]) < 2:
+    return leg if leg is not None and len(leg[0]) >= 2 else None
+
+
+def _route_job(job, net, progress=None):
+    """A drive through destinations in order (run_job's "route"). style "direct": the quickest way to each.
+    "detour" and "max": on each leg, the squares the quickest way runs through are swept (a Quick sweep, or every
+    street), CHUNK squares at a time, each drive ending on the side of the next destination; then on to it. A square
+    swept on one leg is not swept again on the next."""
+    stops = job["stops"]
+    style = job.get("style") or "direct"
+    style = style if style in STYLE_REACH or style == "direct" else "direct"
+    line = _Line(stops[0])
+    index, straight = [], 0
+    swept, per, done = [], {}, set()
+    street = area_m = streets = missed = failed = 0
+    for a, b in zip(stops, stops[1:]):
+        leg = _quickest(net, a, b)
+        if style != "direct":
+            keys = [k for k in squares_along(leg[0] if leg else [a, b]) if k not in done]
+            if len(done) + len(keys) > TRIP_SQUARES_MOST:
+                return {"ok": False, "why": "That trip runs through more than %d squares. Add a destination part "
+                        "way, or use Direct." % TRIP_SQUARES_MOST}
+            here = a
+            for i in range(0, len(keys), CHUNK):
+                chunk = keys[i:i + CHUNK]
+                area = Area(chunk)
+                out = b if area.contains(*b) else net._edge_point(area, b)
+                points, names, junctions, facts = net.cover(area, here, out, "end", progress=progress,
+                                                            reach=STYLE_REACH[style])
+                if points is None:
+                    continue                # no streets there (or no street map): the quickest way goes on
+                line.add(points, names, junctions)
+                here = points[-1]
+                done.update(chunk)
+                swept += chunk
+                street += facts["street_m"]
+                area_m += facts.get("area_m", facts["street_m"])
+                streets += facts["streets"]
+                missed += facts.get("missed", 0)
+                failed += facts.get("failed_tiles", 0)
+                for k, m in (facts.get("per_square") or {}).items():
+                    per[k] = per.get(k, 0.0) + m
+            if here != a:
+                leg = _quickest(net, here, b)
+            a = here
+        if leg is None:
             leg = ([a, b], [""], [None, None])
-            straight += 1
-        lp, ln, lj = leg
-        if distance_m(points[-1], lp[0]) > 1.0:
-            names.append("")
-            points.append(lp[0])
-            junctions.append(lj[0])
-        names += list(ln)
-        points += list(lp[1:])
-        junctions += list(lj[1:])
-        index.append(len(points) - 1)
-    return {"ok": True, "points": points, "names": names, "junctions": junctions, "stops": index[:-1],
-            "facts": {"straight": straight, "legs": len(stops) - 1}}
+            # Further than a street is from a tap, the way is not known: no street map there.
+            straight += distance_m(a, b) > roads.NEAREST_M
+        line.add(*leg)
+        index.append(len(line.points) - 1)
+    facts = {"straight": straight, "legs": len(stops) - 1, "style": style}
+    if swept:
+        facts.update(swept=swept, street_m=street, area_m=area_m, streets=streets, missed=missed,
+                     per_square=per, failed_tiles=failed)
+    return {"ok": True, "kind": "route", "points": line.points, "names": line.names, "junctions": line.junctions,
+            "stops": index[:-1], "facts": facts}
 
 
 class Planner(QObject):
@@ -1204,7 +1306,14 @@ class PlanPage(Page):
         self.mode = "squares"
         self.squares = []           # [(row, col)] in the order picked
         self.start = self.end = None
-        self.stops = []
+        self.stops = []             # destinations, in order (Route)
+        self.swept = []             # the squares a Detour or Max drive sweeps on the way: [(row, col)]
+        self.coverage = ctl.prefs.get("plan_coverage", "complete")
+        if self.coverage not in roads.REACH:
+            self.coverage = "complete"
+        self.route_style = ctl.prefs.get("plan_route", "direct")
+        if self.route_style not in dict((k, n) for k, n, _w in ROUTE_STYLES):
+            self.route_style = "direct"
         self.result = None          # the planned drive: run_job's answer, plus "plan" (guidance.Plan)
         self.points = []            # its line
         self.opened = None          # {"path", "full", "progress"}: the saved plan shown, as opened from the list
@@ -1217,6 +1326,7 @@ class PlanPage(Page):
         self._centered = False
         self._pins_seen = 0
         self._progress_seen = None
+        self._shown_routing = None  # whether the drive shown was planned as a Route
         self._pick = None           # the last Territory pick: {"squares" it added, the squares "after" it}
         self._ground = None         # a Territory pick waiting on more of the team's ground (_ask_ground)
         self.planner = Planner(parent=self)
@@ -1256,6 +1366,15 @@ class PlanPage(Page):
         sl.setSpacing(8)
         self.side = side
 
+        # First, as it is the first thing to choose: how much of each square a capture drives, or how a drive to
+        # destinations goes; three choices each, one shown at a time.
+        self.cover_box, self.cover_buttons, self.cover_note = self._choices(
+            "HOW MUCH OF EACH SQUARE", [(k, n, w) for k, _m, n, w in roads.COVERAGES], self.coverage,
+            self._coverage_changed)
+        sl.addWidget(self.cover_box)
+        self.style_box, self.style_buttons, self.style_note = self._choices(
+            "HOW TO GET THERE", ROUTE_STYLES, self.route_style, self._style_changed)
+        sl.addWidget(self.style_box)
         sl.addWidget(label("THE DRIVE", "section", 9))
         self.headline = label("Nothing planned yet", None, 13, QFont.Weight.Bold, wrap=True)
         sl.addWidget(self.headline)
@@ -1380,6 +1499,8 @@ class PlanPage(Page):
             self.modes[key] = b
             bar.addWidget(b)
         self.modes["squares"].setChecked(True)
+        self.modes["stops"].setToolTip("Drop destination pins to drive to, in order: tap one again to take it out. "
+                                        "The drive starts at the Start pin, or where you are.")
         self.modes["territory"].setToolTip("Tap a square held by a team: every square of that team's ground joined "
                                            "to it, nearest first. Tap a picked square to take its group out.")
         bar.addSpacing(6)
@@ -1417,7 +1538,62 @@ class PlanPage(Page):
         self.map.installEventFilter(self)
         root.addWidget(self.map, 1)
         self._glass()
+        self._show_choices()
+        self._shown_routing = self._routing()
         self._describe()
+
+    def _choices(self, title, options, current, changed):
+        """A titled row of three buttons, one of them on, with what the one on does under it: (box, {key: button},
+        note)."""
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 2, 0, 2)
+        lay.setSpacing(5)
+        lay.addWidget(label(title, "section", 8.5))
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        group = QButtonGroup(box)
+        group.setExclusive(True)
+        buttons = {}
+        for key, name, what in options:
+            b = button(name, "filter", lambda _=False, k=key: changed(k), checkable=True)
+            b.setToolTip(what)
+            b.setMinimumHeight(34)
+            b.setChecked(key == current)
+            group.addButton(b)
+            buttons[key] = b
+            row.addWidget(b, 1)
+        lay.addLayout(row)
+        note = label(dict((k, w) for k, _n, w in options)[current], "muted", 8.5, wrap=True)
+        lay.addWidget(note)
+        box._group = group
+        return box, buttons, note
+
+    def _coverage_changed(self, key):
+        self.coverage = key
+        self.cover_buttons[key].setChecked(True)
+        self.cover_note.setText(dict((k, w) for k, _m, _n, w in roads.COVERAGES)[key])
+        self.ctl.prefs.set("plan_coverage", key)
+        if self.squares and self.todo is None:
+            self._changed()             # the rest of a plan drives every street it left, whatever this says
+
+    def _style_changed(self, key):
+        self.route_style = key
+        self.style_buttons[key].setChecked(True)
+        self.style_note.setText(dict((k, w) for k, _n, w in ROUTE_STYLES)[key])
+        self.ctl.prefs.set("plan_route", key)
+        self._changed()
+
+    def _routing(self):
+        """True when the drive planned goes to destinations (Route), not over squares or a sweep."""
+        return self.mode == "stops" or (bool(self.stops) and not self.squares)
+
+    def _show_choices(self):
+        """Route: how the drive goes. Squares: how much of each square, and how it finishes."""
+        routing = self._routing()
+        self.style_box.setVisible(routing)
+        self.cover_box.setVisible(not routing and (self.mode in ("squares", "territory") or bool(self.squares)))
+        self.finish.setVisible(not routing)
 
     def set_shape(self, shape):
         """Portrait: the map on top and the panel under it."""
@@ -1486,6 +1662,14 @@ class PlanPage(Page):
         if mode == "territory" and not self.map.show_wars:
             self.b_wars.setChecked(True)        # a team's ground is picked off the WDGWars layer
             self._wars_toggle(True)
+        was = self._shown_routing
+        self._show_choices()
+        self._describe()
+        if self.result is None and not self.pending:
+            self._describe_result()
+        if was is not None and was != self._routing() and self._job() is not None:
+            self._changed()                     # Route and Squares plan different drives from the same pins
+        self._shown_routing = self._routing()
         self.map.update()
 
     def _tap(self, lat, lon):
@@ -1509,17 +1693,36 @@ class PlanPage(Page):
             self._drop_rest()
         elif self.mode == "start":
             self.start = (lat, lon)
-            self.stops = []
-            if self.end is None:
+            if self.stops:
+                self.set_mode("stops")          # back to the destinations, from the new start
+            elif self.end is None:
                 self.set_mode("end")
         elif self.mode == "end":
             self.end = (lat, lon)
-            self.stops = []
-            if self.finish.currentData() != "end":
+            if not self.stops and self.finish.currentData() != "end":
                 self.finish.setCurrentIndex(1)     # an end pin means finishing there
         else:
-            self.stops.append((lat, lon))
+            near = self._stop_near(lat, lon)
+            if near is not None:
+                del self.stops[near]            # a destination tapped again comes out
+            else:
+                self.stops.append((lat, lon))
         self._changed()
+
+    def _stop_near(self, lat, lon):
+        """The destination drawn under a tap at (lat, lon), or None."""
+        at = self.map.to_screen(lat, lon)
+        best = None
+        for i, stop in enumerate(self.stops):
+            p = self.map.to_screen(*stop)
+            d = math.hypot(p.x() - at.x(), p.y() - at.y())
+            if d <= STOP_TAP_PX and (best is None or d < best[0]):
+                best = (d, i)
+        return best[1] if best else None
+
+    def _here(self):
+        fix = self.ctl.gps_fix()
+        return (fix["latitude"], fix["longitude"]) if fix.get("valid") else None
 
     def _territory_known(self, key):
         """True when who holds this square is known: the territory around it was asked about."""
@@ -1675,7 +1878,7 @@ class PlanPage(Page):
         self._changed()
 
     def _clear(self):
-        self.squares, self.stops, self.start, self.end = [], [], None, None
+        self.squares, self.stops, self.start, self.end, self.swept = [], [], None, None, []
         self._pick = self._ground = None
         self._drop_rest()
         self.name.clear()
@@ -1690,20 +1893,22 @@ class PlanPage(Page):
         self._changed()
 
     def _job(self):
-        if self.mode == "stops" or (self.stops and not self.squares):
-            stops = ([self.start] if self.start else []) + self.stops + ([self.end] if self.end else [])
-            return {"kind": "route", "stops": stops} if len(stops) >= 2 else None
+        if self._routing():
+            # From the start pin, else from where you are; with neither, the first destination is where it starts.
+            origin = self.start or (self._here() if self.stops else None)
+            stops = ([origin] if origin else []) + self.stops + ([self.end] if self.end else [])
+            if len(stops) < 2:
+                return None
+            return {"kind": "route", "stops": stops, "style": self.route_style}
         if self.squares or (self.start and self.end) or self.corridor:
             finish = self.finish.currentData()
             if finish == "end" and self.end is None:
                 finish = "start"
-            start = self.start
-            if start is None:
-                fix = self.ctl.gps_fix()
-                if fix.get("valid"):
-                    start = (fix["latitude"], fix["longitude"])
+            start = self.start or self._here()
             job = {"kind": "cover", "squares": list(self.squares), "start": start, "end": self.end,
                    "finish": finish, "sweep": int(self.sweep.currentData())}
+            if self.squares:
+                job["coverage"] = self.coverage
             if self.todo is not None:
                 job["todo"] = self.todo
                 if self.corridor is not None and not self.squares:
@@ -1715,7 +1920,9 @@ class PlanPage(Page):
         """Something picked changed: show it, and plan again in a moment."""
         self.opened = None               # what is shown is no longer the plan opened from the list
         self.map.start_pin, self.map.end_pin, self.map.stops = self.start, self.end, list(self.stops)
+        self._shown_routing = self._routing()
         self._show_sweep()
+        self._show_choices()
         self._describe()
         if self._job() is None:
             self._soon.stop()
@@ -1735,10 +1942,18 @@ class PlanPage(Page):
 
     def _show_sweep(self):
         """How wide a sweep is: only for a sweep between two pins, with no squares."""
-        self.sweep.setVisible(not self.squares and self.start is not None and self.end is not None)
+        self.sweep.setVisible(not self._routing() and not self.squares and self.start is not None and
+                              self.end is not None)
 
     def _describe(self):
         bits = []
+        if self._routing():
+            n = len(self.stops) + (self.end is not None)
+            bits.append("from %s" % ("the start pin" if self.start else "your position" if self._here() else
+                                     "the first destination"))
+            bits.append("%d destination%s" % (n, "" if n == 1 else "s") if n else "no destination yet")
+            self.choice.setText("  ·  ".join(bits))
+            return
         if self.squares:
             bits.append("%d square%s" % (len(self.squares), "" if len(self.squares) == 1 else "s"))
         bits.append("start: %s" % ("pin" if self.start else "your position" if self.ctl.gps_fix().get("valid")
@@ -1777,7 +1992,7 @@ class PlanPage(Page):
         self.status.hide()
         answer["plan"] = Plan(answer["points"], answer["names"], answer["junctions"], answer["stops"],
                               self.name.text())
-        answer["kind"] = "cover" if "street_m" in answer["facts"] else "route"
+        answer.setdefault("kind", "cover" if "street_m" in answer["facts"] else "route")
         self._set_result(answer)
         if not self.map.rect().contains(self.map.to_screen(*answer["points"][0]).toPoint()):
             self._fit(answer["points"])
@@ -1786,6 +2001,7 @@ class PlanPage(Page):
         self.result = answer
         self.points = list(answer["points"]) if answer else []
         on = answer is not None
+        self.swept = list(answer["facts"].get("swept") or ()) if on and answer.get("kind") == "route" else []
         for b in (self.b_go, self.b_save, self.b_gpx):
             b.setEnabled(on)
         self.map.overlays = [(self.points, theme.PLAN, False, [], True)] if on else []
@@ -1804,9 +2020,15 @@ class PlanPage(Page):
         self._show_rest()
         if answer is None:
             self.headline.setText("Nothing planned yet")
-            self.facts.setText("Tap one or more squares on the map. Every street in them is planned into one drive, "
-                               "to take the whole square." if self.mode in ("squares", "territory") else
-                               "Set a start and an end pin to sweep every street between them, or tap stops.")
+            if self._routing():
+                text = ("Tap the map to drop a destination, as many as you like, in order; tap one again to take "
+                        "it out. Direct goes the quickest way; Detour and Max also sweep the squares on the way.")
+            elif self.mode in ("squares", "territory"):
+                text = ("Tap one or more squares on the map. Their streets are planned into one drive, as much "
+                        "of each square as you choose below.")
+            else:
+                text = "Set a start and an end pin to sweep every street between them."
+            self.facts.setText(text)
             return
         miles = self._miles()
         plan = answer["plan"]
@@ -1823,18 +2045,36 @@ class PlanPage(Page):
                                                  "in %d square%s" % (len(self.squares), "" if len(self.squares) == 1
                                                                      else "s") if self.squares else
                                                  "between the pins"))
+            lines.append(self._reach_line(facts, miles))
             again = max(0.0, plan.length - street)
-            lines.append("%d%% of the driving goes over a street a second time, to link them up"
-                         % round(100 * again / plan.length) if plan.length else "")
+            lines.append("%d%% of the driving links them up%s" % (
+                round(100 * again / plan.length), "" if facts.get("reach") else ", over a street a second time")
+                if plan.length else "")
             if facts.get("missed"):
                 lines.append("%d street%s cannot be reached by a legal drive and are left out" % (
                     facts["missed"], "" if facts["missed"] == 1 else "s"))
             if facts.get("failed_tiles"):
                 lines.append("Some streets could not be read (no internet for the online map): plan again "
                              "later, or download this area in Settings > Offline maps.")
-        elif facts.get("straight"):
-            lines.append("%d of %d legs are straight lines: there is no street map there." % (
-                facts["straight"], facts["legs"]))
+        else:
+            style = facts.get("style") or "direct"
+            n = facts.get("legs", 0)
+            lines.append("%s to %d destination%s" % (
+                {"direct": "The quickest way", "detour": "Detour", "max": "Max"}.get(style, "A drive"), n,
+                "" if n == 1 else "s"))
+            if facts.get("swept"):
+                k = len(facts["swept"])
+                lines.append("Sweeps %d square%s on the way: %d streets (%s)" % (
+                    k, "" if k == 1 else "s", facts.get("streets", 0), fmt_distance(facts.get("street_m", 0), miles)))
+                lines.append(self._reach_line(dict(facts, reach=STYLE_REACH.get(style, 0.0)), miles))
+            elif style != "direct":
+                lines.append("No streets were found in the squares on the way: it goes the quickest way.")
+            if facts.get("straight"):
+                lines.append("%d of %d legs are straight lines: there is no street map there." % (
+                    facts["straight"], facts["legs"]))
+            if facts.get("failed_tiles"):
+                lines.append("Some streets could not be read (no internet for the online map): plan again "
+                             "later, or download this area in Settings > Offline maps.")
         prog = self.opened["progress"] if self.opened else None
         judge = root_of(prog)
         if judge is not None and judge.done:
@@ -1847,6 +2087,15 @@ class PlanPage(Page):
         turns = describe(plan, miles).split("  ·  ")[-1]
         lines.append(turns)
         self.facts.setText("\n".join(t for t in lines if t))
+
+    @staticmethod
+    def _reach_line(facts, miles):
+        """How much of the squares' street a lighter sweep drives: "" for every street."""
+        reach, area = facts.get("reach") or 0.0, facts.get("area_m") or 0.0
+        if not reach or not area or facts["street_m"] >= 0.995 * area:
+            return ""
+        return "%d%% of the %s of street there, none of it more than about %s from the drive" % (
+            round(100 * min(1.0, facts["street_m"] / area)), fmt_distance(area, miles), fmt_distance(reach, miles))
 
     def _progress_changes(self):
         """How often what is driven of the opened plan, and of those it is the rest of, changed: shown again when
@@ -1872,13 +2121,15 @@ class PlanPage(Page):
             metres = self.result["facts"].get("per_square") or {}
         prog = self.opened["progress"] if self.opened else None
         shares = prog.by_square() if prog is not None and prog.done else None
-        self.map.squares = square_overlays(self.squares, shares, () if self.opened else self.squares[-1:],
+        keys = self.swept if self._routing() else self.squares
+        self.map.squares = square_overlays(keys, shares, () if self.opened or keys is self.swept else keys[-1:],
                                            self.wars if self.map.show_wars else None, metres, self._miles())
         self.map.update()
 
     def _fit(self, points):
         """The map on the drive and its squares, under the buttons and notes over the top of the map."""
-        corners = [c for k in self.squares for c in (square_box(k)[:2], square_box(k)[2:])]
+        keys = self.swept if self._routing() else self.squares
+        corners = [c for k in keys for c in (square_box(k)[:2], square_box(k)[2:])]
         bottom = 0
         for w in list(self.modes.values()) + [self.b_wars, self.hint, self.wars_note]:
             if w.isVisibleTo(self.map):
@@ -1911,6 +2162,8 @@ class PlanPage(Page):
             what = "Sweep of %d square%s" % (len(self.squares), "" if len(self.squares) == 1 else "s")
         elif self.result and self.result["kind"] == "cover":
             what = "Sweep"
+        elif self.result and self.result["facts"].get("style") in ("detour", "max"):
+            what = "%s drive" % self.result["facts"]["style"].title()
         else:
             what = "Drive"
         return "%s %s" % (what, time.strftime("%Y-%m-%d %H%M"))
@@ -2036,9 +2289,20 @@ class PlanPage(Page):
             return self._toast("That plan could not be read", theme.RED)
         props = full["props"]
         self._drop_rest()
-        self.squares = full["squares"]
+        routed = kind_of(props) == "route"
+        # A drive to destinations keeps the squares it sweeps on the way: shown, not picked.
+        self.squares = [] if routed else full["squares"]
         self.start, self.end = _pin(props, "start"), _pin(props, "end")
         self.stops = [(lat, lon) for lon, lat in props.get("stops") or []]
+        if routed:
+            self._set_choice(self.style_buttons, props.get("route_style") or "direct", self._style_changed)
+        else:
+            self._set_choice(self.cover_buttons, props.get("coverage") or "complete", self._coverage_changed)
+        self._shown_routing = None              # the saved drive is shown as it is, not planned again
+        if routed and self.mode != "stops" and self.stops:
+            self.set_mode("stops")
+        elif not routed and self.mode == "stops":
+            self.set_mode("squares")
         finish = props.get("finish")
         if finish in dict(FINISHES):
             self.finish.blockSignals(True)
@@ -2059,7 +2323,11 @@ class PlanPage(Page):
         facts = {}
         if "street_m" in props:
             facts = {"street_m": props["street_m"], "streets": props.get("streets", 0),
-                     "per_square": full["per_square"]}
+                     "per_square": full["per_square"], "area_m": props.get("area_m") or 0.0,
+                     "reach": roads.REACH.get(props.get("coverage"), 0.0)}
+        if routed:
+            facts.update(style=props.get("route_style") or "direct", legs=len(plan.stops) + 1,
+                         swept=list(full["squares"]))
         progress = self._progress_for(path, full)
         self.opened = {"path": str(path), "full": full, "progress": progress}
         self._progress_seen = self._progress_changes()
@@ -2076,6 +2344,18 @@ class PlanPage(Page):
         self.name.setText(Path(path).stem)
         if plan.points:
             self._fit(plan.points)
+
+    def _set_choice(self, buttons, key, changed):
+        """One of three choices put on as a saved plan had it, without planning again."""
+        if key not in buttons:
+            return
+        if changed == self._style_changed:
+            self.route_style = key
+            self.style_note.setText(dict((k, w) for k, _n, w in ROUTE_STYLES)[key])
+        else:
+            self.coverage = key
+            self.cover_note.setText(dict((k, w) for k, _m, _n, w in roads.COVERAGES)[key])
+        buttons[key].setChecked(True)
 
     def _current_path(self):
         item = self.list.currentItem()

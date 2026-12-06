@@ -393,6 +393,13 @@ MAX_STREETS_M = 900000.0 # far more street than one drive: pick fewer squares
 # A street is still to drive when a point of the plan not yet driven is this close to it. Under plans.COVERED_M (a
 # plan point is driven once the car passes within 40 m), so a street driven past a point leaves no point this close.
 TODO_NEAR_M = 30.0
+# How much of a square a drive takes: every street, or only enough streets that no street of the area is further than
+# this from the drive (a car's Wi-Fi reaches about 100 m down a side street, so skipping one that close loses little).
+# (key, reach in metres, name, what it means)
+COVERAGES = (("quick", 250.0, "Quick", "A fast pass: no street left more than about 250 m from the drive"),
+             ("thorough", 100.0, "Thorough", "Skips dead ends and side streets already in Wi-Fi range (about 100 m)"),
+             ("complete", 0.0, "Complete", "Every street of every block: the whole square"))
+REACH = {key: metres for key, metres, _n, _w in COVERAGES}
 
 
 def square_key(lat, lon, size=SQUARE):
@@ -486,9 +493,10 @@ class Coverage:
     the area with one of them within TODO_NEAR_M are to be driven: the rest of a plan. The drive still links them
     by whatever streets are shortest, driven or not."""
 
-    def __init__(self, graph, area, start=None, end=None, finish="end", todo=None):
+    def __init__(self, graph, area, start=None, end=None, finish="end", todo=None, reach=0.0):
         self.graph = graph
         self.area = area
+        self.reach = float(reach or 0.0) if todo is None else 0.0   # the rest of a plan: every street it left
         self.start_pin, self.end_pin = start, end
         self.finish = finish if finish in ("end", "start", "anywhere") else "end"
         self.todo = todo
@@ -672,6 +680,9 @@ class Coverage:
         required = [i for i, e in enumerate(self.edges) if e.required]
         if not required:
             return None
+        all_m = sum(self.edges[i].metres for i in required)
+        if self.reach > 0:
+            required = self._thin(required)
         if s is None or s not in self.inc:
             c = self.area.center()
             ends = {self.edges[i].u for i in required} | {self.edges[i].v for i in required}
@@ -692,7 +703,97 @@ class Coverage:
             ids += chain[1:]
         need = sum(self.edges[i].metres for i in required)
         return {"ids": ids, "street_m": need, "streets": len(required), "missed": len(self.missed),
-                "per_square": self._per_square(required)}
+                "per_square": self._per_square(required), "area_m": all_m, "reach": self.reach}
+
+    def _thin(self, required):
+        """The streets to drive when not every one has to be: as few as leave no street point of the area further
+        than `reach` from a street driven. Streets are judged whole (the pieces of one named street joined end to
+        end), so what is kept is long runs side by side that link up into a sweep, not scattered blocks. Points
+        every reach/3 metres along each street; each point counts the streets with a point within reach of it.
+        Streets are let go shortest first (dead ends and short side streets before long through streets, main roads
+        last) while every point near them is still near another street kept. The streets let go that are needed to
+        link the rest up are driven anyway (_connect)."""
+        g = self.graph
+        reach = self.reach
+        step = max(15.0, reach / 3.0)
+        lat0 = math.radians(self.area.center()[0])
+        kx, ky = 111320.0 * math.cos(lat0), 111320.0
+        # Whole streets: pieces with one name that meet
+        parent = {eid: eid for eid in required}
+
+        def find(x):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        by_end = {}
+        for eid in required:
+            e = self.edges[eid]
+            name = g.adj[e.ids[0]][e.ids[1]][1]
+            if name:
+                for n in (e.u, e.v):
+                    by_end.setdefault((n, name), []).append(eid)
+        for group in by_end.values():
+            for other in group[1:]:
+                parent[find(other)] = find(group[0])
+        streets = {}
+        for eid in required:
+            streets.setdefault(find(eid), []).append(eid)
+        xs, ys, owner = [], [], []
+        for sid, eids in streets.items():
+            for eid in eids:
+                pts = [g.nodes[i] for i in self.edges[eid].ids]
+                left = 0.0
+                for a, b in zip(pts, pts[1:]):
+                    ax, ay, bx, by = a[1] * kx, a[0] * ky, b[1] * kx, b[0] * ky
+                    seg = math.hypot(bx - ax, by - ay)
+                    at = left
+                    while at <= seg:
+                        t = at / seg if seg else 0.0
+                        xs.append(ax + (bx - ax) * t)
+                        ys.append(ay + (by - ay) * t)
+                        owner.append(sid)
+                        at += step
+                    left = at - seg
+                xs.append(pts[-1][1] * kx)
+                ys.append(pts[-1][0] * ky)
+                owner.append(sid)
+        cells = {}
+        for n, (x, y) in enumerate(zip(xs, ys)):
+            cells.setdefault((int(x // reach), int(y // reach)), []).append(n)
+        near_street = {sid: [] for sid in streets}          # street -> the points it is within reach of
+        count = [0] * len(xs)
+        r2 = reach * reach
+        for (cx, cy), members in cells.items():
+            around = [q for dx in (-1, 0, 1) for dy in (-1, 0, 1) for q in cells.get((cx + dx, cy + dy), ())]
+            for n in members:
+                x, y = xs[n], ys[n]
+                seen = set()
+                for q in around:
+                    sid = owner[q]
+                    if sid not in seen and (xs[q] - x) ** 2 + (ys[q] - y) ** 2 <= r2:
+                        seen.add(sid)
+                count[n] = len(seen)
+                for sid in seen:
+                    near_street[sid].append(n)
+
+        def order(sid):
+            eids = streets[sid]
+            e = self.edges[eids[0]]
+            major = any(g.adj[self.edges[i].ids[0]][self.edges[i].ids[1]][2] == "major" for i in eids)
+            return (major, sum(self.edges[i].metres for i in eids), e.u)
+
+        kept = set(required)
+        for sid in sorted(streets, key=order):
+            near = near_street[sid]
+            if all(count[n] >= 2 for n in near):
+                for n in near:
+                    count[n] -= 1
+                for eid in streets[sid]:
+                    kept.discard(eid)
+                    self.edges[eid].required = False
+        return [eid for eid in required if eid in kept]
 
     def _per_square(self, required):
         """{square: metres of street to drive in it}: each street's metres shared among the squares its pieces are
@@ -893,11 +994,11 @@ class Coverage:
         return steps
 
 
-def cover_area(graph, area, start=None, end=None, finish="end", todo=None):
+def cover_area(graph, area, start=None, end=None, finish="end", todo=None, reach=0.0):
     """(node ids, facts) of a drive over every street of the area (with todo, only those still to drive), or
     (None, why)."""
     with graph.lock:
-        tour = Coverage(graph, area, start, end, finish, todo)
+        tour = Coverage(graph, area, start, end, finish, todo, reach)
         result = tour.plan()
     if result is None:
         if todo is not None:
@@ -1002,7 +1103,7 @@ class RoadNetwork:
             return None
         return g.leg(ids)
 
-    def cover(self, area, start=None, end=None, finish="end", progress=None, todo=None):
+    def cover(self, area, start=None, end=None, finish="end", progress=None, todo=None, reach=0.0):
         """(points, names, junctions, facts) of a drive over every street of the area, or (None, None, None, why).
         A start or end pin away from the area is joined to it by the quickest way. todo: the points of an earlier
         plan not driven yet: only the streets they lie on are to be driven (Coverage)."""
@@ -1029,7 +1130,7 @@ class RoadNetwork:
         far_end = end if away(end) and finish == "end" else None
         tour_start = start if far_start is None else self._edge_point(area, start)
         tour_end = end if far_end is None else self._edge_point(area, end)
-        ids, facts = cover_area(g, area, tour_start, tour_end, finish, todo)
+        ids, facts = cover_area(g, area, tour_start, tour_end, finish, todo, reach)
         if ids is None:
             return None, None, None, facts
         if facts["street_m"] > MAX_STREETS_M:

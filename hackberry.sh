@@ -132,7 +132,7 @@ if [ "${QMDESK_AUTOSTART:-0}" = "1" ]; then
 fi
 
 say "The Hackberry app is ready"
-note "Open Quartermaster Desktop from the apps menu. Every page is laid out for the square screen."
+note "Open Quartermaster Desktop from the apps menu. Every page is laid out for the square screen, in Handheld mode."
 note "Keys: Alt+N and Alt+P go to the next and the last page, F5 starts the wardrive, F1 shows every shortcut."
 note "Caps Lock turns the trackpad into a scroll wheel for the lists and the map."
 note "Wi-Fi: the CM5's own Wi-Fi scans, but a USB Wi-Fi adapter on an external antenna hears much more."

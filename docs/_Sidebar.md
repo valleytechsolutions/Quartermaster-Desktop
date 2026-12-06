@@ -3,6 +3,8 @@
 - [Home](Home.md)
 - [Install](Install.md)
   - [HackberryPi CM5](HackberryPi.md)
+  - [uConsole](uConsole.md)
+  - [Handheld edition](Handheld.md)
 - [Getting started](Getting-started.md)
 - [Wardrive](Wardrive.md)
   - [GPS](GPS.md)

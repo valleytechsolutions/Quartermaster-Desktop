@@ -35,6 +35,19 @@ curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-D
 
 More in the [HackberryPi page of the wiki](docs/HackberryPi.md).
 
+### uConsole app (ClockworkPi uConsole)
+
+On a uConsole with a Compute Module 4 or 5 and a 64-bit system, use this line. It installs the same app, laid out for
+the 1280 x 720 screen:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/uconsole.sh | bash
+```
+
+Both handheld apps start in **Handheld mode**: every page and feature, with the maps and animations drawn at a pace
+the Compute Module keeps up with, so scanning and touch stay smooth. More in the
+[handheld edition page of the wiki](docs/Handheld.md).
+
 ## Update
 
 On Windows, open **Releases** in the sidebar. When a newer Windows ZIP is available, extract it and open the new executable.

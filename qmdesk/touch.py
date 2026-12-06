@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QAbstract
                                QScroller, QScrollerProperties)
 
 SWEEP_MS = 1500
+FRAME_RATE = "Fps60"         # how often a glide after a flick is drawn (QScrollerProperties.FrameRates)
 DONE = "qm_touch"           # the property an area gets once it scrolls by finger
 SKIP = "no_touch_scroll"    # set it on an area that handles touch itself
 
@@ -38,7 +39,7 @@ def feel(scroller):
     _metric(props, "MaximumVelocity", 0.6)
     _metric(props, "AxisLockThreshold", 0.6)
     _metric(props, "MousePressEventDelay", 0.0)
-    _metric(props, "FrameRate", QScrollerProperties.FrameRates.Fps60)
+    _metric(props, "FrameRate", getattr(QScrollerProperties.FrameRates, FRAME_RATE))
     scroller.setScrollerProperties(props)
 
 

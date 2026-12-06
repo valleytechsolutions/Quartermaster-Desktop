@@ -2,7 +2,8 @@
 
 The **Hackberry app** is Quartermaster Desktop set up for the HackberryPi CM5: the Raspberry Pi Compute Module 5
 handheld with a 4" 720 x 720 touch screen, a BlackBerry keyboard with a trackpad, and a 5000 mAh battery. It is the
-same app as on a laptop, with every page laid out for the small square screen.
+same app as on a laptop, with every page laid out for the small square screen, in the
+[handheld edition](Handheld.md): every feature, drawn at a pace the CM5 keeps up with.
 
 <img src="screenshots/hackberry-wardrive.png" width="360" alt="The Wardrive page on the HackberryPi's 720 x 720 screen">
 <img src="screenshots/hackberry-recon.png" width="360" alt="The Recon page on the HackberryPi's 720 x 720 screen">
@@ -18,7 +19,8 @@ curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-D
 
 It runs the normal [installer](Install.md), then:
 
-1. Tells the app it is on a HackberryPi, so it is laid out for the square screen from the first start.
+1. Tells the app it is on a HackberryPi, so it is laid out for the square screen and starts in
+   [Handheld mode](Handheld.md) from the first start.
 2. Sets up the **battery gauge** (a MAX17048 on I2C bus 11): loads `i2c-dev` at boot, lets the `i2c` group read it
    and adds you to that group. The battery then shows in the top bar, with warnings at 20, 10 and 5%.
 3. Turns **Bluetooth** on where it is off (as on a fresh Kali).
@@ -74,5 +76,5 @@ Touch works everywhere: tap, drag the map, pinch to zoom, and swipe lists.
 - **No battery in the top bar**: log out and back in once after installing (the `i2c` group), and check that
   `/dev/i2c-11` is there.
 - **The app does not know it is on a HackberryPi** (on another screen, say): start it with
-  `QMDESK_DEVICE=hackberry quartermaster-desktop`. `QMDESK_DEVICE=none` turns the Hackberry parts off.
+  `QMDESK_DEVICE=hackberry quartermaster-desktop`. `QMDESK_DEVICE=none` turns the Hackberry parts off. Handheld mode alone can be turned off in Settings > Display.
 - **32-bit system**: the installer stops. Qt 6 for Python only comes for 64-bit ARM.

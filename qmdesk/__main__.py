@@ -66,6 +66,11 @@ def main(argv=None):
     app.setFont(theme.ui_font(10))
     app.setStyleSheet(theme.STYLE)
     app.setPalette(theme.qt_palette())
+    # The handheld edition (a HackberryPi CM5, a uConsole, or turned on in Settings): set before any window is built.
+    from . import edition
+    screen = app.primaryScreen()
+    size = screen.size() if screen is not None else None
+    edition.start(Prefs(), (size.width(), size.height()) if size is not None else None)
 
     stopped = threading.Event()
     from quartermaster import hardware
@@ -87,8 +92,8 @@ def main(argv=None):
         config.save(cfg)
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text("%d %s\n" % (DEFAULTS_VERSION, __version__))
-    if cfg.get("gps_source") == "/dev/ttyS0":
-        cfg["gps_source"] = "auto"  # carried over from a CardputerZero's Cap / Grove port
+    if cfg.get("gps_source") == "/dev/ttyS0" and edition.device_name() != edition.UCONSOLE:
+        cfg["gps_source"] = "auto"  # carried over from a CardputerZero's Cap / Grove port (a uConsole board's GPS may be there)
     gps = GPS(cfg.get("gps_source", "auto"), candidates=lambda: hardware.gps_candidates(cardputer=False),
               power=False)
     threading.Thread(target=gps.run, args=(stopped,), daemon=True, name="gps").start()
@@ -108,6 +113,9 @@ def main(argv=None):
         window.show()
     else:
         window.showFullScreen()
+    if edition.tuned():
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(10000, edition.settled)      # once every page is built and the first scan is under way
     # Ctrl+C in the terminal closes the window properly, so a running wardrive saves its log.
     signal.signal(signal.SIGINT, lambda *_: window.close())
     signal.signal(signal.SIGTERM, lambda *_: window.close())

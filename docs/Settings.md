@@ -62,6 +62,12 @@ seconds if nobody answers. See [Screen rotation](Screen-rotation.md).
 stops under a touch; a tap is a click. A finger on a map moves the map. If dragging with a finger still selects
 instead of scrolling, your touch screen reaches Linux as a mouse: pick **Finger or mouse**.
 
+**Handheld mode**: for the HackberryPi CM5, the uConsole and other small computers. Every page and feature stays; the
+maps and animations are drawn at 20 to 30 frames a second instead of 30 to 60, and Recon spends less of each second
+placing devices, so scanning and touch stay quick. **Automatic** (the default) turns it on for a HackberryPi CM5 or
+a uConsole only; **On** and **Off** are yours to pick on any computer. It comes on when the app opens: **Restart
+now** reopens it. See [Handheld edition](Handheld.md).
+
 ## Appearance
 
 Eight themes (Dark, Light, BWM, WDGWars and four more), each shown as a small picture of the app in its colours.

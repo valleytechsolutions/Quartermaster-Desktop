@@ -16,6 +16,13 @@ import time
 from . import faults
 
 
+_SEEN = re.compile(r"\n\tlast seen: ([0-9]{1,12}) ms ago")
+# The lines of scan output that parse_iw_scan reads. A modern access point prints over a hundred lines, and all but a
+# dozen of them are about data rates and antennas.
+_READ = re.compile(r"BSS |[\t ]\s*(?:freq:|signal:|last seen:|SSID:|DS Parameter set: channel|\* primary channel:"
+                   r"|RSN:|WPA:|WPS:|capability:)").match
+
+
 class ScanUnavailable(RuntimeError):
     pass
 
@@ -139,10 +146,26 @@ def security_label(net):
     return "OPEN"
 
 
+def recent(text, limit):
+    """The blocks of a dump heard within limit ms, and those whose time parse_iw_scan might read another way. A
+    crowded place lists hundreds of networks heard up to half a minute before, and reading them all costs the most."""
+    blocks = text.split("\nBSS ")
+    kept = [block for block in blocks[:1] if _heard_within(block, limit)]
+    kept += ["\nBSS " + block for block in blocks[1:] if _heard_within(block, limit)]
+    return "".join(kept)
+
+
+def _heard_within(block, limit):
+    seen = _SEEN.findall(block)
+    return not seen or block.count("ms ago") != len(seen) or int(seen[-1]) <= limit
+
+
 def parse_iw_scan(text):
     """Networks from `iw dev <if> scan` or `scan dump`, with everything WiGLE wants."""
     networks, current, block = [], None, None
     for line in text.split("\n"):
+        if block is None and not _READ(line):
+            continue
         match = re.match(r"BSS ((?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2})", line)
         if match:
             current = {"bssid": match.group(1).upper(), "ssid": "", "rssi": None, "channel": None,
@@ -283,7 +306,7 @@ class AdapterScanner:
             # to KEPT seconds back. The overlap of a second and a half only repeats a sighting, never a row.
             kept = elapsed if before is None else max(now - max(started, before), min(now - before, KEPT))
             limit = int(kept * 1000) + 1500
-        networks = [n for n in parse_iw_scan(text)
+        networks = [n for n in parse_iw_scan(recent(text, limit))
                     if n["rssi"] is not None and (n["last_seen_ms"] is None or n["last_seen_ms"] <= limit)]
         for net in networks:
             net["interface"] = self.interface

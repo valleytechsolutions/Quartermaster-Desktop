@@ -231,3 +231,67 @@ def test_networks_heard_between_two_sweeps_are_kept_and_placed_when_heard(monkey
     found = {n["bssid"]: n for n in scanner.scan()}
     assert set(found) == {"00:00:00:00:00:02", "00:00:00:00:00:03"}
     assert found["00:00:00:00:00:02"]["lag"] == 3.0
+
+
+def _radiod():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "radiod", Path(__file__).resolve().parent.parent / "engine" / "packaging" / "radiod.py")
+    radiod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(radiod)
+    return radiod
+
+
+def test_every_dongle_gets_its_own_sweep_at_the_same_time():
+    """The helper used to run 4 sweeps at once: a fifth dongle and every one after it was turned away each time."""
+    pytest.importorskip("fcntl")
+    radiod = _radiod()
+    inside, most, lock, release = [0], [0], threading.Lock(), threading.Event()
+
+    class System:
+        def run(self, tool, *words, timeout=10):
+            with lock:
+                inside[0] += 1
+                most[0] = max(most[0], inside[0])
+            release.wait(2)
+            with lock:
+                inside[0] -= 1
+            return 0, "", ""
+
+    session = radiod.Session.__new__(radiod.Session)
+    session.system, session.scanning = System(), set()
+    session.helper = type("Helper", (), {"lock": threading.Lock()})()
+    session._external = lambda iface: iface
+    refused = []
+
+    def sweep(name):
+        try:
+            session.do_scan(name)
+        except radiod.Refused as exc:
+            refused.append(str(exc))
+
+    threads = [threading.Thread(target=sweep, args=("wlan%d" % n,)) for n in range(8)]
+    for thread in threads:
+        thread.start()
+    deadline = threading.Event()
+    while most[0] < 8 and not refused and not deadline.wait(0.01):
+        pass
+    release.set()
+    for thread in threads:
+        thread.join()
+    assert refused == [] and most[0] == 8
+
+
+def test_a_read_parses_only_what_was_heard_recently():
+    """A crowded dump lists hundreds of networks heard long ago: they are skipped before parsing, and nothing heard
+    in the sweep is lost."""
+    def block(n, ago):
+        return ("BSS 00:00:00:00:%02x:%02x(on wlan1)\n\tlast seen: %d ms ago\n\tfreq: 5180\n\tsignal: -60.00 dBm\n"
+                "\tSSID: n%d\n\tHT capabilities:\n\t\tRX LDPC\n\tRSN:\t * Version: 1\n\t\t * Pairwise ciphers: CCMP\n"
+                "\t\t * Authentication suites: SAE\n" % (n >> 8, n & 255, ago, n))
+    text = "".join(block(n, 400 if n % 5 == 0 else 20000) for n in range(500))
+    kept = wifi.recent(text, 5000)
+    assert kept.count("\nBSS ") + kept.startswith("BSS ") == 100
+    every = [n for n in wifi.parse_iw_scan(text) if n["last_seen_ms"] <= 5000]
+    assert wifi.parse_iw_scan(kept) == every and every[0]["security"] == "WPA3"

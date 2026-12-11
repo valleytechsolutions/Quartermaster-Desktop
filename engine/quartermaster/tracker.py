@@ -190,6 +190,23 @@ class Tracker:
                 self._logged(device, point)
             return device, new, reason
 
+    def place(self, device, rssi, now, fix):
+        """Give a device heard only while the GPS had no fix its first position, from a fix worked out later.
+        Returns "new" when it earns a row, None when it has a position by now (or is ignored). The sighting was
+        counted when it was heard, so nothing is counted again."""
+        with self.lock:
+            if device.best is not None or device.ignored or not fix or not fix.get("valid") or rssi is None:
+                return None
+            point = (rssi, fix["latitude"], fix["longitude"], now, fix.get("altMSL", fix.get("altHAE")),
+                     self.accuracy(fix))
+            device.best = device.worst = point
+            if self.extremes:
+                device.ends = Ends()
+                self._edge(device, point)
+            device.logged_at, device.logged_pos = now, point[1:3]
+            self._logged(device, point)
+            return "new"
+
     def _edge(self, device, point):
         """With extremes: take a sighting into the device's ends, and say whether it moves one by rssi_step."""
         changed = device.ends.add(point)

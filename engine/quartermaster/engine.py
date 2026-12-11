@@ -13,7 +13,7 @@ from . import adsb, deepscan, faults, hardware, lora, mesh, powerguard, radios, 
 from .config import is_mac
 from .ble import scanner as bluetooth_scanner
 from .drive_watch import DriveWatch
-from .tracker import BLE, BT, WIFI, Tracker
+from .tracker import BLE, BT, WIFI, Tracker, distance_m
 from .wifi import ScanUnavailable, WifiFleet
 
 MIN_FREE_BYTES = 32 * 1024 * 1024
@@ -23,6 +23,13 @@ EXTREME_IDLE_SECONDS = 120
 # A wireless node is somewhere within radio range of the hub, not at the hub.
 AIR_RANGE_M = 50.0
 FIX_HISTORY = 40
+# Devices heard only while the GPS had no usable fix (a tunnel, an underpass, a moment of bad HDOP) are kept aside and
+# logged once the fix comes back, at the place the route between the two fixes gives for that moment. The accuracy
+# written is widened by how far the car could have gone since the nearer fix, so a gap too long to place honestly is
+# never logged: not past GAP_SECONDS, and never with an accuracy worse than GAP_ACCURACY_M.
+GAP_SECONDS = 120.0
+GAP_ACCURACY_M = 250.0
+GAP_KEEP = 20000
 UPKEEP_SECONDS = 4.0
 # On a low battery everything heard is put on disk this often, on top of the rows that go there every few seconds.
 # A save that takes long is made less often, so that saving takes no more than 1/LOW_BATTERY_SHARE of the time.
@@ -219,6 +226,11 @@ class Wardrive:
         self.waiting = False
         self._waited_at = None
         self.skipped_no_fix = 0
+        self.gap_placed = self.gap_dropped = 0
+        self._gap = {}                 # (kind, mac): (rssi, epoch, device) heard while the GPS had no usable fix
+        self._gap_lock = threading.Lock()
+        self._good = None              # (epoch, fix) of the last usable fix
+        self._gap_ends = None          # (fix before, fix after) once a gap has closed
         self.ble_error = ""
         self.set_ignore(self.cfg.get("ignore", ()))
         self._bands = BANDS.get(self.cfg.get("wifi_bands", "all"))
@@ -899,6 +911,11 @@ class Wardrive:
         fixes = self._fixes
         if usable is not None and (not fixes or fixes[-1][0] != now or fixes[-1][1] != usable):
             fixes.append((now, usable))
+        if usable is not None:
+            with self._gap_lock:
+                before, self._good = self._good, (now, usable)
+                if self._gap and before is not None and self._gap_ends is None:
+                    self._gap_ends = (before, (now, usable))
         if self.waiting:
             if usable is None:
                 self._waited_at = looked
@@ -939,8 +956,60 @@ class Wardrive:
             found = dict(found, accuracy=round(accuracy + spread, 1))
         return when, found
 
+    def _hold(self, device, rssi, epoch):
+        """A device heard while the GPS had no usable fix: kept aside, at its strongest, to be placed once the fix
+        is back. Only one that has no logged position yet: the others already have their row."""
+        if self.waiting or device.ignored or device.best is not None or not isinstance(rssi, (int, float)):
+            return
+        key = (device.kind, device.mac)
+        with self._gap_lock:
+            held = self._gap.get(key)
+            if held is None and len(self._gap) >= GAP_KEEP:
+                self.gap_dropped += 1
+                return
+            if held is None or rssi > held[0]:
+                self._gap[key] = (rssi, epoch, device)
+
+    def _bridge(self):
+        """Log what was heard during a GPS gap that has just closed, placed along the way between the fixes."""
+        with self._gap_lock:
+            ends, self._gap_ends = self._gap_ends, None
+            if ends is None:
+                return
+            held, self._gap = self._gap, {}
+        (t0, a), (t1, b) = ends
+        span = t1 - t0
+        if span <= 0 or span > GAP_SECONDS:
+            self.gap_dropped += len(held)
+            return
+        straight = distance_m((a["latitude"], a["longitude"]), (b["latitude"], b["longitude"]))
+        speeds = [f.get("speed") for f in (a, b) if isinstance(f.get("speed"), (int, float))]
+        speed = max(speeds + [straight / span])
+        known = [x for x in (wigle.accuracy_m(a), wigle.accuracy_m(b)) if isinstance(x, (int, float))]
+        base = max(known) if known else 0.0
+        for rssi, epoch, device in held.values():
+            try:
+                when = min(max(epoch, t0), t1)
+                k = (when - t0) / span
+                accuracy = base + speed * min(when - t0, t1 - when)
+                if accuracy > GAP_ACCURACY_M:
+                    self.gap_dropped += 1
+                    continue
+                place = {"valid": True, "age_seconds": 0.0, "accuracy": round(accuracy, 1),
+                         "latitude": a["latitude"] + (b["latitude"] - a["latitude"]) * k,
+                         "longitude": a["longitude"] + (b["longitude"] - a["longitude"]) * k}
+                altitude = b.get("altMSL", b.get("altHAE"))
+                if isinstance(altitude, (int, float)):
+                    place["altMSL"] = altitude
+                if self.tracker.place(device, rssi, when, place) and \
+                        self._log(device.kind, _record(device), rssi, place, when):
+                    self.gap_placed += 1
+            except Exception:
+                faults.note("Placing a device heard without GPS")
+
     def _wifi_sink(self, networks, adapter):
         _, now, fix = self._position()
+        self._bridge()
         arrived = self.node_clock()
         min_rssi = self.cfg.get("min_rssi", -100)
         for net in () if self.waiting else networks:
@@ -968,6 +1037,7 @@ class Wardrive:
             self._log(WIFI, _record(device), net["rssi"], fix, now)
         elif fix is None:
             self.skipped_no_fix += 1
+            self._hold(device, net["rssi"], now)
 
     def _ble_loop(self):
         interval = self.cfg.get("ble_interval", 1.0)
@@ -1007,6 +1077,7 @@ class Wardrive:
 
     def _ble_sink(self, seen, last_rssi):
         _, now, fix = self._position()
+        self._bridge()
         arrived = self.node_clock()
         include_random = self.cfg.get("ble_random", True)
         min_rssi = self.cfg.get("min_rssi", -100)
@@ -1038,6 +1109,8 @@ class Wardrive:
             ignored=mac in self.ignore_macs or (name and name in self.ignore_names))
         if reason:
             self._log(kind, _record(device), item["rssi"], fix, now)
+        elif fix is None:
+            self._hold(device, item["rssi"], now)
 
     def status(self):
         fix = self.gps.snapshot() if self.state != "running" else self._position()[0]
@@ -1047,6 +1120,7 @@ class Wardrive:
         kept = self.tracker.kept if self.extremes and self.writer is not None else 0
         summary.update(state=self.state, rows=self.rows + self._finishing + kept, files=len(paths),
                        log=str(paths[0]) if paths else "", skipped_no_fix=self.skipped_no_fix,
+                       gap_placed=self.gap_placed, gap_dropped=self.gap_dropped,
                        elapsed=self.elapsed(), waiting_for_fix=self.waiting,
                        aircraft=self.aircraft.count if self.aircraft is not None else None,
                        adsb=self.aircraft.status() if self.aircraft is not None else None,

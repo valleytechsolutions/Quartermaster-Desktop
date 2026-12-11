@@ -36,7 +36,7 @@ PROC_ROUTE = "/proc/net/route"
 MAX_MESSAGE = 4096
 MAX_CLIENTS = 2
 MAX_MONITORS = 6
-MAX_SCANS = 4
+MAX_SCANS = 16       # sweeps at once: one per adapter. At 4, a fifth dongle and every one after it never got a turn
 MAX_ID = 2 ** 31 - 1
 MAX_PLAN = 64
 MIN_DWELL, MAX_DWELL, IW_DWELL = 60, 1000, 250
@@ -583,6 +583,11 @@ class Session:
             self.scanning.add(iface)
         try:
             code, out, err = self.system.run("iw", *words, timeout=SCAN_TIMEOUT)
+            if code and ("Network is down" in err or "(-100)" in err):
+                # A USB adapter left down (by another tool, or one NetworkManager does not manage) hears nothing:
+                # bring it up and sweep again. Only bringing it up: it joins nothing and sends nothing else.
+                self.system.run("ip", "link", "set", iface, "up")
+                code, out, err = self.system.run("iw", *words, timeout=SCAN_TIMEOUT)
         finally:
             with self.helper.lock:
                 self.scanning.discard(iface)

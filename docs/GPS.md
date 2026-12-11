@@ -8,6 +8,11 @@ While a wardrive runs without a fix, the Wardrive page says so: the GPS chip on 
 **No GPS fix · not logging**, the radio line above the map counts how long it has been, and a message pops up once
 (again each time the fix is lost for long enough). The **Hardware** page's GPS card says why the GPS is not reading.
 
+A short loss in the middle of a drive (a tunnel, an underpass, a moment of bad accuracy) costs nothing: a network or
+Bluetooth device heard **only** while the fix was gone is logged once the fix comes back, placed on the way between
+the two fixes for the moment it was heard. Its accuracy is widened by how far you could have driven since the nearer
+fix. A gap longer than two minutes, or a place that would be worse than 250 m, is not logged.
+
 ## Where the position comes from
 
 **Settings > GPS source**:

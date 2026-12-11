@@ -27,8 +27,12 @@ def channel_of(freq):
         return (freq - 2407) // 5
     if freq == 2484:
         return 14
+    if 4910 <= freq <= 4990:
+        return (freq - 4000) // 5      # 4.9 GHz (Japan, public safety)
     if 5000 <= freq <= 5900:
         return (freq - 5000) // 5
+    if freq == 5935:
+        return 2                       # 6 GHz channel 2, the one below the 20 MHz grid
     if 5955 <= freq <= 7115:
         return (freq - 5950) // 5
     return None
@@ -207,6 +211,9 @@ def parse_iw_scan(text):
     return networks
 
 
+KEPT = 25.0       # seconds back a read keeps what was heard between two sweeps
+
+
 class AdapterScanner:
     """Scans one interface. `scan()` returns only what was heard in this sweep."""
 
@@ -246,6 +253,11 @@ class AdapterScanner:
                 self.direct, self.method, text = True, "iw", result.stdout
             elif "busy" in error or "(-16)" in error:
                 busy = True
+            elif "network is down" in error or "(-100)" in error:
+                # Switched off (left down by another tool, or not managed by NetworkManager): NetworkManager's sweep
+                # would come back empty every time, so say why instead of quietly finding nothing.
+                self.last_error = "%s is switched off (down)" % self.interface
+                raise ScanUnavailable(self.last_error)
             elif "not permitted" in error or "(-1)" in error:
                 self.direct = False
             elif self.direct is None:
@@ -262,12 +274,22 @@ class AdapterScanner:
         elapsed = now - started
         self.sweeps += 1
         self.last_sweep_seconds = elapsed
-        limit = fresh_ms if fresh_ms is not None else int(elapsed * 1000) + 1500
-        self._last_read = now
+        before, self._last_read = self._last_read, now
+        if fresh_ms is not None:
+            limit = fresh_ms
+        else:
+            # What was heard since the read before as well as in this sweep: networks the radio heard between two
+            # sweeps (NetworkManager's own scans, a pause Power guard asked for, a failed sweep) are kept too, up
+            # to KEPT seconds back. The overlap of a second and a half only repeats a sighting, never a row.
+            kept = elapsed if before is None else max(now - max(started, before), min(now - before, KEPT))
+            limit = int(kept * 1000) + 1500
         networks = [n for n in parse_iw_scan(text)
                     if n["rssi"] is not None and (n["last_seen_ms"] is None or n["last_seen_ms"] <= limit)]
         for net in networks:
             net["interface"] = self.interface
+            if net["last_seen_ms"] is not None:
+                # When it was heard: the wardrive places it at the fix of that moment, not of the end of the sweep.
+                net["lag"] = net["last_seen_ms"] / 1000.0
         return networks
 
     def _helper_sweep(self, helper):

@@ -8,7 +8,7 @@ import threading
 import pytest
 
 from qmdesk import enginefit
-from quartermaster import config, engine, wifi
+from quartermaster import config, wifi
 from quartermaster.engine import Wardrive
 
 enginefit.apply()

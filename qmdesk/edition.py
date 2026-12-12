@@ -1,29 +1,10 @@
-"""The handheld edition: the whole app, tuned for the HackberryPi CM5 and the ClockworkPi uConsole.
+"""Handheld display settings for the HackberryPi CM5 and ClockworkPi uConsole.
 
-Both are Raspberry Pi Compute Modules (CM4 or CM5) with a small screen, drawn by the CPU. The app keeps every page,
-tab and feature on them; what changes is how often things that only look nicer are drawn, so the CPU is left for
-scanning and for answering a finger or a key at once:
-
-- the maps glide, zoom and follow you at 20 frames a second instead of 30, and Recon's radar turns at 20;
-- a list flicked with a finger glides at 30 frames a second instead of 60, and the boot animation plays at 30;
-- Recon works out where devices are for at most 40 ms of each second on the screen thread instead of 100, so
-  the radar never stops for a tenth of a second (every place is still found, over a few more seconds);
-- the offline map renders its tiles on one thread instead of two, so drawing never queues behind both, and
-  keeps twice as many tiles ready, so panning back over a street does not render it again;
-- once the window is up, everything made at start is set aside from Python's garbage collector, and full
-  collections come less often, so a busy wardrive is not held up for one.
-
-Everywhere else (laptops, desktops, other cyberdecks) nothing here runs, and every value stays as it was. The
-TUNING table holds both: what the desktop has, and what the handheld edition sets. tests/test_edition.py checks
-that the desktop values are the ones in the code.
-
-Which device: QMDESK_DEVICE (hackberry, uconsole, or none), else the device file the installers write
-(hackberry.sh, uconsole.sh), else the board and the screen: a Compute Module 5 with a 720 x 720 screen is a
-HackberryPi; a Compute Module 4 or 5 with a 1280 x 720 screen is a uConsole. Settings > Display > Handheld mode
-can turn the tuning off on one of them, or on for any other small computer (Automatic, On, Off).
+Apply before building widgets or starting a tile renderer. The installer can identify the device even on
+an external screen. Otherwise use the board and panel together so a laptop with a 720p screen stays a desktop.
+Desktop defaults live in the modules themselves and are checked against TUNING in tests/test_edition.py.
 """
 
-import gc
 import importlib
 import os
 from pathlib import Path
@@ -39,17 +20,18 @@ CHOICES = (("auto", "Automatic"), ("on", "On"), ("off", "Off"))
 
 # (module, name, on the desktop, in the handheld edition)
 TUNING = (
-    ("qmdesk.tilemap", "FRAME_MS", 33, 50),             # map glides, zooms and follows: 30 -> 20 frames a second
+    ("qmdesk.tilemap", "FRAME_MS", 33, 50),             # map follows a moving position: 30 -> 20 frames a second
     ("qmdesk.reconpage", "SWEEP_FRAME_MS", 33, 50),     # the radar sweep: 30 -> 20 frames a second
     ("qmdesk.reconpage", "BAR_FRAME_MS", 40, 66),       # Recon's signal bars: 25 -> 15 steps a second
     ("qmdesk.touch", "FRAME_RATE", "Fps60", "Fps30"),   # a flicked list's glide
     ("qmdesk.boot", "FRAME_MS", 16, 33),                # the boot animation: 60 -> 30 frames a second
     ("qmdesk.vector", "RENDER_THREADS", 2, 1),          # offline map tiles rendered at once
-    ("qmdesk.vector", "CACHE_TILES", 240, 480),         # rendered offline map tiles kept
-    ("qmdesk.tilemap", "MEMORY_TILES", 256, 512),       # downloaded map tiles kept in memory
+    ("qmdesk.vector", "CACHE_BYTES", 0, 48 * 1024 * 1024),      # decoded images per renderer
+    ("qmdesk.vector", "PREPARED_BYTES", 96 * 1024 * 1024, 32 * 1024 * 1024),
+    ("qmdesk.tilemap", "MEMORY_BYTES", 0, 32 * 1024 * 1024),    # raster fallback per map
+    ("qmdesk.tilemap", "TILE_BATCH_MS", 0, 50),                # group tile arrivals within one frame
     ("qmdesk.locate", "SOLVE_BUDGET_S", 0.10, 0.04),    # Recon placing on the screen thread, per second
 )
-GC_THRESHOLD = (5000, 20, 20)    # Python's default is (2000, 10, 10) on 3.13, (700, 10, 10) before
 
 _state = {"device": "", "tuned": False, "applied": False}
 
@@ -71,7 +53,7 @@ def device(screen=None, model_path=MODEL, device_file=None, env=None):
     if marked in NAMES:
         return marked
     model = _text(model_path).lower()
-    if "uconsole" in model or "clockwork" in model:
+    if "uconsole" in model:
         return UCONSOLE
     if screen is None or not model:
         return ""
@@ -113,20 +95,9 @@ def start(prefs=None, screen=None, **found_kw):
     found = device(screen, **found_kw)
     _state["device"] = found
     _state["tuned"] = wanted(found, choice)
-    if _state["tuned"]:
-        apply(True)
+    if _state["tuned"] != _state["applied"]:
+        apply(_state["tuned"])
     return _state["tuned"]
-
-
-def settled():
-    """Once the window is up: what was made at start is left out of every garbage collection from now on, and the
-    collector runs less often. Only in the handheld edition."""
-    if not _state["tuned"]:
-        return False
-    gc.collect()
-    gc.freeze()
-    gc.set_threshold(*GC_THRESHOLD)
-    return True
 
 
 def tuned():
@@ -145,9 +116,7 @@ def name():
 
 def describe():
     """A line for Settings and About."""
-    if _state["tuned"]:
-        return "On%s: maps and animations drawn at 20 to 30 frames a second, so scanning and touch stay quick." % (
-            " for the " + name() if name() else "")
+    state = "On" if tuned() else "Off"
     if name():
-        return "Off on this %s: every animation at full speed." % name()
-    return "Off: every animation at full speed."
+        return "%s · %s" % (name(), state)
+    return "%s." % state

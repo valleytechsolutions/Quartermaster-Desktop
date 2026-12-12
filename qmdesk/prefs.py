@@ -11,6 +11,7 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             "map_engine": "builtin",     # "builtin" (drawn by the app) or "maplibre" (optional, maplibre.py)
             "map_files": [], "keep_awake": True,
             # Look and feel
+            "handheld": "auto",         # Automatic, On or Off, applied before the window opens
             "theme": "default",         # one of theme.ORDER: default, light, dark, wdgwars, tactical, arctic, night
             "sidebar": "auto",          # "auto" (compact under 1100 px), "wide", "narrow" (compact, names kept) or "icons"
             "units": "auto",            # "auto" (from the Wi-Fi country), "metric" or "imperial"

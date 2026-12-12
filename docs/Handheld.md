@@ -1,48 +1,47 @@
-# Handheld edition
+# Handheld mode
 
-The **handheld edition** is Quartermaster Desktop tuned for the HackberryPi CM5 and the ClockworkPi uConsole: a
-Raspberry Pi Compute Module with a small screen that the CPU draws. Nothing is taken out. Every page, tab, alert,
-upload and radio works as on a laptop; what changes is how often the things that only look nicer are drawn, so the
-Compute Module keeps its time for scanning and answers a finger or a key at once.
+Quartermaster Desktop fits the [HackberryPi CM5](HackberryPi.md) square screen and the
+[ClockworkPi uConsole](uConsole.md) widescreen. Both layouts keep the same pages and keyboard shortcuts.
 
-It is called **Handheld mode** in the app (Settings > Display).
+## Choose a mode
 
-## What it changes
+Open **Settings → Display → Handheld mode**. The line below the selector shows the current state.
+A change takes effect the next time you open the app. **Restart now** reopens it immediately.
 
-| | Laptop | Handheld mode |
+- **Automatic** enables the handheld settings on a recognized HackberryPi CM5 or uConsole.
+- **On** enables them on any computer.
+- **Off** uses the desktop rendering settings. Device-specific battery support stays available.
+
+The device installer records your model. Without that record the app checks the board and panel at startup.
+It recognizes a CM5 with a 720 × 720 panel, a CM4 or CM5 with a 1280 × 720 panel in either orientation,
+or a board whose model names the uConsole. A laptop with the same screen size keeps its desktop settings.
+
+To override detection for one launch, set `QMDESK_DEVICE` to `hackberry`, `uconsole` or `none` before
+`quartermaster-desktop`. An explicit **On** or **Off** choice still takes precedence for rendering.
+
+## How the display changes
+
+The built-in map groups incoming tiles into one redraw per 50 ms window. Panning and keyboard input can draw
+immediately. A full repaint also cancels any pending tile redraw. A hidden map schedules no new tile redraws.
+
+| Display setting | Desktop | Handheld |
 | --- | --- | --- |
-| Maps gliding, zooming and following you | 30 frames a second | 20 frames a second |
-| Recon's radar sweep | 30 frames a second | 20 frames a second |
-| Recon's signal bars | 25 steps a second | 15 steps a second |
-| A flicked list gliding on | 60 frames a second | 30 frames a second |
-| The boot animation | 60 frames a second | 30 frames a second |
-| Recon placing devices on the screen thread | up to 100 ms of each second | up to 40 ms of each second |
-| Offline map tiles rendered at once | 2 | 1, so drawing never waits behind both |
-| Offline map tiles kept ready | 240 | 480, so panning back does not render them again |
-| Downloaded map tiles kept in memory | 256 | 512 |
-| Python's garbage collector | as Python sets it | what the app made at start is set aside, and full collections come less often |
+| Map following a moving position | 30 fps | 20 fps |
+| Radar sweep | 30 fps | 20 fps |
+| Signal bars | 25 updates/s | 15 updates/s |
+| Touch scrolling after a flick | 60 fps | 30 fps |
+| Startup animation | 60 fps | 30 fps |
+| Position calculation budget on the UI thread | 100 ms | 40 ms |
+| Drawing threads per tile renderer | 2 | 1 |
+| Rendered images per renderer | 240 tiles | 240 tiles, 48 MiB budget |
+| Prepared source data per renderer | 96 MiB | 32 MiB |
+| Raster fallback per map | 256 tiles | 256 tiles, 32 MiB budget |
 
-Wi-Fi and Bluetooth scanning, logging, alerts and their tones are not slowed down at all.
+The frame rates are targets. At lower rates the animations may look less fluid. A busy view may take longer
+to place all its markers. The cache evicts the least recently used images first and keeps the newest tile even
+if that tile alone exceeds the budget. These limits apply to individual caches, not total app memory.
 
-What you may notice: the map's glide and the radar's sweep are a little less fluid, and with a crowd of devices
-around, Recon takes a few more seconds to place each one on the radar (every one is still placed).
+## Test coverage
 
-## When it is on
-
-- **Automatic** (the default): on for a HackberryPi CM5 or a uConsole, off on every other computer. The device is
-  known from the installer ([hackberry.sh](HackberryPi.md), [uconsole.sh](uConsole.md)), or from the board and the
-  screen: a Compute Module 5 with a 720 x 720 screen is a HackberryPi, a Compute Module 4 or 5 with a 1280 x 720
-  screen is a uConsole.
-- **On**: on any computer, for another small or slow one (a Pi cyberdeck, say).
-- **Off**: everything at full speed, on a handheld too.
-
-The choice comes on when the app opens; **Restart now** under it reopens the app. About shows the device and
-whether Handheld mode is on.
-
-`QMDESK_DEVICE=hackberry`, `QMDESK_DEVICE=uconsole` or `QMDESK_DEVICE=none` before `quartermaster-desktop` overrides
-what the app finds.
-
-## On a laptop
-
-Nothing changes. With Handheld mode off (as it is on every laptop), each value is the one in the left column, the
-same as before the handheld edition existed, and the tests check exactly that.
+The layout tests use simulated 720 × 720 and 1280 × 720 screens, including shorter windows with a desktop
+panel. Hardware checks for touch, trackball, battery reporting and power use remain open on both boards.

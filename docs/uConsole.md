@@ -1,66 +1,47 @@
-# ClockworkPi uConsole (uConsole app)
+# ClockworkPi uConsole
 
-The **uConsole app** is Quartermaster Desktop set up for the ClockworkPi uConsole with a Raspberry Pi Compute Module 4
-or 5: its 5" 1280 x 720 screen, its keyboard and trackball, and its battery. It is the same app as on a laptop, in
-the [handheld edition](Handheld.md): every feature, drawn at a pace the Compute Module keeps up with.
+The uConsole installer sets up Quartermaster Desktop for a CM4 or CM5 running a 64-bit Debian-based system.
+The 1280 × 720 layout shows the main view and controls side by side. The trackball moves the pointer.
 
-## Install: the uConsole app
+## Install or update
 
-On the uConsole, with a **64-bit** system (the ClockworkPi image, a community Raspberry Pi OS or Kali image for the
-uConsole), open a terminal, paste this line and press Enter:
+Open a terminal on the uConsole as your regular user and run the following command.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/uconsole.sh | bash
 ```
 
-It runs the normal [installer](Install.md), then:
+The installer runs the standard setup, records the uConsole as your device and checks whether Linux reports
+a battery. It also enables Bluetooth if needed. It leaves boot configuration alone.
 
-1. Tells the app it is on a uConsole, so it starts in [Handheld mode](Handheld.md) from the first start.
-2. Checks that the battery is there (the uConsole's AXP228 power chip has a driver in the uConsole's own kernels). It
-   then shows in the top bar, with warnings at 20, 10 and 5%, and a running wardrive is saved before it runs flat.
-3. Turns **Bluetooth** on where it is off (as on a fresh Kali).
+Open **Quartermaster Desktop** from the applications menu. Under **Settings → Display**, leave
+[Handheld mode](Handheld.md) on **Automatic**. **About** shows the detected device and active mode.
+Use **Update** for subsequent releases. The installer keeps your saved mode when you run it again.
 
-It never changes how the computer boots. To open the app every time you log in, run it with `QMDESK_AUTOSTART=1`:
+To open the app at login, use the following command.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/uconsole.sh | QMDESK_AUTOSTART=1 bash
 ```
 
-Update with the **Update** button as on any computer, or run the line again. `uninstall.sh` removes the uConsole
-parts too.
+## Keyboard controls
 
-## On the 1280 x 720 screen
-
-- Every page is laid out side by side, as on a laptop, and checked at 1280 x 720 (and 1280 x 690, under a panel) by
-  the same test that checks laptop, portrait and square screens.
-- **M** on the Wardrive page puts the map over the whole screen with the counters on top.
-
-## Keys
-
-| Key | What it does |
+| Key | Action |
 | --- | --- |
-| **Alt+N** / **Alt+P** | The next or the last page of the side bar |
-| **Alt+1** … **Alt+0** | Go to a page |
-| **F5** | Start or stop the wardrive |
-| **F1** | Every shortcut |
-| **M** | Full-screen map on the Wardrive page |
-| **Ctrl+F** | Filter the live list |
+| Alt+N / Alt+P | Next or previous page |
+| Alt+1 through Alt+0 | Jump to a page |
+| F1 | Show shortcuts |
+| F11 | Toggle full screen |
+| M | Expand the Wardrive map |
+| Ctrl+F | Filter the live list |
 
-The trackball moves the pointer, as a mouse does.
+## Device settings
 
-## Radios on a uConsole
+- If the device name is missing, rerun the installer or open the app with `QMDESK_DEVICE=uconsole quartermaster-desktop`.
+- The battery indicator needs a battery reported by Linux under `/sys/class/power_supply`.
+  If it is missing, check the power driver on your uConsole image.
+- For expansion board GPS, select **Settings → GPS → Other port** and enter its serial port.
+  The app preserves an explicit `/dev/ttyS0` selection on the uConsole.
+- A 32-bit user environment requires a 64-bit OS image, even on a 64-bit kernel.
 
-- The Compute Module's own Wi-Fi and Bluetooth scan with no extra hardware. A USB Wi-Fi adapter on an external
-  antenna hears far more.
-- A USB GPS is found by itself. A GPS on an expansion board's serial port: in Settings > GPS choose **Other port...**
-  and type its port (for example `/dev/ttyS0` or `/dev/ttyAMA0`). Turn the board's GPS on first if it has a power
-  switch.
-- An RTL-SDR (USB or on an expansion board) and a USB LoRa radio work as on any computer.
-
-## If something is off
-
-- **The app does not know it is on a uConsole**: start it with `QMDESK_DEVICE=uconsole quartermaster-desktop`, or set
-  Settings > Display > Handheld mode to **On**.
-- **No battery in the top bar**: the system's kernel has no driver for the uConsole's power chip. Use the
-  ClockworkPi image or a community image made for the uConsole.
-- **32-bit system**: the installer stops. Qt 6 for Python only comes for 64-bit ARM.
+The layout tests include 1280 × 690 for desktops with a panel. Physical uConsole testing is still pending.

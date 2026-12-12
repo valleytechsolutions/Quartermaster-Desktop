@@ -36,6 +36,9 @@ fi
 command -v apt-get >/dev/null || fail "this installer needs Raspberry Pi OS, Debian or Kali."
 
 # 1. The right computer and the right system.
+if [ "$(getconf LONG_BIT 2>/dev/null)" = "32" ]; then
+    fail "this installer needs a 64-bit operating system, even when the kernel is 64-bit."
+fi
 arch="$(uname -m)"
 case "$arch" in
     aarch64|arm64) ;;
@@ -64,14 +67,18 @@ if [ -n "$here" ] && [ -f "$here/install.sh" ] && [ -d "$here/qmdesk" ]; then
 else
     say "Downloading Quartermaster Desktop"
     command -v git >/dev/null || sudo apt-get install -y -q git || fail "could not install git."
-    work="$(mktemp -d)"
+    work="$(mktemp -d)" || fail "could not create a download folder."
     git clone -q --depth 1 --branch "$BRANCH" "$REPO" "$work/src" || fail "could not download it from GitHub. Check your connection."
     src="$work/src"
 fi
-# The app knows it is on a HackberryPi from here on, before its screen is even up.
-mkdir -p "$CONF"
-echo hackberry > "$CONF/device"
 bash "$src/install.sh" || exit 1
+# Keep an existing device selection intact if installation fails.
+mkdir -p "$CONF" || fail "could not create $CONF."
+marker="$(mktemp "$CONF/.device.XXXXXX")" || fail "could not create a device file in $CONF."
+if ! echo hackberry > "$marker" || ! mv -fT "$marker" "$CONF/device"; then
+    rm -f "$marker"
+    fail "could not save $CONF/device."
+fi
 
 relogin=0
 me="$(id -un)"
@@ -132,7 +139,7 @@ if [ "${QMDESK_AUTOSTART:-0}" = "1" ]; then
 fi
 
 say "The Hackberry app is ready"
-note "Open Quartermaster Desktop from the apps menu. Every page is laid out for the square screen, in Handheld mode."
+note "Open Quartermaster Desktop from the apps menu. Check Handheld mode in Settings > Display."
 note "Keys: Alt+N and Alt+P go to the next and the last page, F5 starts the wardrive, F1 shows every shortcut."
 note "Caps Lock turns the trackpad into a scroll wheel for the lists and the map."
 note "Wi-Fi: the CM5's own Wi-Fi scans, but a USB Wi-Fi adapter on an external antenna hears much more."

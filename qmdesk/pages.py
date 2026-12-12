@@ -1240,8 +1240,8 @@ def system_text(ctl, plain=False):
         parts.insert(3, ("Device", edition.name()))
     elif hackberry.detect() or hackberry.is_cm5():
         parts.insert(3, ("Device", hackberry.NAME if hackberry.detect() else "Raspberry Pi Compute Module 5"))
-    if edition.tuned():
-        parts.insert(4 if edition.name() else 3, ("Handheld mode", "on"))
+    if edition.name() or edition.tuned():
+        parts.insert(4 if edition.name() else 3, ("Handheld mode", "on" if edition.tuned() else "off"))
     sep = "\n" if plain else "  ·  "
     return sep.join("%s %s" % (k, v) for k, v in parts if v)
 

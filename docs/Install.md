@@ -5,7 +5,8 @@ Armbian, Fedora (44 and later) and Arch (with Omarchy, EndeavourOS, Manjaro, Cac
 N100 and up) and 64-bit ARM (Raspberry Pi 4 and 5, most Armbian boards). The same line installs it on all of them: it
 uses `apt` on the Debian family, `dnf` on Fedora and `pacman` on Arch.
 
-On a **HackberryPi CM5**, use the [Hackberry app](HackberryPi.md) line instead.
+On a handheld, choose the [HackberryPi CM5 installer](HackberryPi.md) or the
+[ClockworkPi uConsole installer](uConsole.md). Both select [Handheld mode](Handheld.md) automatically by default.
 
 ## Windows 10 and 11
 

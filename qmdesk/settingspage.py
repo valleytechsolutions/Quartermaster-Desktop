@@ -572,9 +572,8 @@ class SettingsPage(Page):
         # The handheld edition (edition.py): on by itself on a HackberryPi CM5 or a uConsole.
         from . import edition
         g.addWidget(label("Handheld mode", None, 10.5, QFont.Weight.DemiBold), 5, 0)
-        g.addWidget(label("For the HackberryPi CM5, the uConsole and other small computers: every page and feature "
-                          "stays, and the maps and animations are drawn at 20 to 30 frames a second, so scanning and "
-                          "touch stay quick. Automatic turns it on for those two. It comes on when the app opens.",
+        g.addWidget(label("Automatic reduces map redraws and animation rates on the HackberryPi CM5 and uConsole. "
+                          "Choose On or Off to override it. Changes take effect at startup.",
                           "help", 9, wrap=True), 5, 1)
         self.handheld_box = QComboBox()
         for key, text in edition.CHOICES:
@@ -597,8 +596,14 @@ class SettingsPage(Page):
     def _handheld(self, _index):
         from . import edition
         choice = self.handheld_box.currentData()
-        self.ctl.prefs.set("handheld", choice)
-        now = edition.wanted(edition.device(), choice)
+        prefs = self.ctl.prefs
+        previous = prefs.get("handheld", "auto")
+        if not prefs.set("handheld", choice):
+            prefs["handheld"] = previous
+            self.handheld_box.setCurrentIndex(max(0, self.handheld_box.findData(previous)))
+            self.handheld_state.setText("Could not save Handheld mode. Check your settings folder and try again.")
+            return
+        now = edition.wanted(edition.device_name(), choice)
         if now == edition.tuned():
             self.handheld_state.setText(edition.describe())
             self.b_handheld.hide()

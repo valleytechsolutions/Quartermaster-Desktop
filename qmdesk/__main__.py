@@ -55,7 +55,8 @@ def main(argv=None):
     # Qt's web engine, for the optional MapLibre map engine, has to be loaded before the QApplication is made.
     from . import maplibre
     from .prefs import Prefs
-    maplibre.prepare(Prefs())
+    prefs = Prefs()
+    maplibre.prepare(prefs)
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Quartermaster Desktop")
@@ -70,7 +71,7 @@ def main(argv=None):
     from . import edition
     screen = app.primaryScreen()
     size = screen.size() if screen is not None else None
-    edition.start(Prefs(), (size.width(), size.height()) if size is not None else None)
+    edition.start(prefs, (size.width(), size.height()) if size is not None else None)
 
     stopped = threading.Event()
     from quartermaster import hardware
@@ -113,9 +114,6 @@ def main(argv=None):
         window.show()
     else:
         window.showFullScreen()
-    if edition.tuned():
-        from PySide6.QtCore import QTimer
-        QTimer.singleShot(10000, edition.settled)      # once every page is built and the first scan is under way
     # Ctrl+C in the terminal closes the window properly, so a running wardrive saves its log.
     signal.signal(signal.SIGINT, lambda *_: window.close())
     signal.signal(signal.SIGTERM, lambda *_: window.close())

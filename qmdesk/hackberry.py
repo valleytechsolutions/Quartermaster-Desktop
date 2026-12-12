@@ -41,18 +41,8 @@ def is_cm5(model_path=MODEL):
 
 def detect(screen=None, model_path=MODEL, device_file=None, env=None):
     """True on a HackberryPi CM5. screen is the (width, height) of the display, when known."""
-    env = os.environ if env is None else env
-    forced = env.get("QMDESK_DEVICE", "").strip().lower()
-    if forced:
-        return forced == "hackberry"
-    if _text(device_file or DEVICE_FILE).lower() == "hackberry":
-        return True
-    if not is_cm5(model_path):
-        return False
-    if screen is None:
-        return False
-    w, h = screen
-    return sorted((w, h)) == sorted(SCREEN)
+    from . import edition
+    return edition.device(screen, model_path, device_file or DEVICE_FILE, env) == edition.HACKBERRY
 
 
 def _word(fd, register):

@@ -1,14 +1,12 @@
 # HackberryPi CM5 (Hackberry app)
 
-The **Hackberry app** is Quartermaster Desktop set up for the HackberryPi CM5: the Raspberry Pi Compute Module 5
-handheld with a 4" 720 x 720 touch screen, a BlackBerry keyboard with a trackpad, and a 5000 mAh battery. It is the
-same app as on a laptop, with every page laid out for the small square screen, in the
-[handheld edition](Handheld.md): every feature, drawn at a pace the CM5 keeps up with.
+The [handheld edition](Handheld.md) fits the HackberryPi CM5’s 720 × 720 touchscreen.
+The compact layout stacks panels vertically and leaves room for the BlackBerry keyboard shortcuts.
 
 <img src="screenshots/hackberry-wardrive.png" width="360" alt="The Wardrive page on the HackberryPi's 720 x 720 screen">
 <img src="screenshots/hackberry-recon.png" width="360" alt="The Recon page on the HackberryPi's 720 x 720 screen">
 
-## Install: the Hackberry app
+## Install the Hackberry app
 
 On the HackberryPi, with the **64-bit** Raspberry Pi OS, Debian or Kali, open a terminal, paste this line and press
 Enter:
@@ -38,8 +36,8 @@ parts too.
 
 ## On the square screen
 
-- Every page stacks its parts as on a portrait screen: the map or radar on top, the lists under it. The side bar is
-  folded to icons and the header keeps to one row.
+- Every page stacks its parts as on a portrait screen: the map or radar on top, the lists under it. The sidebar uses a
+  compact layout and the header keeps to one row.
 - The counters on Wardrive, Recon and the other pages sit in one slim row, so the map and the radar get the height.
 - **M** on the Wardrive page puts the map over the whole screen with the counters on top.
 - Every page is checked at 720 x 720 by the same test that checks portrait and laptop screens.

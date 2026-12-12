@@ -41,6 +41,8 @@ def threat_color(device):
 RANGES = (25, 50, 100, 200, 400)
 PING_SHARE = 0.3        # the share of a turn over which a flagged device's ping fades
 RANGE_HOLD_S = 4.0      # seconds everything must stay closer before the scope zooms back in
+SWEEP_FRAME_MS = 33      # the radar's sweep turns a step this often while Recon scans
+BAR_FRAME_MS = 40        # signal bars glide to a new level a step this often
 SWEEP_SPAN = 37          # degrees of the sweep's glow drawn: its gradient fades out over the first 36
 # What the radar can be kept to: everything, the flagged devices alone, or one radio.
 FILTERS = (("all", "All"), ("flagged", "Flagged"), ("wifi", "Wi-Fi"), ("ble", "BT"))
@@ -188,7 +190,7 @@ class SignalList(QListWidget):
         self.setResizeMode(QListWidget.ResizeMode.Adjust)
         # The glide runs only while a bar still has somewhere to go and the list is in view: nothing ticks at rest.
         self.timer = QTimer(self)
-        self.timer.setInterval(40)
+        self.timer.setInterval(BAR_FRAME_MS)
         self.timer.timeout.connect(self._glide)
 
     def set_level(self, key, level):
@@ -336,7 +338,7 @@ class Radar(QWidget):
         self._items_gen = 0
         # The sweep turns only while Recon scans and the scope is in view: nothing ticks at rest.
         self.timer = QTimer(self)
-        self.timer.setInterval(33)
+        self.timer.setInterval(SWEEP_FRAME_MS)
         self.timer.timeout.connect(self._turn)
 
     @property

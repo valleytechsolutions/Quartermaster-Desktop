@@ -5,7 +5,6 @@ No browser engine is needed, so it runs well on small x86 and ARM laptops. Tiles
 once works offline afterwards. The tile server can be changed, as the OpenStreetMap tile policy asks heavy users to.
 """
 
-from collections import OrderedDict
 import math
 import os
 from pathlib import Path
@@ -21,6 +20,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QAbstractSpinBo
 
 from . import fastpath, theme
 from .paths import CACHE as CACHE_ROOT
+from .tilecache import TileCache
 
 TILE = 256
 MIN_ZOOM, MAX_ZOOM = 2, 19
@@ -30,6 +30,8 @@ MILES = False                     # the window keeps this to the app's distance 
 USER_AGENT = "QuartermasterDesktop/0.1 (+https://github.com/valleytechsolutions/Quartermaster)"
 CACHE = CACHE_ROOT / "tiles"
 MEMORY_TILES = 256
+MEMORY_BYTES = 0         # additional limit on handhelds
+TILE_BATCH_MS = 0        # desktop maps update as soon as a tile arrives
 # Where map pictures come from: "auto" (offline region files first, then the tile server), "offline" (never the
 # network) or "online". Shared by every map; Settings changes it.
 SOURCE = {"mode": os.environ.get("QMDESK_MAP_SOURCE", "auto")}
@@ -174,7 +176,7 @@ class TileMap(QWidget):
         self.wars_legend = True   # the key of who holds what, in the map's bottom left corner
         self.wars_pick = None     # a tapped cell, drawn with a bright edge
         self.show_route = True
-        self._tiles = OrderedDict()
+        self._tiles = TileCache(MEMORY_TILES, MEMORY_BYTES)
         self._pending = set()
         self._failed = set()
         self._absent = {}           # tile: when it was last found missing on disk
@@ -220,9 +222,17 @@ class TileMap(QWidget):
         self._gesture_end.setSingleShot(True)
         self._gesture_end.setInterval(250)
         self._gesture_end.timeout.connect(lambda: self.settle(self._gesture_at))
-        renderer().ready.connect(self.update)
+        # Many tiles may arrive in one frame. Only delay background tile notifications, never a touch or key.
+        self._tile_timer = None
+        if TILE_BATCH_MS:
+            self._tile_timer = QTimer(self)
+            self._tile_timer.setInterval(TILE_BATCH_MS)
+            self._tile_timer.setSingleShot(True)
+            self._tile_timer.timeout.connect(self.update)
+        redraw = self._tile_ready if self._tile_timer is not None else self.update
+        renderer().ready.connect(redraw)
         if self.online and online_renderer() is not None:
-            online_renderer().ready.connect(self.update)
+            online_renderer().ready.connect(redraw)
         # Use the proxy the system or the environment sets, as browsers on the same computer do.
         QNetworkProxyFactory.setUseSystemConfiguration(True)
         self._net = QNetworkAccessManager(self) if self.online else None
@@ -487,7 +497,6 @@ class TileMap(QWidget):
                 return drawn
         image = self._tiles.get(key)
         if image is not None:
-            self._tiles.move_to_end(key)
             return image
         image = self._disk_tile(key)
         if image is not None:
@@ -524,9 +533,14 @@ class TileMap(QWidget):
         return 2.0 if self.devicePixelRatioF() > 1.2 else 1.0
 
     def _keep(self, key, image):
-        self._tiles[key] = image
-        while len(self._tiles) > MEMORY_TILES:
-            self._tiles.popitem(last=False)
+        self._tiles.keep(key, image)
+
+    def _tile_ready(self):
+        if self._tile_timer is None:
+            self.update()
+        elif self.isVisible() and not self._tile_timer.isActive():
+            # Do not restart the timer on later arrivals. A continuous stream must still paint.
+            self._tile_timer.start()
 
     def _arrived(self, reply):
         key = reply.request().attribute(QNetworkRequest.Attribute.User)
@@ -550,10 +564,13 @@ class TileMap(QWidget):
         except OSError:
             pass
         self._keep(key, image)
-        self.update()
+        self._tile_ready()
 
     # Drawing
     def paintEvent(self, event):
+        if (self._tile_timer is not None and self._tile_timer.isActive()
+                and event.rect() == self.rect() and event.region().rectCount() == 1):
+            self._tile_timer.stop()    # a full redraw from a pan or glide already includes the waiting tiles
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         self._vector_shown = False

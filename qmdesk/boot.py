@@ -15,6 +15,7 @@ ASSETS = Path(__file__).resolve().parent / "assets"
 SECONDS = 3.6
 STEP = 0.05         # the most one frame moves the animation on, so a busy start pauses it and never skips any of it
 NO_SKIP = 0.8       # seconds after it shows when a click or key can skip it: not the click that opened the app
+FRAME_MS = 16       # one frame of the animation (the handheld edition, edition.py, plays it at 30 a second)
 WAIT = 5.0          # starts anyway if the window manager never says the window is on screen
 # When the sweep reaches each mark, as a share of the animation, and where it sits on the scope (degrees).
 MARKS = (("bwm-logo.png", 0.18, 215), ("icon.png", 0.34, 0), ("vts-logo.png", 0.50, 145))
@@ -60,7 +61,7 @@ class BootScreen(QWidget):
         self.show()
         self.setFocus()
         self.waited.start()
-        self.timer.start(16)
+        self.timer.start(FRAME_MS)
 
     def on_screen(self):
         handle = self.window().windowHandle()

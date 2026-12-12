@@ -26,14 +26,24 @@ desktop. Log out and back in once if it says so, so the app can use your radios,
 
 ### Hackberry app (HackberryPi CM5)
 
-On a HackberryPi CM5 with the 64-bit Raspberry Pi OS, Debian or Kali, use this line instead. It installs the same
-app laid out for the 720 x 720 screen, with the battery gauge and the BlackBerry keyboard set up:
+On 64-bit Raspberry Pi OS, Debian or Kali, use the [HackberryPi installer](docs/HackberryPi.md).
+It sets up the 720 × 720 layout, BlackBerry keyboard shortcuts and battery gauge.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/hackberry.sh | bash
 ```
 
-More in the [HackberryPi page of the wiki](docs/HackberryPi.md).
+### uConsole app (ClockworkPi uConsole)
+
+Use the [uConsole installer](docs/uConsole.md) for a CM4 or CM5 with a 64-bit Debian-based system.
+The 1280 × 720 layout keeps controls alongside the main view.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/uconsole.sh | bash
+```
+
+Both installers select [Handheld mode](docs/Handheld.md) automatically on a fresh install.
+The app groups map redraws and limits image memory. You can change the mode in **Settings → Display**.
 
 ## Update
 

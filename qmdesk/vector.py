@@ -22,9 +22,11 @@ from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 
 from . import fastpath, theme
+from .tilecache import TileCache
 
 TILE = 256
 CACHE_TILES = 240
+CACHE_BYTES = 0                      # handheld mode also limits decoded image memory
 RENDER_THREADS = 2
 PREPARED_TILES = 32                   # source tiles kept ready to draw from
 PREPARED_BYTES = 96 * 1024 * 1024     # and at most this much memory for them
@@ -1146,7 +1148,7 @@ class TileRenderer(QObject):
     def __init__(self, library):
         super().__init__()
         self.library = library
-        self._cache = OrderedDict()
+        self._cache = TileCache(CACHE_TILES, CACHE_BYTES)
         self._prepared = OrderedDict()      # (file, z, x, y) of a source tile -> Prepared, the newest last
         self._prepared_bytes = 0
         self._preparing = {}                # (file, z, x, y) -> an Event while one thread prepares it
@@ -1167,10 +1169,7 @@ class TileRenderer(QObject):
 
     def cached(self, key):
         with self._lock:
-            image = self._cache.get(key)
-            if image is not None:
-                self._cache.move_to_end(key)
-            return image
+            return self._cache.get(key)
 
     def get(self, z, x, y, scale=1.0):
         key = (z, x, y, scale)
@@ -1216,9 +1215,7 @@ class TileRenderer(QObject):
                 if generation == self._generation:
                     self._queued.discard(key)
                     if not image.isNull():
-                        self._cache[key] = image
-                        while len(self._cache) > CACHE_TILES:
-                            self._cache.popitem(last=False)
+                        self._cache.keep(key, image)
             if not image.isNull():
                 self.ready.emit()
 

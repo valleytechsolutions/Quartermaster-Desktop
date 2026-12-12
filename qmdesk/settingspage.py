@@ -569,8 +569,52 @@ class SettingsPage(Page):
         self.touch_box.setCurrentIndex(max(0, self.touch_box.findData(self.ctl.prefs.get("touch_drag", "touch"))))
         self.touch_box.activated.connect(self._touch_drag)
         g.addWidget(self.touch_box, 4, 2)
+        # The handheld edition (edition.py): on by itself on a HackberryPi CM5 or a uConsole.
+        from . import edition
+        g.addWidget(label("Handheld mode", None, 10.5, QFont.Weight.DemiBold), 5, 0)
+        g.addWidget(label("Automatic reduces map redraws and animation rates on the HackberryPi CM5 and uConsole. "
+                          "Choose On or Off to override it. Changes take effect at startup.",
+                          "help", 9, wrap=True), 5, 1)
+        self.handheld_box = QComboBox()
+        for key, text in edition.CHOICES:
+            self.handheld_box.addItem(text, key)
+        self.handheld_box.setCurrentIndex(max(0, self.handheld_box.findData(self.ctl.prefs.get("handheld", "auto"))))
+        self.handheld_box.activated.connect(self._handheld)
+        g.addWidget(self.handheld_box, 5, 2)
+        handheld_row = QHBoxLayout()
+        self.handheld_state = label(edition.describe(), "muted", 9.5, wrap=True)
+        handheld_row.addWidget(self.handheld_state, 1)
+        self.b_handheld = button("Restart now", None, self._handheld_restart)
+        self.b_handheld.hide()
+        handheld_row.addWidget(self.b_handheld, 0, Qt.AlignmentFlag.AlignTop)
+        holder = QWidget()
+        holder.setLayout(handheld_row)
+        g.addWidget(holder, 6, 1, 1, 2)
         self._rot_hooked = False
         return box
+
+    def _handheld(self, _index):
+        from . import edition
+        choice = self.handheld_box.currentData()
+        prefs = self.ctl.prefs
+        previous = prefs.get("handheld", "auto")
+        if not prefs.set("handheld", choice):
+            prefs["handheld"] = previous
+            self.handheld_box.setCurrentIndex(max(0, self.handheld_box.findData(previous)))
+            self.handheld_state.setText("Could not save Handheld mode. Check your settings folder and try again.")
+            return
+        now = edition.wanted(edition.device_name(), choice)
+        if now == edition.tuned():
+            self.handheld_state.setText(edition.describe())
+            self.b_handheld.hide()
+        else:
+            self.handheld_state.setText("Handheld mode turns %s when the app opens again." % ("on" if now else "off"))
+            self.b_handheld.show()
+
+    def _handheld_restart(self):
+        window = self.window()
+        if hasattr(window, "reopen"):
+            window.reopen()
 
     def _touch_drag(self, _index):
         self.ctl.prefs.set("touch_drag", self.touch_box.currentData())

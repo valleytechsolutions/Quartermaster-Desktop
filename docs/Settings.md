@@ -62,6 +62,11 @@ seconds if nobody answers. See [Screen rotation](Screen-rotation.md).
 stops under a touch; a tap is a click. A finger on a map moves the map. If dragging with a finger still selects
 instead of scrolling, your touch screen reaches Linux as a mouse: pick **Finger or mouse**.
 
+**Handheld mode** groups map redraws, limits map image memory and reduces animation rates.
+**Automatic** enables it on a HackberryPi CM5 or ClockworkPi uConsole. Select **On** or **Off** to override
+detection on any computer. Use **Restart now** or reopen the app later to apply the change.
+See [Handheld mode](Handheld.md) for the display and memory settings.
+
 ## Appearance
 
 Eight themes (Dark, Light, BWM, WDGWars and four more), each shown as a small picture of the app in its colours.

@@ -12,7 +12,6 @@ until the call a drawing thread is in returns. A view tile is therefore drawn in
 strip by strip, rather than a few long ones: the window is kept waiting for milliseconds, not tenths of a second.
 """
 
-from collections import OrderedDict
 import math
 import struct
 import threading
@@ -1149,8 +1148,7 @@ class TileRenderer(QObject):
         super().__init__()
         self.library = library
         self._cache = TileCache(CACHE_TILES, CACHE_BYTES)
-        self._prepared = OrderedDict()      # (file, z, x, y) of a source tile -> Prepared, the newest last
-        self._prepared_bytes = 0
+        self._prepared = TileCache(PREPARED_TILES, PREPARED_BYTES)
         self._preparing = {}                # (file, z, x, y) -> an Event while one thread prepares it
         self._generation = 0                # goes up on clear(): what was started before is not kept
         self._queue = []
@@ -1166,6 +1164,10 @@ class TileRenderer(QObject):
 
     def covers(self, z, x, y):
         return self.library.pick(z, x, y) is not None
+
+    @property
+    def _prepared_bytes(self):
+        return self._prepared.used
 
     def cached(self, key):
         with self._lock:
@@ -1195,7 +1197,6 @@ class TileRenderer(QObject):
         with self._lock:
             self._cache.clear()
             self._prepared.clear()
-            self._prepared_bytes = 0
             self._queue.clear()
             self._queued.clear()
             self._generation += 1
@@ -1231,7 +1232,6 @@ class TileRenderer(QObject):
                     return None
                 tile = self._prepared.get(key)
                 if tile is not None:
-                    self._prepared.move_to_end(key)
                     return tile
                 busy = self._preparing.get(key)
                 if busy is None:
@@ -1248,12 +1248,9 @@ class TileRenderer(QObject):
             with self._lock:
                 del self._preparing[key]
                 if tile is not None and generation == self._generation:
-                    self._prepared[key] = tile
-                    self._prepared_bytes += tile.nbytes
-                    while len(self._prepared) > 1 and (len(self._prepared) > PREPARED_TILES
-                                                       or self._prepared_bytes > PREPARED_BYTES):
-                        _, old = self._prepared.popitem(last=False)
-                        self._prepared_bytes -= old.nbytes
+                    self._prepared.count = PREPARED_TILES
+                    self._prepared.max_bytes = PREPARED_BYTES
+                    self._prepared.keep(key, tile, tile.nbytes)
             busy.set()
         return tile
 

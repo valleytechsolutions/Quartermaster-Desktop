@@ -1,10 +1,11 @@
 """The Analyze page: everything a finished wardrive found, as a report you can read in a minute and dig into for an
 hour. The route driven, what was where, security, the most seen networks, vendors, and every alert on the map.
 
-Opens the app's own logs (the newest drive by default), any WiGLE CSV from another device, or every log at once.
+Shows one drive report at a time. The Alerts map can still show alerts across the whole library.
 """
 
 from pathlib import Path
+from types import SimpleNamespace
 import html
 import threading
 import time
@@ -21,9 +22,9 @@ from .charts import (Bars, Columns, Curve, GradeBadge, Ring, RouteSketch, Timeli
                      security_color)
 from .oui import RANDOM, UNKNOWN, VENDORS
 from .tilemap import TileMap
-from .widgets import Page, Reflow, button, card, filling, fmt_time, label
+from .widgets import BackgroundRead, Page, Reflow, WorkerInbox, button, card, filling, fmt_time, label
 
-LATEST, EVERY, EVER = "latest", "every", "ever"   # the newest drive, every drive of this computer, every log ever
+LATEST = "latest"
 COLOR_MODES = ("Band", "Security", "Signal")
 FINDING_COLORS = theme.Tokens({"bad": "RED", "warn": "AMBER", "ok": "GREEN", "info": "BLUE"})
 FINDING_MARKS = {"bad": "▲", "warn": "●", "ok": "✓", "info": "•"}
@@ -177,14 +178,49 @@ class DeviceModel(QAbstractTableModel):
     COLUMNS = ("Type", "Name", "Address", "Vendor", "Security", "Ch", "Band", "Best", "Seen", "First", "Last",
                "Heard over")
 
+    # Compute each sort key once per device instead of crossing the Qt/Python boundary per comparison.
+    KEYS = (lambda d: d.kind, lambda d: (d.name or "").lower(), lambda d: d.mac, lambda d: d.vendor,
+            lambda d: d.security, lambda d: d.channel or 0, lambda d: d.band,
+            lambda d: d.best if d.best is not None else -999, lambda d: d.count, lambda d: d.first or 0,
+            lambda d: d.last or 0, lambda d: d.spread)
+    DISPLAY = (lambda d: analysis.KIND_NAMES.get(d.kind, d.kind),
+               lambda d: d.name or ("(hidden)" if d.kind == WIFI else "—"), lambda d: d.mac, lambda d: d.vendor,
+               lambda d: d.security, lambda d: str(d.channel or ""), lambda d: ("%s GHz" % d.band) if d.band else "",
+               lambda d: "%d dBm" % d.best if d.best is not None else "", lambda d: "%d×" % d.count,
+               lambda d: when(d.first), lambda d: when(d.last), lambda d: metres(d.spread) if d.spread >= 50 else "")
+
     def __init__(self):
         super().__init__()
         self.rows = []
+        self.order = (8, True)
 
     def set_rows(self, devices):
+        column, descending = self.order
+        rows = sorted(devices, key=self.KEYS[column], reverse=descending)
         self.beginResetModel()
-        self.rows = devices
+        self.rows = rows
         self.endResetModel()
+
+    def sort(self, column, order=Qt.SortOrder.AscendingOrder):
+        descending = order == Qt.SortOrder.DescendingOrder
+        if column < 0:
+            column, descending = 8, True
+        if self.order == (column, descending):
+            return
+        self.order = column, descending
+        if not self.rows:
+            return
+        self.layoutAboutToBeChanged.emit()
+        old = self.persistentIndexList()
+        selected = {id(self.rows[index.row()]): None for index in old}
+        keys = [(id(self.rows[index.row()]), index.column()) for index in old]
+        self.rows.sort(key=self.KEYS[column], reverse=descending)
+        if old:
+            for row, device in enumerate(self.rows):
+                if id(device) in selected:
+                    selected[id(device)] = row
+            self.changePersistentIndexList(old, [self.index(selected[key], col) for key, col in keys])
+        self.layoutChanged.emit()
 
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.rows)
@@ -201,14 +237,9 @@ class DeviceModel(QAbstractTableModel):
         d = self.rows[index.row()]
         col = index.column()
         if role == Qt.ItemDataRole.DisplayRole:
-            return (analysis.KIND_NAMES.get(d.kind, d.kind),
-                    d.name or ("(hidden)" if d.kind == WIFI else "—"), d.mac, d.vendor, d.security,
-                    str(d.channel or ""), ("%s GHz" % d.band) if d.band else "",
-                    "%d dBm" % d.best if d.best is not None else "", "%d×" % d.count, when(d.first), when(d.last),
-                    metres(d.spread) if d.spread >= 50 else "")[col]
+            return self.DISPLAY[col](d)
         if role == Qt.ItemDataRole.UserRole:
-            return (d.kind, (d.name or "").lower(), d.mac, d.vendor, d.security, d.channel or 0, d.band,
-                    d.best if d.best is not None else -999, d.count, d.first or 0, d.last or 0, d.spread)[col]
+            return self.KEYS[col](d)
         if role == Qt.ItemDataRole.ForegroundRole:
             if col == 0:
                 return QColor(theme.device_color(d.kind, d.band))
@@ -234,13 +265,17 @@ class DeviceModel(QAbstractTableModel):
 class SortProxy(QSortFilterProxyModel):
     def __init__(self):
         super().__init__()
+        self.query = ""
         self.kinds = None
         self.flagged = False
         self.name_kind = None
 
-    def lessThan(self, left, right):
-        return (self.sourceModel().data(left, Qt.ItemDataRole.UserRole) <
-                self.sourceModel().data(right, Qt.ItemDataRole.UserRole))
+    def sort(self, column, order=Qt.SortOrder.AscendingOrder):
+        self.sourceModel().sort(column, order)
+
+    def setFilterFixedString(self, text):
+        self.query = text.lower()
+        super().setFilterFixedString(text)
 
     def filterAcceptsRow(self, row, parent):
         d = self.sourceModel().rows[row]
@@ -251,10 +286,9 @@ class SortProxy(QSortFilterProxyModel):
         if self.flagged and not (d.detection or d.travelled or d.security in ("Open", "WEP", "WPA")
                                  or d.flags.get("wps")):
             return False
-        text = self.filterRegularExpression().pattern()
+        text = self.query
         if not text:
             return True
-        text = text.lower()
         return any(text in (s or "").lower() for s in (d.name, d.mac, d.vendor, d.security, d.auth))
 
 
@@ -484,12 +518,6 @@ def section(title, widget=None, hint=""):
     return box, lay
 
 
-def retitle(box, title):
-    """A section() card's title, changed."""
-    head = box.layout().itemAt(0).layout()
-    head.itemAt(0).widget().setText(title.upper())
-
-
 def fit_table(t, max_rows=12):
     """Tall enough for its rows, up to max_rows; the rest scroll inside it."""
     rows = max(3, min(max_rows, t.rowCount()))
@@ -511,27 +539,37 @@ def scroller(inner):
     return area
 
 
+def overview_data(report):
+    """Compute the small chart inputs and counters in the reader, before the Qt handoff."""
+    if report is None or not report.devices:
+        return None
+    return SimpleNamespace(summary=report.summary(), findings=report.findings(), grade=report.grade(),
+                           security=report.security(), bands=report.bands(), discovery=report.discovery(),
+                           spread=report.signal_spread(), days=report.days() if report.duration > 86400 else 1)
+
+
 class AnalyzePage(Page):
     title = "Analyze"
-    loaded = Signal(object, object)   # report, error
-    working = Signal(str)             # what a long read is doing now
-    imported = Signal(object, str)    # paths, error: files opened here that had to be imported first
-    vendors_ready = Signal(str)
 
     def __init__(self, ctl, parent=None):
         super().__init__(ctl, parent)
         self.report = None
+        self._filled = set()
+        self._overview = None
         self.choice = LATEST
         self.extra = []                # files opened from elsewhere
         self._files_sig = None
+        self._latest = None
+        self._listing = BackgroundRead(self)
+        self._next_check = 0.0
+        self._listing.ready.connect(self._update_picker)
         self._loading = False
         self._pending = None
         self._loaded_sig = None
         self.color_mode = "Band"
-        self.loaded.connect(self._loaded)
-        self.working.connect(self._working)
-        self.imported.connect(self._imported)
-        self.vendors_ready.connect(self._vendors_done)
+        self._result = WorkerInbox(self, self._loaded)
+        self._imports = WorkerInbox(self, self._import_result)
+        self._vendors = WorkerInbox(self, self._vendors_done)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 12)
@@ -546,10 +584,6 @@ class AnalyzePage(Page):
         self.picker.setMaximumWidth(420)
         self.picker.activated.connect(self._picked_log)
         bar.addWidget(self.picker, 1)
-        self.b_ever = button("All logs", None, self.analyze_everything)
-        self.b_ever.setToolTip("Analyze every log ever saved: this computer's drives and every imported log, "
-                               "from every device, together")
-        bar.addWidget(self.b_ever)
         self.b_open_file = button("Open file…", None, self.open_files)
         self.b_open_file.setToolTip("Analyze a log from anywhere: WiGLE CSV, Kismet, NetStumbler, GPX, KML, a "
                                     "Biscuit backup … (other formats are imported into your logs first)")
@@ -971,10 +1005,6 @@ class AnalyzePage(Page):
         return w
 
     # Loading
-    def wifi_logs(self):
-        """This computer's own Wi-Fi logs (imported ones are in every_log())."""
-        return [f for f in self.ctl.log_files(imported=False) if f["kind"] == "Wi-Fi + BT"]
-
     def in_library(self, path):
         """True for a log already in this computer's library: its own logs folder or the imported ones."""
         try:
@@ -984,22 +1014,27 @@ class AnalyzePage(Page):
         own = Path(self.ctl.logs_dir).resolve()
         return where == own or where == own / "imported"
 
-    def imported_logs(self):
-        return self.ctl.imported_files() if hasattr(self.ctl, "imported_files") else []
-
-    def analyze_everything(self):
-        """Every log ever saved, this computer's and every imported one, as one report."""
-        self.choice = EVER
-        self._files_sig = None
-        self._fill_picker()
-        self.load(force=True)
-
-    def _fill_picker(self):
-        files = self.wifi_logs()
-        imported = self.imported_logs()
-        sig = [(f["name"], f["size"]) for f in files] + [str(p) for p in self.extra] + [f["name"] for f in imported]
+    def _fill_picker(self, opened=(), logs=None):
+        if logs is None:
+            self._listing.discard = True
+            logs = self.ctl.log_files()
+        logs = [f for f in logs if f["kind"] == "Wi-Fi + BT"]
+        files = [f for f in logs if f.get("imported") is None]
+        imported = sorted((f for f in logs if f.get("imported") is not None),
+                          key=lambda f: f["mtime"], reverse=True)
+        known = {f["path"] for f in logs} if opened else set()
+        for path in opened:
+            if path not in known and path not in self.extra:
+                self.extra.append(path)
+        latest = next((f for f in files if not f["active"]), None)
+        if latest is None:
+            latest = files[0] if files else imported[0] if imported else None
+        self._latest = latest["path"] if latest else None
+        # File growth can change the report without changing any of the picker labels.
+        sig = ([(f["path"], f["active"]) for f in files],
+               [(f["path"], f["imported"]) for f in imported], list(self.extra))
         if sig == self._files_sig:
-            return False
+            return
         self._files_sig = sig
         self.picker.blockSignals(True)
         self.picker.clear()
@@ -1012,7 +1047,7 @@ class AnalyzePage(Page):
                 stamp = name
             self.picker.addItem("%s%s" % (stamp, "  (recording)" if f["active"] else ""), str(f["path"]))
         # Imported drives, newest first, each on its own: a friend's drive or one from the Biscuit can be read alone.
-        for f in sorted(imported, key=lambda f: f["mtime"], reverse=True):
+        for f in imported:
             m = f.get("imported") or {}
             when = time.strftime("%a %d %b %Y, %H:%M", time.localtime(m["start"])) if m.get("start") else f["name"]
             source = m.get("device") or m.get("app") or m.get("format") or "another device"
@@ -1020,29 +1055,15 @@ class AnalyzePage(Page):
             self.picker.setItemData(self.picker.count() - 1, "Imported from %s" % source, Qt.ItemDataRole.ToolTipRole)
         for p in self.extra:
             self.picker.addItem("%s  (opened)" % Path(p).name, str(p))
-        if len(files) > 1:
-            self.picker.addItem("Every drive together (%d logs)" % len(files), EVERY)
-        if imported or len(files) > 1:
-            self.picker.addItem("Every log ever saved (%d)" % (len(files) + len(imported)), EVER)
-            self.picker.setItemData(self.picker.count() - 1, "%d from this computer, %d imported from other devices"
-                                    % (len(files), len(imported)), Qt.ItemDataRole.ToolTipRole)
         index = self.picker.findData(self.choice)
+        if index < 0:
+            self.choice = LATEST
         self.picker.setCurrentIndex(max(0, index))
         self.picker.blockSignals(False)
-        return True
 
     def _paths(self):
-        if self.choice == LATEST:
-            files = self.wifi_logs()
-            done = [f for f in files if not f["active"]] or files
-            return [done[0]["path"]] if done else []
-        if self.choice == EVERY:
-            return [f["path"] for f in self.wifi_logs()]
-        if self.choice == EVER:
-            return [f["path"] for f in self.wifi_logs()] + [f["path"] for f in self.imported_logs()]
-        if isinstance(self.choice, list):
-            return [Path(p) for p in self.choice]
-        return [Path(self.choice)]
+        path = self._latest if self.choice == LATEST else Path(self.choice)
+        return [path] if path else []
 
     def _picked_log(self, index):
         self.choice = self.picker.itemData(index)
@@ -1050,30 +1071,37 @@ class AnalyzePage(Page):
 
     def open_files(self):
         start = str(self.ctl.logs_dir if self.ctl.logs_dir.exists() else Path.home())
-        paths, _ = popups.open_files(self, "Open wardrive logs", start, importlogs.FILE_FILTER)
-        if not paths:
+        path, _ = popups.open_file(self, "Open a wardrive log", start, importlogs.FILE_FILTER)
+        if not path:
             return
         # Anything from outside the log library (a friend's WiGLE CSV, Kismet, NetStumbler, a Biscuit backup …) goes
         # into it first, so the drive also feeds the Alerts map and Sightings, then it is analyzed from there.
         # Imported logs are never uploaded (sendlogs.py).
-        other = [p for p in paths if not self.in_library(p)]
-        if not other:
-            self.open_paths(paths)
+        if self.in_library(path):
+            self.open_paths([path])
             return
-        ready = [p for p in paths if p not in other]
-        self.state.setText("Importing %s…" % (Path(other[0]).name if len(other) == 1 else "%d files" % len(other)))
+        self.state.setText("Importing %s…" % Path(path).name)
         self.state.setStyleSheet("")
+
+        send = self._imports.begin()
+        ctl = self.ctl
 
         def work():
             try:
-                result = self.ctl.import_logs(other, progress=lambda text, f: self.working.emit(text))
-                got = ready + [str(l["path"]) for l in result.logs] + [str(p) for p in result.already_paths]
+                result = ctl.import_logs([path], progress=lambda text, f: send(text, final=False))
+                got = [str(l["path"]) for l in result.logs] + [str(p) for p in result.already_paths]
                 error = None if got else result.words()
             except Exception as exc:
                 got, error = [], str(exc) or exc.__class__.__name__
-            self.imported.emit(got, error or "")
+            send(got, error or "")
 
         threading.Thread(target=work, daemon=True, name="import").start()
+
+    def _import_result(self, value, error=None):
+        if error is None:
+            self._working(value)
+        else:
+            self._imported(value, error)
 
     def _imported(self, paths, error):
         if error:
@@ -1088,21 +1116,23 @@ class AnalyzePage(Page):
             self.state.setText(text)
 
     def open_paths(self, paths):
-        """Analyze these files, which can come from anywhere (another wardriver, a phone, a friend)."""
-        paths = [str(p) for p in paths]
-        inside = {str(f["path"]) for f in self.wifi_logs()}
-        for p in paths:
-            if p not in inside and Path(p) not in self.extra:
-                self.extra.append(Path(p))
-        self.choice = paths[0] if len(paths) == 1 else paths
-        self._files_sig = None
-        self._fill_picker()
+        """Archives and sessions can contain several logs. List them separately and open just the first."""
+        paths = [Path(p) for p in paths]
+        if not paths:
+            return
+        self._fill_picker(paths)
+        self.choice = str(paths[0])
+        self.picker.setCurrentIndex(self.picker.findData(self.choice))
+        if len(paths) > 1 and hasattr(self.window(), "toast"):
+            self.window().toast("Showing the first of %d drives. Pick another from the Log list." % len(paths))
         self.load(force=True)
 
     def load(self, force=False):
         paths = self._paths()
-        sig = [(str(p), self._size(p)) for p in paths]
+        sig = [(str(p), self._stamp(p)) for p in paths]
         if not force and sig == self._loaded_sig:
+            if self._loading:
+                self._pending = None     # the user returned to the drive already being read
             return
         if self._loading:
             self._pending = True
@@ -1114,56 +1144,78 @@ class AnalyzePage(Page):
             return
         self._loading = True
         self._loaded_sig = sig
-        self.state.setText("Reading %s…" % (Path(paths[0]).name if len(paths) == 1 else "%d logs" % len(paths)))
+        self.state.setText("Reading %s…" % paths[0].name)
+        if hasattr(self, "b_export"):
+            self.b_export.setEnabled(False)
         root = self.ctl.root
-
-        many = len(paths) > 8
+        result = self._result.begin()
 
         def work():
             try:
-                report, error = analysis.analyze(paths, root=root, progress=(lambda text, f: self.working.emit(
-                    "%s… %d%%" % (text, round(100 * f)) if f < 1 else "Almost there…")) if many else None), None
+                report = analysis.analyze(paths, root=root)
+                overview, error = overview_data(report), None
             except Exception as exc:     # a broken file must never take the window down
-                report, error = None, exc
-            self.loaded.emit(report, error)
+                report, error, overview = None, exc, None
+            result(report, error, overview)
 
         threading.Thread(target=work, daemon=True, name="analyze").start()
 
     def load_now(self, paths=None):
         """The same as load(), on this thread: for tests and the screenshot script."""
-        if paths is not None:
-            self.choice = [str(p) for p in paths]
+        if paths:
+            self.choice = str(paths[0])
+        elif self.choice == LATEST:
+            self._fill_picker()
         paths = self._paths()
-        self._loaded_sig = [(str(p), self._size(p)) for p in paths]
+        self._loaded_sig = [(str(p), self._stamp(p)) for p in paths]
         self._loaded(analysis.analyze(paths, root=self.ctl.root), None)
 
     @staticmethod
-    def _size(path):
+    def _stamp(path):
         try:
-            return Path(path).stat().st_size
+            st = path.stat()
+            return st.st_size, st.st_mtime_ns
         except OSError:
             return None
 
-    def _loaded(self, report, error):
+    def _loaded(self, report, error, overview=None):
         self._loading = False
+        if self._pending:
+            self._pending = None
+            self.load(force=True)       # skip drawing the superseded report
+            return
         if error is not None:
+            self.report = None
+            self._show_empty()
             self.state.setText("Could not read it: %s" % error)
             self.state.setStyleSheet("color: %s;" % theme.RED)
         else:
             self.state.setStyleSheet("")
             self.report = report
+            self._overview = overview or overview_data(report)
             self._show()
             left = getattr(report, "unreadable", None)
             if left and report.devices:
                 self.state.setText("%s  ·  left out %s: %s" % (self.state.text(),
                     left[0][0].name if len(left) == 1 else "%d unreadable logs" % len(left), left[0][1]))
                 self.state.setStyleSheet("color: %s;" % theme.AMBER)
-        if self._pending:
-            self._pending = None
-            self.load()
 
     # Showing a report
+    def _clear_details(self):
+        # Drop references to the preceding drive even if its detail tabs are never opened again.
+        self._filled.clear()
+        self.map.set_route([])
+        self.map.set_points([])
+        self.map.set_heat([])
+        self.map.items, self.map.pins, self.map.selection = [], [], None
+        self._names, self._seen, self._strong, self._travel = [], [], [], []
+        self.risky.setRowCount(0)
+        if self.model.rows:
+            self.model.set_rows([])
+
     def _show_empty(self):
+        self._clear_details()
+        self._overview = None
         self.stack.setCurrentIndex(0)
         self.state.setText("")
         for s in (self.s_wifi, self.s_bt, self.s_alerts, self.s_open, self.s_dist, self.s_time):
@@ -1179,10 +1231,11 @@ class AnalyzePage(Page):
                 self.empty_title.setText("Nothing usable in this log")
                 self.state.setText("%d rows had no position" % r.skipped if r.skipped else "")
             return
+        self._clear_details()
         self.stack.setCurrentIndex(1)
         if hasattr(self, "b_export"):
             self.b_export.setEnabled(True)
-        sm = r.summary()
+        sm = self._overview.summary
         self.s_wifi.set(sm["wifi"], "%d on 5 or 6 GHz" % (sm["band_5"] + sm["band_6"]))
         self.s_bt.set(sm["bluetooth"], "%d private" % sm["private_bt"])
         self.s_alerts.set(sm["detections"], "%d raised an alert" % sm["alerts"] if sm["alerts"] else
@@ -1191,7 +1244,7 @@ class AnalyzePage(Page):
                         else "")
         self.s_dist.set(metres(r.distance_m), ("avg %.0f km/h" % sm["avg_kmh"] if sm["avg_kmh"] else "") +
                         (" · top %.0f" % sm["top_kmh"] if sm["top_kmh"] else ""))
-        days = r.days() if r.duration > 86400 else 1
+        days = self._overview.days
         if days > 1:
             # Many drives over weeks or years: the time spent driving, not the calendar between the first and last.
             self.s_time.set(fmt_time(r.moving_s), "driving, over %d days" % days)
@@ -1199,50 +1252,48 @@ class AnalyzePage(Page):
         else:
             self.s_time.set(fmt_time(r.duration), "%s – %s" % (when(r.started, "%H:%M"), when(r.ended, "%H:%M")))
             self.s_time.setToolTip("")
-        names = ", ".join(p.name for p in r.files[:2]) + (" and %d more" % (len(r.files) - 2) if len(r.files) > 2
-                                                         else "")
-        if self.choice == EVER:
-            there = importlogs.folder(self.ctl.root)
-            inside = sum(1 for p in r.files if Path(p).parent == there)
-            names = "every log ever: %d%s" % (len(r.files), ", %d imported" % inside if inside else "")
-        self.state.setText("{:,} rows · {:,} devices · {}".format(r.rows, len(r.devices), names))
-        many = len(r.files) > 1
-        retitle(self.findings_box, "What these logs found" if many else "What this drive found")
-        retitle(self.ov_alerts_box, "Alerts in these logs" if many else "Alerts on this drive")
-        self.ov_alerts.empty = "Nothing a Recon signature knows was heard in %s" % ("these logs" if many else
-                                                                                     "this drive")
+        name = r.files[0].name if r.files else ""
+        self.state.setText("{:,} rows · {:,} devices · {}".format(r.rows, len(r.devices), name))
         self._fill_overview()
-        self._fill_map()
-        self._fill_security()
-        self._fill_networks()
-        self._fill_vendors()
-        self._fill_alerts()
-        self.model.set_rows(sorted(r.devices.values(), key=lambda d: -d.count))
+        self._fill_alerts()             # the historical map keeps its own scope and filter state
+        self._ensure_tab(self.tabs.currentIndex())
+
+    def _ensure_tab(self, index):
+        if index in self._filled or not self.report or not self.report.devices:
+            return
+        build = {1: self._fill_map, 2: self._fill_security, 3: self._fill_networks,
+                 4: self._fill_vendors, 6: self._fill_devices}.get(index)
+        if build is not None:
+            build()
+            self._filled.add(index)
+
+    def _fill_devices(self):
+        self.model.set_rows(self.report.devices.values())
         self._count()
 
     def _fill_overview(self):
         r = self.report
-        sm = r.summary()
+        sm = self._overview.summary
         while self.findings.count():
             item = self.findings.takeAt(0)
             if item.widget():
                 item.widget().hide()         # gone from sight now, not when the event loop gets round to it
                 item.widget().deleteLater()
-        for level, text, tab in r.findings():
+        for level, text, tab in self._overview.findings:
             row = Finding(level, text, tab)
             row.clicked.connect(lambda t=tab: self.open_tab(t))
             self.findings.addWidget(row)
-        self.ov_grade.set(r.grade())
+        self.ov_grade.set(self._overview.grade)
         self.ov_sketch.set(r.route, r.route_heat, r.alerts)
         self.ov_facts["pace"].setText("%.0f km/h" % sm["avg_kmh"] if sm["avg_kmh"] else "—")
         self.ov_facts["top"].setText("%.0f km/h" % sm["top_kmh"] if sm["top_kmh"] else "—")
         self.ov_facts["per_km"].setText("{:,.0f}".format(sm["per_km"]) if sm["per_km"] else "—")
         self.ov_facts["per_min"].setText("{:,.0f}".format(sm["per_min"]) if sm["per_min"] else "—")
-        total = len(r.wifi)
-        self.ov_ring.set([(name, n, security_color(name)) for name, n in r.security()], "{:,}".format(total),
+        total = sm["wifi"]
+        self.ov_ring.set([(name, n, security_color(name)) for name, n in self._overview.security], "{:,}".format(total),
                          "networks")
         rows = [("%s GHz Wi-Fi" % b if b != "?" else "Wi-Fi, band unknown", n, theme.BAND_COLORS.get(b, theme.MUTED))
-                for b, n in r.bands()]
+                for b, n in self._overview.bands]
         if sm["ble"]:
             rows.append(("Bluetooth LE", sm["ble"], theme.BLE_COLOR))
         if sm["classic"]:
@@ -1250,8 +1301,8 @@ class AnalyzePage(Page):
         if sm["cells"]:
             rows.append(("Cell towers", sm["cells"], theme.MUTED))
         self.ov_bands.set(rows)
-        self.ov_curve.set(r.discovery())
-        spread = r.signal_spread()
+        self.ov_curve.set(self._overview.discovery)
+        spread = self._overview.spread
         self.ov_signal.set([(name, n, theme.rssi_color(floor + 5 if floor > -999 else -95),
                              "%d network%s with a best reading of %s dBm" % (n, "" if n == 1 else "s", name))
                             for name, n, floor in spread])
@@ -1351,6 +1402,7 @@ class AnalyzePage(Page):
         self._fit_header()
 
     def _tab_changed(self, index):
+        self._ensure_tab(index)
         self._fit_header()
         if self.tabs.widget(index) is self.alerts_view:
             self.alerts_view.shown()
@@ -1372,16 +1424,16 @@ class AnalyzePage(Page):
 
     def _fill_security(self):
         r = self.report
-        self.sec_grade.set(r.grade())
-        counts = dict(r.security())
+        self.sec_grade.set(self._overview.grade)
+        counts = dict(self._overview.security)
         self.sec_scores.set([(n, analysis.SECURITY_SCORE[n], security_color(n),
                               "%s scores %d · %d network%s" % (n, analysis.SECURITY_SCORE[n], counts[n],
                                                                 "" if counts[n] == 1 else "s"),
                               "%d pts" % analysis.SECURITY_SCORE[n]) for n in analysis.SECURITY_ORDER if counts.get(n)])
-        self.sec_ring.set([(n, v, security_color(n)) for n, v in r.security()], "{:,}".format(len(r.wifi)),
+        self.sec_ring.set([(n, v, security_color(n)) for n, v in self._overview.security], "{:,}".format(len(r.wifi)),
                           "networks")
         notes = []
-        for name, n in r.security():
+        for name, n in self._overview.security:
             color = security_color(name)
             notes.append('<b style="color:%s">%s</b> &nbsp;%s' % (color, name, SECURITY_NOTES[name]))
         self.sec_notes.setText("<br>".join(notes))
@@ -1474,12 +1526,14 @@ class AnalyzePage(Page):
         self.b_vendors.setEnabled(False)
         self.b_vendors.setText("Getting it…")
 
+        send = self._vendors.begin()
+
         def work():
             try:
                 VENDORS.download()
-                self.vendors_ready.emit("")
+                send("")
             except Exception as exc:
-                self.vendors_ready.emit(str(exc) or exc.__class__.__name__)
+                send(str(exc) or exc.__class__.__name__)
 
         threading.Thread(target=work, daemon=True, name="oui").start()
 
@@ -1644,6 +1698,7 @@ class AnalyzePage(Page):
             trail.append(d.start[:2])
         if d.far_at:
             trail.append(d.far_at[:2])
+        self._ensure_tab(1)
         self.map.selection = {"lat": where[0], "lon": where[1], "color": theme.device_color(d.kind, d.band),
                               "trail": trail}
         if jump:
@@ -1656,6 +1711,7 @@ class AnalyzePage(Page):
     def _show_alert(self, a, jump=True):
         if a is None:
             return
+        self._ensure_tab(1)
         trail = [(s[0], s[1]) for s in a["sightings"][:200]]
         if a["lat"] is not None:
             self.map.selection = {"lat": a["lat"], "lon": a["lon"], "color": category_color(a["category"]),
@@ -1736,6 +1792,7 @@ class AnalyzePage(Page):
         """The whole drive on the map, without the buttons and key, for the report."""
         if self.report is None:
             return None
+        self._ensure_tab(1)
         saved = (self.map.size(), self.map.center, self.map.zoom, self.map.selection)
         hidden = [w for w in self.map.findChildren(QWidget) if w.parent() is self.map and not w.isHidden()]
         for w in hidden:
@@ -1779,13 +1836,31 @@ class AnalyzePage(Page):
 
     # Page life
     def shown(self):
-        changed = self._fill_picker()
-        if self.report is None or changed:
-            self.load()
+        # Paint a previously loaded report without waiting for another directory walk.
+        if self.report is not None and self._files_sig is not None:
+            if self.choice != LATEST:
+                self.load()
+            self.refresh(periodic=True)
+            return
+        self._fill_picker()
+        self.load()
 
-    def refresh(self):
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._listing.discard = True
+
+    def refresh(self, periodic=False):
         self.alerts_view.tick()
-        # A finished drive appears by itself when "Latest drive" is picked.
-        # Every log ever is not read again by itself: it takes a while, and Reload is there.
-        if self._fill_picker() and self.choice in (LATEST, EVERY):
+        if periodic:
+            if not self._listing.busy and (self.ctl.wardriving or time.monotonic() >= self._next_check):
+                self._listing.start(self.ctl.log_files)
+                self._next_check = time.monotonic() + (1 if self.ctl.wardriving else 5)
+        else:
+            self._listing.discard = True
+            self._update_picker(self.ctl.log_files())
+
+    def _update_picker(self, logs):
+        previous = self.choice
+        self._fill_picker(logs=logs)
+        if self.choice != previous or (self.choice == LATEST and not self._loading):
             self.load()

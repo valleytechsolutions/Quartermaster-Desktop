@@ -236,13 +236,24 @@ def test_the_analyze_page_shows_and_exports_a_drive(app, tmp_path):
     assert page.s_wifi.value.text() == "133"
     assert page.picker.count() == 2                 # latest drive and the log itself
     assert page.findings.count() >= 4
+    assert not page.model.rowCount() and not page.map.points
+    page.open_tab("Devices")
     assert page.model.rowCount() == len(page.report.devices)
+    from PySide6.QtCore import Qt
+    page.table.selectRow(0)
+    selected = page.table.currentIndex().siblingAtColumn(2).data()
+    for col in (1, 8):
+        page.table.sortByColumn(col, Qt.SortOrder.AscendingOrder)
+        keys = [page.proxy.index(i, col).data(Qt.ItemDataRole.UserRole) for i in range(page.proxy.rowCount())]
+        assert keys == sorted(keys)
+        assert page.table.currentIndex().siblingAtColumn(2).data() == selected
     page._kind_filter("Bluetooth", ("BLE", "BT"))
     assert page.proxy.rowCount() == 1
     page._kind_filter("Flagged", "flagged")
     assert 0 < page.proxy.rowCount() < page.model.rowCount()
     page._goto_devices("CoffeeChain")
     assert page.tabs.currentIndex() == 6 and page.proxy.rowCount() == 12
+    page.open_tab("Most seen")
     page._name_picked(0)
     assert page.tabs.currentIndex() == 1 and page.map.selection is not None
     flock = [a for a in page.report.alerts if a["category"] == "flock"][0]
@@ -290,3 +301,111 @@ def test_an_empty_folder_shows_how_to_start(app, tmp_path):
     page.shown()
     assert page.stack.currentIndex() == 0 and not page.b_export.isEnabled()
     ctl.close()
+
+
+def test_drive_reports_only_run_one_log_and_skip_obsolete_choices(app, tmp_path, monkeypatch):
+    import threading
+    from qmdesk.analyzepage import AnalyzePage
+    from qmdesk.core import Controller
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    paths = [write_log(ctl.logs_dir / ("quartermaster_2026110%d-000000.wigle.csv" % i)) for i in (1, 2, 3)]
+    page = AnalyzePage(ctl)
+    page.actions()
+    started, release = threading.Event(), threading.Event()
+    reads, shown = [], []
+    original = analysis.analyze
+
+    def read(files, **kwargs):
+        reads.append(list(files))
+        started.set()
+        release.wait(5)
+        return original(files, **kwargs)
+
+    monkeypatch.setattr(analysis, "analyze", read)
+    monkeypatch.setattr(page, "_show", lambda: shown.append(list(page.report.files)))
+    try:
+        page.open_paths(paths)       # an archive with several drives
+        assert started.wait(2)
+        assert page.picker.count() == 4 and page.picker.currentData() == str(paths[0])
+        for path in paths[1:]:
+            page._picked_log(page.picker.findData(str(path)))
+        assert reads == [[paths[0]]] and not page.b_export.isEnabled()
+        release.set()
+        limit = time.monotonic() + 3
+        while page._loading and time.monotonic() < limit:
+            app.processEvents()
+            time.sleep(.005)
+        assert reads == [[paths[0]], [paths[-1]]]
+        assert shown == [[paths[-1]]]
+    finally:
+        release.set()
+        page.close()
+        ctl.close()
+
+
+def test_returning_to_a_report_keeps_picker_responsive(app, tmp_path, monkeypatch):
+    import threading
+    from qmdesk.analyzepage import AnalyzePage
+    from qmdesk.core import Controller
+    ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
+    write_log(ctl.logs_dir / "quartermaster_20261101-000000.wigle.csv")
+    page = AnalyzePage(ctl)
+    page.actions()
+    page.load_now()
+    original = ctl.log_files
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def delayed():
+        files = original()
+        calls.append(threading.get_ident())
+        started.set()
+        release.wait(5)
+        return files
+
+    try:
+        monkeypatch.setattr(ctl, "log_files", delayed)
+        page.shown()
+        assert started.wait(2) and len(calls) == 1 and calls[0] != threading.get_ident()
+        monkeypatch.setattr(ctl, "log_files", original)
+        extra = write_log(ctl.logs_dir / "quartermaster_20261001-000000.wigle.csv")
+        page.refresh()
+        release.set()
+        until = time.monotonic() + 3
+        while page._listing.busy and time.monotonic() < until:
+            app.processEvents()
+            time.sleep(.005)
+        assert not page._listing.busy and page.picker.findData(str(extra)) >= 0
+        page._next_check = time.monotonic() + 5
+        page.shown()
+        assert not page._listing.busy
+    finally:
+        release.set()
+        page.close()
+        ctl.close()
+
+
+def test_route_preview_does_not_rescan_bounds_for_each_point(app, monkeypatch):
+    from qmdesk import charts
+    sketch = charts.RouteSketch()
+    scans = []
+
+    def measure(fn):
+        def counted(*args):
+            if len(args) == 1 and isinstance(args[0], list):
+                scans.append(len(args[0]))
+            return fn(*args)
+        return counted
+
+    monkeypatch.setattr(charts, "min", measure(min), raising=False)
+    monkeypatch.setattr(charts, "max", measure(max), raising=False)
+    route = [[(40., -105. + i / 100000) for i in range(2000)]]
+    sketch.set(route)
+    assert len(scans) <= 4
+    scans.clear()
+    for width in (420, 260):
+        sketch.resize(width, 160)
+        assert not sketch.grab().isNull()
+    assert not scans
+    sketch.set([])
+    assert sketch.bounds is None

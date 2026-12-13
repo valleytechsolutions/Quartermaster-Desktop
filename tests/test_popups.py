@@ -180,6 +180,60 @@ def test_the_page_behind_a_modal_card_takes_no_shortcuts(app, tmp_path):
         w.close()
 
 
+def test_queued_focus_only_returns_to_an_open_modal_sheet(app):
+    from PySide6.QtCore import QEvent
+    w = QMainWindow()
+    w.show()
+    dialog = QDialog(w)
+    sheet = popups.show(dialog, modal=True)
+    try:
+        app.processEvents()
+        focused = []
+        sheet.focus = lambda: focused.append(True)
+        popups._guard.eventFilter(w, QEvent(QEvent.Type.FocusIn))
+        app.processEvents()
+        assert focused
+        focused.clear()
+
+        # The window can receive focus as the dialog closes. A queued callback must not touch
+        # the old dialog after popups.run has detached it, even if its card still exists.
+        popups._guard.eventFilter(w, QEvent(QEvent.Type.FocusIn))
+        dialog.reject()
+        popups._drop(sheet)
+        dialog.deleteLater()
+        app.processEvents()
+        assert not focused
+    finally:
+        if sheet in popups._modal:
+            dialog.reject()
+        w.close()
+
+
+def test_destroying_a_sheet_releases_pending_callbacks(app):
+    import gc
+    import weakref
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    w = QMainWindow()
+    w.show()
+    try:
+        dialog = QDialog(w)
+        sheet = popups.show(dialog, modal=True)
+        reference = weakref.ref(sheet)
+        popups._guard.eventFilter(w, QEvent(QEvent.Type.FocusIn))
+        dialog.reject()
+        popups._drop(sheet)
+        dialog.deleteLater()
+        # Force destruction before the next timer tick.
+        QCoreApplication.sendPostedEvents(sheet, QEvent.Type.DeferredDelete)
+        del sheet
+        app.processEvents()
+        gc.collect()
+        assert reference() is None
+    finally:
+        w.close()
+
+
 def test_drive_summary_and_shortcuts_card_sit_in_the_window(app, tmp_path):
     w = window_for(tmp_path)
     try:

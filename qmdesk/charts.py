@@ -414,6 +414,7 @@ class RouteSketch(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.pieces = []
+        self.bounds = None
         self.heat = []
         self.pins = []
         self.setMinimumSize(120, 90)
@@ -423,6 +424,17 @@ class RouteSketch(QWidget):
         self.heat = [h[2] for h in heat]
         self.pins = [(a["lat"], a["lon"], category_color(a["category"]), a["alert"]) for a in pins
                      if a.get("lat") is not None]
+        self.bounds = None
+        # The bounds are fixed until the report changes. Recomputing them in xy()
+        # scans the entire route twice per point on every repaint.
+        lats = [lat for piece in self.pieces for lat, _ in piece]
+        if len(lats) >= 2:
+            lons = [lon for piece in self.pieces for _, lon in piece]
+            lats.extend(a[0] for a in self.pins)
+            lons.extend(a[1] for a in self.pins)
+            k = math.cos(math.radians(sum(lats) / len(lats)))
+            west, north = min(lons), max(lats)
+            self.bounds = west, north, k, max(1e-7, (max(lons) - west) * k), max(1e-7, north - min(lats))
         self.update()
 
     def paintEvent(self, event):
@@ -439,23 +451,18 @@ class RouteSketch(QWidget):
             y = r.top() + r.height() * k / 4
             p.drawLine(QPointF(x, r.top() + 4), QPointF(x, r.bottom() - 4))
             p.drawLine(QPointF(r.left() + 4, y), QPointF(r.right() - 4, y))
-        pts = [pt for piece in self.pieces for pt in piece]
-        if len(pts) < 2:
+        if self.bounds is None:
             _text(p, r, "No route in this log", theme.FAINT, 8.5, align=Qt.AlignmentFlag.AlignHCenter)
             p.end()
             return
-        lats = [a for a, _ in pts] + [a for a, _, _, _ in self.pins]
-        lons = [b for _, b in pts] + [b for _, b, _, _ in self.pins]
-        k = math.cos(math.radians(sum(lats) / len(lats)))
-        w = max(1e-7, (max(lons) - min(lons)) * k)
-        h = max(1e-7, max(lats) - min(lats))
+        west, north, k, w, h = self.bounds
         pad = 12
         scale = min((r.width() - 2 * pad) / w, (r.height() - 2 * pad) / h)
         ox = r.left() + (r.width() - w * scale) / 2
         oy = r.top() + (r.height() - h * scale) / 2
 
         def xy(lat, lon):
-            return QPointF(ox + (lon - min(lons)) * k * scale, oy + (max(lats) - lat) * scale)
+            return QPointF(ox + (lon - west) * k * scale, oy + (north - lat) * scale)
 
         i = 0
         for piece in self.pieces:
@@ -464,9 +471,12 @@ class RouteSketch(QWidget):
                           Qt.PenJoinStyle.RoundJoin))
             for a, b in zip(screen, screen[1:]):
                 p.drawLine(a, b)
+            previous = None
             for a, b in zip(screen, screen[1:]):
                 v = self.heat[i] if i < len(self.heat) else 0.0
-                p.setPen(QPen(QColor(heat_color(v)), 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                if v != previous:
+                    p.setPen(QPen(QColor(heat_color(v)), 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                    previous = v
                 p.drawLine(a, b)
                 i += 1
             i += 1

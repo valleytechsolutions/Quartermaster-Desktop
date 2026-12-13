@@ -44,6 +44,8 @@ def main(argv=None):
 
     from quartermaster import config, faults
     from quartermaster.engine import DEFAULT_ROOT
+    from . import uistalls
+    uistalls.start_crash_trace(DEFAULT_ROOT)
 
     # The theme goes on before any page is made, so every page is built in its colours.
     from . import theme
@@ -101,6 +103,7 @@ def main(argv=None):
     ctl = Controller(cfg=cfg, gps=gps, root=DEFAULT_ROOT)
     ctl.start()
 
+    trace = uistalls.start(DEFAULT_ROOT)
     window = MainWindow(ctl, splash=not args.no_splash)
     if args.page in window.pages:
         window.open_page(args.page)
@@ -121,6 +124,8 @@ def main(argv=None):
         code = app.exec()
     finally:
         stopped.set()
+        if trace is not None:
+            trace.stop()
     if window.reopen_args is not None:
         # A new theme: the window has closed properly (a scan saved its log), so the app starts again in it.
         frozen = getattr(sys, "frozen", False)

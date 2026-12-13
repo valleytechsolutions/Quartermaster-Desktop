@@ -623,7 +623,10 @@ class Uploader:
 
     def status(self):
         accounts = keys.load(self.accounts_path)
-        files = [path.name for path in self.logs()]
+        return self.status_for([path.name for path in self.logs()], accounts)
+
+    def status_for(self, files, accounts):
+        """Summarize an already listed set of finished log names for display."""
         services = {}
         for service in SERVICES:
             states = [self.ledger.state(name, service) for name in files if service in sites(name)]

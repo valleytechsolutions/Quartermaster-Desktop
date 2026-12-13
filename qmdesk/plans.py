@@ -16,6 +16,8 @@ turns, and export as GPX for other apps.
 
 from collections import Counter, deque
 import hashlib
+from collections import OrderedDict
+from functools import partial
 import json
 import math
 import os
@@ -29,15 +31,15 @@ from PySide6.QtCore import (QAbstractListModel, QEvent, QModelIndex, QObject, QP
                             QTimer, Signal)
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLineEdit, QListView,
-                               QListWidget, QListWidgetItem, QScrollArea, QStyle, QStyledItemDelegate, QVBoxLayout,
+                               QMessageBox, QScrollArea, QStyle, QStyledItemDelegate, QVBoxLayout,
                                QWidget)
 
-from . import pins, roads, theme, wars
+from . import pins, planbook, roads, theme, wars
 from .core import distance_m
 from .guidance import Plan, describe, fmt_distance, fmt_duration
 from .roads import SQUARE, Area, square_box, square_corner, square_key
 from .tilemap import MIN_ZOOM, TileMap, latlon, world_px
-from .widgets import EmptyHint, Page, button, label, side_by_side
+from .widgets import BackgroundRead, EmptyHint, Page, WorkerInbox, button, label, side_by_side
 
 PLAN_COLOR = theme.PLAN
 COVERED_M = 40.0
@@ -103,7 +105,7 @@ def save_plan(root, name, points, plan=None, extra=None, new=False):
         with open(path, "x", encoding="utf-8") as f:
             f.write(json.dumps(data))
     else:
-        path.write_text(json.dumps(data), encoding="utf-8")
+        planbook.write_json(path, data)
     return path
 
 
@@ -767,6 +769,31 @@ def facts_line(facts, miles=False, now=None):
     return " · ".join(bits)
 
 
+def plan_index(root):
+    """Get both timestamps in one pass, without reading any route or progress contents."""
+    stamps = {}
+    paths = []
+    try:
+        with os.scandir(plans_dir(root)) as entries:
+            for entry in entries:
+                name = os.path.normcase(entry.name)
+                if not name.endswith((".geojson", ".progress.json")):
+                    continue
+                try:
+                    if not entry.is_file():
+                        continue
+                    stamps[name] = entry.stat().st_mtime_ns
+                except OSError:
+                    continue
+                if name.endswith(".geojson"):
+                    paths.append(Path(entry.path))
+    except OSError:
+        return [], {}
+    paths.sort(key=lambda p: (-stamps[os.path.normcase(p.name)], p.name.casefold()))
+    return paths, {str(p): (stamps[os.path.normcase(p.name)],
+                            stamps.get(os.path.normcase(p.stem + ".progress.json"), 0)) for p in paths}
+
+
 class PlanFacts(QObject):
     """Reads what the list of plans says about each plan in a thread of its own, and keeps it by the times of the
     plan file and of its progress file: the list shows the names at once and their details a moment later, and a
@@ -776,10 +803,10 @@ class PlanFacts(QObject):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._inbox = WorkerInbox(self, self._notify)
         self.known = {}             # path: (stamp, facts or None)
-        self._todo = []
+        self._todo = OrderedDict()
         self._lock = threading.Lock()
-        self._wake = threading.Condition(self._lock)
         self._thread = None
 
     @staticmethod
@@ -798,41 +825,48 @@ class PlanFacts(QObject):
         held = self.known.get(str(path))
         return held[1] if held else None
 
-    def want(self, paths):
-        """Asks for the facts of the plans that changed since they were read: two file times each, no reading."""
-        stale = []
-        for path in paths:
-            stamp = self.stamp(path)
-            held = self.known.get(str(path))
-            if stamp is not None and (held is None or held[0] != stamp):
-                stale.append((str(path), stamp))
-                self.known[str(path)] = (stamp, held[1] if held else None)    # asked: not again until it changes
-        if not stale:
-            return False
+    def want(self, paths, stamps=None):
+        """Only keep the latest request for each file, even when progress changes mid-read."""
+        if stamps is None:
+            stamps = {str(path): self.stamp(path) for path in paths}
+        else:
+            with self._lock:
+                for name in self.known.keys() - stamps.keys():
+                    self.known.pop(name)
+                    self._todo.pop(name, None)
+        changed = False
         with self._lock:
-            self._todo += stale
-            if self._thread is None:
-                self._thread = threading.Thread(target=self._run, daemon=True, name="plan-facts")
+            for name, stamp in stamps.items():
+                held = self.known.get(name)
+                if stamp is not None and (held is None or held[0] != stamp):
+                    self._todo[name] = stamp
+                    self.known[name] = (stamp, held[1] if held else None)
+                    changed = True
+            if changed and self._thread is None:
+                self._thread = threading.Thread(target=self._run, args=(self._inbox.begin(),),
+                                                daemon=True, name="plan-facts")
                 self._thread.start()
-            self._wake.notify()
-        return True
+        return changed
 
-    def _run(self):
+    def _notify(self, _done):
+        self.ready.emit()
+
+    def _run(self, send):
         while True:
             with self._lock:
-                while not self._todo:
-                    self._wake.wait()
-                path, stamp = self._todo.pop(0)
-                more = bool(self._todo)
+                if not self._todo:
+                    self._thread = None
+                    break
+                path, stamp = self._todo.popitem(last=False)
             try:
                 facts = plan_facts(path)
-            except Exception:       # a damaged file: no details, never a crash
+            except Exception:
                 facts = None
-            held = self.known.get(path)
-            if held is not None and held[0] == stamp:
-                self.known[path] = (stamp, facts)
-            if not more:
-                self.ready.emit()
+            with self._lock:
+                held = self.known.get(path)
+                if held is not None and held[0] == stamp:
+                    self.known[path] = (stamp, facts)
+        send(True)
 
 
 def length_km(points):
@@ -977,7 +1011,7 @@ class Planner(QObject):
         super().__init__(parent)
         self.net = net
         self._lock = threading.Lock()
-        self._wake = threading.Condition(self._lock)
+        self._inbox = WorkerInbox(self, self._notify)
         self._job = None
         self.number = 0
         self._thread = None
@@ -987,31 +1021,38 @@ class Planner(QObject):
             self.number += 1
             self._job = (self.number, job)
             if self._thread is None:
-                self._thread = threading.Thread(target=self._run, daemon=True, name="planner")
+                self._thread = threading.Thread(target=self._run, args=(self._inbox.begin(),),
+                                                daemon=True, name="planner")
                 self._thread.start()
-            self._wake.notify()
             return self.number
 
-    def _run(self):
+    def _notify(self, number, value):
+        if isinstance(value, str):
+            self.step.emit(number, value)
+        else:
+            self.done.emit(number, value)
+
+    def _run(self, send):
         while True:
             with self._lock:
-                while self._job is None:
-                    self._wake.wait()
+                if self._job is None:
+                    self._thread = None
+                    send()
+                    return
                 number, job = self._job
                 self._job = None
-            net = self.net or roads.network()
 
             def progress(done, total, number=number):
                 if total > 8 and done % 4 == 0:
-                    self.step.emit(number, "Reading the streets: %d of %d map pieces" % (done, total))
+                    send(number, "Reading the streets: %d of %d map pieces" % (done, total), final=False)
 
             try:
-                answer = run_job(job, net, progress)
+                answer = run_job(job, self.net or roads.network(), progress)
                 if answer.get("ok") and job.get("then") is not None:
                     answer = job["then"](answer)
             except Exception as exc:   # never take the window down with it
                 answer = {"ok": False, "why": "The plan could not be made (%s)." % exc}
-            self.done.emit(number, answer)
+            send(number, answer, final=False)
 
 
 # Lists
@@ -1061,6 +1102,50 @@ class TwoLines(QStyledItemDelegate):
                        int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
                        low_fm.elidedText(detail, Qt.TextElideMode.ElideRight, int(width)))
         p.restore()
+
+
+class SavedPlans(QAbstractListModel):
+    """The saved-plan library only formats visible rows."""
+
+    def __init__(self, reader, parent):
+        super().__init__(parent)
+        self.reader = reader
+        self.metadata = {}
+        self.paths = []
+        self.active = None
+        self.miles = False
+
+    def replace(self, paths, active, miles):
+        if self.paths != paths:
+            self.beginResetModel()
+            self.paths = paths
+            self.active, self.miles = active, miles
+            self.endResetModel()
+        elif paths:
+            self.active, self.miles = active, miles
+            self.dataChanged.emit(self.index(0), self.index(len(paths) - 1))
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.paths)
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid() or index.row() >= len(self.paths):
+            return None
+        path = self.paths[index.row()]
+        active = str(path) == self.active
+        if role == PATH_ROLE:
+            return str(path)
+        if role == Qt.ItemDataRole.DisplayRole:
+            item = self.metadata.get(path.name, {})
+            return ("● " if active else "") + ("★ " if item.get("favorite") else "") + self.title(path)
+        if role == DETAIL_ROLE:
+            facts = self.reader.get(path)
+            return facts_line(facts, self.miles) if facts else ""
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return "Shown on the Wardrive map" if active else path.name
+
+    def title(self, path):
+        return str(self.metadata.get(path.name, {}).get("title") or path.stem)
 
 
 class TurnModel(QAbstractListModel):
@@ -1228,6 +1313,9 @@ class PlanPage(Page):
         self._soon.timeout.connect(self._plan)
         self.facts_reader = PlanFacts(self)
         self.facts_reader.ready.connect(self._facts_ready)
+        self._index_read = BackgroundRead(self)
+        self._index_read.ready.connect(self._apply_index)
+        self._next_index = 0.0
 
         root = QHBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
@@ -1251,9 +1339,14 @@ class PlanPage(Page):
         scroll.setWidget(body)
         outer.addWidget(scroll)
         self.scroll = scroll
-        sl = QVBoxLayout(body)
-        sl.setContentsMargins(14, 12, 14, 12)
-        sl.setSpacing(8)
+        from .planpanel import PlanWorkspace, _section
+        sections = QVBoxLayout(body)
+        sections.setContentsMargins(12, 10, 12, 12)
+        sections.setSpacing(0)
+        panels = [_section()[0] for _ in range(3)]
+        for panel in panels:
+            sections.addWidget(panel)
+        sl = panels[1].layout()
         self.side = side
 
         sl.addWidget(label("THE DRIVE", "section", 9))
@@ -1279,9 +1372,11 @@ class PlanPage(Page):
         row = QHBoxLayout()
         row.setSpacing(6)
         self.b_save = button("Save", None, self._save)
+        self.b_copy = button("Save copy", None, lambda: self._save(copy=True))
+        self.b_copy.setToolTip("Save as a separate plan with its own progress")
         self.b_gpx = button("GPX", None, self._gpx)
         self.b_gpx.setToolTip("Export the drive and its turns as GPX for other apps")
-        for b in (self.b_save, self.b_gpx):
+        for b in (self.b_save, self.b_copy, self.b_gpx):
             b.setEnabled(False)
             b.setMinimumHeight(38)
             row.addWidget(b)
@@ -1314,7 +1409,8 @@ class PlanPage(Page):
         sl.addWidget(self.sweep)
         row = QHBoxLayout()
         row.setSpacing(6)
-        for b in (button("Undo", None, self._undo), button("Clear", None, self._clear)):
+        self.b_undo, self.b_redo = button("Undo"), button("Redo")
+        for b in (self.b_undo, self.b_redo, button("Clear", None, self._clear)):
             b.setMinimumHeight(38)
             row.addWidget(b)
         sl.addLayout(row)
@@ -1337,22 +1433,42 @@ class PlanPage(Page):
         for w in (self.turns_title, self.turns):
             w.hide()
 
-        sl.addSpacing(4)
-        sl.addWidget(label("YOUR PLANS", "section", 9))
-        self.list = QListWidget()
+        sl = panels[0].layout()
+        head = QHBoxLayout()
+        head.addWidget(label("YOUR PLANS", "section", 9))
+        self.plan_count = label("", "muted", 9)
+        head.addWidget(self.plan_count)
+        head.addStretch()
+        self.plan_sort = QComboBox()
+        self.plan_sort.addItems(["Recent", "Name", "Longest", "Shortest"])
+        self.plan_sort.setToolTip("Sort saved plans")
+        head.addWidget(self.plan_sort)
+        sl.addLayout(head)
+        self.plan_search = QLineEdit()
+        self.plan_search.setPlaceholderText("Find a saved plan…")
+        self.plan_search.setClearButtonEnabled(True)
+        sl.addWidget(self.plan_search)
+        self.list = QListView()
+        self.library = SavedPlans(self.facts_reader, self.list)
+        self.list.setModel(self.library)
         self.list.setItemDelegate(TwoLines(self.list, 46))
         self.list.setUniformItemSizes(True)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setMinimumHeight(150)
-        self.list_hint = EmptyHint(self.list, "No plans yet. Plan a drive and press Save or Start drive.")
-        self.list.itemClicked.connect(self._open)
+        self.list_hint = EmptyHint(self.list, lambda: "No matching plans" if self._listed else
+                                   "No plans yet. Plan a drive and press Save or Start drive.")
+        self.list.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.plan_search.textChanged.connect(self._facts_ready)
+        self.plan_sort.currentIndexChanged.connect(self._facts_ready)
         sl.addWidget(self.list)
         row = QHBoxLayout()
         row.setSpacing(6)
         self.b_use = button("Show on Wardrive", None, self._use)
         self.b_use.setToolTip("Show this plan on the Wardrive map without directions")
-        b_delete = button("Delete", "danger", self._delete)
-        for b in (self.b_use, b_delete):
+        self.b_delete = button("Delete", "danger", self._delete)
+        self.list.selectionModel().currentChanged.connect(self._library_actions)
+        for b in (self.b_use, self.b_delete):
+            b.setEnabled(False)
             b.setMinimumHeight(38)
             row.addWidget(b)
         sl.addLayout(row)
@@ -1361,6 +1477,10 @@ class PlanPage(Page):
 
         # The map, with what a tap does on top
         self.map = PlanMap()
+        self._auto_view = None
+        self._refit = QTimer(self)
+        self._refit.setSingleShot(True)
+        self._refit.timeout.connect(self._refit_view)
         self.map.follow(False)
         self.map.clicked.connect(self._tap)
         self.map.grid = True
@@ -1416,8 +1536,10 @@ class PlanPage(Page):
         self.wars.changed.connect(self._wars_news)
         self.map.installEventFilter(self)
         root.addWidget(self.map, 1)
-        self._glass()
+        # The shared layer may already have sent its change before Plan was first opened.
+        self._wars_changed()
         self._describe()
+        self.workspace = PlanWorkspace(self, outer, panels, tools)
 
     def set_shape(self, shape):
         """Portrait: the map on top and the panel under it."""
@@ -1428,6 +1550,8 @@ class PlanPage(Page):
     def eventFilter(self, watched, event):
         if watched is self.map and event.type() == QEvent.Type.Resize:
             self._fit_tools()
+            if self._auto_view is not None:
+                self._refit.start(0)        # let the button layout settle after rotation
         return super().eventFilter(watched, event)
 
     def _fit_tools(self):
@@ -1655,30 +1779,17 @@ class PlanPage(Page):
         self.todo = self.corridor = self.rest_of = None
 
     def _undo(self):
-        if self.mode == "stops" and self.stops:
-            self.stops.pop()
-        elif self.mode == "end" and self.end is not None:
-            self.end = None
-        elif self.mode == "start" and self.start is not None:
-            self.start = None
-        elif self.squares:
-            pick = self._pick
-            if pick is not None and pick["squares"] and self.squares == pick["after"]:
-                gone = set(pick["squares"])     # the last tap was a Territory pick: all of it goes, as it came
-                self.squares = [k for k in self.squares if k not in gone]
-            else:
-                self.squares.pop()
-            self._pick = self._ground = None
-            self._drop_rest()
-        elif self.stops:
-            self.stops.pop()
-        self._changed()
+        self.workspace.edits.undo()
+
+    def _redo(self):
+        self.workspace.edits.redo()
 
     def _clear(self):
         self.squares, self.stops, self.start, self.end = [], [], None, None
         self._pick = self._ground = None
         self._drop_rest()
         self.name.clear()
+        self.workspace.edits.clear_text()
         self._changed()
 
     def _finish_changed(self):
@@ -1714,6 +1825,7 @@ class PlanPage(Page):
     def _changed(self):
         """Something picked changed: show it, and plan again in a moment."""
         self.opened = None               # what is shown is no longer the plan opened from the list
+        self.workspace.edits.record()
         self.map.start_pin, self.map.end_pin, self.map.stops = self.start, self.end, list(self.stops)
         self._show_sweep()
         self._describe()
@@ -1725,7 +1837,8 @@ class PlanPage(Page):
             self._set_result(None)
             return
         self.pending = True
-        for b in (self.b_go, self.b_save, self.b_gpx):
+        self.workspace.result_changed()
+        for b in (self.b_go, self.b_save, self.b_copy, self.b_gpx):
             b.setEnabled(False)          # the drive shown is for the old choice until the new one is planned
         self.b_rest.hide()
         self._show_squares()
@@ -1783,10 +1896,11 @@ class PlanPage(Page):
             self._fit(answer["points"])
 
     def _set_result(self, answer):
+        self._auto_view = None
         self.result = answer
         self.points = list(answer["points"]) if answer else []
         on = answer is not None
-        for b in (self.b_go, self.b_save, self.b_gpx):
+        for b in (self.b_go, self.b_save, self.b_copy, self.b_gpx):
             b.setEnabled(on)
         self.map.overlays = [(self.points, theme.PLAN, False, [], True)] if on else []
         self.map.turn = None
@@ -1796,6 +1910,7 @@ class PlanPage(Page):
         self._size_turns()
         self._show_squares()
         self._describe_result()
+        self.workspace.result_changed()
         self.map.update()
 
     def _describe_result(self):
@@ -1878,12 +1993,39 @@ class PlanPage(Page):
 
     def _fit(self, points):
         """The map on the drive and its squares, under the buttons and notes over the top of the map."""
-        corners = [c for k in self.squares for c in (square_box(k)[:2], square_box(k)[2:])]
+        if not points:
+            return
+        # Keep two corners, not a second route. Rotation can then refit even a long drive in constant time.
+        south = north = points[0][0]
+        west = east = points[0][1]
+        for lat, lon in points:
+            if lat < south:
+                south = lat
+            elif lat > north:
+                north = lat
+            if lon < west:
+                west = lon
+            elif lon > east:
+                east = lon
+        for key in self.squares:
+            s, w, n, e = square_box(key)
+            south, west, north, east = min(south, s), min(west, w), max(north, n), max(east, e)
+        self._bounds = [(south, west), (north, east)]
+        self._fit_bounds()
+
+    def _refit_view(self):
+        if self._auto_view == (self.map.center, self.map.zoom) and self.map.turn is None:
+            self._fit_bounds()
+        else:
+            self._auto_view = None          # preserve the user's own pan, zoom or turn selection
+
+    def _fit_bounds(self):
         bottom = 0
         for w in list(self.modes.values()) + [self.b_wars, self.hint, self.wars_note]:
             if w.isVisibleTo(self.map):
                 bottom = max(bottom, w.mapTo(self.map, QPoint(0, w.height())).y())
-        self.map.fit_under(list(points) + corners, bottom)
+        self.map.fit_under(self._bounds, bottom)
+        self._auto_view = self.map.center, self.map.zoom
 
     def _size_turns(self):
         """About eight turns in view on a laptop, five under the map of a portrait screen; then the list scrolls."""
@@ -1915,30 +2057,59 @@ class PlanPage(Page):
             what = "Drive"
         return "%s %s" % (what, time.strftime("%Y-%m-%d %H%M"))
 
-    def _save(self, quiet=False):
+    def _save(self, quiet=False, copy=False):
         if self.result is None:
             return self._toast("Plan a drive first", theme.AMBER)
         name = self.name.text().strip() or self._default_name()
-        if self.rest_of and plan_path(self.ctl.root, name).name == self.rest_of:
+        if not copy and self.rest_of and plan_path(self.ctl.root, name).name == self.rest_of:
             # It would be saved over the plan it is the rest of, which would then be the rest of itself.
             self._toast("That is the name of the plan this is the rest of: give this one another name",
                         theme.AMBER, 5)
             return None
         extra = plan_extra(self.result, self.squares, self.finish.currentData(), self.start, self.end, self.stops,
                            int(self.sweep.currentData()), self.rest_of, self.corridor)
-        path = save_plan(self.ctl.root, name, self.points, self.result["plan"], extra)
+        if self.workspace.edits.labels:
+            extra["stop_notes"] = self.workspace.edits.labels
+        if self.workspace.notes.toPlainText():
+            extra["trip_notes"] = self.workspace.notes.toPlainText()
+        try:
+            if copy:
+                base = safe_name(name)
+                for n in range(1, 1001):
+                    suffix = " (copy)" if n == 1 else " (copy %d)" % n
+                    candidate = base[:NAME_MOST - len(suffix)].rstrip() + suffix
+                    try:
+                        path = save_plan(self.ctl.root, candidate, self.points, self.result["plan"], extra, new=True)
+                        break
+                    except FileExistsError:
+                        continue
+                else:
+                    return self._toast("Choose another name for the copy", theme.AMBER)
+            else:
+                path = save_plan(self.ctl.root, name, self.points, self.result["plan"], extra)
+        except OSError as exc:
+            self._toast("Could not save plan: %s" % exc, theme.RED)
+            return None
+        self.plan_search.clear()
+        self.workspace.filter.setCurrentIndex(0)
         self.name.setText(path.stem)
         self._listed = None
         self._fill()
         self._select(path)
+        if copy or (self.opened and self.opened["path"] != str(path)):
+            self._open_path(path)
+        else:
+            self.workspace.edits.saved()
         if not quiet:
             self._toast("Plan saved")
         return path
 
     def _select(self, path):
-        for i in range(self.list.count()):
-            if self.list.item(i).data(PATH_ROLE) == str(path):
-                self.list.setCurrentRow(i)
+        try:
+            row = self.library.paths.index(Path(path))
+        except ValueError:
+            return
+        self.list.setCurrentIndex(self.library.index(row))
 
     def _start_drive(self):
         """Save, start the wardrive, and drive the plan with directions on the Wardrive map."""
@@ -1985,38 +2156,48 @@ class PlanPage(Page):
         self._changed()
         self._toast("Planning the streets of %s not driven yet" % Path(opened["path"]).stem, None, 3)
 
-    def _paths(self):
-        return sorted(plans_dir(self.ctl.root).glob("*.geojson"), key=lambda p: -p.stat().st_mtime)
-
     def _fill(self):
-        try:
-            paths = self._paths()
-        except OSError:
-            paths = []
-        if paths != self._listed:
+        self._index_read.discard = True
+        self._apply_index(plan_index(self.ctl.root))
+
+    def _apply_index(self, snapshot):
+        paths, stamps = snapshot
+        if (paths != self._listed or self.library.active != self.ctl.prefs.get("plan")
+                or self.library.miles != self._miles()):
             self._listed = paths
-            current = self._current_path()
-            self.list.clear()
-            active = self.ctl.prefs.get("plan")
-            for path in paths:
-                item = QListWidgetItem(("● " if str(path) == active else "") + path.stem)
-                item.setData(PATH_ROLE, str(path))
-                item.setToolTip("Shown on the Wardrive map" if str(path) == active else "Tap to open")
-                self.list.addItem(item)
-            if current:
-                self._select(current)
             self._facts_ready()
-        self.facts_reader.want(paths)
+        self.facts_reader.want(paths, stamps)
+        self._next_index = time.monotonic() + 5
+
+    def _library_actions(self):
+        enabled = self.list.currentIndex().isValid()
+        self.b_use.setEnabled(enabled)
+        self.b_delete.setEnabled(enabled)
+        self.workspace.selection()
 
     def _facts_ready(self):
-        """The line under each plan's name: its squares, length, how much is driven and when it was saved."""
-        miles = self._miles()
-        for i in range(self.list.count()):
-            item = self.list.item(i)
-            facts = self.facts_reader.get(item.data(PATH_ROLE))
-            text = facts_line(facts, miles) if facts else ""
-            if item.data(DETAIL_ROLE) != text:
-                item.setData(DETAIL_ROLE, text)
+        current = self._current_path()
+        query = self.plan_search.text().strip().casefold()
+        mode = self.workspace.filter.currentData()
+        paths = list(self._listed or ())
+        if query or mode:
+            paths = [p for p in paths if self.workspace.visible(p, query, mode)]
+        order = self.plan_sort.currentIndex()
+        if order == 1:
+            paths.sort(key=lambda p: self.library.title(p).casefold())
+        elif order in (2, 3):
+            def length(path):
+                facts = self.facts_reader.get(path)
+                if not facts:
+                    return float("inf")
+                return facts["length_m"] * (-1 if order == 2 else 1)
+            paths.sort(key=length)
+        self.library.replace(paths, self.ctl.prefs.get("plan"), self._miles())
+        filtered = query or mode
+        self.plan_count.setText("%d / %d" % (len(paths), len(self._listed or ())) if filtered else str(len(paths)))
+        if current and self._current_path() != current:
+            self._select(current)
+        self._library_actions()
 
     def _progress_for(self, path, full):
         """What was driven of a saved plan, with the plans it is the rest of: the Wardrive page's own while it
@@ -2029,16 +2210,20 @@ class PlanPage(Page):
         return load_progress(path, full)        # read again from their files when the Wardrive page writes them
 
     def _open(self, item):
-        path = item.data(PATH_ROLE)
+        return self._open_path(item.data(PATH_ROLE))
+
+    def _open_path(self, path):
+        path = str(path)
         try:
             full = load_plan_full(path)
-        except (OSError, ValueError, KeyError, TypeError):
+            props = full["props"]
+            stops = [planbook.coordinates((lat, lon)) for lon, lat in props.get("stops") or []]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError):
             return self._toast("That plan could not be read", theme.RED)
-        props = full["props"]
         self._drop_rest()
         self.squares = full["squares"]
         self.start, self.end = _pin(props, "start"), _pin(props, "end")
-        self.stops = [(lat, lon) for lon, lat in props.get("stops") or []]
+        self.stops = stops
         finish = props.get("finish")
         if finish in dict(FINISHES):
             self.finish.blockSignals(True)
@@ -2074,12 +2259,13 @@ class PlanPage(Page):
                           "stops": plan.stops, "facts": facts, "plan": plan, "kind": kind_of(props)})
         self.status.hide()
         self.name.setText(Path(path).stem)
+        self.workspace.edits.opened(props)
         if plan.points:
             self._fit(plan.points)
+        return True
 
     def _current_path(self):
-        item = self.list.currentItem()
-        return item.data(PATH_ROLE) if item is not None else None
+        return self.list.currentIndex().data(PATH_ROLE)
 
     def _use(self):
         path = self._current_path()
@@ -2105,8 +2291,17 @@ class PlanPage(Page):
         path = self._current_path()
         if path is None:
             return
-        Path(path).unlink(missing_ok=True)
-        progress_path(path).unlink(missing_ok=True)
+        from . import popups
+        if popups.ask(self, "Delete plan?", "Delete %s and its saved progress?" % Path(path).stem,
+                      default=QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            Path(path).unlink(missing_ok=True)
+            progress_path(path).unlink(missing_ok=True)
+        except OSError as exc:
+            self._toast("Could not delete plan: %s" % exc, theme.RED)
+            self._fill()
+            return
         # The Wardrive page may be keeping what is driven of it (the plan driven, or one it is the rest of), and
         # would write it down again when the drive stops.
         let_go(progress_path(path), getattr(self.ctl, "progress", None), *getattr(self.ctl, "progress_kept", ()))
@@ -2115,6 +2310,8 @@ class PlanPage(Page):
         if self.opened and self.opened["path"] == path:
             self.opened = None
             self._describe_result()
+        if Path(path).name in self.workspace.metadata:
+            self.workspace.update_entry(Path(path).name, None)
         self._listed = None
         self._fill()
 
@@ -2148,8 +2345,20 @@ class PlanPage(Page):
             self._show_squares()
         self.map.update()
 
-    def refresh(self):
-        self._fill()
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._index_read.discard = True
+        self.workspace.edits.flush()
+
+    def shown(self):
+        # Reuse a populated library on return. Save, delete and manual refresh still read immediately.
+        self.refresh(periodic=bool(self._listed))
+
+    def refresh(self, periodic=False):
+        if not periodic:
+            self._fill()
+        elif time.monotonic() >= self._next_index:
+            self._index_read.start(partial(plan_index, self.ctl.root))
         on = bool(self.ctl.prefs.get("wars_layer"))
         if on != self.map.show_wars:            # turned on or off on the Wardrive map
             self.map.show_wars = on

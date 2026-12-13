@@ -698,7 +698,7 @@ class LogAnalyzer(QWidget):
     back = Signal()
     report = Signal(list)          # open these WiGLE logs on the Analyze page
     upload = Signal(list)          # send these logs (the ones open, with the rest of their drive) to the upload sites
-    loaded = Signal(object, object)
+    loaded = Signal(int, object, object)
 
     def __init__(self, root=None, toast=None, parent=None):
         super().__init__(parent)
@@ -710,6 +710,7 @@ class LogAnalyzer(QWidget):
         self.facets = {}             # section key -> {field: set(values)}
         self.mapped_only = {}
         self.view = "both"
+        self._generation = 0
         self.loaded.connect(self._loaded)
 
         lay = QVBoxLayout(self)
@@ -726,7 +727,7 @@ class LogAnalyzer(QWidget):
         self.title.setPalette(pal)
         head.addWidget(self.title, 1)
         self.b_report = button("Drive report", None, self._report)
-        self.b_report.setToolTip("The full Analyze report of these logs: route, security, vendors and more")
+        self.b_report.setToolTip("Open one Wi-Fi log for its full drive report")
         self.b_export = button("Export CSV", None, self.export)
         self.b_export.setToolTip("Save the rows on screen, with every field, as a CSV file")
         self.b_upload = button("Upload", None, self._upload)
@@ -854,10 +855,27 @@ class LogAnalyzer(QWidget):
         self.set_view("both")
 
     # Opening logs
-    def open(self, paths, wait=False):
-        self.paths = [Path(p) for p in paths]
+    def release_book(self):
+        """Drop the closed log, including references held by the table and map."""
+        self._generation += 1
         self.book = None
+        self.paths = []
         self.facets, self.mapped_only = {}, {}
+        self.b_report.setEnabled(False)
+        self.b_export.setEnabled(False)
+        self.model.set_section(None)
+        self.details.show_row(None, None)
+        self.map.selection = None
+        self.map.rows = []
+        self.map.set_points([])
+        self.map.set_trace([])
+        self.map._release_hidden()
+
+    def open(self, paths, wait=False):
+        paths = [Path(p) for p in paths]
+        self.release_book()
+        generation = self._generation
+        self.paths = paths
         self.title.setText(self._title())
         self.state.setText("Reading %s…" % (self.paths[0].name if len(self.paths) == 1 else
                                             "%d logs" % len(self.paths)))
@@ -868,15 +886,15 @@ class LogAnalyzer(QWidget):
 
         def work():
             try:
-                book, error = logbook.open_logs(self.paths, root=root), None
+                book, error = logbook.open_logs(paths, root=root), None
             except Exception as exc:       # a broken file must never take the window down
                 book, error = None, exc
             if wait:
                 return book, error
-            self.loaded.emit(book, error)
+            self.loaded.emit(generation, book, error)
 
         if wait:
-            self._loaded(*work())
+            self._loaded(generation, *work())
         else:
             threading.Thread(target=work, daemon=True, name="log-analyzer").start()
 
@@ -887,7 +905,9 @@ class LogAnalyzer(QWidget):
             return self.paths[0].name
         return "%d logs merged: %s" % (len(self.paths), ", ".join(p.name for p in self.paths))
 
-    def _loaded(self, book, error):
+    def _loaded(self, generation, book, error):
+        if generation != self._generation:
+            return
         if error is not None:
             self.state.setText("Could not read it: %s" % error)
             self.state.setStyleSheet("color: %s;" % theme.RED)
@@ -898,7 +918,7 @@ class LogAnalyzer(QWidget):
             s = book.section(key)
             b.setVisible(key == "overview" or s is not None)
             b.set_count(len(s) if s is not None else None)
-        self.b_report.setEnabled(book.report is not None)
+        self.b_report.setEnabled(book.report is not None and len(book.report.files) == 1)
         self.overview.show_book(book)
         self.map.set_trace(book.route)
         self.open_section(self.current if (self.current == "overview" or book.section(self.current)) else "overview")
@@ -1178,8 +1198,8 @@ class LogAnalyzer(QWidget):
 
     # Actions
     def _report(self):
-        if self.book is not None and self.book.report is not None:
-            self.report.emit([str(p) for p in self.book.report.files])
+        if self.book is not None and self.book.report is not None and len(self.book.report.files) == 1:
+            self.report.emit([str(self.book.report.files[0])])
 
     def _upload(self):
         files = list(self.book.files) if self.book is not None and getattr(self.book, "files", None) else self.paths

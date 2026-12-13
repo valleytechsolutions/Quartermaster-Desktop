@@ -1,26 +1,36 @@
 """Logs, the API keys card of Settings, and About. Shared table helpers."""
 
+from functools import partial
 import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl
+from PySide6.QtCore import (QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, QObject,
+                            Qt, QTimer, QUrl)
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
-                               QLineEdit, QMenu, QMessageBox, QProgressBar, QStackedWidget, QTableWidget,
-                               QTableWidgetItem,
-                               QTableWidgetSelectionRange, QVBoxLayout, QWidget)
+                               QLineEdit, QMenu, QMessageBox, QProgressBar, QStackedWidget, QTableView, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
 
 from quartermaster import accounts
 
-from . import __version__, importlogs, logbook, sendlogs, sightings, theme
+from . import __version__, importlogs, logbook, sendlogs, sightings, theme, tilecache
 from .logview import LogAnalyzer
-from .widgets import Chip, ElideLabel, EmptyHint, FitLabel, Page, button, card, filling, fmt_size, label
+from . import widgets
+from .widgets import BackgroundRead, Chip, ElideLabel, EmptyHint, FitLabel, Page, button, card, fmt_size, label
+
+
+# Also used by the pages that still have small item-based tables.
+filling = widgets.filling
 
 
 def table(columns, stretch=0):
     t = QTableWidget(0, len(columns))
     t.setHorizontalHeaderLabels(columns)
+    return _style_table(t, stretch)
+
+
+def _style_table(t, stretch=0):
     t.verticalHeader().hide()
     t.verticalHeader().setDefaultSectionSize(28)
     t.setShowGrid(False)
@@ -56,6 +66,13 @@ class ColumnFitter(QObject):
             self._fit_timer.start()
         return False
 
+    def after_fill(self):
+        # A refill can finish before the deferred resize event. Complete the
+        # pending fit once at the end of the batch, never once per cell.
+        if self.table.isVisible() and self._fit_timer.isActive():
+            self._fit_timer.stop()
+            self.fit()
+
     def fit(self):
         t = self.table
         room = t.viewport().width()
@@ -81,6 +98,10 @@ class ColumnFitter(QObject):
             hide = c not in shown
             if t.isColumnHidden(c) != hide:
                 t.setColumnHidden(c, hide)
+        # The header fits now, but Qt can retain the previous scroll range
+        # for one more event loop turn, leaving the first frame offset.
+        if t.horizontalScrollBar().maximum():
+            t.updateGeometries()
 
 
 def fit_columns(table, order, widths=None):
@@ -214,6 +235,92 @@ def imported_tip(f):
     return "\n".join(lines)
 
 
+class LogRows(QAbstractTableModel):
+    """Hold the directory snapshot once. Format only the cells Qt requests."""
+
+    columns = ("Log", "Kind", "Size", "Saved", "WiGLE", "WDGWars", "Wardrift")
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.files, self.cells, self.sendable = [], {}, set()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.files)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.columns)
+
+    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
+        if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
+            return self.columns[section]
+
+    def replace(self, files, cells, sendable, changed=None):
+        if changed is None:
+            self.beginResetModel()
+        self.files, self.cells, self.sendable = files, cells, sendable
+        if changed is None:
+            self.endResetModel()
+        elif changed:
+            self.dataChanged.emit(self.index(changed[0], 0), self.index(changed[-1], len(self.columns) - 1))
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid():
+            return None
+        col = index.column()
+        f = self.files[index.row()]
+        imported = f.get("imported") is not None
+        if role == Qt.ItemDataRole.FontRole and col == 0:
+            return theme.mono_font(9.5)
+        if role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ForegroundRole, Qt.ItemDataRole.ToolTipRole):
+            return None
+        if col >= 4:
+            service = SITE_COLUMNS[col - 4][1]
+            text, color, tip = self._site_cell(f, service, self.cells[f["name"]].get(service))
+            if role == Qt.ItemDataRole.ToolTipRole:
+                return tip
+            return text if role == Qt.ItemDataRole.DisplayRole else QColor(color)
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return imported_tip(f) if imported and col < 2 else None
+        if role == Qt.ItemDataRole.ForegroundRole:
+            if col == 0 and f["active"]:
+                return QColor(theme.GOLD)
+            if col == 1:
+                return QColor(theme.VIOLET if imported else KIND_COLORS[f["kind"]])
+            return None
+        if col == 0:
+            return f["name"] + ("  (recording)" if f["active"] else "")
+        if col == 1:
+            return "Imported" if imported else f["kind"]
+        if col == 2:
+            return fmt_size(f["size"])
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(f["mtime"]))
+
+    def _site_cell(self, f, service, state):
+        if f.get("imported") is not None:
+            return "—", theme.FAINT, ("Imported from another device: it feeds Analyze, the Alerts map and Sightings "
+                                      "here, but it is never uploaded. The device that made it most likely uploaded "
+                                      "it already.")
+        word, detail = state
+        site = accounts.SERVICE_NAMES[service]
+        if f["kind"] == "LoRa packets" or (word == sendlogs.NOT_FOR and not detail):
+            return "—", theme.FAINT, None
+        if f["active"]:
+            return "recording", theme.FAINT, "Uploads once the drive is over"
+        text, color = CELL_LOOK[word]
+        if word in (sendlogs.WAITING, sendlogs.REFUSED) and f["name"] not in self.sendable:
+            text, color = "empty", "FAINT"
+            detail = "Nothing in this log to send"
+        tips = {sendlogs.WAITING: "Not on %s yet. Tap to upload it now." % site,
+                sendlogs.REFUSED: "%s refused it. Tap to try again." % site,
+                sendlogs.NO_KEY: "No %s key yet. Tap to add one in Settings › API Keys." % site,
+                sendlogs.SENT: "On %s." % site, sendlogs.SENDING: "Sending to %s…" % site,
+                sendlogs.QUEUED: "Goes to %s next." % site}
+        tip = tips.get(word, "")
+        if detail and detail not in tip:
+            tip = "%s\n%s" % (tip, detail) if tip else detail
+        return text, getattr(theme, color), tip
+
+
 class LogsPage(Page):
     """Every log on this computer. Open one (or pick several to merge them) to analyze everything in it, one kind of
     radio at a time; delete the ones you no longer want."""
@@ -238,16 +345,20 @@ class LogsPage(Page):
         lay.addWidget(self.bar)
         self.import_bar = ImportBar(self)
         lay.addWidget(self.import_bar)
-        self.table = table(("Log", "Kind", "Size", "Saved", "WiGLE", "WDGWars", "Wardrift"))
+        self.table = QTableView()
+        self.rows = LogRows(self.table)
+        self.table.setModel(self.rows)
+        _style_table(self.table)
+        self.table.horizontalHeader().setResizeContentsPrecision(32)
         # The name ends in … (middle) before a site's column steps aside: what is uploaded matters more.
         fit_columns(self.table, (0, 4, 5, 6, 3, 1, 2), widths={0: 230})
         self.table_hint = EmptyHint(self.table, "No logs yet. Every wardrive writes one here, and so do Aircraft and "
                                                 "LoRa while they listen.")
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)     # keep .wigle / .aircraft / .mesh in view
-        self.table.cellDoubleClicked.connect(self._double_clicked)
-        self.table.cellClicked.connect(self._clicked)
-        self.table.itemSelectionChanged.connect(self._selection_changed)
+        self.table.doubleClicked.connect(lambda i: self._double_clicked(i.row(), i.column()))
+        self.table.clicked.connect(lambda i: self._clicked(i.row(), i.column()))
+        self.table.selectionModel().selectionChanged.connect(self._selection_changed)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._menu)
         tools = self.tools = QHBoxLayout()
@@ -256,7 +367,7 @@ class LogsPage(Page):
         self.b_upload = button("Upload", None, lambda: self.upload())
         self.b_upload.setToolTip("Send the picked logs now to every site with a key that does not have them yet")
         self.b_report = button("Drive report", None, self.analyze)
-        self.b_report.setToolTip("The Analyze page's full report of the picked Wi-Fi logs")
+        self.b_report.setToolTip("Select one Wi-Fi log for a drive report")
         self.b_delete = button("Delete…", "danger", lambda: self.delete())
         self.b_export = button("Export", None, self.export)
         self.b_export.setToolTip("Save the picked Wi-Fi logs for Google Earth (KML), GPS tools (GPX) or web maps "
@@ -308,12 +419,22 @@ class LogsPage(Page):
         self._sig = None
         self._paths = []
         self._sendable = set()
+        self.indicator = {}
+        self._file_cache = {}
+        self._large_library = False
+        self._listing = BackgroundRead(self)
+        self._next_check = 0.0
+        self._listing.ready.connect(self._display)
+        self._restore = None
+        self._idle = QTimer(self)
+        self._idle.setSingleShot(True)
+        self._idle.timeout.connect(self._release_hidden)
         self._asks = []             # (ticket, names, what was said) of uploads asked for here and not yet over
         self._importing = None      # {"progress": (text, fraction), "result", "error", "cancel"} while one runs
         self._selection_changed()
 
     def _selected(self):
-        rows = sorted({i.row() for i in self.table.selectedIndexes()})
+        rows = sorted({i.row() for i in self.table.selectionModel().selectedRows()})
         return [self._paths[r] for r in rows if r < len(self._paths)]
 
     def _selection_changed(self):
@@ -324,7 +445,8 @@ class LogsPage(Page):
         self.b_upload.setEnabled(any(f["name"] in self._sendable for f in picked))
         n = sum(1 for f in picked if f["name"] in self._sendable)
         self.b_upload.setText("Upload %d" % n if n > 1 and self.shape != "narrow" else "Upload")
-        self.b_report.setEnabled(any(f["kind"] == "Wi-Fi + BT" for f in (picked or self._paths)))
+        self.b_report.setEnabled(len(picked) <= 1 and any(f["kind"] == "Wi-Fi + BT"
+                                                          for f in (picked or self._paths)))
         self.b_export.setEnabled(any(f["kind"] == "Wi-Fi + BT" for f in (picked or self._paths)))
 
     # Opening
@@ -335,6 +457,7 @@ class LogsPage(Page):
         self.open_paths([f["path"] for f in files])
 
     def open_paths(self, paths):
+        self._listing.discard = True
         self.analyzer.open(paths)
         self.stack.setCurrentIndex(1)
 
@@ -368,6 +491,9 @@ class LogsPage(Page):
         """Send the picked logs (or these) now to every site with a key that lacks them."""
         if names is None:
             names = [f["name"] for f in (files or self._selected())]
+        if self.stack.currentIndex() != 0:
+            # The table stays asleep while a log is open. Check the list on demand.
+            self._sendable = self.ctl.uploader.sendable()
         names = [n for n in names if n in self._sendable]
         window = self.window()
         if not names:
@@ -429,15 +555,13 @@ class LogsPage(Page):
             self.window().toast(words, color, 6)
         self._asks = left
 
-    def _bar_state(self):
+    def _bar_state(self, st, pending):
         up = self.ctl.uploader
-        st = self.ctl.upload_status()
         keys = st["keys"]
-        pending = up.pending()
         busy = st["uploading"] or bool(up.asked())
         if not keys:
             return ("No upload keys yet", "Add a WiGLE, WDGWars or Wardrift key to send your logs.", theme.FAINT,
-                    keys, pending, busy)
+                    keys, [], busy)
         sites = [s["name"] for s in st["services"].values() if s["configured"]]
         to = "To " + ", ".join(sites)
         if st["uploading"] and st["current"]:
@@ -523,6 +647,8 @@ class LogsPage(Page):
     def show_list(self):
         if self.stack.currentIndex() != 0:
             self.stack.setCurrentIndex(0)
+            self.analyzer.release_book()
+            self.refresh()
             self.table.setFocus()
 
     def export(self):
@@ -557,14 +683,16 @@ class LogsPage(Page):
         threading.Thread(target=work, daemon=True, name="export").start()
 
     def analyze(self):
-        files = [f for f in self._selected() if f["kind"] == "Wi-Fi + BT"]
-        if not files:
-            files = [f for f in self._paths if f["kind"] == "Wi-Fi + BT"][:1]
-        if files:
-            self._drive_report([f["path"] for f in files])
+        picked = self._selected()
+        if len(picked) > 1:
+            return
+        for f in picked or self._paths:
+            if f["kind"] == "Wi-Fi + BT":
+                self._drive_report([f["path"]])
+                return
 
     def _drive_report(self, paths):
-        if paths and hasattr(self.window(), "analyze"):
+        if len(paths) == 1 and hasattr(self.window(), "analyze"):
             self.window().analyze(paths)
 
     # Deleting
@@ -621,7 +749,7 @@ class LogsPage(Page):
         row = self.table.rowAt(pos.y())
         if row < 0:
             return
-        if row not in {i.row() for i in self.table.selectedIndexes()}:
+        if row not in {i.row() for i in self.table.selectionModel().selectedRows()}:
             self.table.selectRow(row)
         picked = self._selected()
         m = QMenu(self)
@@ -629,7 +757,7 @@ class LogsPage(Page):
         up = m.addAction("Upload %d logs" % len(picked) if len(picked) > 1 else "Upload", lambda: self.upload(picked))
         up.setEnabled(any(f["name"] in self._sendable for f in picked))
         if any(f["kind"] == "Wi-Fi + BT" for f in picked):
-            m.addAction("Drive report", self.analyze)
+            m.addAction("Drive report", self.analyze).setEnabled(len(picked) == 1)
             m.addAction("Export…", self.export)
         m.addAction("Copy file path", lambda: QGuiApplication.clipboard().setText(
             "\n".join(str(f["path"]) for f in picked)))
@@ -744,79 +872,101 @@ class LogsPage(Page):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.ctl.logs_dir.resolve()))):
             self.window().toast(str(self.ctl.logs_dir))
 
-    def refresh(self):
-        if self._asks:
-            self._report_uploads()
-        if self.stack.currentIndex() == 0:
-            self.bar.show_state(*self._bar_state())
-        if self._importing is not None:
-            self._import_tick()
-        files = self._listed(self.ctl.log_files())
-        up = self.ctl.uploader
-        accounts_now = self.ctl.accounts()
-        self._sendable = up.sendable()
-        cells = {f["name"]: ({} if f.get("imported") is not None else up.cells(f["name"], accounts_now))
-                 for f in files}
-        sig = [(f["name"], f["size"], f["active"], tuple(cells[f["name"]].items())) for f in files]
-        if sig == self._sig:
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._listing.discard = True
+        self._idle.start(0 if tilecache.SHARED.pressure else tilecache.IDLE_MS)
+
+    def showEvent(self, event):
+        self._idle.stop()
+        super().showEvent(event)
+
+    def _release_hidden(self):
+        if self.isVisible() or self._restore is not None:
             return
-        picked = {f["name"] for f in self._selected()}
-        self._sig = sig
-        self._paths = files
-        self.table.setRowCount(len(files))
-        with filling(self.table):       # the log being written grows every second: see filling
-            for i, f in enumerate(files):
-                self.table.setItem(i, 0, cell(f["name"] + ("  (recording)" if f["active"] else ""),
-                                              theme.GOLD if f["active"] else None, mono=True))
-                if f.get("imported") is not None:
-                    self.table.item(i, 0).setToolTip(imported_tip(f))
-                    kind = cell("Imported", theme.VIOLET)
-                    kind.setToolTip(imported_tip(f))
-                    self.table.setItem(i, 1, kind)
-                else:
-                    self.table.setItem(i, 1, cell(f["kind"], KIND_COLORS.get(f["kind"])))
-                self.table.setItem(i, 2, cell(fmt_size(f["size"])))
-                self.table.setItem(i, 3, cell(time.strftime("%Y-%m-%d %H:%M", time.localtime(f["mtime"]))))
-                for col, service in SITE_COLUMNS:
-                    self.table.setItem(i, col, self._site_cell(f, service, cells[f["name"]].get(service)))
-        if picked:
-            self.table.blockSignals(True)
-            for i, f in enumerate(files):
-                if f["name"] in picked:
-                    self.table.setRangeSelected(QTableWidgetSelectionRange(i, 0, i, self.table.columnCount() - 1),
-                                                True)
-            self.table.blockSignals(False)
+        self._idle.stop()
+        self._listing.discard = True
+        self._restore = ({f["path"] for f in self._selected()}, self.table.verticalScrollBar().value())
+        self.rows.replace([], {}, set())
+        self._paths = []
+        self._sig = None
+        self._file_cache = {}
+        self._sendable.clear()
+        self.bar._look = None
         self._selection_changed()
 
-    def _site_cell(self, f, service, state):
-        if f.get("imported") is not None:
-            item = cell("—", theme.FAINT)
-            item.setToolTip("Imported from another device: it feeds Analyze, the Alerts map and Sightings here, but it "
-                            "is never uploaded. The device that made it most likely uploaded it already.")
-            return item
-        word, detail = state
-        site = accounts.SERVICE_NAMES[service]
-        if f["kind"] == "LoRa packets" or (word == sendlogs.NOT_FOR and not detail):
-            return cell("—", theme.FAINT)
-        if f["active"]:
-            item = cell("recording", theme.FAINT)
-            item.setToolTip("Uploads once the drive is over")
-            return item
-        text, color = CELL_LOOK[word]
-        if word in (sendlogs.WAITING, sendlogs.REFUSED) and f["name"] not in self._sendable:
-            text, color = "empty", "FAINT"
-            detail = "Nothing in this log to send"
-        item = cell(text, getattr(theme, color))
-        tips = {sendlogs.WAITING: "Not on %s yet. Tap to upload it now." % site,
-                sendlogs.REFUSED: "%s refused it. Tap to try again." % site,
-                sendlogs.NO_KEY: "No %s key yet. Tap to add one in Settings › API Keys." % site,
-                sendlogs.SENT: "On %s." % site, sendlogs.SENDING: "Sending to %s…" % site,
-                sendlogs.QUEUED: "Goes to %s next." % site}
-        tip = tips.get(word, "")
-        if detail and detail not in tip:
-            tip = "%s\n%s" % (tip, detail) if tip else detail
-        item.setToolTip(tip)
-        return item
+    def shown(self):
+        # A cold rebuild may have to inspect thousands of file headers. Let the first frame paint.
+        if self.stack.currentIndex() != 0 or self._asks or self._importing is not None:
+            self.refresh()
+            return
+        if self._large_library:
+            if self._sig is None:
+                self.table_hint.setText("Reading logs…")
+            self.refresh(periodic=True)
+            return
+        files = self.ctl.log_files()
+        if len(files) >= 256:
+            self._large_library = True
+            if not self._paths:
+                self.table_hint.setText("Reading logs…")
+            self._listing.start(partial(self.ctl.log_display, self._file_cache, files))
+        else:
+            self._listing.discard = True
+            self._display(self.ctl.log_display(self._file_cache, files))
+
+    def refresh(self, periodic=False):
+        if self._asks:
+            self._report_uploads()
+        if self._importing is not None:
+            self._import_tick()
+        if self.stack.currentIndex() != 0:
+            return
+        if periodic:
+            busy = (self._asks or self._importing or self._sig is None or self.ctl.wardriving or
+                    self.indicator.get("uploading") or self.ctl.uploader.current or self.ctl.uploader.asked())
+            if not self._listing.busy and (busy or time.monotonic() >= self._next_check):
+                self._listing.start(partial(self.ctl.log_display, self._file_cache))
+                self._next_check = time.monotonic() + (1 if busy else 5)
+        else:
+            self._next_check = 0.0
+            self._listing.discard = True
+            self._display(self.ctl.log_display(self._file_cache))
+
+    def _display(self, result):
+        if self.stack.currentIndex() != 0:
+            return
+        files, self._file_cache, cells, self._sendable, self.indicator, pending = result
+        self._large_library = len(files) >= 256
+        self.bar.show_state(*self._bar_state(self.indicator, pending))
+        files = self._listed(files)
+        sig = [(f["path"], f["size"], f["mtime"], f["active"], f.get("imported"),
+                f["name"] in self._sendable, cells[f["name"]]) for f in files]
+        if sig == self._sig:
+            if not files:
+                self.table_hint.check()
+            return
+        old = self._sig or []
+        picked = self._restore[0] if self._restore else {f["path"] for f in self._selected()}
+        same = len(old) == len(sig) and all(a[0] == b[0] for a, b in zip(old, sig))
+        changed = [i for i, (a, b) in enumerate(zip(old, sig)) if a != b] if same else None
+        self._sig = sig
+        self._paths = files
+        self.rows.replace(files, cells, self._sendable, changed)
+        if not files and same:
+            self.table_hint.check()
+        if picked and not same:
+            selection = QItemSelection()
+            for i, f in enumerate(files):
+                if f["path"] in picked:
+                    selection.select(self.rows.index(i, 0), self.rows.index(i, self.rows.columnCount() - 1))
+            self.table.selectionModel().select(selection, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+        if self._restore:
+            # After repopulating, the scroll range is still zero until Qt lays out the rows.
+            self.table.doItemsLayout()
+            self.table.verticalScrollBar().setValue(self._restore[1])
+            self._restore = None
+        self._selection_changed()
 
 
 # Each site's keys: (site, [(field, what it is, where to find it)]), from the engine's list.
@@ -1045,6 +1195,9 @@ class ApiKeysCard(QFrame):
                            "page. Once saved, a key is locked: test it, or press Change to paste a new one.", "help",
                            9, wrap=True))
         self.saved = ctl.accounts()
+        self.indicator = {}
+        self._counts = BackgroundRead(self)
+        self._counts.ready.connect(self._display_counts)
         self.sites = {}
         self.fields = {}            # every key box, by field
         for i, (service, fields) in enumerate(SITE_FIELDS):
@@ -1090,13 +1243,24 @@ class ApiKeysCard(QFrame):
     def test(self, service):
         self.sites[service].test()
 
-    def refresh(self):
-        st = self.ctl.upload_status()
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._counts.discard = True
+
+    def refresh(self, periodic=False):
+        if periodic:
+            self._counts.start(self.ctl.upload_indicator)
+        else:
+            self._counts.discard = True
+            self._display_counts(self.ctl.upload_indicator())
+
+    def _display_counts(self, st):
+        self.indicator = st
         for service, site in self.sites.items():
-            s = st["services"][service]
+            s = st.get("services", {}).get(service)
             site.set_sent(("{:,} sent  ·  {:,} waiting  ·  {:,} refused".format(s["sent"], s["waiting"], s["refused"]))
-                          if s["configured"] else "No key yet")
-        if st["uploading"]:
+                          if s and s["configured"] else "No key yet")
+        if st.get("current"):
             text = "Uploading %s" % st["current"][0]
         elif st["waiting"]:
             text = "%d upload%s waiting%s" % (st["waiting"], "" if st["waiting"] == 1 else "s",

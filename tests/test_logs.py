@@ -288,8 +288,12 @@ def test_logs_page_opens_filters_and_deletes(app, tmp_path):
         assert not tall.portrait() and tall.body.orientation() == Qt.Orientation.Horizontal
         tall.close()
 
+        old, generation = an.book, an._generation
         page.show_list()
         assert page.stack.currentIndex() == 0
+        an._loaded(generation, old, None)    # a late reader must not bring the closed book back
+        assert an.book is None and not an.model.rows and not an.map.rows and not an.map.trace
+        assert an.details.section is None and an.map.selection is None
         air = next(f for f in page._paths if f["kind"] == "Aircraft")
         page.delete([air], confirm=False)
         assert not air["path"].exists()

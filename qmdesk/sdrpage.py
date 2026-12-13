@@ -164,8 +164,11 @@ class SdrPage(Page):
             self.line.setText(words)
 
     def running(self):
+        return self.is_running(self.ctl)
+
+    @staticmethod
+    def is_running(ctl):
         """Whether any tool of the page has a stick, for the dot on the side bar."""
-        ctl = self.ctl
         job = ctl.stick_job
         return ctl.sky is not None or ctl.listening() or ctl.scanning_spectrum() or ctl.sensors_running() or \
             job is not None and job.state == "running"

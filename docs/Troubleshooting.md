@@ -1,5 +1,51 @@
 # Troubleshooting
 
+## If the window freezes or closes unexpectedly
+
+Note the version shown in **About**, your operating system, the page you were using and the last action
+you took. If the window stops responding, check whether you can still switch to another app. Note whether
+Quartermaster recovers, closes or stays frozen.
+
+To log pauses, close the app and run the appropriate command once. On Linux, open a terminal and run
+
+```sh
+QMDESK_UI_TRACE=1 quartermaster-desktop
+```
+
+On Windows, open PowerShell in the extracted app folder and run
+
+```powershell
+$env:QMDESK_UI_TRACE = "1"
+.\Quartermaster-Desktop.exe
+Remove-Item Env:QMDESK_UI_TRACE
+```
+
+For an unexpected exit, replace `QMDESK_UI_TRACE` with `QMDESK_CRASH_TRACE` throughout the command.
+Both options are off by default. They write locally in your `quartermaster` folder under your home
+directory, or in `QUARTERMASTER_HOME` if set. Nothing is sent automatically.
+
+- `ui-stalls.log` records the app version, timestamps and application module names and line numbers
+  after roughly three seconds without a UI timer tick. It records when the UI resumes and starts
+  over at 64 KiB. Sleep and heavy system load can also cause a gap.
+- `native-crash.log` can record thread stacks on a fatal error. It may include usernames and paths.
+  Review it privately before sharing. An enabled launch moves an existing log of at least 256 KiB to
+  `native-crash.previous.log`, replacing the previous backup. An existing Python fault handler takes
+  precedence. A hard lock or power loss may leave no record.
+
+## Memory and background work
+
+The desktop app builds secondary pages on first use. Built-in maps share a 256 MiB drawing cache
+budget. The newest entry can exceed the budget on its own. Open reports, source data, active drawing
+and MapLibre views also use memory. Hidden maps and the Logs list normally release cached data after
+90 seconds. Returning to a page rebuilds it and keeps selections for files that still exist.
+
+On Linux and Windows the app checks available memory about every ten seconds. Below 10% of RAM or
+1 GiB, whichever is smaller, it halves the map cache budget and clears hidden caches early. The normal
+budget returns at 1.5 times the threshold. When idle, the header and file lists can take about five
+seconds to pick up outside changes.
+
+## Other issues
+
 **The GPS chip stays red.** Check the GPS card on the Hardware page: while there is no fix, it says next to each
 receiver why it is not being read, and what gpsd said.
 

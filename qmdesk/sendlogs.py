@@ -16,7 +16,9 @@ already, and the same drive twice would count twice on WiGLE and the war sites.
 import gzip
 import threading
 
-from quartermaster import accounts as keys, uploads
+from quartermaster import accounts as keys, uploads, wigle
+
+DISPLAY_LIMIT = 4096
 
 # What the Logs page shows in a site's cell for a file.
 SENT, REFUSED, WAITING, NO_KEY, NOT_FOR, SENDING, QUEUED = ("sent", "refused", "waiting", "no key", "", "sending",
@@ -149,20 +151,54 @@ class Uploader(uploads.Uploader):
     def pending(self, accounts=None):
         """The sendable logs that a site with a key still lacks (refused ones included: Upload all tries again)."""
         accounts = accounts if accounts is not None else keys.load(self.accounts_path)
-        ready = keys.ready(accounts)
-        return [path.name for path in self.own(super().logs())
-                if any(s in ready and self.ledger.state(path.name, s) not in (uploads.DONE, uploads.DUPLICATE,
-                                                                               uploads.NOTHING)
-                       for s in uploads.sites(path.name))]
+        return self.pending_for([path.name for path in self.own(super().logs())], accounts)
 
-    def cells(self, name, accounts=None):
+    def pending_for(self, names, accounts):
+        ready = keys.ready(accounts)
+        return [name for name in names
+                if any(s in ready and self.ledger.state(name, s) not in (uploads.DONE, uploads.DUPLICATE,
+                                                                          uploads.NOTHING)
+                       for s in uploads.sites(name))]
+
+    def display(self, files, accounts, previous):
+        """Cache only the header and row checks for unchanged files. Never used to decide what to send."""
+        cache, cells, names = {}, {}, []
+        for f in files:
+            name = f["name"]
+            if f.get("imported") is not None:
+                cells[name] = {}
+                continue
+            elsewhere = False
+            if f["kind"] != "LoRa packets" and not f["active"]:
+                info = previous.get(name)
+                if info is None or info[0] != f["stamp"]:
+                    own = made_here(f["path"])
+                    rows = f["kind"] != "Wi-Fi + BT" or wigle.data_rows(f["path"], limit=1)
+                    info = f["stamp"], own, rows
+                if len(cache) < DISPLAY_LIMIT and info[2] is not None:
+                    cache[name] = info
+                elsewhere = not info[1]
+                if info[1] and info[2]:
+                    names.append(name)
+            cells[name] = self.cells(name, accounts, elsewhere)
+        names.reverse()             # oldest first, like logs()
+        if keys.ready(accounts):
+            status = self.status_for(names, accounts)
+            pending = self.pending_for(names, accounts)
+        else:
+            status = {"keys": 0, "waiting": 0, "uploading": self.current is not None}
+            pending = []
+        return files, cache, cells, set(names), status, pending
+
+    def cells(self, name, accounts=None, elsewhere=None):
         """Per site, what to show for this log: SENT, REFUSED (with why), WAITING, NO_KEY, SENDING, QUEUED or NOT_FOR.
         Returns {service: (word, detail)}."""
         accounts = accounts if accounts is not None else keys.load(self.accounts_path)
         current = self.current
         queued = name in self.asked()
         out = {}
-        elsewhere = self.from_elsewhere(name)
+        if elsewhere is None:
+            elsewhere = self.from_elsewhere(name)
         for service in uploads.SERVICES:
             if elsewhere and service in uploads.sites(name):
                 out[service] = (NOT_FOR, OTHER_DEVICE)

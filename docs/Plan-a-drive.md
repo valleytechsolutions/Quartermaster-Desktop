@@ -5,6 +5,40 @@
 The Plan page is made for taking ground on WDGWars: pick the squares you want, and the app plans **one drive down
 every street in them**, then gives you spoken turn-by-turn directions while you wardrive it.
 
+## Library, Editor and Review
+
+The panel sits beside the map on a wide screen and below it on a narrow screen. Use the minus button to
+expand the map and **Show panel** to bring it back.
+
+- **Library** finds and organizes saved plans. Tap a plan to open its preview. The library stays visible so
+  you can mark a favorite, organize the plan or select another one.
+- **Editor** holds the plan name, settings, notes and turns. Choose a stop under **Stop details** to give
+  it a name and a note. Trip notes and stop notes are included in the saved GeoJSON and printed itinerary.
+- **Review** shows distance, estimated time, stops and the last update. Choose another saved plan to compare
+  the two versions. Different values are highlighted and the panel reports changed stops, including changes
+  to their names or notes. **Open saved version** switches plans. **Fit whole route** recenters the preview.
+
+### Edits and recovery
+
+**Undo** and **Redo** keep up to 50 editing steps during the session, including **Clear**. Edits made together
+in a text field count as one step. Opening another saved plan starts a fresh history.
+
+After a short pause in editing, the app writes the current inputs to `~/quartermaster/plans/.draft.json`.
+Leaving the page and closing the window also save pending changes. On the next visit, choose **Restore draft**
+or **Discard**. An earlier draft stays protected until you make that choice. The draft includes the inputs
+for the current plan and any notes. Keep the original file for drafts based on a saved plan. Saving the plan
+clears its draft. Draft recovery does not start a drive.
+
+### Offline checks and print
+
+**Review** checks installed MBTiles and PMTiles files at up to 128 positions along the stored line, including
+its ends. Each check looks for a tile at zoom 14 or the file's highest zoom if lower. The check runs locally.
+There may still be gaps between samples or at other zoom levels. Press **Check again** after adding maps.
+
+**Preview itinerary** shows the document before export. **Save PDF** writes a printable A4 document with a
+route sketch, the trip summary, your stop names and notes, and the existing turn list. Review the notes before
+sharing a file.
+
 ## Take whole squares
 
 1. Open **Plan**. The map shows the WDGWars square grid (0.02°, about 2 km across). Press **Wars** to see who holds
@@ -74,9 +108,22 @@ of a plan, the directions come back when it starts.
 
 ## Your plans
 
-Plans are saved as GeoJSON in `~/quartermaster/plans` (with their squares, pins and turns), which other map apps open
-too. Tap one in **Your plans** to open it; **Show on Wardrive** shows it on the Wardrive map without directions;
-**GPX** saves the drive with each turn's direction for a phone or car navigator, with your pins as waypoints.
+Plans are saved as GeoJSON in `~/quartermaster/plans` with their squares, pins and turns. Other map apps can
+open these files too.
+
+- Use **Favorite** for quick access. **Organize** changes the displayed name and assigns a folder.
+  Folders and names are kept in `.library.json`. The plan file and its progress stay in place, so existing
+  references still work. The **All plans** menu also lists favorites, unfiled plans and your folders.
+- Type part of a name in **Find a saved plan**. The count shows how many plans match.
+  Sort by **Recent**,
+  **Name**, **Longest** or **Shortest**. Plans whose lengths are still loading appear last when sorting by length.
+- Tap a plan to open it. The overview fits the route again when you rotate or resize the window. If you pan
+  or zoom in on a detail, the map keeps your view.
+- **Save copy** opens a separate plan with its own progress. The original plan and its progress stay intact.
+  If a copy already exists, the next copy gets a number. Deleting a plan asks for confirmation and removes
+  that plan's saved progress as well.
+- **Show on Wardrive** shows the plan on the Wardrive map without directions. **GPX** saves the drive with
+  turn directions and your pins as waypoints for a phone or car navigator.
 
 ## WDGWars on the map
 

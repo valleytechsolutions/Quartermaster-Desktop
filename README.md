@@ -12,7 +12,7 @@ Quartermaster’s live radio views, maps and logs in a desktop app.
 
 ## Install
 
-On Windows 10 or 11 (x64), extract the Windows ZIP and open `Quartermaster-Desktop.exe` inside the extracted folder.
+On Windows 10 or 11 (x64), extract the [Windows ZIP](https://github.com/valleytechsolutions/Quartermaster-Desktop/releases/latest/download/Quartermaster-Desktop-Windows-x64.zip) and open `Quartermaster-Desktop.exe` inside the extracted folder.
 See [Windows setup and hardware support](docs/Install.md#windows-10-and-11).
 
 On Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS, Armbian, Fedora or Arch (Omarchy too), open a terminal, paste this line and press Enter:
@@ -102,7 +102,8 @@ of it sits a desktop app.
   and share channels, and pick your region and preset. With a LoRaPipe radio, capture raw LoRa the way Kismet does:
   hop every Meshtastic and MeshCore channel of your region, decode with your keys, and save a PCAP for Wireshark.
 - **[Plan a drive](docs/Plan-a-drive.md)**: draw the streets you mean to cover and see how much you have done, with
-  WDGWars territory and White Rabbit targets over the map (also on the Wardrive map).
+  WDGWars territory and White Rabbit targets over the map (also on the Wardrive map). Organize saved plans,
+  recover a draft, compare routes and print a PDF itinerary.
 - **[Analyze](docs/Analyze.md)**: after a drive, the route, security, most seen networks, vendors (OUI) and every
   alert on the map, from your logs or any WiGLE CSV, and a report to share.
 - **[Sightings](docs/Sightings.md)**: every alert from every drive merged on one map, filtered by kind (Flock, Ring,
@@ -113,7 +114,7 @@ of it sits a desktop app.
   with Quartermaster's own uploader, and exports to KML (Google Earth), GPX and GeoJSON.
 - **[Import](docs/Logs-and-uploads.md#import-logs-from-other-devices)**: logs from your other devices and other
   wardrivers in every format WiGLE takes (WiGLE CSV, Kismet, NetStumbler, GPX, KML …, zipped or not) and Biscuit
-  backups, into one library that Analyze reads as a whole.
+  backups, into one library with individual drive reports and a shared Alerts map.
 - **[Stats](docs/Stats.md)**: your own numbers, ranks and a month of growth on WiGLE, WDGWars and Wardrift, side by
   side.
 - **[Themes](docs/Themes.md)**: Dark (the standard Quartermaster look), Light, BWM (black and red), WDGWars

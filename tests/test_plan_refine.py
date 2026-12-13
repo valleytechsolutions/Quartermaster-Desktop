@@ -469,8 +469,8 @@ def test_the_list_of_plans_says_what_each_holds(app, tmp_path, town):
         page = w.pages["Plan"]
         page._listed = None
         page._fill()
-        item = page.list.item(0)
-        assert item.text() == "Take downtown"
+        item = page.library.index(0)
+        assert item.data() == "Take downtown"
         end = time.time() + 10
         while not item.data(plans.DETAIL_ROLE) and time.time() < end:
             run(app, 0.05)
@@ -541,7 +541,7 @@ def test_plan_the_rest_on_the_plan_page(app, tmp_path, town):
         page._clear()
         page._listed = None
         page._fill()
-        page._open(page.list.item(0))
+        page._open(page.library.index(0))
         assert page.b_rest.isVisibleTo(page) and page.b_rest.text() == "Plan the rest (%d%% left)" % (
             100 - int(share * 100))
         assert "%d%% driven" % int(share * 100) in page.facts.text()
@@ -687,3 +687,119 @@ def test_the_wdgwars_line_fits_every_screen(app, tmp_path):
     finally:
         shut(w, ctl)
         app.setStyleSheet("")
+
+
+def test_library_search_sort_copy_and_cancel_delete(app, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from qmdesk import popups
+    paths = [plans.save_plan(tmp_path, name, [(40., -105.), (40., lon)]) for name, lon in
+             (("East loop", -104.99), ("Airport", -104.98), ("West loop", -104.97))]
+    original = paths[0].read_bytes()
+    progress = plans.progress_path(paths[0])
+    progress.write_text("{}")
+    ctl, w = open_window(tmp_path)
+    try:
+        w.open_page("Plan")
+        page = w.pages["Plan"]
+        end = time.monotonic() + 5
+        while not all(page.facts_reader.get(p) for p in paths) and time.monotonic() < end:
+            run(app, .02)
+        page.plan_sort.setCurrentIndex(1)
+        assert page.library.index(0).data() == "Airport"
+        page._select(paths[0])
+        page.plan_search.setText("LOOP")
+        assert page.library.rowCount() == 2 and page._current_path() == str(paths[0])
+        page.plan_sort.setCurrentIndex(2)
+        assert page.library.index(0).data() == "West loop" and page._current_path() == str(paths[0])
+        page.plan_search.setText("nowhere")
+        assert not page.library.rowCount() and page._current_path() is None and not page.b_delete.isEnabled()
+        page.plan_search.clear()
+        page._select(paths[0])
+        page._open(page.list.currentIndex())
+        copy = page._save(copy=True)
+        assert copy != paths[0] and copy.is_file() and not plans.progress_path(copy).exists()
+        assert paths[0].read_bytes() == original and progress.read_text() == "{}"
+        assert page._current_path() == str(copy)
+        w.resize(720, 720)
+        run(app, .15)
+        for point in page.points:
+            pos = page.map.to_screen(*point)
+            assert 0 <= pos.x() <= page.map.width() and 0 <= pos.y() <= page.map.height()
+        page.map.center = (4., 5.)
+        w.resize(1280, 720)
+        run(app, .15)
+        assert page.map.center == (4., 5.)
+        monkeypatch.setattr(popups, "ask", lambda *a, **kw: QMessageBox.StandardButton.No)
+        page._delete()
+        assert copy.exists()
+        monkeypatch.setattr(popups, "ask", lambda *a, **kw: QMessageBox.StandardButton.Yes)
+        page._delete()
+        assert not copy.exists() and paths[0].exists() and str(copy) not in page.facts_reader.known
+    finally:
+        shut(w, ctl)
+
+
+def test_plan_refresh_uses_background_index_and_ignores_stale_results(app, tmp_path, monkeypatch):
+    import threading
+    ctl, w = open_window(tmp_path)
+    release, started = threading.Event(), threading.Event()
+    try:
+        w.open_page("Plan")
+        page = w.pages["Plan"]
+        original = plans.plan_index
+        calls = []
+
+        def delayed(root):
+            result = original(root)
+            calls.append(threading.get_ident())
+            started.set()
+            release.wait(5)
+            return result
+
+        plans.save_plan(tmp_path, "Existing", [(40., -105.), (40., -104.98)])
+        page._fill()
+        monkeypatch.setattr(plans, "plan_index", delayed)
+        page._next_index = 0
+        page.shown()
+        for _ in range(4):
+            page.refresh(periodic=True)
+        assert started.wait(2) and len(calls) == 1 and calls[0] != threading.get_ident()
+        monkeypatch.setattr(plans, "plan_index", original)
+        saved = plans.save_plan(tmp_path, "New", [(40., -105.), (40., -104.99)])
+        page._fill()
+        release.set()
+        end = time.monotonic() + 3
+        while page._index_read.busy and time.monotonic() < end:
+            run(app, .01)
+        assert not page._index_read.busy and saved in page.library.paths
+    finally:
+        release.set()
+        shut(w, ctl)
+
+
+def test_plan_details_can_finish_after_page_is_destroyed(app, tmp_path, monkeypatch):
+    import threading
+    from PySide6.QtCore import QCoreApplication, QEvent
+    started, release = threading.Event(), threading.Event()
+    threads = []
+
+    def delayed(path):
+        threads.append(threading.current_thread())
+        started.set()
+        release.wait(5)
+        return None
+
+    plans.save_plan(tmp_path, "Example", [(40., -105.), (40., -104.99)])
+    monkeypatch.setattr(plans, "plan_facts", delayed)
+    ctl, w = open_window(tmp_path)
+    try:
+        w.open_page("Plan")
+        assert started.wait(3)
+    finally:
+        shut(w, ctl)
+        w.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        release.set()
+    threads[0].join(3)
+    app.processEvents()
+    assert not threads[0].is_alive()

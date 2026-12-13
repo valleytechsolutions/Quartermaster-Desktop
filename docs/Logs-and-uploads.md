@@ -21,7 +21,7 @@ each taken them.
 - Pick several logs with Ctrl or Shift and press **Open … merged** to see them as one: the same network, aircraft or
   node heard on several drives is one row, with every log it was in.
 - **Upload** sends the picked logs now (see [Upload from the Logs page](#upload-from-the-logs-page)).
-- **Drive report** opens the picked Wi-Fi logs on the [Analyze](Analyze.md) page.
+- **Drive report** opens one Wi-Fi log on the [Analyze](Analyze.md) page. Select a single log for this action.
 - **Delete…** (or the Delete key) removes the picked logs, after asking. It says when a log has not been uploaded
   everywhere yet. The log being recorded can't be deleted. Alerts found in a deleted log stay on the
   [Sightings](Sightings.md#past-alerts-stay) map.
@@ -29,6 +29,12 @@ each taken them.
 - **Import…** brings in logs from your other devices and other wardrivers (see below).
 - On a portrait screen, **Drive report**, **Export**, **Import**, **Show** and **Open folder** are under **More**.
   On a small landscape screen (800×480), **Show** and **Open folder** are.
+
+The list draws cells on demand, so a large library can scroll without building a separate item for every
+cell. With 256 or more files, opening Logs also checks file headers in the background. The list checks
+each folder once per refresh and reuses the header and row checks for up to 4,096 unchanged
+files. Recording, newly added, replaced and deleted files are checked on the next refresh. The list, upload bar
+and header use the same results. Sending still checks the files independently.
 
 ## Import logs from other devices
 
@@ -50,8 +56,8 @@ What it reads, plain or inside `.zip`, `.gz`, `.bz2`, `.xz`, `.tar` and `.tar.gz
 | Anything else | CSV, TSV or JSON logs with a MAC address and a position, matched by their column names (BSSID, SSID, RSSI, Lat, Lon …) |
 
 Each one is saved as a WigleWifi-1.6 log in `~/quartermaster/logs/imported/`, your local database of everything
-you ever wardrove: the log analyzer, **Drive report**, **Export**, [Analyze](Analyze.md) (each imported drive, and
-**All logs**), Analyze's **Alerts** map and [Sightings](Sightings.md) read it like one of your own drives.
+you ever wardrove: the log analyzer, **Drive report**, **Export**, [Analyze](Analyze.md) (one drive at a time),
+Analyze's **Alerts** map and [Sightings](Sightings.md) read it like one of your own drives.
 
 - Imported logs show **Imported** in the Kind column; hold the pointer over it for where the log came from (the
   device, the drive's name, the original file and what is in it). **Show** (beside Import; under More on a small

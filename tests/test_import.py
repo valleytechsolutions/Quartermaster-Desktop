@@ -329,9 +329,10 @@ def test_logs_page_imports_lists_and_deletes(app, library):
         imported = [f for f in page._paths if f.get("imported") is not None]
         assert len(imported) == 3
         row = page._paths.index(imported[0])
-        assert page.table.item(row, 1).text() == "Imported"
-        assert "Drive: All Oct" in page.table.item(row, 1).toolTip() or "WiGLE CSV" in page.table.item(row, 1).toolTip()
-        assert all(page.table.item(row, c).text() == "—" for c in (4, 5, 6))
+        from PySide6.QtCore import Qt
+        assert page.rows.index(row, 1).data() == "Imported"
+        assert "Drive: All Oct" in page.rows.index(row, 1).data(Qt.ItemDataRole.ToolTipRole) or "WiGLE CSV" in page.rows.index(row, 1).data(Qt.ItemDataRole.ToolTipRole)
+        assert all(page.rows.index(row, c).data() == "—" for c in (4, 5, 6))
         assert imported[0]["name"] not in page._sendable          # never uploaded as this computer's own
         page.show_pick.setCurrentIndex(page.show_pick.findData("own"))
         assert not [f for f in page._paths if f.get("imported") is not None]
@@ -345,19 +346,17 @@ def test_logs_page_imports_lists_and_deletes(app, library):
         again = page.import_paths([src / "b.biscuitbackup"], wait=True)
         assert len(again["result"].logs) == 1 and len(again["result"].already) == 1
 
-        # Analyze: every log ever saved, imported ones too.
-        w.open_page("Analyze")
+        # Reports are per drive, including drives from a multi-log archive.
         an = w.pages["Analyze"]
-        an._files_sig = None
         an._fill_picker()
-        texts = [an.picker.itemText(i) for i in range(an.picker.count())]
-        assert "Every log ever saved (3)" in texts, texts
-        an.choice = "ever"
-        an.load_now()
-        assert len(an.report.files) == 3
-        assert "every log ever: 3, 3 imported" in an.state.text()
-        assert an.s_time.sub.text() == "driving, over 2 days"
-        assert an.findings_box.layout().itemAt(0).layout().itemAt(0).widget().text() == "WHAT THESE LOGS FOUND"
+        paths = [f["path"] for f in ctl.imported_files()]
+        assert an.picker.count() == len(paths) + 1 == 4
+        assert not hasattr(an, "b_ever")
+        assert {an.picker.itemData(i) for i in range(1, an.picker.count())} == set(map(str, paths))
+        for path in paths:
+            an.load_now([path])
+            assert list(an.report.files) == [path]
+            assert path.name in an.state.text()
     finally:
         w.close()
         ctl.close()

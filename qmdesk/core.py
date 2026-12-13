@@ -6,7 +6,9 @@ as the windows show it.
 """
 
 from collections import deque
+from fnmatch import fnmatch
 import math
+import os
 from pathlib import Path
 import random
 import tempfile
@@ -1063,23 +1065,34 @@ class Controller:
         return exports.export(paths, fmt, out_path, root=self.root)
 
     # Logs and uploads
+    @staticmethod
+    def _log_entries(folder, patterns):
+        """One directory pass. Always check file metadata, even when the directory timestamp is unchanged."""
+        entries = []
+        try:
+            with os.scandir(folder) as scan:
+                for item in scan:
+                    if not any(fnmatch(item.name, pattern) for pattern in patterns):
+                        continue
+                    try:
+                        if item.is_file():
+                            entries.append((folder / item.name, item.stat()))
+                    except OSError:       # rotated or removed during the scan
+                        continue
+        except OSError:
+            return []
+        return sorted(entries, reverse=True)
+
     def log_files(self, imported=True):
         active, files = self.active_log(), []
-        try:
-            paths = sorted(list(self.logs_dir.glob(wigle.LOG_GLOB)) + list(self.logs_dir.glob(adsb.FILE_GLOB)) +
-                           list(self.logs_dir.glob(mesh.FILE_GLOB)) + list(self.logs_dir.glob(LORA_GLOB)),
-                           reverse=True)
-        except OSError:
-            paths = []
-        for path in paths:
-            try:
-                stat = path.stat()
-            except OSError:
-                continue
+        entries = self._log_entries(self.logs_dir, (wigle.LOG_GLOB, adsb.FILE_GLOB, mesh.FILE_GLOB, LORA_GLOB))
+        writing = {active, self.active_log()}
+        for path, stat in entries:
             kind = ("Aircraft" if adsb.is_aircraft(path) else "Mesh" if mesh.is_mesh(path) else
                     "LoRa packets" if path.name.endswith(".lora.jsonl") else "Wi-Fi + BT")
             files.append({"path": path, "name": path.name, "size": stat.st_size, "mtime": stat.st_mtime,
-                          "active": path == active, "kind": kind})
+                          "stamp": (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino),
+                          "active": path in writing, "kind": kind})
         if imported:
             files += self.imported_files()
         return files
@@ -1094,15 +1107,13 @@ class Controller:
             stamp = index_path.stat().st_mtime_ns
         except OSError:
             stamp = None
-        if getattr(self, "_import_index", (None, None))[0] != stamp or stamp is None:
-            self._import_index = (stamp, importlogs.about(self.root))
-        index = self._import_index[1]
+        last, index = getattr(self, "_import_index", (None, None))
+        if last != stamp or index is None:
+            index = importlogs.about(self.root)
+            self._import_index = (stamp, index)
         out = []
-        for path in importlogs.log_paths(self.root):
-            try:
-                stat = path.stat()
-            except OSError:
-                continue
+        patterns = ("*" + importlogs.SUFFIX, "*.wigle.csv")
+        for path, stat in self._log_entries(index_path.parent, patterns):
             meta = index.get(path.name) or {"format": "WiGLE CSV"}
             out.append({"path": path, "name": path.name, "size": stat.st_size,
                         "mtime": meta.get("start") or stat.st_mtime, "active": False, "kind": "Wi-Fi + BT",
@@ -1116,6 +1127,16 @@ class Controller:
 
     def upload_status(self):
         return self.uploader.status()
+
+    def upload_indicator(self):
+        """The header and Logs bar need no file counts until there is a configured site."""
+        if not accounts.ready(self.accounts()):
+            return {"keys": 0, "waiting": 0, "uploading": self.uploader.current is not None}
+        return self.upload_status()
+
+    def log_display(self, previous, files=None):
+        """One read for the Logs table, its upload bar and the window's status chip."""
+        return self.uploader.display(self.log_files() if files is None else files, self.accounts(), previous)
 
     def upload_now(self, names=None):
         """Send these logs now (every log a site lacks, when names is None), even with Automatic upload off.

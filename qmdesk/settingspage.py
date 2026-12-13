@@ -854,9 +854,9 @@ class SettingsPage(Page):
         bar.setValue(min(bar.maximum(), self.keys.y() - 8))
         self.keys.first_focus().setFocus()
 
-    def refresh(self):
+    def refresh(self, periodic=False):
         cfg = self.ctl.cfg
-        self.keys.refresh()
+        self.keys.refresh(periodic=periodic)
         self.maps.refresh()
         self.appearance.refresh()
         now = time.monotonic()

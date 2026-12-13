@@ -116,6 +116,32 @@ def test_the_atlas_is_shared_until_a_log_changes(tmp_path):
 
 
 # The tab
+def test_changing_the_report_keeps_the_every_drive_alert_filter(app, tmp_path):
+    from qmdesk.alertatlas import EVERY
+    logs = [wigle_for(tmp_path, int(json.loads(p.read_text().splitlines()[0])["time"])) for p in town(tmp_path)]
+    w = window(tmp_path, app)
+    try:
+        page = w.pages["Analyze"]
+        page._fill_picker()
+        assert page.picker.count() == 1 + len(logs)       # latest and individual logs only
+        page.load_now([logs[0]])
+        view = page.alerts_view
+        view.load_now()
+        view.set_scope(EVERY)
+        total = len(view.view)
+        view.b_alerts.click()
+        filtered = len(view.view)
+        assert 0 < filtered < total
+        page.load_now([logs[-1]])
+        assert list(page.report.files) == [logs[-1]]
+        assert view.scope == EVERY and view.b_alerts.isChecked() and len(view.view) == filtered
+        assert len(set(view.map._tracks[3])) == 4
+        view.b_alerts.click()
+        assert len(view.view) == total
+    finally:
+        done(w)
+
+
 def test_the_alerts_tab_maps_every_drive_and_this_one(app, tmp_path):
     from qmdesk.alertatlas import DRIVE, EVERY
     paths = town(tmp_path)
@@ -313,3 +339,28 @@ def test_every_analyze_tab_fits_every_shape_with_a_drive_open(app, tmp_path):
     finally:
         app.setStyleSheet("")
         done(w)
+
+
+def test_late_alert_read_after_window_closes(app, tmp_path, monkeypatch):
+    import threading
+    started, release = threading.Event(), threading.Event()
+    threads = []
+
+    def delayed(*args, **kwargs):
+        threads.append(threading.current_thread())
+        started.set()
+        release.wait(5)
+        return None
+
+    w = window(tmp_path, app)
+    view = w.pages["Analyze"].alerts_view
+    monkeypatch.setattr(sightings, "shared", delayed)
+    try:
+        view.load()
+        assert started.wait(2)
+    finally:
+        done(w)
+        release.set()
+    threads[0].join(3)
+    app.processEvents()
+    assert not threads[0].is_alive()

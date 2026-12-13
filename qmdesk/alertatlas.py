@@ -13,7 +13,7 @@ disagree and the logs are read once.
 import threading
 import time
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QFont, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout, QListView, QScrollArea,
                                QSizePolicy, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
@@ -24,7 +24,7 @@ from .flow import FlowLayout
 from .sightings import MOVING
 from .sightingspage import (RESCAN_S, SORTS, SPOT_ROLE, TIMES, KindChip, PlaceRow, SightingsMap, SortProxy,
                             SpotDelegate, SpotModel, ago, metres, when)
-from .widgets import ElideLabel, button, label
+from .widgets import ElideLabel, WorkerInbox, button, label
 
 EVERY, DRIVE = "every", "drive"
 SCOPE_PREF = "alerts_scope"
@@ -107,8 +107,6 @@ class DetectionRow(QFrame):
 
 
 class AlertAtlas(QWidget):
-    built = Signal(object, object, object)      # atlas, error, what it was built for ("every" or a drive token)
-
     def __init__(self, ctl, parent=None):
         super().__init__(parent)
         self.ctl = ctl
@@ -133,7 +131,7 @@ class AlertAtlas(QWidget):
         self._narrow = None
         self._tracks_of = None           # the atlas whose routes are on the map
         self._checked = 0.0              # when the logs were last looked at
-        self.built.connect(self._built)
+        self._result = WorkerInbox(self, self._built)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 10, 0, 0)
@@ -388,6 +386,7 @@ class AlertAtlas(QWidget):
 
     def _build_mini(self):
         r = self.report
+        result = self._result.begin()
         files, alerts = list(r.files), list(getattr(r, "alert_files", []) or [])
 
         def work():
@@ -396,7 +395,7 @@ class AlertAtlas(QWidget):
                                                cache=sightings.Cache(None)), None
             except Exception as exc:
                 atlas, error = None, exc
-            self.built.emit(atlas, error, r)
+            result(atlas, error, r)
 
         threading.Thread(target=work, daemon=True, name="alert-atlas-drive").start()
 
@@ -408,13 +407,14 @@ class AlertAtlas(QWidget):
         self._loading = True
         self._checked = time.monotonic()
         root = self.ctl.root
+        result = self._result.begin()
 
         def work():
             try:
                 atlas, error = sightings.shared(root, force=force), None
             except Exception as exc:     # a broken log must never take the window down
                 atlas, error = None, exc
-            self.built.emit(atlas, error, EVERY)
+            result(atlas, error, EVERY)
 
         threading.Thread(target=work, daemon=True, name="alert-atlas").start()
 

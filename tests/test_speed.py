@@ -305,7 +305,9 @@ def test_the_live_list_rests_while_the_full_screen_map_hides_it(app, tmp_path):
         ctl.close()
 
 
-def test_a_second_of_the_window_asks_for_the_uploads_once_and_leaves_a_settled_top_bar_alone(app, tmp_path):
+def test_a_second_of_the_window_asks_for_the_uploads_once_and_leaves_a_settled_top_bar_alone(app, tmp_path, monkeypatch):
+    from quartermaster import accounts
+    monkeypatch.setattr(accounts, "PATH", tmp_path / "accounts.json")
     ctl, window = demo_window(app, tmp_path)
     try:
         window.open_page("About")
@@ -313,7 +315,7 @@ def test_a_second_of_the_window_asks_for_the_uploads_once_and_leaves_a_settled_t
         real = ctl.upload_status
         ctl.upload_status = lambda: (asked.append(1), real())[1]
         window.refresh()
-        assert len(asked) == 1          # it listed the logs folder twice a second, on every page
+        assert not asked                # without keys there is no reason to list the logs folder
         assert window.chip_up._full == "No upload keys"
         # With nothing new the upload chip is not touched: no layout and no repaint of the top bar every second.
         changes = []
@@ -322,10 +324,20 @@ def test_a_second_of_the_window_asks_for_the_uploads_once_and_leaves_a_settled_t
         for _ in range(3):
             window.refresh()
         assert not changes
+        assert not asked
+        accounts.save({"wdgwars_key": "test"})
+        window.refresh()
+        assert len(asked) == 1          # the header and badges share one status
+        assert window.chip_up._full == "Uploads done"
         # Asked for by itself, the badges still read the status themselves.
         del asked[:]
         window._badges()
         assert len(asked) == 1
+        window.open_page("Settings")
+        asked.clear()
+        window.refresh()
+        assert len(asked) == 1          # share the Settings count with the header too
+        assert window.chip_up._full == "Uploads done"
     finally:
         window.close()
         ctl.close()
@@ -373,3 +385,80 @@ def test_points_land_in_the_same_place_after_the_map_moves(app):
             back = m.to_latlon(spot)
             assert abs(back[0] - lat) < 1e-6 and abs(back[1] - lon) < 1e-6
     m.close()
+
+
+def test_map_budget_is_shared_and_does_not_retain_closed_caches(monkeypatch):
+    import gc
+    import weakref
+    from qmdesk import tilecache
+    budget = tilecache.CacheBudget()
+    monkeypatch.setattr(tilecache, "SHARED", budget)
+    monkeypatch.setattr(tilecache, "CACHE_BYTES", 10)
+    a, b = tilecache.TileCache(4), tilecache.TileCache(4)
+    a.keep("same", "a", 4)
+    b.keep("same", "b", 5)
+    assert a.get("same") == "a"
+    b.keep("new", "c", 3)
+    assert b.get("same") is None and budget.used == a.used + b.used == 7
+    a.keep("same", "d", 2)
+    assert budget.used == 5
+    ref = weakref.ref(b)
+    del b
+    gc.collect()
+    assert ref() is None and budget.used == 2
+    a.keep("big", "e", 11)
+    assert len(a) == 1 and budget.used == 11
+    a.clear()
+    assert not budget.entries and not budget.used
+
+
+def test_inactive_map_releases_drawing_memory_and_restores_the_view(app, monkeypatch):
+    from qmdesk import tilecache
+    monkeypatch.setattr(tilecache, "IDLE_MS", 0)
+    m = busy_map(app)
+    try:
+        before = m.grab().toImage()
+        center, zoom, route = m.center, m.zoom, m.route
+        assert m._layers.used and m._projected.used and m._sprites.used
+        m.hide()
+        m.show()                 # do not evict a map the user immediately returned to
+        app.processEvents()
+        assert m._layers.used
+        m.hide()
+        app.processEvents()
+        assert not any(c.used for c in (m._tiles, m._layers, m._projected, m._sprites))
+        assert m.route is route and (m.center, m.zoom) == (center, zoom)
+        m.show()
+        assert m.grab().toImage() == before
+    finally:
+        m.close()
+
+
+def test_table_fit_finishes_before_a_narrow_refill_returns(app):
+    from qmdesk.pages import cell, filling, fit_columns, table
+    view = table(["Column %d" % i for i in range(8)])
+    fit_columns(view, range(8))
+
+    def refill():
+        with filling(view):
+            for i in range(view.rowCount()):
+                for j in range(view.columnCount()):
+                    view.setItem(i, j, cell("Column number %d" % j))
+
+    try:
+        view.resize(980, 300)
+        view.show()
+        view.setRowCount(8)
+        refill()
+        app.processEvents()
+        wide = sum(not view.isColumnHidden(i) for i in range(8))
+        view.resize(300, 300)
+        refill()
+        # No extra event processing between the refill and the check.
+        assert 0 < sum(not view.isColumnHidden(i) for i in range(8)) < wide
+        assert view.horizontalScrollBar().maximum() == 0
+        view.resize(980, 300)
+        refill()
+        assert sum(not view.isColumnHidden(i) for i in range(8)) == wide
+    finally:
+        view.close()

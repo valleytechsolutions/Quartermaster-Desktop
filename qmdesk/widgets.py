@@ -1,8 +1,9 @@
 """Small building blocks shared by the pages."""
 
 import contextlib
+from queue import Empty, SimpleQueue
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QVBoxLayout, QWidget
 
@@ -541,6 +542,89 @@ class Banner(QFrame):
         self.show()
 
 
+class WorkerInbox(QObject):
+    """Only the UI thread touches Qt. A worker gets a plain Python queue writer.
+
+    One begin() per job, with exactly one final message. The view owns the timer,
+    so a result arriving after destruction can never call into a deleted QObject.
+    """
+
+    def __init__(self, parent, receive):
+        super().__init__(parent)
+        self._receive = receive
+        self._messages = SimpleQueue()
+        self._pending = 0
+        self._closed = False
+        self._timer = QTimer(self)
+        self._timer.setInterval(24)
+        self._timer.timeout.connect(self._drain)
+
+    def close(self):
+        self._closed = True
+        self._timer.stop()
+        self._receive = None
+        self._messages = SimpleQueue()   # late sends only retain the detached queue
+
+    def begin(self):
+        if self._closed:
+            return lambda *args, **kwargs: None
+        self._pending += 1
+        if not self._timer.isActive():
+            self._timer.start()
+        messages = self._messages
+
+        def send(*args, final=True):
+            messages.put((final, args))
+
+        return send
+
+    def _drain(self):
+        for _ in range(32):
+            if self._closed:
+                break
+            try:
+                final, args = self._messages.get_nowait()
+            except Empty:
+                break
+            if final:
+                self._pending -= 1
+                if not self._pending:
+                    self._timer.stop()
+            if args:
+                self._receive(*args)
+
+
+class BackgroundRead(QObject):
+    """One read at a time. Navigation or a manual refresh invalidates an older result."""
+
+    ready = Signal(object)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.busy = self.discard = False
+        self._inbox = WorkerInbox(self, self._done)
+
+    def start(self, read):
+        if self.busy:
+            return
+        self.busy, self.discard = True, False
+        send = self._inbox.begin()
+
+        def work():
+            try:
+                result = read()
+            except Exception:
+                result = None       # retain the current display and retry on the next tick
+            send(result)
+
+        QThreadPool.globalInstance().start(work)
+
+    def _done(self, result):
+        self.busy = False
+        if not self.discard and result is not None:
+            self.ready.emit(result)
+
+
 class Page(QWidget):
     """A page of the main window. refresh() runs once a second while the page is in view.
 
@@ -785,6 +869,9 @@ def filling(table):
     finally:
         for c, mode in enumerate(modes):
             header.setSectionResizeMode(c, mode)
+        fitter = getattr(table, "_fitter", None)
+        if fitter is not None:
+            fitter.after_fill()
 
 
 def fmt_time(seconds):

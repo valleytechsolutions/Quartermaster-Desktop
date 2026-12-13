@@ -18,7 +18,7 @@ import numpy as np
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QAbstractSpinBox, QApplication, QComboBox,
                                QLineEdit, QWidget)
 
-from . import fastpath, theme
+from . import fastpath, theme, tilecache
 from .paths import CACHE as CACHE_ROOT
 from .tilecache import TileCache
 
@@ -190,9 +190,12 @@ class TileMap(QWidget):
         # The heat map, the route and the dots are drawn once into pictures a little bigger than the map, and
         # only drawn again when what they show changes, the zoom changes or the map moves past the margin. While
         # driving the map is drawn 30 times a second, and thousands of dots each time made it stutter.
-        self._layers = {}           # name: {"key", "image", "zoom", "left", "top"}
-        self._projected = {}        # name: (the list it was made from, its length, numpy arrays)
-        self._sprites = {}          # (rgba, radius, scale): a dot, drawn once
+        self._layers = TileCache(32)      # overlays, including their off-screen margin
+        self._projected = TileCache(32)   # coordinate arrays
+        self._sprites = TileCache(512)    # reusable dots
+        self._idle = QTimer(self)
+        self._idle.setSingleShot(True)
+        self._idle.timeout.connect(self._release_hidden)
         self._view = None           # (x0, y0, x1, y1): what to draw while a layer is drawn, past the edges
         self.setAttribute(Qt.WidgetAttribute.WA_AcceptTouchEvents)
         self._glide = None          # (from (lat, lon, heading), started, seconds)
@@ -563,8 +566,9 @@ class TileMap(QWidget):
             os.replace(tmp, path)
         except OSError:
             pass
-        self._keep(key, image)
-        self._tile_ready()
+        if self.isVisible() or self._idle.isActive():
+            self._keep(key, image)
+            self._tile_ready()
 
     # Drawing
     def paintEvent(self, event):
@@ -627,7 +631,22 @@ class TileMap(QWidget):
                                                         theme.HEAT_LEVEL, getattr(self, "trace", None) and
                                                         id(self.trace)))
 
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._idle.start(0 if tilecache.SHARED.pressure else tilecache.IDLE_MS)
+
+    def _release_hidden(self):
+        if self.isVisible():
+            return
+        self._idle.stop()
+        # Keep the data, camera and selection. The next paint rebuilds only what it needs.
+        for cache in (self._tiles, self._layers, self._projected, self._sprites):
+            cache.clear()
+        self._absent.clear()
+        self._failed.clear()
+
     def showEvent(self, event):
+        self._idle.stop()
         super().showEvent(event)
         if self.base is None and not getattr(self, "_base_tried", False):
             self._base_tried = True
@@ -692,7 +711,8 @@ class TileMap(QWidget):
         finally:
             self._view = None
             q.end()
-        self._layers[name] = {"key": key, "image": image, "zoom": self.zoom, "left": left, "top": top}
+        layer = {"key": key, "image": image, "zoom": self.zoom, "left": left, "top": top}
+        self._layers.keep(name, layer, image.sizeInBytes())
         p.drawImage(QPointF(-m, -m), image)
 
     def _project(self, name, items):
@@ -704,7 +724,7 @@ class TileMap(QWidget):
         lats = np.fromiter((it[0] for it in items), dtype=np.float64, count=n)
         lons = np.fromiter((it[1] for it in items), dtype=np.float64, count=n)
         arrays = mercator(lats, lons)
-        self._projected[name] = (items, n, arrays)
+        self._projected.keep(name, (items, n, arrays), sum(a.nbytes for a in arrays))
         return arrays
 
     def _screen_xy(self, name, items):
@@ -789,7 +809,7 @@ class TileMap(QWidget):
         if weights is None or weights[0] is not self.heat or weights[1] != len(self.heat):
             weights = (self.heat, len(self.heat),
                        np.fromiter((it[2] for it in self.heat), dtype=np.float64, count=len(self.heat)))
-            self._projected["heat_w"] = weights
+            self._projected.keep("heat_w", weights, weights[2].nbytes)
         weight = weights[2]
         n = TILE * (2 ** self.zoom)
         left, top = self._origin()
@@ -840,7 +860,7 @@ class TileMap(QWidget):
             q.setBrush(QBrush(grad))
             q.drawEllipse(center, radius, radius)
             q.end()
-            self._sprites[key] = image
+            self._sprites.keep(key, image)
         return image
 
     def _draw_route(self, p):
@@ -905,9 +925,7 @@ class TileMap(QWidget):
             q.setBrush(color)
             q.drawEllipse(QPointF(size / 2, size / 2), r, r)
             q.end()
-            if len(self._sprites) > 512:
-                self._sprites.clear()
-            self._sprites[key] = image
+            self._sprites.keep(key, image)
         return image
 
     def _draw_points(self, p):

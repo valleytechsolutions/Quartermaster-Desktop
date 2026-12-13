@@ -1,11 +1,12 @@
 """The main window: the side bar, the page header with its status chips, the pages, toasts and the boot animation."""
 
 from collections import deque
+from collections.abc import ItemsView, ValuesView
 import time
 
 import html
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QThreadPool, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
                                QMainWindow, QStyle, QStyleOptionButton, QStylePainter,
@@ -14,11 +15,11 @@ from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBox
 
 from quartermaster import drive_watch, recon
 
-from . import WINDOWS, theme
+from . import WINDOWS, edition, memory, theme, tilecache
 from .boot import ASSETS, BootScreen
 from .hwpages import HardwarePage, NodesPage
 from .pages import AboutPage, LogsPage
-from .sdrpage import ALIASES as SDR_ALIASES, NAME as SDR, SdrPage
+from .sdrpage import ALIASES as SDR_ALIASES, NAME as SDR, SdrPage, tab_name
 from .lorapage import LoraPage
 from .analyzepage import AnalyzePage
 from .foxhunt import FoxhuntPage
@@ -28,7 +29,8 @@ from .settingspage import SettingsPage
 from .sightingspage import SightingsPage
 from .statspage import StatsPage
 from .wardrive import WardrivePage
-from .widgets import Banner, BatteryChip, Chip, ElideLabel, fmt_time, is_square, label, shape_of
+from .widgets import (BackgroundRead, Banner, BatteryChip, Chip, ElideLabel, WorkerInbox, fmt_time, is_square,
+                      label, shape_of)
 
 NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "✛", FoxhuntPage),
        (SDR, "≋", SdrPage), ("LoRa", "⌇", LoraPage), ("Plan", "⤳", PlanPage),
@@ -59,33 +61,59 @@ KEYS = (("Anywhere", (("F5", "Start or stop the wardrive"), ("Alt+1 … Alt+0", 
 
 
 class Pages(dict):
-    """The pages of the side bar, by name. A tab of the RTL-SDR page is found under its own name too (Aircraft,
-    Radio, Spectrum, Sensors, Stick, and Listen as Radio was called), so that what asked for one of them when each
-    was a page of its own still gets it. Going through the pages gives the side bar's only."""
+    """Keep sidebar order and legacy tab names. Only looking up a page builds its widgets."""
 
-    def tab(self, name):
-        hub = dict.get(self, SDR)
-        if hub is not None and name in SDR_ALIASES:
-            return hub          # the side bar item under the name it had before
-        return hub.page_named(name) if hub is not None and isinstance(name, str) else None
+    def __init__(self, make):
+        self._make = make
+        self._types = {name: cls for name, _, cls in NAV}
+        super().__init__(dict.fromkeys(self._types))
 
-    def __missing__(self, name):
-        page = self.tab(name)
+    def loaded(self, name):
+        """Look without waking a page, e.g. during a resize or a notification."""
+        return dict.get(self, name)
+
+    def __getitem__(self, name):
+        if name in SDR_ALIASES:
+            name = SDR
+        if name not in self._types and tab_name(name):
+            return self[SDR].page_named(name)
+        page = super().__getitem__(name)
         if page is None:
-            raise KeyError(name)
+            self[name] = page = self._make(name, self._types[name])
         return page
 
     def __contains__(self, name):
-        return dict.__contains__(self, name) or self.tab(name) is not None
+        return name in self._types or name in SDR_ALIASES or tab_name(name) is not None
 
     def get(self, name, default=None):
-        try:
-            return self[name]
-        except KeyError:
-            return default
+        return self[name] if name in self else default
+
+    def items(self):
+        return ItemsView(self)
+
+    def values(self):
+        return ValuesView(self)
+
+
+class _IndicatorRead:
+    """One background read. No Qt objects or references to the window on the worker."""
+
+    def __init__(self, read):
+        self.result = None
+        self.discard = False
+
+        def work():
+            try:
+                self.result = read()
+            except Exception:
+                self.result = {}
+
+        QThreadPool.globalInstance().start(work)
 
 
 class MainWindow(QMainWindow):
+    calls_waiting = Signal()
+
     def __init__(self, ctl, splash=True):
         super().__init__()
         self.ctl = ctl
@@ -94,7 +122,14 @@ class MainWindow(QMainWindow):
         # Small enough for a 480 x 800 touch screen either way up; every page fits itself to the shape (Page.set_shape).
         self.setMinimumSize(480, 480)
         self.shape = None
+        self._closed = False
         self._calls = deque()
+        self._upload_read = None
+        self._next_indicator = 0.0
+        self._next_memory = 0.0
+        self._memory = BackgroundRead(self)
+        self._memory.ready.connect(self._memory_sample)
+        self._last_indicator = {}
         self._map_full = False      # the Wardrive map over the whole screen
         self._map_was = Qt.WindowState.WindowNoState
 
@@ -155,13 +190,10 @@ class MainWindow(QMainWindow):
         self.nav_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.nav_area.setWidget(nav)
         self.stack = QStackedWidget()
-        self.pages, self.navs = Pages(), {}
+        self.pages, self.navs = Pages(self._make_page), {}
         group = QButtonGroup(self)
         group.setExclusive(True)
-        for i, (name, glyph, cls) in enumerate(NAV):
-            page = cls(ctl)
-            self.pages[name] = page
-            self.stack.addWidget(page)
+        for i, (name, glyph, _) in enumerate(NAV):
             b = QWidgetButton("%s   %s" % (glyph, name))
             self._side_labels[b] = (glyph, name)
             b.clicked.connect(lambda _=False, n=name: self.open_page(n))
@@ -286,12 +318,7 @@ class MainWindow(QMainWindow):
         self.toast_label = QLabel(root)     # the newest toast
         self.toast_label.hide()
 
-        self.pages["Recon"].radar.picked.connect(self._hunt_from_radar)
-        self._actions = {name: (page.actions() if hasattr(page, "actions") else []) for name, page in self.pages.items()}
-        for widgets in self._actions.values():
-            for w in widgets:
-                w.hide()
-                self.action_box.addWidget(w)
+        self._actions = {}
         QShortcut(QKeySequence("F11"), self, activated=self.toggle_full_screen)
         QShortcut(QKeySequence("Ctrl+Q"), self, activated=self.close)
         QShortcut(QKeySequence("Ctrl+B"), self, activated=self.toggle_sidebar)
@@ -310,11 +337,12 @@ class MainWindow(QMainWindow):
         self.summary = None
 
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self.refresh)
+        self.timer.timeout.connect(lambda: self.refresh(periodic=True))
         self.timer.start(1000)
         self.fast = QTimer(self)
         self.fast.timeout.connect(self._run_calls)
-        self.fast.start(100)
+        self.fast.setInterval(100)
+        self.calls_waiting.connect(self._wake_calls, Qt.ConnectionType.QueuedConnection)
         self.open_page("Wardrive")
         # Finger scrolling on every list, table and page, as on a tablet (touch.py).
         from .touch import Touch
@@ -336,6 +364,22 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self.boot.start)
         else:
             QTimer.singleShot(0, self._booted)
+
+    def _make_page(self, name, cls):
+        page = cls(self.ctl)
+        self.stack.addWidget(page)
+        if name == "Recon":
+            page.radar.picked.connect(self._hunt_from_radar)
+        self._actions[page] = page.actions()
+        for widget in self._actions[page]:
+            widget.hide()
+            self.action_box.addWidget(widget)
+        if self.shape is not None:
+            self._shape_page(page, self.shape)
+        if hasattr(self, "touch"):
+            from .touch import sweep
+            sweep([page], self.touch.mouse)
+        return page
 
     def _hide_alert(self):
         watch = self.ctl.drive.watch if self.ctl.wardriving else None
@@ -421,18 +465,13 @@ class MainWindow(QMainWindow):
         ctl = self.ctl
         if up is None:
             try:
-                up = ctl.upload_status()
+                up = ctl.upload_indicator()
             except Exception:
                 up = {}
-        alerts = 0
-        if ctl.wardriving:
-            alerts = ((ctl.status().get("watch") or {}).get("alerts", 0))
         marks = {"Wardrive": theme.RED if ctl.wardriving else None,
                  "Recon": theme.AMBER if ctl.recon_running else None,
                  "Settings": theme.GOLD if up.get("uploading") or (up.get("keys") and up.get("waiting")) else None,
-                 SDR: theme.GREEN if dict.get(self.pages, SDR).running() else None}
-        if alerts:
-            marks["Wardrive"] = theme.RED
+                 SDR: theme.GREEN if SdrPage.is_running(ctl) else None}
         for name, b in self.navs.items():
             b.set_badge(marks.get(name))
 
@@ -448,12 +487,12 @@ class MainWindow(QMainWindow):
         if shape == self.shape and not force:
             # A wide window that grew or shrank is still wide, but the RTL-SDR page's tabs sit under a row of
             # their own and turn short sooner than a page does: they follow the height by themselves.
-            hub = dict.get(self.pages, SDR)
+            hub = self.pages.loaded(SDR)
             if hub is not None and hub.shape_inside(shape) != hub.inner_shape:
                 self._shape_page(hub, shape)
             return shape
         self.shape = shape
-        for page in self.pages.values():
+        for page in self._actions:
             self._shape_page(page, shape)
         self._fit_header()
         return shape
@@ -510,11 +549,7 @@ class MainWindow(QMainWindow):
             chip.setVisible(used <= room or chip is self.chip_scan)
 
     def _current_actions(self):
-        page = self.stack.currentWidget()
-        for name, p in self.pages.items():
-            if p is page:
-                return self._actions.get(name, [])
-        return []
+        return self._actions.get(self.stack.currentWidget(), [])
 
     # Side bar
     def _fit_sidebar(self):
@@ -538,7 +573,7 @@ class MainWindow(QMainWindow):
         """Keep a side bar choice ("auto", "wide", "narrow" for compact names, or "icons") and show it."""
         self.ctl.prefs.set("sidebar", choice)
         self._fit_sidebar()
-        box = getattr(self.pages.get("Settings"), "side_box", None)
+        box = getattr(self.pages.loaded("Settings"), "side_box", None)
         if box is not None:
             box.blockSignals(True)
             box.setCurrentIndex(max(0, box.findData(self.ctl.prefs.get("sidebar"))))
@@ -620,10 +655,7 @@ class MainWindow(QMainWindow):
 
     def step_page(self, step):
         names = [name for name in self.navs if not self.navs[name].isHidden()] or list(self.navs)
-        current = next((n for n in names if self.pages.get(n) is self.stack.currentWidget()), None)
-        if current is None:
-            # A tab of the RTL-SDR page: step from the page it belongs to.
-            current = next((n for n in names if self.navs[n].isChecked()), names[0])
+        current = next((n for n in names if self.navs[n].isChecked()), names[0])
         self.open_page(names[(names.index(current) + step) % len(names)])
 
     def normal_size(self):
@@ -696,16 +728,16 @@ class MainWindow(QMainWindow):
         if name not in self.navs and name in self.pages:
             # A tab of the RTL-SDR page, asked for by its own name: that page, on that tab. The tab is set first, so
             # only it wakes up when the page comes on screen.
-            dict.get(self.pages, SDR).open_tab(name)
+            self.pages[SDR].open_tab(name)
             name = SDR
         page = self.pages[name]
         self.stack.setCurrentWidget(page)
         self.navs[name].setChecked(True)
         self.nav_area.ensureWidgetVisible(self.navs[name], 0, 4)
         self.title.setText(page.title)
-        for n, widgets in self._actions.items():
+        for owner, widgets in self._actions.items():
             for w in widgets:
-                w.setVisible(n == name)
+                w.setVisible(owner is page)
         page.shown()
         self._fit_header()
 
@@ -715,17 +747,31 @@ class MainWindow(QMainWindow):
         self.pages["Settings"].show_keys()
 
     def analyze(self, paths):
-        """Open these logs on the Analyze page."""
+        """Open the first drive and list any others separately on the Analyze page."""
         self.pages["Analyze"].open_paths(paths)
         self.open_page("Analyze")
 
     def later(self, function):
         """Run on the window's thread. Safe from any thread."""
+        if self._closed:
+            return
         self._calls.append(function)
+        if len(self._calls) == 1:
+            self.calls_waiting.emit()
+
+    def _wake_calls(self):
+        if (self._calls or self.toasts) and not self.fast.isActive():
+            self.fast.start()
 
     def _run_calls(self):
-        while self._calls:
+        # A producer can queue more work from a callback. Give input and paints a turn too.
+        deadline = time.monotonic() + 0.008
+        for _ in range(min(len(self._calls), 32)):
+            if not self._calls:
+                break
             self._calls.popleft()()
+            if time.monotonic() >= deadline:
+                break
         if self.toasts:
             now = time.monotonic()
             keep = []
@@ -743,6 +789,8 @@ class MainWindow(QMainWindow):
             if len(keep) != len(self.toasts):
                 self.toasts = keep
                 self._place_toasts()
+        if not self._calls and not self.toasts:
+            self.fast.stop()
 
     def toast(self, text, color=None, seconds=3.5):
         """A note at the bottom of the page. Up to three stack, newest at the bottom; the same text is not
@@ -769,6 +817,7 @@ class MainWindow(QMainWindow):
             lab.setFixedWidth(widest)
             lab.adjustSize()
         self.toasts.append((lab, until))
+        self._wake_calls()
         while len(self.toasts) > 3:
             old, _u = self.toasts.pop(0)
             old.hide()
@@ -789,11 +838,53 @@ class MainWindow(QMainWindow):
             y -= 8
 
     def _reading_lora(self):
-        page = self.pages.get("LoRa")
+        page = self.pages.loaded("LoRa")
         return page is not None and page.isVisible() and getattr(page, "reading_messages", lambda: False)()
 
-    def refresh(self):
+    def _header_uploads(self, periodic=False):
+        # On slow storage a directory read can take many frames. Allow one outstanding read,
+        # and keep the last counts until the next tick. Logs and Settings share their own reads.
+        page = self.stack.currentWidget()
+        listing = isinstance(page, LogsPage) and page.stack.currentIndex() == 0
+        source = page if listing else page.keys if isinstance(page, SettingsPage) else None
+        if source is not None or (not periodic and not edition.tuned()):
+            self._next_indicator = 0.0
+            if self._upload_read is not None:
+                self._upload_read.discard = True
+            self._last_indicator = source.indicator if source is not None else self.ctl.upload_indicator()
+        else:
+            if self._upload_read is not None and self._upload_read.result is not None:
+                if not self._upload_read.discard:
+                    self._last_indicator = self._upload_read.result
+                self._upload_read = None
+            busy = self.ctl.wardriving or self.ctl.uploader.current is not None or self._last_indicator.get("uploading")
+            now = time.monotonic()
+            if self._upload_read is None and (not periodic or busy or now >= self._next_indicator):
+                self._upload_read = _IndicatorRead(self.ctl.upload_indicator)
+                self._next_indicator = now + 5
+        return self._last_indicator
+
+    def _memory_sample(self, sample):
+        budget = tilecache.SHARED
+        low = memory.low(sample, budget.pressure)
+        if low == budget.pressure:
+            return
+        budget.set_pressure(low)
+        if not low:
+            return
+        from .tilemap import TileMap
+        for view in self.findChildren(TileMap):
+            if not view.isVisible():
+                view._release_hidden()
+        logs = self.pages.loaded("Logs")
+        if logs is not None:
+            logs._release_hidden()
+
+    def refresh(self, periodic=False):
         ctl = self.ctl
+        if periodic and time.monotonic() >= self._next_memory:
+            self._next_memory = time.monotonic() + 10
+            self._memory.start(memory.sample)
         from . import tilemap, units
         tilemap.MILES = units.imperial(ctl.cfg, ctl.prefs)      # every map's scale bar, in the units of the road
         for words in ctl.take_stick_notes():
@@ -838,10 +929,15 @@ class MainWindow(QMainWindow):
             self.chip_scan.set("Idle")
             self.chip_scan.setToolTip("Nothing is scanning. F5 starts a wardrive.")
             self._rec_text("")
+        page = self.stack.currentWidget()
+        if isinstance(page, (LogsPage, SettingsPage)):
+            page.refresh(periodic=periodic)
         try:
-            up = ctl.upload_status()
+            up = self._header_uploads(periodic)
             # Set once: a chip set to one text and then another is laid out and painted again every second.
-            if not up["keys"]:
+            if not up:
+                self.chip_up.set("Uploads")
+            elif not up["keys"]:
                 self.chip_up.set("No upload keys")
             elif up["uploading"]:
                 self.chip_up.set("Uploading", "warn")
@@ -855,8 +951,10 @@ class MainWindow(QMainWindow):
         self._badges(up)
         self.refresh_battery()
         self._fit_header()
-        page = self.stack.currentWidget()
-        page.refresh()
+        if isinstance(page, (AnalyzePage, PlanPage)):
+            page.refresh(periodic=periodic)
+        elif not isinstance(page, (LogsPage, SettingsPage)):
+            page.refresh()
         self.show_alerts()
         drive = self.pages["Wardrive"]
         if page is not drive:
@@ -990,7 +1088,7 @@ class MainWindow(QMainWindow):
     def reopen(self):
         """Close properly (a running scan stops and saves its log) and open again on this page at this size: how a
         new theme comes on, since every page is built in the theme's colours."""
-        name = next((n for n, page in self.pages.items() if page is self.stack.currentWidget()), "Settings")
+        name = next((n for n, button in self.navs.items() if button.isChecked()), "Settings")
         args = ["--no-splash", "--page", name]
         if not self.isFullScreen():
             g = self.geometry()
@@ -1010,7 +1108,15 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
+        self._closed = True
         self.timer.stop()
+        self.fast.stop()
+        self._calls.clear()
+        for inbox in self.findChildren(WorkerInbox):
+            inbox.close()
+        plan = self.pages.loaded("Plan")
+        if plan is not None:
+            plan.workspace.edits.flush()
         self.rotation.stop()
         self.touch.stop()
         self.updates.stop()

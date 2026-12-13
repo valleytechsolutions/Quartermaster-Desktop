@@ -354,7 +354,7 @@ def test_plan_page_squares_pins_and_drive(app, tmp_path, town):
         page._listed = None
         page._fill()
         asked = page.planner.number
-        page._open(page.list.item(0))
+        page._open(page.library.index(0))
         assert page.squares == [k] and page.start and page.end and page.result is not None
         assert page.planner.number == asked
         ctl.stop_wardrive()

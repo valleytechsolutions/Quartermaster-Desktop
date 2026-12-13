@@ -9,21 +9,19 @@ detection placed on the map.
 ## Open a drive
 
 - **Latest drive** is picked by itself. When a wardrive stops, Analyze shows it the next time you open the page.
-- Pick any earlier drive from the **Log** list, or **Every drive together** to see all of them as one. Imported
-  drives are in the list too, marked *imported* with the device they came from.
-- **All logs** (or **Every log ever saved** in the list) reads every log this computer made and every log you
-  [imported](Logs-and-uploads.md#import-logs-from-other-devices) from your other devices, as one report: every
-  network you ever logged, where, and how it is secured. With many logs this takes a while (a few minutes for
-  millions of sightings); the line under the list says how far it is. **Time** then shows the time spent driving and
-  over how many days. It is not read again by itself: press **Reload** after a new drive or import.
+- Pick one drive from the **Log** list for its report. [Imported drives](Logs-and-uploads.md#import-logs-from-other-devices)
+  are marked *imported* with the device they came from. If there are only imported drives, **Latest drive** uses
+  the newest one. The **Alerts** map still lets you view and filter **Every drive** independently of this choice.
 - **Open file…** reads any log [Import](Logs-and-uploads.md#import-logs-from-other-devices) reads (a WiGLE CSV from
   another wardriver, a phone app or a friend, Kismet, NetStumbler, a Biscuit backup …). A file from outside your logs
   is imported first, so it also shows on the Alerts map and in Sightings, then it is shown. It is never uploaded.
-  Several files can be picked at once.
+  If a backup contains several drives, the first opens and the others are available in the **Log** list.
 - On the **Logs** page, pick a Wi-Fi log and press **Drive report** (double-click opens the
   [log analyzer](Logs-and-uploads.md#the-log-analyzer) instead).
 
-Rows with no position are left out and counted at the bottom of the Overview.
+The app reads the selected file and prepares the Overview charts in the background. It builds the map,
+other charts and device list as you open their tabs. On large drives the first visit to a tab may take
+a moment. Rows with no position are left out and counted at the bottom of the Overview.
 
 The counters across the top open what they count: **Wi-Fi** and **Bluetooth** list those devices, **Detections**
 opens the Alerts tab, **At risk** opens Security, and **Driven** and **Time** show the route. They stay on the Overview

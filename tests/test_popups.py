@@ -209,6 +209,31 @@ def test_queued_focus_only_returns_to_an_open_modal_sheet(app):
         w.close()
 
 
+def test_destroying_a_sheet_releases_pending_callbacks(app):
+    import gc
+    import weakref
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    w = QMainWindow()
+    w.show()
+    try:
+        dialog = QDialog(w)
+        sheet = popups.show(dialog, modal=True)
+        reference = weakref.ref(sheet)
+        popups._guard.eventFilter(w, QEvent(QEvent.Type.FocusIn))
+        dialog.reject()
+        popups._drop(sheet)
+        dialog.deleteLater()
+        # Force destruction before the next timer tick.
+        QCoreApplication.sendPostedEvents(sheet, QEvent.Type.DeferredDelete)
+        del sheet
+        app.processEvents()
+        gc.collect()
+        assert reference() is None
+    finally:
+        w.close()
+
+
 def test_drive_summary_and_shortcuts_card_sit_in_the_window(app, tmp_path):
     w = window_for(tmp_path)
     try:

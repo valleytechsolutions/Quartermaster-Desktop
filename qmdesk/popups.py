@@ -62,7 +62,7 @@ class _Guard(QObject):
         if not isinstance(obj, QWidget) or obj.window() is not top.window():
             return False                # another window: a menu or list the card itself opened
         if kind == QEvent.Type.FocusIn:
-            QTimer.singleShot(0, top, top._refocus)
+            top.refocus_timer.start(0)
             return False
         return True                     # keys meant for the page behind
 
@@ -141,7 +141,18 @@ class Sheet(QWidget):
         self.scroll.setWidget(dialog)
         dialog._sheet = self
         dialog.finished.connect(self._finished)
+        # Child timers coalesce requests and drop their callbacks when the card is destroyed.
+        # A queued Python method can otherwise outlive both the card and its dialog.
+        self.refocus_timer = self._timer(self._refocus)
+        self._raise_timer = self._timer(self._keep_on_top)
+        self._settle_timer = self._timer(self._settle)
         window.installEventFilter(self)
+
+    def _timer(self, callback):
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(callback)
+        return timer
 
     # Size and place
     def want(self):
@@ -174,7 +185,7 @@ class Sheet(QWidget):
         if obj is self.win and event.type() == QEvent.Type.Resize and self.isVisible():
             self.place()
         elif obj is self.win and event.type() == QEvent.Type.ChildAdded and self.isVisible() and self.modal:
-            QTimer.singleShot(0, self, self._keep_on_top)
+            self._raise_timer.start(0)
         return False
 
     def _keep_on_top(self):
@@ -190,7 +201,7 @@ class Sheet(QWidget):
         self.show()
         self.dialog.show()
         self.place()
-        QTimer.singleShot(0, self, self._settle)  # a message box settles its own size once shown
+        self._settle_timer.start(0)  # a message box settles its own size once shown
         if self.modal:
             if self not in _modal:
                 _modal.append(self)
@@ -218,6 +229,9 @@ class Sheet(QWidget):
 
     def _finished(self, _result=0):
         self.hide()
+        self.refocus_timer.stop()
+        self._raise_timer.stop()
+        self._settle_timer.stop()
         if self in _modal:
             _modal.remove(self)
         if not _modal:

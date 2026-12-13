@@ -62,7 +62,7 @@ class _Guard(QObject):
         if not isinstance(obj, QWidget) or obj.window() is not top.window():
             return False                # another window: a menu or list the card itself opened
         if kind == QEvent.Type.FocusIn:
-            QTimer.singleShot(0, top.focus)
+            QTimer.singleShot(0, top, top._refocus)
             return False
         return True                     # keys meant for the page behind
 
@@ -174,7 +174,7 @@ class Sheet(QWidget):
         if obj is self.win and event.type() == QEvent.Type.Resize and self.isVisible():
             self.place()
         elif obj is self.win and event.type() == QEvent.Type.ChildAdded and self.isVisible() and self.modal:
-            QTimer.singleShot(0, self._keep_on_top)
+            QTimer.singleShot(0, self, self._keep_on_top)
         return False
 
     def _keep_on_top(self):
@@ -190,12 +190,22 @@ class Sheet(QWidget):
         self.show()
         self.dialog.show()
         self.place()
-        QTimer.singleShot(0, self.place)      # a message box settles its own size once shown
+        QTimer.singleShot(0, self, self._settle)  # a message box settles its own size once shown
         if self.modal:
             if self not in _modal:
                 _modal.append(self)
             _guarding(True)
         self.focus()
+
+    def _settle(self):
+        if self.isVisible():
+            self.place()
+
+    def _refocus(self):
+        # Hiding a dialog gives the window focus. By the next tick the dialog may have been
+        # detached and destroyed, or a different modal may have opened over this one.
+        if _modal and _modal[-1] is self and self.isVisible():
+            self.focus()
 
     def focus(self):
         d = self.dialog

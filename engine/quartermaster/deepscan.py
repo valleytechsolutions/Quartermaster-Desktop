@@ -833,7 +833,7 @@ class DeepScan:
 
     def scanners(self, adapters):
         """The adapters as the Wi-Fi fleet should get them: with the helper for direct scans when that is on."""
-        if self.client is None or not self.cfg.get("direct_scan"):
+        if self.client is None or not (self.cfg.get("direct_scan") or self.cfg.get("adaptive_wardriving")):
             return adapters
         return [dict(a, helper=self.client) if a.get("external") else a for a in adapters]
 

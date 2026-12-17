@@ -234,7 +234,111 @@ def test_destroying_a_sheet_releases_pending_callbacks(app):
         w.close()
 
 
+def test_closed_host_can_go_before_the_next_dialog_opens():
+    """Run in a child process so a native Qt teardown failure reports a single failed test."""
+    import subprocess
+    import sys
+    from textwrap import dedent
+
+    script = dedent("""
+        import weakref
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox
+        from qmdesk import popups, theme
+
+        app = QApplication([])
+        app.setStyleSheet(theme.STYLE)
+
+        def close_host():
+            w = QMainWindow()
+            w.show()
+            dialog = QDialog(w)
+            QTimer.singleShot(5, dialog.reject)
+            assert popups.run(dialog) == QDialog.DialogCode.Rejected
+            dialog.deleteLater()
+            app.processEvents()
+            w.close()
+            return weakref.ref(w)
+
+        for _ in range(5):
+            host = close_host()
+            # The next modal loop delivers the previous card's deferred deletion.
+            box = QMessageBox(QMessageBox.Icon.Question, "Test", "Continue?",
+                              QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            QTimer.singleShot(5, lambda: box.button(QMessageBox.StandardButton.Yes).click())
+            assert popups.answer(box) == QMessageBox.StandardButton.Yes
+            assert host() is None
+    """)
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QMDESK_WINDOW_POPUPS="0")
+    result = subprocess.run([sys.executable, "-X", "faulthandler", "-c", script], cwd=HERE, env=env,
+                            capture_output=True, text=True, errors="replace", timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+def test_closing_host_ends_waiting_dialog(app):
+    w = QMainWindow()
+    w.show()
+    dialog = QDialog(w)
+    rescue = QTimer()
+    rescue.setSingleShot(True)
+    rescue.timeout.connect(dialog.reject)
+    rescue.start(2000)
+    try:
+        QTimer.singleShot(5, w.close)
+        assert popups.run(dialog) == QDialog.DialogCode.Rejected
+        assert rescue.isActive(), "run() needed the timeout to close the hidden dialog"
+        assert not popups._modal and popups._guard is None
+    finally:
+        rescue.stop()
+        w.close()
+
+
+def test_destroying_host_cancels_pending_question(app):
+    w = QMainWindow()
+    w.show()
+    QTimer.singleShot(5, w.deleteLater)
+    assert popups.ask(w, "Test", "Continue?") == QMessageBox.StandardButton.Cancel
+    assert not popups._modal and popups._guard is None
+
+
+@pytest.mark.parametrize("delete_host", [True, False])
+def test_destroyed_modal_releases_shortcuts(app, delete_host):
+    from PySide6.QtCore import QCoreApplication, QEvent
+    w = QMainWindow()
+    w.show()
+    dialog = QDialog(w)
+    popups.show(dialog, modal=True)
+    assert popups._modal and popups._guard is not None
+    target = w if delete_host else dialog
+    target.deleteLater()
+    QCoreApplication.sendPostedEvents(target, QEvent.Type.DeferredDelete)
+    assert not popups._modal and popups._guard is None
+    if not delete_host:
+        w.close()
+
+
+def test_closed_summary_does_not_keep_its_window_alive(app):
+    import weakref
+    from types import SimpleNamespace
+    from qmdesk.drivesummary import DriveSummary
+
+    w = QMainWindow()
+    w.ctl = SimpleNamespace(cfg={}, prefs={})
+    pages = []
+    w.open_page = pages.append
+    w.show()
+    summary = DriveSummary(w, {}, 0, 0)
+    popups.show(summary)
+    summary._logs()
+    assert pages == ["Logs"]
+    owner = weakref.ref(w)
+    w.close()
+    del w
+    assert owner() is None
+
+
 def test_drive_summary_and_shortcuts_card_sit_in_the_window(app, tmp_path):
+    from PySide6.QtCore import QCoreApplication, QEvent
     w = window_for(tmp_path)
     try:
         w.show_keys()
@@ -261,6 +365,10 @@ def test_drive_summary_and_shortcuts_card_sit_in_the_window(app, tmp_path):
         pump(app, 0.05)
         assert w.summary is not s and w.summary.isVisible()
         w.summary.close()
+        assert w.summary is None
+        for _ in range(2):
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert w.findChildren(popups.Sheet) == [keys._sheet]
     finally:
         w.close()
 

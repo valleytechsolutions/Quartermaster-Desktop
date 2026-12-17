@@ -1010,6 +1010,8 @@ class WardrivePage(Page):
             else:
                 state = "starting"
             display = "%s  %s GHz" % (label, bands) if bands else label
+            if radio.get("adaptive"):
+                state += " · " + radio["adaptive"]
             lines.append("%s  ·  %s" % (display, state))
             if adapter.get("six_off"):
                 trouble = True

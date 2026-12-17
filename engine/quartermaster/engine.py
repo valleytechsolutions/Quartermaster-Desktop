@@ -284,6 +284,10 @@ class Wardrive:
         plan = self._guard_on(chosen)
         chosen = self._scanning = self._deep_scan(chosen)
         self.fleet = self.fleet_class(chosen, self._wifi_sink, self.cfg.get("wifi_pause", 0.0))
+        if self.cfg.get("adaptive_wardriving") and os.name != "nt":
+            from .adaptive import History
+            self.fleet.adaptive = History(self.logs)
+            self.fleet.adaptive.start()
         if plan["stagger"] and hasattr(self.fleet, "stagger"):
             self.fleet.stagger = plan["stagger"]
         self.state = "running"

@@ -1,5 +1,23 @@
 # Settings
 
+**Adaptive wardriving** in Scanning is off by default. On Linux, enable it to revisit popular Wi-Fi channels
+learned from recent completed Quartermaster drives. It uses the radio helper for USB adapters and takes effect
+on the next drive. Install or update the app with `install.sh` if the helper is missing.
+
+Learning runs in the background and reuses a local cache. Up to 12 logs modified in the last 30 days contribute,
+with a sample limit of 4 MiB and 20,000 distinct Wi-Fi devices per log. Duplicate rows count once per device in
+each log, and more recent drives have more influence. The cache contains channel totals and file signatures.
+It contains no network names, device addresses or locations. Deleting or changing a contributing log rebuilds
+the cache on the next drive.
+
+The first sweep and every fourth sweep cover all channels. Between them, eligible USB adapters scan up to six
+popular frequencies from their currently permitted channel list. A missing history, unsupported radio or
+rejected selection falls back to full sweeps. The Wardrive radio status shows the active scan pattern.
+
+Windows chooses native Wi-Fi channels itself, so this setting is visible but disabled there. It does not change
+node plans or Deep scan listening patterns. Channel popularity comes from recent history across all routes,
+so it may be less useful when travelling to a new area. Full sweeps continue to discover quieter channels.
+
 ![Settings](screenshots/settings.png)
 
 Settings are built from the Quartermaster release the engine comes from, so the sections, choices and defaults are

@@ -94,6 +94,7 @@ def test_settings_follow_the_engine_list_and_lock_while_driving(app, tmp_path):
         hidden.update({"wifi_adapters", "adsb", "check_updates", "power_guard"})
         hidden.update(key for name, entries in config.SECTIONS if name == "DEEP SCAN" for key, _, _, _ in entries)
     assert shown == every - hidden
+    assert page.combos["adaptive_wardriving"].isEnabled() is not WINDOWS
     combo = page.combos["drive_alert_volume"]
     combo.setCurrentIndex(combo.values.index("high"))
     assert ctl.cfg["drive_alert_volume"] == "high"

@@ -141,7 +141,7 @@ class Controller:
             from quartermaster.nodes import NodeManager
             if WINDOWS:
                 self.cfg.update(wifi_adapters="all", deep_scan=False, direct_scan=False, radio_tuning=False,
-                                power_guard=False, adsb=False)
+                                power_guard=False, adsb=False, adaptive_wardriving=False)
             if not self.cfg.get("country_set"):
                 # The country decides the Wi-Fi channels: without one, 6 GHz stays off. The time zone names it.
                 from . import country

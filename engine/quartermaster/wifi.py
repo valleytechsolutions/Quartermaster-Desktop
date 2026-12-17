@@ -225,6 +225,10 @@ class AdapterScanner:
         self.sweep_timeout = 12.0
         self.busy_wait = 0.75
         self._last_read = None
+        self.adaptive = None
+        self.adaptive_disabled = False
+        self.adaptive_state = ""
+        self._allowed = None
 
     def _run(self, args, timeout=20):
         return self.runner(args, capture_output=True, text=True, errors="replace", timeout=timeout, check=False)
@@ -274,8 +278,29 @@ class AdapterScanner:
         """A sweep the radio helper starts. (text, busy): no text sends the adapter back to the usual way, unless the
         radio is busy with another program's sweep."""
         from .radio_helper import HelperError
+        frequencies = []
+        if self.adaptive is not None and not self.adaptive_disabled:
+            if self._allowed is None:
+                try:
+                    adapters = helper.request("adapters")["adapters"]
+                    self._allowed = set(next((a.get("freqs", []) for a in adapters
+                                              if a.get("interface") == self.interface), []))
+                except (HelperError, KeyError, TypeError):
+                    self._allowed = set()
+            frequencies = self.adaptive.frequencies(self.sweeps, self._allowed, self.adapter.get("bands", ()))
+            self.adaptive_state = ("Popular channels (%d)" % len(frequencies) if frequencies else
+                                   "Full sweep; " + self.adaptive.detail)
         try:
-            text = helper.request("scan", iface=self.interface)["text"]
+            options = dict(freqs=frequencies) if frequencies else {}
+            try:
+                text = helper.request("scan", iface=self.interface, **options)["text"]
+            except HelperError:
+                if not frequencies:
+                    raise
+                # Keep the helper when a driver or changed regulatory domain rejects a subset.
+                self.adaptive_disabled = True
+                self.adaptive_state = "Full sweeps; channel selection unavailable"
+                text = helper.request("scan", iface=self.interface)["text"]
         except HelperError as exc:
             words = str(exc).lower()
             if "busy" in words or "(-16)" in words:
@@ -341,6 +366,7 @@ class WifiFleet:
         self.spacing = {}
         self._next_start = None
         self._began = False
+        self.adaptive = None
         self.stopped = threading.Event()
         self.lock = threading.Lock()
         self.running = {}      # interface -> (scanner, stop event, thread)
@@ -366,6 +392,10 @@ class WifiFleet:
                     from .winwifi import WindowsScanner
                     scanner_class = WindowsScanner
                 scanner, gone = scanner_class(adapter), threading.Event()
+                if isinstance(scanner, AdapterScanner):
+                    scanner.adaptive = self.adaptive
+                    if self.adaptive is not None and adapter.get("helper") is None:
+                        scanner.adaptive_state = "Full sweeps; no direct-scan helper"
                 thread = threading.Thread(target=self._loop, args=(scanner, gone, self._delay(adapter)), daemon=True,
                                           name="wifi-" + name)
                 self.running[name] = (scanner, gone, thread)
@@ -410,6 +440,8 @@ class WifiFleet:
 
     def stop(self):
         self.stopped.set()
+        if self.adaptive is not None:
+            self.adaptive.stop()
         with self.lock:
             entries = list(self.running.values())
             self.running = {}
@@ -425,5 +457,6 @@ class WifiFleet:
     def status(self):
         return [{"interface": s.interface, "method": s.method, "sweeps": s.sweeps,
                  "sweep_seconds": s.last_sweep_seconds, "error": s.last_error,
+                 "adaptive": getattr(s, "adaptive_state", ""),
                  "label": s.adapter.get("label", ""), "bands": s.adapter.get("bands", [])}
                 for s in self.scanners]

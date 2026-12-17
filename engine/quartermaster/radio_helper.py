@@ -24,7 +24,7 @@ WORDS = {
 }
 PI_WORDS = dict(WORDS, missing="Radio helper not found. Reinstall the Pi package from GitHub.",
                 no_group="Restart the Pi once so the new permission applies.")
-SETTINGS = ("deep_scan", "direct_scan", "radio_tuning")
+SETTINGS = ("deep_scan", "direct_scan", "radio_tuning", "adaptive_wardriving")
 
 
 class HelperError(RuntimeError):

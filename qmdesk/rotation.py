@@ -274,8 +274,7 @@ class Rotation(QObject):
             card, self.confirm = self.confirm, None
             card.timer.stop()
             card._done = True
-            card.hide()
-            card.deleteLater()
+            card.done(QDialog.DialogCode.Rejected.value)
 
 
 def screen_icon(angle, size=40, color=None, lit=False):
@@ -324,6 +323,7 @@ class KeepCard(QDialog):
         self.setStyleSheet("#keepCard { background: %s; border: 1px solid %s; border-radius: 12px; }"
                            % (theme.RAISED, theme.GOLD))
         self.setModal(True)
+        self.finished.connect(self.deleteLater)
         self._done = False
         self.left = CONFIRM_SECONDS
         lay = QVBoxLayout(self)

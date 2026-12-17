@@ -24,6 +24,9 @@ COUNTRIES = [("US", "United States"), ("CA", "Canada"), ("GB", "United Kingdom")
 # (section, [(key, label, choices, help)]). choices is None for a setting that opens its own screen.
 SECTIONS = [
     ("SCANNING", [
+        ("adaptive_wardriving", "Adaptive wardriving", [(False, "Off"), (True, "On")],
+         "Linux USB Wi-Fi scans revisit popular channels from recent local drives. Every fourth sweep covers "
+         "all channels. Requires the radio helper. Windows manages its own Wi-Fi channels."),
         ("wifi_adapters", "Wi-Fi adapters", [("all", "All"), ("external", "USB only"), ("internal", "Built-in only")],
          "Which radios scan. All uses every adapter at once."),
         ("wifi_bands", "Wi-Fi bands kept", [("all", "All"), ("2.4", "2.4 GHz"), ("5", "5 GHz"), ("6", "6 GHz"),
@@ -171,7 +174,7 @@ GPS_PORT = re.compile(r"/dev/[A-Za-z0-9_.:+@-]+(?:/[A-Za-z0-9_.:+@-]+){0,4}")
 def gps_port(value):
     """Whether value is a device path the GPS may be pointed at."""
     return isinstance(value, str) and len(value) <= 200 and bool(GPS_PORT.fullmatch(value)) and ".." not in value
-HELPER_SETTINGS = ("deep_scan", "direct_scan", "radio_tuning")
+HELPER_SETTINGS = ("deep_scan", "direct_scan", "radio_tuning", "adaptive_wardriving")
 
 
 def is_mac(text):

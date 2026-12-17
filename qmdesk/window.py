@@ -683,7 +683,14 @@ class MainWindow(QMainWindow):
             except RuntimeError:
                 pass
         self.summary = DriveSummary(self, st, metres, peak)
+        self.summary.finished.connect(self._summary_closed)
         popups.show(self.summary)
+
+    def _summary_closed(self):
+        summary = self.sender()
+        if summary is self.summary:
+            self.summary = None
+        summary.deleteLater()
 
     def map_full_screen(self, on):
         """For the Wardrive page's full-screen map: the side bar and the header step aside and the window fills

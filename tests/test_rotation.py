@@ -246,7 +246,7 @@ def test_opening_puts_back_the_turn(app, tmp_path):
 
 
 def test_automatic_follows_the_sensor(app, tmp_path, monkeypatch):
-    from qmdesk import rotation
+    from qmdesk import popups, rotation
     w = window_with(tmp_path, app)
     try:
         fake = FakeDisplay(0)
@@ -282,9 +282,12 @@ def test_automatic_follows_the_sensor(app, tmp_path, monkeypatch):
         w.rotation.choose("0")
         assert not w.rotation.auto_timer.isActive()
         assert w.rotation.confirm is not None       # a hand-picked turn asks "Keep?"
+        w.rotation._show_confirm()
+        assert popups._modal[-1].dialog is w.rotation.confirm
     finally:
         w.close()
     assert w.rotation.confirm is None               # closing the window takes the modal card with it
+    assert not popups._modal and popups._guard is None
 
 
 # Every page on every shape

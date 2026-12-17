@@ -897,7 +897,8 @@ class SettingsPage(Page):
                 index = 0
             if combo.currentIndex() != index:
                 combo.setCurrentIndex(index)
-            combo.setEnabled(not (locked and key in LOCKED_WHILE_SCANNING))
+            combo.setEnabled(not (locked and key in LOCKED_WHILE_SCANNING) and
+                             not (WINDOWS and key == "adaptive_wardriving"))
         self._loading = False
         for key, value in self.values.items():
             if key in ("ignore", "drive_alert_skip"):

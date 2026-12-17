@@ -1,6 +1,7 @@
 """The card shown when a wardrive stops: what the drive found, how far and how fast it went, and what to do next
 (look at it on the Analyze page, send it to the upload sites, find the log)."""
 
+import weakref
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -42,7 +43,8 @@ class DriveSummary(QDialog):
 
     def __init__(self, window, st, metres, peak):
         super().__init__(window)
-        self.win = window
+        # A closed summary can outlive its window until Qt processes deferred deletes.
+        self.win = weakref.proxy(window)
         self.setWindowTitle("Drive summary")
         self.setProperty("sheetTitle", False)     # its own heading says it
         self.setObjectName("summary")

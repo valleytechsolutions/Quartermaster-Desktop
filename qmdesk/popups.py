@@ -18,6 +18,7 @@ With no main window to go in (a test that builds a dialog alone, or QMDESK_WINDO
 environment), each falls back to an ordinary dialog window."""
 
 import os
+import weakref
 
 from PySide6.QtCore import QEvent, QEventLoop, QObject, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter
@@ -88,12 +89,21 @@ def _guarding(on):
         _guard = None
 
 
+def _unregister(sheet):
+    """A window or dialog can be destroyed without emitting QDialog.finished."""
+    if sheet in _modal:
+        _modal.remove(sheet)
+        if not _modal:
+            _guarding(False)
+
+
 class Sheet(QWidget):
     """Covers the main window (dimming it when modal) and holds one dialog on a card in the middle."""
 
     def __init__(self, window, dialog, modal):
         super().__init__(window)
-        self.win = window
+        # Qt owns this child. A strong reference back to the window can release its last
+        # Python owner in the middle of QWidget destruction when deleteLater is delivered.
         self.dialog = dialog
         self.modal = modal
         self.setObjectName("sheet")
@@ -141,6 +151,10 @@ class Sheet(QWidget):
         self.scroll.setWidget(dialog)
         dialog._sheet = self
         dialog.finished.connect(self._finished)
+        dialog.destroyed.connect(self._dialog_destroyed)
+        if modal:
+            ref = weakref.ref(self)
+            self.destroyed.connect(lambda: _unregister(ref()))
         # Child timers coalesce requests and drop their callbacks when the card is destroyed.
         # A queued Python method can otherwise outlive both the card and its dialog.
         self.refocus_timer = self._timer(self._refocus)
@@ -164,7 +178,7 @@ class Sheet(QWidget):
         return QSize(hint.width() + 2, hint.height() + head + 2)
 
     def place(self):
-        r = self.win.rect()
+        r = self.parentWidget().rect()
         want = self.want()
         room = QSize(max(120, r.width() - 2 * MARGIN), max(120, r.height() - 2 * MARGIN))
         w, h = min(want.width(), room.width()), min(want.height(), room.height())
@@ -182,9 +196,14 @@ class Sheet(QWidget):
         self.raise_()
 
     def eventFilter(self, obj, event):
-        if obj is self.win and event.type() == QEvent.Type.Resize and self.isVisible():
+        if obj is not self.parentWidget():
+            return False
+        if event.type() == QEvent.Type.Hide and self in _modal and not obj.isVisible():
+            # Closing the host must also let a waiting run() return.
+            self.dialog.reject()
+        elif event.type() == QEvent.Type.Resize and self.isVisible():
             self.place()
-        elif obj is self.win and event.type() == QEvent.Type.ChildAdded and self.isVisible() and self.modal:
+        elif event.type() == QEvent.Type.ChildAdded and self.isVisible() and self.modal:
             self._raise_timer.start(0)
         return False
 
@@ -228,16 +247,18 @@ class Sheet(QWidget):
         (target or d).setFocus(Qt.FocusReason.PopupFocusReason)
 
     def _finished(self, _result=0):
+        was_top = bool(_modal) and _modal[-1] is self
+        _unregister(self)
         self.hide()
         self.refocus_timer.stop()
         self._raise_timer.stop()
         self._settle_timer.stop()
-        if self in _modal:
-            _modal.remove(self)
-        if not _modal:
-            _guarding(False)
-        elif _modal:
+        if was_top and _modal:
             _modal[-1].focus()
+
+    def _dialog_destroyed(self):
+        self._finished()
+        self.deleteLater()
 
     def paintEvent(self, event):
         if self.modal:
@@ -306,10 +327,13 @@ def _drop(sheet):
     """Takes the dialog off its card (it stays usable to read its answers) and lets the card go."""
     d = sheet.dialog
     try:
-        sheet.win.removeEventFilter(sheet)
+        sheet.parentWidget().removeEventFilter(sheet)
+        d.finished.disconnect(sheet._finished)
+        d.destroyed.disconnect(sheet._dialog_destroyed)
         sheet.scroll.takeWidget()
         d.setParent(None)
         d._sheet = None
+        sheet.dialog = None          # the dialog can itself hold a reference to the window
         sheet.deleteLater()
     except RuntimeError:
         pass
@@ -333,7 +357,10 @@ def ask(parent, title, text, buttons=QMessageBox.StandardButton.Yes | QMessageBo
 def answer(box):
     """Runs a message box made by the caller and returns the standard button pressed."""
     run(box)
-    pressed = box.clickedButton()
+    try:
+        pressed = box.clickedButton()
+    except RuntimeError:      # the host was destroyed while the question was open
+        return QMessageBox.StandardButton.Cancel
     if pressed is not None:
         return box.standardButton(pressed)
     S = QMessageBox.StandardButton           # closed without a button (Esc, the ✕): the box's "no" answer

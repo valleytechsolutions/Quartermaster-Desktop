@@ -71,7 +71,7 @@ class Rotation(QObject):
 
     def __init__(self, window, prefs, screen_display=None):
         super().__init__(window)
-        self.window, self.prefs = window, prefs
+        self.prefs = prefs
         self.display = screen_display if screen_display is not None else display.Display()
         self.angle = None           # the turn the screen has, when known
         self.message = ""
@@ -93,6 +93,12 @@ class Rotation(QObject):
             for screen in app.screens():
                 self._watch(screen)
             app.screenAdded.connect(self._watch)
+
+    @property
+    def window(self):
+        # Qt owns this child. Keeping the parent alive through a Python reference can
+        # destroy the parent recursively while Qt is disposing of this child.
+        return self.parent()
 
     def _watch(self, screen):
         # Connected to a method of this object, not a lambda: the screens outlive the window, and Qt drops a

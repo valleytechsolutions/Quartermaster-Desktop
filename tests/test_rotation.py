@@ -498,6 +498,41 @@ def test_log_analyzer_fits_every_shape(app, tmp_path):
         app.setStyleSheet("")
 
 
+def test_rotation_child_does_not_keep_its_closed_parent_alive():
+    """A child process contains a native Qt failure if parent ownership regresses."""
+    from pathlib import Path
+    import subprocess
+    from textwrap import dedent
+
+    script = dedent("""
+        import weakref
+        from PySide6.QtCore import QCoreApplication, QEvent
+        from PySide6.QtWidgets import QApplication, QMainWindow
+        from qmdesk.rotation import Rotation
+
+        app = QApplication([])
+
+        def close_window():
+            window = QMainWindow()
+            window.show()
+            rotation = Rotation(window, {})
+            rotation.deleteLater()
+            window.close()
+            return weakref.ref(window)
+
+        for _ in range(5):
+            reference = close_window()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
+            assert reference() is None
+    """)
+    result = subprocess.run([sys.executable, "-X", "faulthandler", "-c", script],
+                            cwd=Path(__file__).resolve().parents[1],
+                            env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+                            capture_output=True, text=True, errors="replace", timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
 def test_a_turned_screen_never_reaches_a_deleted_window(app, tmp_path, monkeypatch):
     """The screens outlive every window. Each window's Rotation used to hang a lambda on screen.geometryChanged that
     was never let go: once that window was deleted, a turn of the screen still ran it and reached the deleted

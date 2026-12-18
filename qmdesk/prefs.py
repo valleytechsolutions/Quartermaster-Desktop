@@ -39,6 +39,7 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             "sky_log": True, "sky_online": True, "sky_types_auto": True, "sky_types_tried": 0, "sky_reach": True,
             "sky_by_altitude": False,
             "sky_decoder": "auto",      # "auto": dump1090 when installed, else rtl_adsb; or "rtl_adsb" (adsbfit.py)
+            "adsb_source": "auto", "adsb_hackrf_serial": "",  # HackRF is an explicit Linux choice.
             # Listen (rtl_fm): what was tuned last
             "listen_preset": "air_guard", "listen_freq": "", "listen_mode": "am", "listen_squelch": 0,
             "listen_gain": "auto", "listen_volume": 70,

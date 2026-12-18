@@ -17,7 +17,7 @@ from collections import namedtuple
 import shutil
 import subprocess
 
-from . import sdrcheck, sdrset, spectrum
+from . import hackrf_aircraft, sdrcheck, sdrset, spectrum
 
 AIRCRAFT, RADIO, SPECTRUM, SENSORS, CHECK, DRIVE = "Aircraft", "Radio", "Spectrum", "Sensors", "Stick", "Wardrive"
 GIVE_WAY = (CHECK, SPECTRUM, RADIO, SENSORS, AIRCRAFT)      # who lets go first
@@ -40,6 +40,8 @@ def wardrive_listens(ctl):
     """Whether a wardrive's aircraft receiver has the first stick, now or in a moment. With Aircraft on Auto, a
     stick plugged in during the drive is the drive's a few seconds later, when its upkeep starts the receiver: no
     tool may take it in between, or the receiver would find it busy and the drive would log no aircraft."""
+    if hackrf_aircraft.enabled(getattr(ctl, "prefs", {})):
+        return False
     drive = ctl.drive if ctl.wardriving else None
     if drive is None or ctl.demo:
         return False
@@ -51,6 +53,8 @@ def wardrive_listens(ctl):
 def viewer_listens(ctl):
     """Whether the Aircraft tab listens with the first stick by itself (it only reads along with a wardrive's)."""
     sky = ctl.sky
+    if getattr(sky, "source", "auto") == "hackrf":
+        return False
     if sky is None or ctl.demo:
         return False
     try:
@@ -181,12 +185,16 @@ def first_stick_free(ctl):
     """Whether the Aircraft tab may start listening by itself: a stick is plugged in and nothing has the first."""
     if ctl.demo:
         return True             # the demo's sky is made up: it needs no stick
+    if hackrf_aircraft.enabled(getattr(ctl, "prefs", {})):
+        return hackrf_aircraft.present(hackrf_aircraft.hackrf.devices(), hackrf_aircraft.serial(ctl.prefs))
     return stick_count(ctl) > 0 and not any(h.index == 0 for h in holders(ctl) if h.name != AIRCRAFT)
 
 
 def free_for_aircraft(ctl):
     """Before the Aircraft tab's Listen: "" when it may go ahead, or why not. Aircraft are only ever heard with
     the first stick, so what has that one stops for it. Along with a wardrive it needs no stick of its own."""
+    if hackrf_aircraft.enabled(getattr(ctl, "prefs", {})):
+        return ""
     if ctl.demo or ctl.wardriving or stick_count(ctl) <= 0:
         return ""
     _index, why = claim(ctl, AIRCRAFT, want=0)
@@ -200,6 +208,8 @@ def clear_first_stick(ctl):
     """A wardrive is about to log aircraft with the first stick, or logs them and has lost it: Radio, a spectrum
     scan, a stick check and sensors started by hand let go of it, here and now. (The Aircraft tab's own listening
     is ended by the Controller: it comes back on the drive's receiver.) Returns whether anything stopped."""
+    if hackrf_aircraft.enabled(getattr(ctl, "prefs", {})):
+        return False
     stopped = False
     for h in holders(ctl):
         if h.index != 0 or h.fixed or h.name not in (RADIO, SPECTRUM, CHECK, SENSORS):

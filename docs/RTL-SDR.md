@@ -18,6 +18,10 @@ used last. Each tab has its own buttons at the top right (Listen, Scan, Check an
 
 It only receives. An RTL-SDR stick cannot transmit, and nothing here tries to.
 
+Aircraft also offers an explicit [HackRF / PortaPack HRF receiver on Linux](HackRF.md), selected on the Stick
+tab. HackRF has its own USB ownership and leaves RTL-SDR sticks available for the other tabs. The rules below
+apply when Aircraft uses its default RTL-SDR source.
+
 ## One stick does one thing at a time
 
 The line under the tabs says how many sticks are plugged in and what each is doing, for example

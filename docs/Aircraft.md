@@ -5,6 +5,9 @@
 Aircraft is the first tab of the **RTL-SDR** page, which holds everything an RTL-SDR stick does: see
 [RTL-SDR](RTL-SDR.md) for the other tabs (Radio, Spectrum, Sensors and Stick).
 
+Linux users can also select experimental [HackRF / PortaPack HRF reception](HackRF.md) on the Stick tab.
+The default remains RTL-SDR or an existing system feed; the stick-sharing rules below describe that default.
+
 Plug in an RTL-SDR stick with a 1090 MHz antenna and press **Listen**. Every plane that sends ADS-B appears on the
 map as a plane shape pointing where it flies, coloured by what it is, with its trail. The list beside it gives the
 flight, altitude, speed, distance from you, heading and squawk. Emergency squawks (7500, 7600, 7700) are red.

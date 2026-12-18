@@ -21,7 +21,7 @@ from quartermaster.engine import DEFAULT_ROOT, Wardrive
 from quartermaster.recon_engine import ACTIVE_SECONDS, Recon as EngineRecon
 from quartermaster.tracker import BLE, BT, WIFI
 
-from . import WINDOWS, enginefit, sdrset, sdrtools, sensors
+from . import WINDOWS, enginefit, hackrf_aircraft, sdrset, sdrtools, sensors
 from .bluetooth import AllBle
 from .deskwatch import ReconSound, factory as alerts_factory, tone_folder
 from .devices import FlashJob, HardwareWatch, flash_targets
@@ -161,7 +161,8 @@ class Controller:
             bluetooth_scanner = platform_ble if WINDOWS else AllBle
             self._factory = lambda: Wardrive(self.cfg, self.gps, root=self.root, nodes=self.nodes, cap=self.cap,
                                              player=self.player, display_profile="desktop", ble=bluetooth_scanner(),
-                                             alerts=alerts_factory(self.my_networks))
+                                             alerts=alerts_factory(self.my_networks),
+                                             **hackrf_aircraft.drive_options(self.prefs))
             self.recon = Recon(self.cfg, self.gps, root=self.root, nodes=self.nodes, ble=bluetooth_scanner(),
                                sound=ReconSound(self.player, lambda: self.recon))
         if demo:
@@ -688,13 +689,12 @@ class Controller:
             if self.demo:
                 self.sky = DemoSky(self.gps)
             else:
-                from quartermaster import skyview
                 if for_drive is not None:
                     # Never its own rtl_adsb: the stick stays with the wardrive's receiver, which logs the planes.
                     reads = lambda: for_drive
                 else:
                     reads = lambda: self.drive if self.wardriving else None
-                self.sky = skyview.Viewer(self.root, self.gps, drive=reads, diy=True)
+                self.sky = hackrf_aircraft.viewer(self.root, self.gps, self.prefs, drive=reads, diy=True)
             self.sky.start()
             self.sky_by_drive = for_drive
         elif for_drive is None:
@@ -880,6 +880,8 @@ class Controller:
 
     def aircraft_on_stick(self):
         """Whether the first stick is listening for aircraft now: a wardrive's receiver, or the Aircraft page's own."""
+        if hackrf_aircraft.enabled(self.prefs):
+            return False
         if self.wardriving and getattr(self.drive, "aircraft", None) is not None and not self.demo:
             return True
         sky = self.sky
@@ -945,6 +947,18 @@ class Controller:
     def set_sdr(self, key, value):
         """A setting of the Stick tab (sdr_ppm, adsb_gain, sdr_bias_tee): saved, and used by every tool from the
         next time it starts."""
+        if key in hackrf_aircraft.SETTINGS:
+            if self.wardriving or self.sky is not None:
+                sdrtools.note(self, "Stop Aircraft and the wardrive before changing the aircraft receiver.")
+                return False
+            if key == "adsb_source":
+                if value not in ("auto", "hackrf") or value == "hackrf" and not hackrf_aircraft.LINUX:
+                    return False
+            elif value:
+                try:
+                    value = hackrf_aircraft.hackrf.serial_number(value)
+                except ValueError:
+                    return False
         saved = self.prefs.set(key, value)
         sdrset.load(self.prefs)
         return saved

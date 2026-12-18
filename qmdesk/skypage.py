@@ -549,6 +549,9 @@ def empty_map_words(status, quiet, heard, placed, shown, here, program=""):
             words += " The map centres on you once the GPS has a fix."
         return words
     if quiet and status.get("raw", True):
+        if status.get("source") == "hackrf":
+            return "No aircraft message heard yet. Check the 1090 MHz antenna, a clear view of the sky and " \
+                   "the HackRF USB connection. PortaPack must stay in HRF mode. Reception at 2.4 MS/s is experimental."
         words = "No aircraft message heard yet. Check the antenna is screwed onto the stick and stands upright " \
                 "with a clear view of the sky: by a window, or outdoors. Gain is on the Stick tab (Max hears most)."
         if program == "rtl_adsb":
@@ -835,6 +838,9 @@ class AircraftPage(Page):
 
     def _hint(self):
         if self.ctl.sky is None:
+            from . import hackrf_aircraft
+            if hackrf_aircraft.enabled(self.ctl.prefs):
+                return "Connect the selected HackRF in USB / HRF mode and press Listen."
             return "Plug in an RTL-SDR stick and press Listen to see the planes around you."
         if self.filter.currentData() == "military":
             return "No military aircraft heard right now. They show here, with a star, as soon as one is."
@@ -844,6 +850,9 @@ class AircraftPage(Page):
 
     def _program(self):
         """dump1090 or rtl_adsb, looked for again every half minute (one may be installed while the app runs)."""
+        from . import hackrf_aircraft
+        if hackrf_aircraft.enabled(self.ctl.prefs):
+            return ""  # The native receiver's detail already names HackRF and its current state.
         now = time.monotonic()
         if now - self._program_at >= 30:
             self._program_at = now

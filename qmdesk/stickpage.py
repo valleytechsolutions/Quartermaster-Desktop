@@ -8,7 +8,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QScrollArea,
                                QSpinBox, QVBoxLayout, QWidget)
 
-from . import distro, sdrcheck, sdrset, sdrtools, theme
+from . import distro, hackrf_aircraft, sdrcheck, sdrset, sdrtools, theme
 from .widgets import Chip, Page, Regrid, button, card, label
 
 
@@ -194,6 +194,24 @@ class StickPage(Page):
         # Aircraft: what is kept and looked up for the planes the Aircraft tab hears.
         air, al = card(spacing=6)
         al.addWidget(label("AIRCRAFT", "section", 9))
+        al.addWidget(label("Receiver for aircraft", None, 10.5, QFont.Weight.DemiBold))
+        self.aircraft_source = QComboBox()
+        self.aircraft_source.setMinimumHeight(36)
+        self.aircraft_source.addItem("Auto (RTL-SDR or system feed)", "auto")
+        self.aircraft_source.addItem("HackRF / PortaPack HRF (experimental)", "hackrf")
+        self.aircraft_source.setCurrentIndex(max(0, self.aircraft_source.findData(
+            hackrf_aircraft.source(ctl.prefs))))
+        self.aircraft_source.activated.connect(self._source_picked)
+        al.addWidget(self.aircraft_source)
+        self.hackrf_device = QComboBox()
+        self.hackrf_device.setMinimumHeight(36)
+        self.hackrf_device.activated.connect(lambda _i: self.ctl.set_sdr(
+            "adsb_hackrf_serial", self.hackrf_device.currentData()))
+        al.addWidget(self.hackrf_device)
+        self.hackrf_help = label("", "help", 9, wrap=True)
+        al.addWidget(self.hackrf_help)
+        self._hackrf_choices = None
+        self._show_hackrf()
         self.air_boxes = {}
         for key, text, about in AIR_OPTIONS:
             box = QCheckBox(text)
@@ -377,6 +395,39 @@ class StickPage(Page):
         self.refresh()
 
     # What is shown
+    def _source_picked(self, _index):
+        self.ctl.set_sdr("adsb_source", self.aircraft_source.currentData())
+        self._show_hackrf()
+
+    def _show_hackrf(self):
+        ctl = self.ctl
+        chosen = hackrf_aircraft.serial(ctl.prefs)
+        found = hackrf_aircraft.hackrf.devices() if hackrf_aircraft.LINUX else []
+        choices = [("", "Only connected HackRF")]
+        choices += [(row["serial"], "%s · %s" % (row["label"], row["serial"][-8:])) for row in found]
+        if chosen and not any(value == chosen for value, _ in choices):
+            choices.append((chosen, "Not connected · " + chosen[-8:]))
+        if (choices, chosen) != self._hackrf_choices:
+            self._hackrf_choices = (choices, chosen)
+            self.hackrf_device.clear()
+            for value, text in choices:
+                self.hackrf_device.addItem(text, value)
+            self.hackrf_device.setCurrentIndex(max(0, self.hackrf_device.findData(chosen)))
+        active = ctl.wardriving or ctl.sky is not None
+        selected = hackrf_aircraft.source(ctl.prefs) == "hackrf"
+        self.aircraft_source.setCurrentIndex(max(0, self.aircraft_source.findData(
+            hackrf_aircraft.source(ctl.prefs))))
+        self.aircraft_source.setEnabled(hackrf_aircraft.LINUX and not active)
+        self.hackrf_device.setVisible(selected)
+        self.hackrf_device.setEnabled(hackrf_aircraft.LINUX and not active)
+        words = ("Native HackRF reception requires Linux." if not hackrf_aircraft.LINUX else
+                 "Stop Aircraft and the wardrive to change receivers." if active else
+                 "HackRF is receive-only at 1090 MHz. Put a PortaPack in HRF mode. Install hackrf and "
+                 "dump1090-fa; compatibility is checked when listening starts. The experimental 2.4 MS/s "
+                 "path has not been measured for sensitivity. RTL-SDR gain and bias tee do not apply." if selected else
+                 "Auto keeps the existing RTL-SDR and system-feed behavior. HackRF is selected separately.")
+        self.hackrf_help.setText(words)
+
     def _show_sticks(self):
         ctl = self.ctl
         try:
@@ -430,6 +481,7 @@ class StickPage(Page):
 
     def refresh(self):
         ctl = self.ctl
+        self._show_hackrf()
         self._show_sticks()
         job = ctl.stick_job
         running = job is not None and job.state == "running"

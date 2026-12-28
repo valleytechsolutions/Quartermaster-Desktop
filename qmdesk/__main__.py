@@ -61,6 +61,8 @@ def main(argv=None):
     maplibre.prepare(prefs)
 
     app = QApplication(sys.argv[:1])
+    from . import qtgc
+    qtgc.install(app)
     app.setApplicationName("Quartermaster Desktop")
     if not WINDOWS:
         app.setDesktopFileName("quartermaster-desktop")

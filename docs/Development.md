@@ -28,6 +28,19 @@ QT_QPA_PLATFORM=offscreen python3 -m pytest -q tests
 The tests need no radios and no network: a simulated drive (only in the tests) runs the real engine, and the offline map tests make their own
 map file and serve it locally.
 
+For longer checks, run `python tools/scan-soak.py --minutes 60 --report scan-soak.json` and
+`python -X faulthandler tools/gui-soak.py --minutes 15 --report gui-soak.json`. The first exercises simulated
+USB allocation and worker cleanup. The second repeatedly disposes popups, summaries and rotation helpers
+while a background worker allocates objects and a map repaints. Both record memory samples; neither uses
+physical radios or proves an overnight drive.
+
+`qtgc.install()` belongs immediately after QApplication creation, before workers start. Python cyclic
+collection then runs from a GUI timer, preventing allocating background workers from disposing unreachable
+Qt widgets during painting. Reference counting remains enabled. Do not call `gc.collect()` or re-enable
+automatic collection from a worker. Older cycles are reclaimed on the GUI thread once a minute. See
+[Qt thread ownership](https://doc.qt.io/qt-6/threads-qobject.html) and
+[Python's garbage collector interface](https://docs.python.org/3/library/gc.html).
+
 ## Screenshots
 
 ```sh

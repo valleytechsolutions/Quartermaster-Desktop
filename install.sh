@@ -369,6 +369,6 @@ if [ "$PM" = pacman ]; then
         note "A USB LoRa stick such as the MeshStick needs meshtasticd, from the AUR:  $aur -S meshtasticd"
 fi
 if [ "$relogin" = 1 ]; then
-    printf '\n\033[1;33m    Log out and back in once\033[0m so it can use your radios, GPS and Bluetooth.\n'
+    printf '\n\033[1;33m    Reboot once\033[0m so the new permissions apply to your radios, GPS and Bluetooth.\n'
 fi
 echo

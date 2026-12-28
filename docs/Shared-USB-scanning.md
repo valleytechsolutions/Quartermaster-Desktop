@@ -6,7 +6,7 @@ channels currently enabled by the kernel. A steady shared plan assigns each freq
 to one controlled USB radio. Radios with no assigned work idle without requesting a
 full scan.
 
-Stop Wardrive and Recon, then choose **Settings → Scan profile → Use shared USB coverage**.
+Stop Wardrive and Recon, then choose **Settings → Scan profile → Use shared coverage**.
 This selects all adapters and all retained bands, removes the pause between sweeps,
 and turns Deep scan and Direct scans off. The saved Monitor adapter choice and the
 Adaptive wardriving preference remain saved. The usual managed scan defaults also
@@ -56,7 +56,14 @@ Stopping a drive fences late results immediately. Driver shutdown and ownership
 restoration run away from the UI. Journals and exclusive leases prevent unresolved
 cleanup from being treated as successful restoration.
 
-Before release, validate on Linux with the installed helper and two or more physical
-USB adapters, including mixed-band adapters, unplug/replug, a connected built-in radio,
-Adaptive wardriving, stopping and restarting, and suspend/resume. Automated fake-radio
-tests do not replace those checks or an overnight drive soak.
+This is an opt-in feature with automated Linux validation. Physical acceptance remains
+open: use the installed helper and two or more USB adapters, including mixed-band
+adapters, unplug/replug, a connected built-in radio, Adaptive wardriving, stopping and
+restarting, and suspend/resume. Automated fake-radio tests do not replace those checks
+or an overnight drive soak.
+
+`python tools/scan-soak.py --minutes 60 --report scan-soak.json` runs a bounded,
+repeatable simulated-radio soak. It exercises eight USB adapters, independent internal
+Wi-Fi, changing interface identities, handoffs, scan failure, repeated start/stop and
+worker cleanup. The report records resident memory, thread counts, CPU time and the
+number of recording/topology cycles. It explicitly identifies the radios as simulated.

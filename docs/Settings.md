@@ -44,9 +44,14 @@ hard as the hardware allows from the first drive.
 
 **Use defaults** puts back the settings Quartermaster ships with, which are lighter on battery.
 
-**Use shared USB coverage** on Linux divides enabled managed scan channels between USB adapters. It turns
+**Use shared coverage** on Linux divides enabled managed scan channels between USB adapters. It turns
 off Deep scan and Direct scans while preserving the saved monitor adapter choice and Adaptive wardriving
 preference. See [Shared USB scanning](Shared-USB-scanning.md) for setup, status, handoffs and Windows limits.
+
+**Meshtastic GPS** is an explicit choice under GPS for each detected serial port. It reads the connected node's
+own GPS over USB. Enable the node's GPS and set its update interval to 5 seconds. A fix older than 10 seconds is
+not used for logging, even if the node keeps returning it. See [Meshtastic GPS](Meshtastic-GPS.md) for setup,
+port ownership and validation limits.
 
 **Watch for everything** turns on every Recon kind and every Drive Alert, each with its alert sound. See
 [What it detects](Detections.md).

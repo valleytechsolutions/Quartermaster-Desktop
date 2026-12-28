@@ -67,3 +67,13 @@ repeatable simulated-radio soak. It exercises eight USB adapters, independent in
 Wi-Fi, changing interface identities, handoffs, scan failure, repeated start/stop and
 worker cleanup. The report records resident memory, thread counts, CPU time and the
 number of recording/topology cycles. It explicitly identifies the radios as simulated.
+
+For unattended testing, the **Scan stability** workflow's `overnight` profile runs two
+consecutive four-hour Linux segments. Each segment uses a fresh runner: this is eight
+hours of CI coverage, with a four-hour continuous-process memory-growth window.
+GitHub-hosted jobs have a six-hour limit. A local
+`python -X faulthandler tools/scan-soak.py --minutes 480 --report scan-soak.json` runs
+one continuous eight-hour process on Linux or Windows. Keep the computer awake.
+The harness checkpoints its report every minute, records failure details, and rejects
+execution gaps of two minutes or more rather than counting a suspended interval as
+successful continuous testing. Reports left as `running` indicate an incomplete run.

@@ -2,6 +2,7 @@
 import argparse
 from collections import deque
 import gc
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,23 @@ from tests.scan.test_shared_scan import FREQUENCIES, INTERNAL, Harness, Proxy, a
 
 
 def rss():
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class Counters(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD), ("peak", ctypes.c_size_t),
+                        ("working", ctypes.c_size_t), ("other", ctypes.c_size_t * 6)]
+
+        counters = Counters()
+        counters.cb = ctypes.sizeof(counters)
+        kernel = ctypes.windll.kernel32
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        read = kernel.K32GetProcessMemoryInfo
+        read.argtypes = [ctypes.c_void_p, ctypes.POINTER(Counters), wintypes.DWORD]
+        if not read(kernel.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
+            raise ctypes.WinError()
+        return counters.working
     try:
         for line in Path("/proc/self/status").read_text().splitlines():
             if line.startswith("VmRSS:"):
@@ -77,20 +95,40 @@ def recording():
     lifecycle()
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--minutes", type=float, default=60)
     parser.add_argument("--report", type=Path, required=True)
-    args = parser.parse_args()
-    if not 0 < args.minutes <= 240:
-        parser.error("minutes must be between 0 and 240")
+    args = parser.parse_args(argv)
+    if not 0 < args.minutes <= 720:
+        parser.error("minutes must be between 0 and 720")
     began, cpu = time.monotonic(), time.process_time()
+    started = datetime.now(timezone.utc).isoformat()
     baseline_threads, baseline_rss = threading.active_count(), None
-    cycles, samples, outcome = 0, [], "failed"
+    cycles, samples, outcome, failure = 0, [], "running", None
     next_sample = began
+    last_wall = time.time()
+
+    def report():
+        data = {"result": outcome, "simulation": True, "platform": sys.platform,
+            "started_utc": started, "target_minutes": args.minutes, "pid": os.getpid(),
+            "tested_commit": os.environ.get("QMDESK_TEST_REVISION", ""),
+            "seconds": time.monotonic() - began, "cpu_seconds": time.process_time() - cpu,
+            "recordings": cycles, "topology_changes": cycles * 12, "samples": samples,
+            "baseline_rss_bytes": baseline_rss, "baseline_threads": baseline_threads,
+            "python": sys.version, "physical_radios_tested": False, "failure": failure}
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        temporary = args.report.with_suffix(args.report.suffix + ".tmp")
+        temporary.write_text(json.dumps(data, indent=2) + "\n")
+        temporary.replace(args.report)
+
+    report()
     try:
         while time.monotonic() - began < args.minutes * 60:
             recording()
+            wall = time.time()
+            assert wall - last_wall < 120, "Execution paused or stalled; continuous coverage was interrupted"
+            last_wall = wall
             cycles += 1
             if cycles % 10 == 0:
                 gc.collect()
@@ -99,21 +137,24 @@ def main():
             now = time.monotonic()
             if now >= next_sample:
                 sample = {"seconds": round(now - began, 2), "recordings": cycles,
-                          "rss_bytes": rss(), "threads": threading.active_count()}
+                          "rss_bytes": rss(), "threads": threading.active_count(),
+                          "cpu_seconds": round(time.process_time() - cpu, 3)}
                 samples.append(sample)
                 print(json.dumps(sample), flush=True)
+                assert sample["rss_bytes"] is not None, "Cannot measure process resident memory"
                 assert sample["threads"] <= baseline_threads + 2, "Worker thread growth"
                 if baseline_rss is not None and sample["rss_bytes"] is not None:
                     assert sample["rss_bytes"] <= baseline_rss + 64 * 1024 * 1024, "Resident memory growth"
+                report()
                 next_sample = now + 60
             time.sleep(.05)
+        assert time.time() - last_wall < 120, "Execution paused or stalled; continuous coverage was interrupted"
         outcome = "passed"
+    except BaseException as exc:
+        outcome, failure = "failed", "%s: %s" % (type(exc).__name__, exc)
+        raise
     finally:
-        args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps({"result": outcome, "simulation": True, "platform": sys.platform,
-            "seconds": time.monotonic() - began, "cpu_seconds": time.process_time() - cpu,
-            "recordings": cycles, "topology_changes": cycles * 12, "samples": samples,
-            "python": sys.version, "physical_radios_tested": False}, indent=2) + "\n")
+        report()
     print("PASS: simulated scan and lifecycle soak", flush=True)
 
 

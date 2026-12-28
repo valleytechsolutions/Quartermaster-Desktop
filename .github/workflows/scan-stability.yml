@@ -9,25 +9,43 @@ on:
       - 'tests/scan/**'
       - 'tools/scan-soak.py'
   workflow_dispatch:
+    inputs:
+      profile:
+        description: 'One hour, or eight hours as two consecutive four-hour Linux segments'
+        required: true
+        default: one-hour
+        type: choice
+        options: [one-hour, overnight]
 
 permissions:
   contents: read
 
 jobs:
   linux-soak:
+    name: Linux soak (segment ${{ matrix.segment }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: 260
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        segment: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.profile == 'overnight' && '[1,2]' || '[1]') }}
+    env:
+      SOAK_MINUTES: ${{ github.event_name == 'workflow_dispatch' && inputs.profile == 'overnight' && '240' || '60' }}
+      QMDESK_TEST_REVISION: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m pip install pytest
-      - name: One-hour simulated multi-adapter soak
-        run: python tools/scan-soak.py --minutes 60 --report scan-soak.json
+      - name: Verify progress and interruption reporting
+        run: python -m pytest -q --confcutdir=tests/scan tests/scan/test_soak_reporting.py
+      - name: Simulated multi-adapter soak
+        run: python -X faulthandler tools/scan-soak.py --minutes "$SOAK_MINUTES" --report scan-soak.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: scan-soak-linux
+          name: scan-soak-linux-${{ matrix.segment }}
           path: scan-soak.json
           if-no-files-found: error

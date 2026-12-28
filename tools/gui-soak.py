@@ -64,15 +64,24 @@ def run(args):
     from qmdesk.rotation import Rotation
     from qmdesk.tilemap import TileMap
 
-    errors = []
-    sys.excepthook = lambda kind, value, tb: errors.append(str(value))
+    errors, warnings = [], []
+    def exception(kind, value, tb):
+        errors.append(str(value))
+        sys.__excepthook__(kind, value, tb)
+    sys.excepthook = exception
     # The offscreen plugin repeats harmless window-manager messages on every popup.
     def qt_message(kind, context, message):
+        if message.startswith("QFontDatabase: Cannot find font directory"):
+            if message not in warnings:
+                warnings.append(message)
+            return
         if "plugin does not support" not in message and kind in (
                 QtMsgType.QtWarningMsg, QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg) and len(errors) < 100:
             errors.append(message)
     qInstallMessageHandler(qt_message)
     app = QApplication([])
+    theme.load_fonts()
+    app.setFont(theme.ui_font(10))
     app.setStyleSheet(theme.STYLE)
     collector = qtgc.install(app)
     collected_on = set()
@@ -153,7 +162,7 @@ def run(args):
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps({"result": result, "seconds": time.monotonic() - start,
             "python": sys.version, "qt": qVersion(), "cycles": cycles, "samples": samples,
-            "physical_hardware_tested": False}, indent=2) + "\n")
+            "physical_hardware_tested": False, "errors": errors, "warnings": warnings}, indent=2) + "\n")
     print("PASS: GUI disposal soak", flush=True)
 
 

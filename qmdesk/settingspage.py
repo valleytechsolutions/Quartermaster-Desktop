@@ -80,6 +80,8 @@ MAXIMUM = {"wifi_adapters": "all", "wifi_bands": "all", "wifi_pause": 0.0, "min_
            "deep_scan_all": "auto", "deep_scan_adapter": "auto", "direct_scan": True, "radio_tuning": True,
            "log_hidden": True, "power_guard": True}
 DEFAULTS = {key: config.DEFAULTS[key] for key in MAXIMUM if key in config.DEFAULTS}
+SHARED_USB = {"wifi_adapters": "all", "wifi_bands": "all", "wifi_pause": 0.0,
+              "deep_scan": False, "direct_scan": False}
 if WINDOWS:
     for profile in (MAXIMUM, DEFAULTS):
         profile.update(deep_scan=False, direct_scan=False, radio_tuning=False, power_guard=False, adsb=False)
@@ -373,6 +375,14 @@ class SettingsPage(Page):
         pl.addWidget(label(kinds, "help", 9, wrap=True), 3, 1)
         self.b_all = button("Watch for everything", "primary", self._everything)
         pl.addWidget(self.b_all, 3, 2)
+        self.b_shared = None
+        if not WINDOWS:
+            pl.addWidget(label("Shared USB coverage", None, 10.5, QFont.Weight.DemiBold), 12, 0)
+            pl.addWidget(label("Divide enabled channels between managed USB adapters. Turns off Deep scan and "
+                               "Direct scans. Built-in Wi-Fi stays independent. Adaptive wardriving uses each "
+                               "adapter's share. Requires the updated radio helper.", "help", 9, wrap=True), 12, 1)
+            self.b_shared = button("Use shared USB coverage", "primary", lambda: self._profile(SHARED_USB))
+            pl.addWidget(self.b_shared, 12, 2)
         # Which of the ways to hear a Flock camera can run here: each one that cannot is covered by the others.
         self.flock_ways = label("", "help", 9, wrap=True)
         self.flock_ways.setTextFormat(Qt.TextFormat.RichText)
@@ -726,14 +736,15 @@ class SettingsPage(Page):
         self.refresh()
 
     def _profile(self, values):
-        if self.ctl.wardriving:
-            self.window().toast("Stop the wardrive first", theme.AMBER)
+        if self.ctl.wardriving or self.ctl.recon_running:
+            self.window().toast("Stop scanning first", theme.AMBER)
             return
         for key, value in values.items():
             self.ctl.change(key, value)
         self._helper_at = 0.0
         self.refresh()
-        self.window().toast("Maximum coverage is on" if values is MAXIMUM else "Quartermaster defaults are back")
+        self.window().toast("Shared USB coverage is on" if values is SHARED_USB else
+                            "Maximum coverage is on" if values is MAXIMUM else "Quartermaster defaults are back")
 
     def _show_flock_ways(self):
         try:
@@ -864,6 +875,9 @@ class SettingsPage(Page):
             self._helper_at = now
             maxed = all(config.shown(k, cfg.get(k)) == config.shown(k, v) for k, v in MAXIMUM.items())
             self.b_max.setText("Maximum coverage is on" if maxed else "Use Maximum coverage")
+            if self.b_shared is not None:
+                shared = all(cfg.get(k) == v for k, v in SHARED_USB.items())
+                self.b_shared.setText("Shared USB coverage is on" if shared else "Use shared USB coverage")
             self.b_all.setText("Watching for everything" if watching_everything(cfg) else "Watch for everything")
             self._show_flock_ways()
             if not WINDOWS and radio_helper.wanted(cfg):

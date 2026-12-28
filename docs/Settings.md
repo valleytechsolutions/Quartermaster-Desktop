@@ -4,15 +4,17 @@
 learned from recent completed Quartermaster drives. It uses the radio helper for USB adapters and takes effect
 on the next drive. Install or update the app with `install.sh` if the helper is missing.
 
-Learning runs in the background and reuses a local cache. Up to 12 logs modified in the last 30 days contribute,
-with a sample limit of 4 MiB and 20,000 distinct Wi-Fi devices per log. Duplicate rows count once per device in
-each log, and more recent drives have more influence. The cache contains channel totals and file signatures.
-It contains no network names, device addresses or locations. Deleting or changing a contributing log rebuilds
-the cache on the next drive.
+With **Shared USB coverage**, learning samples up to eight completed logs from the last seven days in a
+cancellable background task. Reading is bounded to 16 MiB, 80,000 rows and 16,000 distinct frequency/device
+pairs. Only frequency scores remain in the profile. Popular visits stay inside each adapter's assigned
+channels. Full-share sweeps remain due after at most two popular visits or 15 seconds since the previous
+full sweep completed. A slow driver can take longer to finish a request.
 
-The first sweep and every fourth sweep cover all channels. Between them, eligible USB adapters scan up to six
-popular frequencies from their currently permitted channel list. A missing history, unsupported radio or
-rejected selection falls back to full sweeps. The Wardrive radio status shows the active scan pattern.
+With Deep scan or Direct scans enabled, the older independent adaptive path remains in use. It reuses a
+local cache from up to 12 logs modified in the last 30 days, sampled to 4 MiB and 20,000 devices per log.
+The first and every fourth sweep cover all channels. Other sweeps revisit up to six popular frequencies.
+That path can overlap channels between adapters. The cache stores totals and file signatures without
+network names, addresses or locations.
 
 Windows chooses native Wi-Fi channels itself, so this setting is visible but disabled there. It does not change
 node plans or Deep scan listening patterns. Channel popularity comes from recent history across all routes,
@@ -41,6 +43,10 @@ hard as the hardware allows from the first drive.
 - ADS-B on auto and the power guard on.
 
 **Use defaults** puts back the settings Quartermaster ships with, which are lighter on battery.
+
+**Use shared USB coverage** on Linux divides enabled managed scan channels between USB adapters. It turns
+off Deep scan and Direct scans while preserving the saved monitor adapter choice and Adaptive wardriving
+preference. See [Shared USB scanning](Shared-USB-scanning.md) for setup, status, handoffs and Windows limits.
 
 **Watch for everything** turns on every Recon kind and every Drive Alert, each with its alert sound. See
 [What it detects](Detections.md).

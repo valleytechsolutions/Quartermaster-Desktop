@@ -38,6 +38,11 @@ Takes every page from the simulated drive into `docs/screenshots`, with a made-u
 
 ## A newer engine
 
+Managed scanning has a selective update from the 1.5.14 development branch. Read
+[the scanning provenance and integration notes](../engine/SCANNING_UPSTREAM.md) before
+updating those components. The flat-package sync script below predates upstream's
+module reorganization and cannot safely perform that migration.
+
 ```sh
 tools/sync-engine.sh v1.3.1
 QT_QPA_PLATFORM=offscreen python3 -m pytest -q tests

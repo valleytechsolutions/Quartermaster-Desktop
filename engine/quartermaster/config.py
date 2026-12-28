@@ -25,10 +25,12 @@ COUNTRIES = [("US", "United States"), ("CA", "Canada"), ("GB", "United Kingdom")
 SECTIONS = [
     ("SCANNING", [
         ("adaptive_wardriving", "Adaptive wardriving", [(False, "Off"), (True, "On")],
-         "Linux USB Wi-Fi scans revisit popular channels from recent local drives. Every fourth sweep covers "
-         "all channels. Requires the radio helper. Windows manages its own Wi-Fi channels."),
+         "Linux USB scans learn popular channels from recent local drives. With Deep scan and Direct scans off, "
+         "each adapter revisits popular channels inside its own assigned share while retaining full coverage. "
+         "Requires the updated radio helper. Windows manages its own Wi-Fi channels."),
         ("wifi_adapters", "Wi-Fi adapters", [("all", "All"), ("external", "USB only"), ("internal", "Built-in only")],
-         "Which radios scan. All uses every adapter at once."),
+         "Which radios scan. Managed Linux USB adapters share enabled channels automatically with Deep scan and "
+         "Direct scans off. Built-in Wi-Fi scans independently and keeps its internet connection."),
         ("wifi_bands", "Wi-Fi bands kept", [("all", "All"), ("2.4", "2.4 GHz"), ("5", "5 GHz"), ("6", "6 GHz"),
                                             ("5+6", "5 + 6 GHz")], "Networks on other bands are left out."),
         ("wifi_pause", "Pause between sweeps", [(0.0, "None"), (1.0, "1 s"), (3.0, "3 s"), (10.0, "10 s")],

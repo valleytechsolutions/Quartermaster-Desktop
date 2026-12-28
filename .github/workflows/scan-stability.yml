@@ -1,0 +1,33 @@
+name: Scan stability
+
+on:
+  pull_request:
+    types: [opened, reopened]
+    paths:
+      - 'engine/quartermaster/radio/**'
+      - 'engine/quartermaster/scan_coordinator.py'
+      - 'tests/scan/**'
+      - 'tools/scan-soak.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-soak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pytest
+      - name: One-hour simulated multi-adapter soak
+        run: python tools/scan-soak.py --minutes 60 --report scan-soak.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scan-soak-linux
+          path: scan-soak.json
+          if-no-files-found: error

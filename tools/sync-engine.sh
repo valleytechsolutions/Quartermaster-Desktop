@@ -3,6 +3,10 @@
 # release of https://github.com/valleytechsolutions/Quartermaster into engine/quartermaster.
 # Usage: tools/sync-engine.sh v1.3.0
 set -eu
+if [ -f "$(dirname "$0")/../engine/SCANNING_UPSTREAM.md" ]; then
+    echo "This engine includes a selective modular scanning update. Follow engine/SCANNING_UPSTREAM.md before syncing." >&2
+    exit 1
+fi
 tag="${1:?usage: tools/sync-engine.sh <Quartermaster tag, such as v1.3.0>}"
 here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"

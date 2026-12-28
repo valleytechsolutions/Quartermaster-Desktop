@@ -994,6 +994,9 @@ class WardrivePage(Page):
             if radio.get("error"):
                 trouble = True
                 state = scan_fix(radio["error"])
+            elif radio.get("active_policy") in ("shared-idle", "shared-waiting"):
+                state = "idle · channels covered by another adapter" if radio["active_policy"] == "shared-idle" else "waiting for channel handoff"
+                self._sweeps.pop(name, None)
             elif radio["sweeps"]:
                 scanning += 1
                 seconds = radio.get("sweep_seconds")
@@ -1012,6 +1015,10 @@ class WardrivePage(Page):
             display = "%s  %s GHz" % (label, bands) if bands else label
             if radio.get("adaptive"):
                 state += " · " + radio["adaptive"]
+            if "assigned_channels" in radio:
+                state += " · %d assigned channels" % radio["assigned_channels"]
+                if radio.get("assigned_bands"):
+                    state += " (%s GHz)" % "/".join(radio["assigned_bands"])
             lines.append("%s  ·  %s" % (display, state))
             if adapter.get("six_off"):
                 trouble = True
@@ -1041,6 +1048,21 @@ class WardrivePage(Page):
             # First, and never folded into the short line: a drive that writes nothing must say so.
             lines.insert(0, nofix)
             trouble = True
+        sharing = st.get("channel_sharing") or {}
+        sharing_state = sharing.get("state")
+        if sharing_state == "active":
+            lines.append("USB channel sharing active · %d controlled adapters" % sharing.get("usb_participant_count", 0))
+            if sharing.get("internal_background_uncontrolled"):
+                lines.append("Built-in Wi-Fi scans independently and can overlap USB channels")
+            if sharing.get("independent_participant_count"):
+                lines.append("%d radios scan independently" % sharing["independent_participant_count"])
+        elif sharing_state and sharing_state != "off":
+            lines.append("USB channel sharing · " + (sharing.get("reason") or sharing_state))
+            if sharing_state not in ("independent", "incompatible"):
+                trouble = True
+        if sharing.get("uncovered_channels"):
+            lines.append("%d channels currently uncovered" % sharing["uncovered_channels"])
+            trouble = True
         if trouble:
             text = "\n".join(lines)
         else:
@@ -1051,6 +1073,10 @@ class WardrivePage(Page):
                 text += ("  ·  Bluetooth ×%d" % bt_on) if bt_on > 1 else "  ·  Bluetooth"
             if not scanning:
                 text = "●  Radios starting"
+            if sharing_state == "active":
+                text += "  ·  USB channels shared"
+            elif sharing_state == "incompatible":
+                text += "  ·  USB sharing off"
         self.radio_line.setText(text)
         self.radio_line.setToolTip("\n".join(lines))
         look = "background: rgba(%s,215); border: 1px solid %s; border-radius: 8px; padding: 4px 9px; color: %s;" % (

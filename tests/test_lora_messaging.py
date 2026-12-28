@@ -419,7 +419,8 @@ def test_each_port_says_why_it_is_or_is_not_a_radio(hub, tmp_path, monkeypatch):
         hub._seen[real] -= lora.SETTLE_SECONDS + 1
     hub.scan()
     words = {r["port"]: r for r in hub.status()["ports"]}
-    assert words["ttyUSB0"]["state"] == "error" and "dialout" in words["ttyUSB0"]["words"]
+    assert words["ttyUSB0"]["state"] == "error"
+    assert words["ttyUSB0"]["words"] == hardware.serial_permission(dev / "ttyUSB0")
     # A port of another maker is asked when you ask for it.
     asked = []
     monkeypatch.setattr(hub, "probe", lambda path, real, product="": asked.append(real) or False)

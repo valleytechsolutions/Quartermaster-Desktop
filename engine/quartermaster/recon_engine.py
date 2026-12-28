@@ -106,7 +106,9 @@ class Recon:
             self._stop.clear()
             self.started = time.monotonic()
             self.state = "running"
-            self.fleet = self.fleet_class(self._deep_scan(self._usable()), self._wifi_sink, 0.0)
+            from . import scan_coordinator
+            self.fleet = scan_coordinator.create(self.fleet_class, self._deep_scan(self._usable()),
+                self._wifi_sink, 0.0, cfg=self.cfg, logs=self.root / "logs")
             self.fleet.start()
             if self.nodes is not None:
                 self.nodes.attach(self, self._wifi_sink, self._node_ble)
@@ -124,6 +126,9 @@ class Recon:
     def _deep_scan(self, usable):
         """Deep scan in Recon: the monitor adds what it hears; the other adapters scan as before."""
         self.deep = None
+        from . import scan_coordinator
+        if scan_coordinator.enabled(self.fleet_class, self.cfg):
+            return usable
         if self.deep_class is None or not deepscan.wanted(self.cfg):
             return usable
         try:

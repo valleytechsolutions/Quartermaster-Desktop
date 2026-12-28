@@ -2134,22 +2134,26 @@ class Hub:
         gps = self.gps_source()
         # Only in Auto does the GPS try every port; a GPS on gpsd, off, or on one chosen port never gets to the rest.
         gps_tries_all = gps in (None, "auto")
-        gps = hardware.serial_key(gps) if isinstance(gps, str) and (
-            os.path.isabs(gps) or hardware.COM_PORT.fullmatch(gps)) else None
+        gps = hardware.gps_device(gps)
         for name, path, real, usb_id, product in found:
             self._seen.setdefault(real, now)
             if self._stop.is_set() or not self.enabled:
                 return
             asked = real in self._ask
             radio = self.radios.get(real)
+            if real == gps:
+                if radio is not None:
+                    radio.stop()
+                    # A running radio releases its lease from its own finally block.
+                    if radio._thread is None:
+                        self.lost(radio)
+                self._report(real, name, usb_id, product, "Chosen as the GPS in Settings", "gps")
+                continue
             if radio is not None:
                 self._report(real, name, usb_id, product, "%s %s" % (NETWORK_NAMES[radio.kind], radio.label), "radio")
                 continue
             if usb_id.split(":")[0] not in LORA_VIDS and not asked:
                 self._report(real, name, usb_id, product, "Not a maker LoRa boards use, so not asked", "other")
-                continue
-            if real == gps:
-                self._report(real, name, usb_id, product, "Chosen as the GPS in Settings")
                 continue
             mark, holder = hardware.port_mark(real), hardware.port_holder(real)
             if mark in ("node", "gps", "dragon"):
@@ -2209,8 +2213,7 @@ class Hub:
                 denied = isinstance(exc, PermissionError) or getattr(exc, "errno", None) == 13 or \
                     "ermission denied" in str(exc)
                 report.update(state="error", words=(
-                    "Permission denied. Log out and back in once so your user is in the dialout group (the "
-                    "installer adds it), or run: sudo usermod -aG dialout $USER" if denied else
+                    hardware.serial_permission(path) if denied else
                     "Could not open it: %s" % (getattr(exc, "strerror", None) or exc)))
             return False
         try:

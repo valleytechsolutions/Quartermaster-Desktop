@@ -61,6 +61,9 @@ def apply():
     detectfit.apply()       # after the tones are registered: ADULT DEVICE takes one of them
     skyfit.apply()
     adsbfit.apply()
+    from quartermaster import radio_helper
+    radio_helper.PI_WORDS.update(missing="Radio helper not found. Run the Desktop installer again.",
+                                 no_group="Reboot the computer once so the new radio permission applies.")
     if adsb.rtl_command is not rtl_command:
         adsb.rtl_command = rtl_command
     # Recon reads Bluetooth as often as a wardrive does on the desktop (Maximum coverage: every half second), not

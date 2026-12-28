@@ -903,7 +903,8 @@ def _all_at_once(read, *args):
     try:
         return read(*args)
     finally:
-        if paused:
+        from . import qtgc
+        if paused and not qtgc.active():
             gc.enable()
 
 

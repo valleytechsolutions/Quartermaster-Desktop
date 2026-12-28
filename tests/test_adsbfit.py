@@ -99,6 +99,34 @@ def test_dump1090s_command_line_carries_the_stick_settings_and_nothing_holds_it_
     assert adsb.stopped_state("no supported devices found.", True) == adsb.NO_DONGLE
 
 
+@pytest.mark.parametrize("device", ["--device <index|serial>", "--device=<index|serial>", "--device-index <index>"])
+def test_current_and_legacy_device_options_are_detected_and_used(monkeypatch, device):
+    binary = "/usr/local/bin/dump1090-fa"
+    text = device + "\n--raw  Show only messages hex values\n--fix\n"
+    assert adsbfit.find_dump1090({"dump1090-fa": binary}.get, runner_for({binary: text})) == binary
+    monkeypatch.setattr(adsbfit, "_line_buffered", lambda: [])
+    argv = adsbfit.dump1090_command(binary)
+    assert argv[:4] == [binary, "--device-index" if "--device-index" in device else "--device", "0", "--raw"]
+
+
+@pytest.mark.parametrize("text", ["--device-type rtlsdr\n--raw", "--device 0\n--raw-out", "--device-indexed\n--raw"])
+def test_similar_option_names_do_not_qualify_as_a_supported_decoder(text):
+    binary = "/usr/bin/dump1090"
+    assert adsbfit.find_dump1090({"dump1090": binary}.get, runner_for({binary: text})) == ""
+
+
+def test_readsb_fallback_selects_rtlsdr_before_the_device_and_uses_auto_gain(monkeypatch):
+    binary = "/usr/bin/readsb"
+    text = "--device-type=<type>\n--device=<index|serial>\n--raw\n--gain=<db>\n--ppm=<ppm>\n"
+    monkeypatch.setattr(adsbfit, "_line_buffered", lambda: [])
+    monkeypatch.setattr(subprocess, "run", runner_for({binary: text}))
+    assert adsbfit.find_rtl_adsb({"readsb": binary}.get) == binary
+    sdrset.load({"adsb_gain": "auto", "sdr_ppm": 12})
+    assert adsb.rtl_command(binary) == [binary, "--device-type", "rtlsdr", "--device", "0", "--raw",
+                                      "--gain", "auto", "--ppm", "12"]
+    assert adsbfit.program_words({"readsb": binary}.get) == "readsb"
+
+
 def test_the_aircraft_tab_says_what_listens_and_how_much_it_hears():
     from qmdesk.skypage import Pulse, empty_map_words, listen_words
     on = {"listening": True, "raw": True, "detail": "Listening"}

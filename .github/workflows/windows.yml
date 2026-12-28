@@ -40,9 +40,35 @@ jobs:
         run: python -m pytest -q -p no:cacheprovider --durations=10 tests
       - name: Package
         run: ./tools/build-windows.ps1
+      - name: GUI disposal soak
+        run: python -X faulthandler tools/gui-soak.py --minutes 2 --report gui-soak-qt68.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gui-soak-windows-qt68
+          path: gui-soak-qt68.json
       - uses: actions/upload-artifact@v4
         with:
           name: Quartermaster-Desktop-Windows-x64
           path: dist/Quartermaster-Desktop-Windows-x64.zip
           if-no-files-found: error
           retention-days: 14
+
+  windows-current-qt:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          architecture: x64
+      - run: python -m pip install -r requirements.txt pytest pyflakes
+      - run: python -m pytest -q -p no:cacheprovider tests
+      - name: GUI disposal soak
+        run: python -X faulthandler tools/gui-soak.py --minutes 2 --report gui-soak-current-qt.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gui-soak-windows-current-qt
+          path: gui-soak-current-qt.json

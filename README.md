@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-D
 ```
 
 It asks for your password, installs everything, and puts **Quartermaster Desktop** in your apps menu and on your
-desktop. Log out and back in once if it says so, so the app can use your radios, GPS and Bluetooth.
+desktop. Reboot once if the installer added group permissions, so the app can use your radios, GPS and Bluetooth.
 
 ### Hackberry app (HackberryPi CM5)
 

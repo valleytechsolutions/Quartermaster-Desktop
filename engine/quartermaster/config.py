@@ -25,10 +25,12 @@ COUNTRIES = [("US", "United States"), ("CA", "Canada"), ("GB", "United Kingdom")
 SECTIONS = [
     ("SCANNING", [
         ("adaptive_wardriving", "Adaptive wardriving", [(False, "Off"), (True, "On")],
-         "Linux USB Wi-Fi scans revisit popular channels from recent local drives. Every fourth sweep covers "
-         "all channels. Requires the radio helper. Windows manages its own Wi-Fi channels."),
+         "Linux USB scans learn popular channels from recent local drives. With Deep scan and Direct scans off, "
+         "each adapter revisits popular channels inside its own assigned share while retaining full coverage. "
+         "Requires the updated radio helper. Windows manages its own Wi-Fi channels."),
         ("wifi_adapters", "Wi-Fi adapters", [("all", "All"), ("external", "USB only"), ("internal", "Built-in only")],
-         "Which radios scan. All uses every adapter at once."),
+         "Which radios scan. Managed Linux USB adapters share enabled channels automatically with Deep scan and "
+         "Direct scans off. Built-in Wi-Fi scans independently and keeps its internet connection."),
         ("wifi_bands", "Wi-Fi bands kept", [("all", "All"), ("2.4", "2.4 GHz"), ("5", "5 GHz"), ("6", "6 GHz"),
                                             ("5+6", "5 + 6 GHz")], "Networks on other bands are left out."),
         ("wifi_pause", "Pause between sweeps", [(0.0, "None"), (1.0, "1 s"), (3.0, "3 s"), (10.0, "10 s")],
@@ -173,7 +175,14 @@ GPS_PORT = re.compile(r"/dev/[A-Za-z0-9_.:+@-]+(?:/[A-Za-z0-9_.:+@-]+){0,4}")
 
 def gps_port(value):
     """Whether value is a device path the GPS may be pointed at."""
-    return isinstance(value, str) and len(value) <= 200 and bool(GPS_PORT.fullmatch(value)) and ".." not in value
+    if not isinstance(value, str) or len(value) > 200:
+        return False
+    if value.startswith("meshtastic:"):
+        value = value[len("meshtastic:"):]
+        if os.name == "nt":
+            from .hardware import COM_PORT
+            return bool(COM_PORT.fullmatch(value))
+    return bool(GPS_PORT.fullmatch(value)) and ".." not in value
 HELPER_SETTINGS = ("deep_scan", "direct_scan", "radio_tuning", "adaptive_wardriving")
 
 
@@ -268,7 +277,9 @@ def load(path=PATH):
     if os.name == "nt":
         from .hardware import COM_PORT
         source = data.get("gps_source")
-        if isinstance(source, str) and COM_PORT.fullmatch(source):
+        if isinstance(source, str) and source.startswith("meshtastic:") and gps_port(source):
+            cfg["gps_source"] = "meshtastic:" + source[len("meshtastic:"):].upper()
+        elif isinstance(source, str) and COM_PORT.fullmatch(source):
             cfg["gps_source"] = source.upper()
         elif cfg["gps_source"].startswith("/dev/"):
             cfg["gps_source"] = "auto"

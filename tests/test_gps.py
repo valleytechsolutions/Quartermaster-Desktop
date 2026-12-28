@@ -78,7 +78,7 @@ def test_a_port_it_cannot_open_says_why():
     gps = gps_on(["/dev/ttyUSB9"])
     fake = FakeSerial(PermissionError(13, "Permission denied"))
     assert gps._try(fake, {"path": "/dev/ttyUSB9"}, "auto", threading.Event()) is False
-    assert "dialout" in gps.why["/dev/ttyUSB9"]
+    assert gps.why["/dev/ttyUSB9"] == hardware.serial_permission("/dev/ttyUSB9")
 
     import serial
     locked = serial.SerialException("Could not exclusively lock port /dev/ttyUSB9: [Errno 11] Resource "

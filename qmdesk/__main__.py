@@ -61,6 +61,8 @@ def main(argv=None):
     maplibre.prepare(prefs)
 
     app = QApplication(sys.argv[:1])
+    from . import qtgc
+    qtgc.install(app)
     app.setApplicationName("Quartermaster Desktop")
     if not WINDOWS:
         app.setDesktopFileName("quartermaster-desktop")
@@ -77,7 +79,7 @@ def main(argv=None):
 
     stopped = threading.Event()
     from quartermaster import hardware
-    from quartermaster.gnss import GPS
+    from .meshtasticgps import GPS
     faults.path = DEFAULT_ROOT / "errors.log"
     cfg = config.load()
     # The first time the desktop app runs (and once after an update that changes them), it starts on its own

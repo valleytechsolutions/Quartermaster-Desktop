@@ -16,6 +16,8 @@ def scanner():
 def ble_refusal(name, text=""):
     """A short, fixable reason BlueZ refused to power on or start discovery."""
     name, text = str(name or ""), str(text or "").lower()
+    if name.endswith((".ServiceUnknown", ".NameHasNoOwner")):
+        return "Bluetooth service is not running: run  sudo systemctl enable --now bluetooth"
     if name.endswith(".Blocked") or "rfkill" in text or "blocked" in text:
         return "Bluetooth is switched off: run  sudo rfkill unblock bluetooth"
     if name.endswith((".AccessDenied", ".NotPermitted", ".NotAuthorized")):

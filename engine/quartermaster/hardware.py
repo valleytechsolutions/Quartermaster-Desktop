@@ -6,6 +6,7 @@ that never started cannot work here; unknown adapters still work and show their
 USB product string.
 """
 
+import hashlib
 import os
 from pathlib import Path
 import platform
@@ -188,7 +189,7 @@ def _usb_parent(device):
 
 def parse_iw_phy(text):
     """Bands and modes from `iw phy <phy> info`."""
-    bands, modes, section, six_off = set(), set(), None, False
+    bands, modes, freqs, section, six_off = set(), set(), set(), None, False
     for line in text.splitlines():
         stripped = line.strip()
         if re.match(r"Band \d+:", stripped):
@@ -208,14 +209,30 @@ def parse_iw_phy(text):
                 six_off = True     # the radio has 6 GHz, but the Wi-Fi country in force turns it off
             elif match and "disabled" not in match.group(2):
                 freq = int(match.group(1))
-                if freq < 3000:
+                if 2412 <= freq <= 2484 or 4900 <= freq <= 7125:
+                    freqs.add(freq)
+                if 2412 <= freq <= 2484:
                     bands.add("2.4")
-                elif freq < 5925:
+                elif 4900 <= freq < 5925:
                     bands.add("5")
-                elif freq <= 7125:
+                elif 5925 <= freq <= 7125:
                     bands.add("6")
     order = [b for b in ("2.4", "5", "6") if b in bands]
-    return {"bands": order, "monitor": "monitor" in modes, "six_off": six_off and "6" not in bands}
+    return {"bands": order, "monitor": "monitor" in modes, "six_off": six_off and "6" not in bands,
+            "freqs": sorted(freqs)}
+
+
+def radio_identity(kind, device, usb=None, permanent_mac=""):
+    """Stable physical identity from upstream, independent of interface numbering."""
+    serial = _read(usb / "serial") if usb is not None else ""
+    if re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", permanent_mac or "") and \
+            permanent_mac.replace(":", "").strip("0") and not int(permanent_mac[:2], 16) & 1:
+        value = "mac:" + permanent_mac.lower()
+    elif serial:
+        value = "usb:%s:%s:%s" % (_read(usb / "idVendor"), _read(usb / "idProduct"), serial)
+    else:
+        value = "path:" + str(Path(device).resolve())
+    return kind + ":" + hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()[:32]
 
 
 def band_label(bands):
@@ -248,7 +265,7 @@ def wifi_adapters(sys_net=SYS_NET, runner=subprocess.run):
         if usb is not None:
             usb_id = "%s:%s" % (_read(usb / "idVendor").lower(), _read(usb / "idProduct").lower())
             product = " ".join(x for x in (_read(usb / "manufacturer"), _read(usb / "product")) if x)
-        info = {"bands": [], "monitor": False, "six_off": False}
+        info = {"bands": [], "monitor": False, "six_off": False, "freqs": []}
         # What a radio can do does not change while it stays plugged in, and the Hardware watch asks every few
         # seconds: ask iw once per radio. A radio plugged in again gets a new phy name, so it is asked again. The
         # desktop also reads whether 6 GHz is switched off by the country setting, which can change once the helper
@@ -270,13 +287,23 @@ def wifi_adapters(sys_net=SYS_NET, runner=subprocess.run):
             except (OSError, subprocess.SubprocessError):
                 pass
         label = USB_ADAPTERS.get(usb_id) or DRIVER_CHIPSETS.get(driver) or product or driver or "Wi-Fi adapter"
+        ifindex = _read(base / "ifindex")
         adapters.append({
             "interface": name, "phy": phy, "driver": driver, "external": usb is not None, "usb_id": usb_id,
             "product": product, "chipset": DRIVER_CHIPSETS.get(driver, ""), "label": label,
             "bands": list(info["bands"]), "band_label": band_label(info["bands"]), "monitor": info["monitor"],
+            "freqs": list(info.get("freqs") or ()), "ifindex": int(ifindex) if ifindex.isdecimal() else None,
+            "radio_id": radio_identity("wifi", base / "device", usb, _read(base / "phy80211" / "macaddress")),
+            "_identity_port": str((base / "device").resolve()),
             "six_off": info["six_off"], "mac": _read(base / "address").upper(), "type": _read(base / "type"),
             "autosuspend": _read(usb / "power" / "control") if usb is not None else "",
         })
+    ports = {}
+    for adapter in adapters:
+        ports.setdefault(adapter["radio_id"], set()).add(adapter.pop("_identity_port"))
+    for adapter in adapters:
+        if len(ports[adapter["radio_id"]]) > 1:
+            adapter["identity_ambiguous"] = True
     # External adapters first: they are why the user plugged them in.
     adapters.sort(key=lambda a: (not a["external"], -len(a["bands"]), a["interface"]))
     return adapters
@@ -289,6 +316,34 @@ _held, _marks = {}, {}
 def serial_key(path):
     value = str(path)
     return value.upper() if os.name == "nt" and COM_PORT.fullmatch(value) else os.path.realpath(value)
+
+
+def gps_device(source):
+    """Physical port reserved by an explicit GPS source, including a Meshtastic node."""
+    value = str(source or "")
+    if value.startswith("meshtastic:"):
+        value = value[len("meshtastic:"):]
+    return serial_key(value) if os.path.isabs(value) or COM_PORT.fullmatch(value) else None
+
+
+def serial_permission(path=None):
+    """Use the device's actual group; Arch's fallback is uucp, Debian/Fedora's is dialout."""
+    group = "dialout"
+    try:
+        release = platform.freedesktop_os_release()
+        if "arch" in (release.get("ID", "") + " " + release.get("ID_LIKE", "")).split():
+            group = "uucp"
+    except (OSError, AttributeError):
+        pass
+    if path:
+        try:
+            import grp
+            actual = grp.getgrgid(os.stat(path).st_gid).gr_name
+            if actual in ("dialout", "uucp", "tty"):
+                group = actual
+        except (ImportError, OSError, KeyError):
+            pass
+    return "Permission denied. Add your user to the %s group, then reboot: sudo usermod -aG %s $USER" % (group, group)
 
 
 def hold_port(path, owner):

@@ -20,6 +20,9 @@ The **Hardware** page shows:
   [LoRa](LoRa.md).
 - **ESP32 nodes**: boards plugged in, with a button to the Nodes page.
 
+A USB Meshtastic node can supply its own GPS through an explicit Settings choice.
+See [Meshtastic GPS](Meshtastic-GPS.md) for the required update interval and port reservation.
+
 ### When an adapter does not start
 
 Some USB adapters need firmware or a driver that is not installed, or they start as a "CD drive" with the driver on

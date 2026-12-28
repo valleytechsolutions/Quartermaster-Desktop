@@ -283,8 +283,11 @@ class Wardrive:
         self.waiting, self._waited_at = True, None
         plan = self._guard_on(chosen)
         chosen = self._scanning = self._deep_scan(chosen)
-        self.fleet = self.fleet_class(chosen, self._wifi_sink, self.cfg.get("wifi_pause", 0.0))
-        if self.cfg.get("adaptive_wardriving") and os.name != "nt":
+        from . import scan_coordinator
+        self.fleet = scan_coordinator.create(self.fleet_class, chosen, self._wifi_sink,
+            self.cfg.get("wifi_pause", 0.0), cfg=self.cfg, logs=self.logs,
+            active=lambda path: path in self.log_paths or path == self.active_log())
+        if self.cfg.get("adaptive_wardriving") and os.name != "nt" and not hasattr(self.fleet, "coordinator"):
             from .adaptive import History
             self.fleet.adaptive = History(self.logs)
             self.fleet.adaptive.start()
@@ -359,7 +362,11 @@ class Wardrive:
             guard.listening = deep.watched()
         if hasattr(deep, "moving"):
             guard.moving = deep.moving()
-        actions = guard.check(self._scanning, self._node_bands(), list(getattr(deep, "tuned", ()) or ()),
+        shared = getattr(self.fleet, "coordinator", None)
+        tuned = list(getattr(deep, "tuned", ()) or ())
+        if shared is not None:
+            tuned += [name for name, state in shared.tuning_status().items() if state.get("state") == "applied"]
+        actions = guard.check(self._scanning, self._node_bands(), tuned,
                               hasattr(self.fleet, "space"))
         refresh = False
         for name in guard.forget():
@@ -370,6 +377,8 @@ class Wardrive:
         for action in actions:
             if action[0] in ("untune", "park") and deep is not None and hasattr(deep, "ease"):
                 deep.ease(action[1])
+            if action[0] in ("untune", "park") and shared is not None:
+                shared.ease_tuning(action[1])
             if action[0] == "space":
                 self.fleet.space(action[1], action[2])
             if action[0] in ("park", "unpark"):
@@ -405,6 +414,9 @@ class Wardrive:
         """With Deep scan, Direct scans or Radio tuning on: the radio helper session. Returns the adapters that scan
         as before, which never lose a band. Any failure leaves every adapter scanning as before."""
         self.deep = None
+        from . import scan_coordinator
+        if scan_coordinator.enabled(self.fleet_class, self.cfg):
+            return chosen  # The shared lease owns tuning and helper scans together.
         if self.deep_class is None or not deepscan.wanted(self.cfg):
             return chosen
         try:
@@ -1060,11 +1072,15 @@ class Wardrive:
                        mesh_log=str(self.mesh_path) if self.mesh_path else "",
                        watch=self.watch.status() if self.watch is not None else None,
                        deep=self.deep.status() if self.deep is not None else None,
-                       power=self._power_status(),
+                       power=self._power_status(), channel_sharing=self.channel_sharing_status(),
                        adapters=self.radio_status(), ble_error=self.ble_error,
                        error=self.error, failed=self.failed, gps=fix,
                        gps_weak=bool(fix.get("valid") and limit and isinstance(hdop, (int, float)) and hdop > limit))
         return summary
+
+    def channel_sharing_status(self):
+        from .scan_coordinator import status
+        return status(self.fleet, self.cfg)
 
     def _power_status(self):
         guard = self.guard

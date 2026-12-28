@@ -7,6 +7,7 @@
   - [Handheld edition](Handheld.md)
 - [Getting started](Getting-started.md)
 - [Wardrive](Wardrive.md)
+  - [Shared USB scanning](Shared-USB-scanning.md)
   - [GPS](GPS.md)
 - [Recon and Foxhunt](Recon-and-Foxhunt.md)
 - [What it detects](Detections.md)

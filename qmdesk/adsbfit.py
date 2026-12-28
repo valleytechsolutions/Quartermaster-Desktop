@@ -18,12 +18,13 @@ Kept apart from the engine (tools/sync-engine.sh), and put in place by enginefit
 """
 
 import os
+import re
 import shutil
 import subprocess
 
 from quartermaster import adsb, modes
 
-NAMES = ("dump1090-fa", "dump1090-mutability", "dump1090")
+NAMES = ("dump1090-fa", "dump1090-mutability", "dump1090", "readsb")
 GONE_WORDS = ("no supported devices", "no supported rtlsdr devices")
 _help = {}
 _ENGINE = {}
@@ -48,7 +49,16 @@ def forget():
 
 
 def is_dump1090(binary):
-    return os.path.basename(str(binary or "")).startswith("dump1090")
+    name = os.path.basename(str(binary or "")).lower()
+    return name.startswith("dump1090") or name in ("readsb", "readsb.exe")
+
+
+def has_option(text, option):
+    return re.search(r"(?<![\w-])" + re.escape(option) + r"(?=[\s=,<]|$)", text) is not None
+
+
+def device_option(text):
+    return next((flag for flag in ("--device-index", "--device") if has_option(text, flag)), "")
 
 
 def find_dump1090(which=shutil.which, runner=None):
@@ -57,7 +67,7 @@ def find_dump1090(which=shutil.which, runner=None):
         found = which(name)     # the app puts /usr/sbin and /usr/local/bin on its PATH (qmdesk/__init__.py)
         if found:
             text = usage(found, runner)
-            if "--raw" in text and "--device-index" in text:
+            if has_option(text, "--raw") and device_option(text):
                 return found
     return ""
 
@@ -80,10 +90,15 @@ def find_rtl_adsb(which=shutil.which, _original=None):
 def dump1090_command(binary, prefix=()):
     from . import sdrset
     gain = sdrset.gain_value(sdrset.current["adsb_gain"])
-    argv = list(prefix) + _line_buffered() + [binary, "--device-index", "0", "--raw"]
-    if "--fix" in usage(binary):
+    text = usage(binary)
+    readsb = os.path.basename(str(binary)).lower() in ("readsb", "readsb.exe")
+    argv = list(prefix) + _line_buffered() + [binary]
+    if readsb:
+        argv += ["--device-type", "rtlsdr"]
+    argv += [device_option(text) or "--device-index", "0", "--raw"]
+    if has_option(text, "--fix"):
         argv.append("--fix")
-    argv += ["--gain", "-10" if gain == "auto" else gain]
+    argv += ["--gain", ("auto" if readsb else "-10") if gain == "auto" else gain]
     if sdrset.current["ppm"]:
         argv += ["--ppm", str(sdrset.current["ppm"])]
     return argv

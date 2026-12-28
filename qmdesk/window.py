@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBox
 
 from quartermaster import drive_watch, recon
 
-from . import WINDOWS, edition, memory, theme, tilecache
+from . import WINDOWS, edition, memory, qtgc, theme, tilecache
 from .boot import ASSETS, BootScreen
 from .hwpages import HardwarePage, NodesPage
 from .pages import AboutPage, LogsPage
@@ -115,6 +115,7 @@ class MainWindow(QMainWindow):
     calls_waiting = Signal()
 
     def __init__(self, ctl, splash=True):
+        qtgc.install()   # also covers embedded windows and the test harness
         super().__init__()
         self.ctl = ctl
         self.setWindowTitle("Quartermaster Desktop")

@@ -603,7 +603,7 @@ class NodeManager:
         for real, (path, usb_id) in present.items():
             if real not in self.ports or self.ports[real]["path"] != path:
                 self.ports[real] = {"path": path, "usb_id": usb_id, "seen": now}
-        gps = hardware.serial_key(self.gps_source)
+        gps = hardware.gps_device(self.gps_source)
         with self.lock:
             for real, port in self.ports.items():
                 if port["path"] in self.lent and real not in self.away:
@@ -614,7 +614,7 @@ class NodeManager:
             native = port["usb_id"] == hardware.NODE_NATIVE
             if self._stop.is_set():
                 return
-            if real in busy or not (native or port["usb_id"] in hardware.NODE_BRIDGES):
+            if real in busy or real == gps or not (native or port["usb_id"] in hardware.NODE_BRIDGES):
                 continue
             if hardware.port_holder(real) is not None or not native and self._gps_port(real, port, gps):
                 continue

@@ -333,7 +333,9 @@ class Controller:
             self.cfg["adsb_set"] = True
         saved = self.save()
         if key == "gps_source":
-            if hasattr(self.gps, "mode"):
+            if hasattr(self.gps, "select"):
+                self.gps.select(value)
+            elif hasattr(self.gps, "mode"):
                 self.gps.mode = value
             if self.nodes is not None and not self.demo:
                 self.nodes.gps_source = value

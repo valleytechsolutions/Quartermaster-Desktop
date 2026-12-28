@@ -175,7 +175,14 @@ GPS_PORT = re.compile(r"/dev/[A-Za-z0-9_.:+@-]+(?:/[A-Za-z0-9_.:+@-]+){0,4}")
 
 def gps_port(value):
     """Whether value is a device path the GPS may be pointed at."""
-    return isinstance(value, str) and len(value) <= 200 and bool(GPS_PORT.fullmatch(value)) and ".." not in value
+    if not isinstance(value, str) or len(value) > 200:
+        return False
+    if value.startswith("meshtastic:"):
+        value = value[len("meshtastic:"):]
+        if os.name == "nt":
+            from .hardware import COM_PORT
+            return bool(COM_PORT.fullmatch(value))
+    return bool(GPS_PORT.fullmatch(value)) and ".." not in value
 HELPER_SETTINGS = ("deep_scan", "direct_scan", "radio_tuning", "adaptive_wardriving")
 
 
@@ -270,7 +277,9 @@ def load(path=PATH):
     if os.name == "nt":
         from .hardware import COM_PORT
         source = data.get("gps_source")
-        if isinstance(source, str) and COM_PORT.fullmatch(source):
+        if isinstance(source, str) and source.startswith("meshtastic:") and gps_port(source):
+            cfg["gps_source"] = "meshtastic:" + source[len("meshtastic:"):].upper()
+        elif isinstance(source, str) and COM_PORT.fullmatch(source):
             cfg["gps_source"] = source.upper()
         elif cfg["gps_source"].startswith("/dev/"):
             cfg["gps_source"] = "auto"

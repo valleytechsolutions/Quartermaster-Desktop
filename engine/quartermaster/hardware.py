@@ -318,6 +318,34 @@ def serial_key(path):
     return value.upper() if os.name == "nt" and COM_PORT.fullmatch(value) else os.path.realpath(value)
 
 
+def gps_device(source):
+    """Physical port reserved by an explicit GPS source, including a Meshtastic node."""
+    value = str(source or "")
+    if value.startswith("meshtastic:"):
+        value = value[len("meshtastic:"):]
+    return serial_key(value) if os.path.isabs(value) or COM_PORT.fullmatch(value) else None
+
+
+def serial_permission(path=None):
+    """Use the device's actual group; Arch's fallback is uucp, Debian/Fedora's is dialout."""
+    group = "dialout"
+    try:
+        release = platform.freedesktop_os_release()
+        if "arch" in (release.get("ID", "") + " " + release.get("ID_LIKE", "")).split():
+            group = "uucp"
+    except (OSError, AttributeError):
+        pass
+    if path:
+        try:
+            import grp
+            actual = grp.getgrgid(os.stat(path).st_gid).gr_name
+            if actual in ("dialout", "uucp", "tty"):
+                group = actual
+        except (ImportError, OSError, KeyError):
+            pass
+    return "Permission denied. Add your user to the %s group, then reboot: sudo usermod -aG %s $USER" % (group, group)
+
+
 def hold_port(path, owner):
     """Take a serial port for one owner, "gps" or "node". False while the other one has it."""
     real = serial_key(path)

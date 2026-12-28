@@ -127,11 +127,11 @@ def _mark_gpsd(message):
             hardware.mark_port(path, "gps")
 
 
-def port_error(exc):
+def port_error(exc, path=None):
     """Why a serial port could not be read, in words for the Hardware page."""
     text = str(exc)
     if isinstance(exc, PermissionError) or getattr(exc, "errno", None) == 13 or "ermission denied" in text:
-        return "permission denied: your user is not in the dialout group yet (log out and back in once)"
+        return hardware.serial_permission(path)
     if "exclusively lock" in text or getattr(exc, "errno", None) == 16 or "multiple access" in text:
         return "held by another program (gpsd, ModemManager or a serial terminal)"
     if getattr(exc, "errno", None) == 2 or "No such file" in text:
@@ -366,7 +366,7 @@ class GPS:
                         self.port, self.source = None, "none"
                         return True
             except (OSError, ValueError) as exc:
-                self.why[path] = port_error(exc)
+                self.why[path] = port_error(exc, path)
                 return False  # port busy or gone: next candidate
         if hardware.port_mark(path) is None:
             hardware.mark_port(path, "checked")

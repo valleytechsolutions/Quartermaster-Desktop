@@ -30,7 +30,8 @@ WINDOWS_UNAVAILABLE = {"wifi_adapters", "adsb", "check_updates", "power_guard"}
 LOCKED_WHILE_SCANNING = {key for section, entries in config.SECTIONS
                          if section in ("SCANNING", "DEEP SCAN", "LOGGING", "GPS")
                          for key, _, _, _ in entries} - {"ignore"}
-DESKTOP_HELP = {"gps_source": "Auto finds a USB receiver or uses gpsd.",
+DESKTOP_HELP = {"gps_source": "Auto finds a USB receiver or uses gpsd. Meshtastic uses the selected node's own GPS; "
+                              "enable its GPS with a 5-second update interval.",
                 "auto_upload": "Automatic sends finished logs whenever this computer is online.",
                 "check_updates": "Checks GitHub for a newer desktop release.",
                 "alert_place": "Where wardrive and Recon alerts appear on the Wardrive page."}
@@ -54,7 +55,10 @@ def choices_for(key, choices, gps_ports=(), source="auto"):
         if WINDOWS:
             choices = [(v, n) for v, n in choices if not str(v).startswith("/dev/")]
             choices.extend((p["path"], p["path"]) for p in gps_ports)
+            choices.extend(("meshtastic:" + p["path"], "Meshtastic GPS (%s)" % p["path"]) for p in gps_ports)
             if isinstance(source, str) and hardware.COM_PORT.fullmatch(source) and all(v != source for v, _ in choices):
+                choices.append((source, source + " (disconnected)"))
+            if config.gps_port(source) and all(v != source for v, _ in choices):
                 choices.append((source, source + " (disconnected)"))
             return choices
         found = [(v, n) for v, n in choices if v != "/dev/ttyS0"]
@@ -62,6 +66,8 @@ def choices_for(key, choices, gps_ports=(), source="auto"):
             path = port.get("path", "")
             if config.gps_port(path) and all(v != path for v, _ in found):
                 found.append((path, "%s (%s)" % (port.get("label") or "Serial", path.rsplit("/", 1)[-1])))
+            if config.gps_port(path) and all(v != "meshtastic:" + path for v, _ in found):
+                found.append(("meshtastic:" + path, "Meshtastic GPS (%s)" % path.rsplit("/", 1)[-1]))
         if config.gps_port(source) and all(v != source for v, _ in found):
             found.append((source, source))
         found.append((OTHER_PORT, "Other port..."))
@@ -381,7 +387,7 @@ class SettingsPage(Page):
             pl.addWidget(label("Divide enabled channels between managed USB adapters. Turns off Deep scan and "
                                "Direct scans. Built-in Wi-Fi stays independent. Adaptive wardriving uses each "
                                "adapter's share. Requires the updated radio helper.", "help", 9, wrap=True), 12, 1)
-            self.b_shared = button("Use shared USB coverage", "primary", lambda: self._profile(SHARED_USB))
+            self.b_shared = button("Use shared coverage", "primary", lambda: self._profile(SHARED_USB))
             pl.addWidget(self.b_shared, 12, 2)
         # Which of the ways to hear a Flock camera can run here: each one that cannot is covered by the others.
         self.flock_ways = label("", "help", 9, wrap=True)
@@ -805,7 +811,8 @@ class SettingsPage(Page):
         dlg.setWindowTitle("GPS port")
         lay = QVBoxLayout(dlg)
         lay.addWidget(label("The device the GPS sends NMEA on, such as /dev/ttyUSB1, /dev/rfcomm0 or a "
-                            "/dev/serial/by-id/ name. For a receiver that gpsd reads, choose gpsd instead.",
+                            "/dev/serial/by-id/ name. For a Meshtastic node, use meshtastic:/dev/ttyACM0. "
+                            "For a receiver that gpsd reads, choose gpsd instead.",
                             "help", 9.5, wrap=True))
         edit = QLineEdit(self.ctl.cfg.get("gps_source", "") if config.gps_port(self.ctl.cfg.get("gps_source"))
                          else "/dev/")
@@ -818,7 +825,7 @@ class SettingsPage(Page):
             return None
         path = edit.text().strip()
         if not config.gps_port(path):
-            self.window().toast("Not a device path: it must start with /dev/", theme.RED)
+            self.window().toast("Use /dev/... or meshtastic:/dev/...", theme.RED)
             return None
         return path
 
@@ -877,7 +884,7 @@ class SettingsPage(Page):
             self.b_max.setText("Maximum coverage is on" if maxed else "Use Maximum coverage")
             if self.b_shared is not None:
                 shared = all(cfg.get(k) == v for k, v in SHARED_USB.items())
-                self.b_shared.setText("Shared USB coverage is on" if shared else "Use shared USB coverage")
+                self.b_shared.setText("Shared coverage is on" if shared else "Use shared coverage")
             self.b_all.setText("Watching for everything" if watching_everything(cfg) else "Watch for everything")
             self._show_flock_ways()
             if not WINDOWS and radio_helper.wanted(cfg):

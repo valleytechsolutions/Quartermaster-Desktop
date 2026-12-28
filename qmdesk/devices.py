@@ -243,9 +243,10 @@ def flash_targets(nodes, watch, gps_source="auto"):
     """What can be flashed: the nodes plugged in, then the ports of ESP32 boards that run no node firmware."""
     ports = {port["real"]: port for port in watch.serial_ports}
     targets = []
+    gps = hardware.gps_device(gps_source)
     if nodes is not None:
         for node in nodes.known() + nodes.found():
-            if not node["connected"] or not node["port"]:
+            if not node["connected"] or not node["port"] or hardware.serial_key(node["port"]) == gps:
                 continue
             port = ports.pop(hardware.serial_key(node["port"]), None)
             targets.append({"node": node["id"], "path": node["port"], "native": port["native"] if port else True,
@@ -253,7 +254,6 @@ def flash_targets(nodes, watch, gps_source="auto"):
                             "detail": "Firmware %s, can update to %s" % (node["firmware"], bundled_firmware())
                             if old_firmware(node) else "Node firmware %s, up to date" % node["firmware"],
                             "mode": "update", "configured": node["configured"]})
-    gps = hardware.serial_key(gps_source)
     for port in ports.values():
         if hardware.port_mark(port["real"]) in ("gps", "node", "lora") or port["real"] == gps:
             continue

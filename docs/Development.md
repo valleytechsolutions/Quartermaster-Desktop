@@ -41,6 +41,13 @@ automatic collection from a worker. Older cycles are reclaimed on the GUI thread
 [Qt thread ownership](https://doc.qt.io/qt-6/threads-qobject.html) and
 [Python's garbage collector interface](https://docs.python.org/3/library/gc.html).
 
+For source installations, use Python 3.12 or an updated Python 3.14 (3.14.5 or later). The observed Windows
+3.14.2 dump resolved to `mark_stacks` in `gc.c:1509`, reached during automatic incremental collection on a
+history reader. Desktop's scheduler uses generations 0 and 2 explicitly, avoiding that incremental path.
+Python itself reverted the early 3.14 incremental collector in 3.14.5; see the
+[Python 3.14 GC notes](https://docs.python.org/3/whatsnew/3.14.html#garbage-collection). The packaged Windows
+build uses Python 3.12; current Python/Qt source environments have their own CI job.
+
 ## Screenshots
 
 ```sh

@@ -40,6 +40,9 @@ class Collector(QObject):
         full = full or now - self.last_full >= 60
         self.collecting = True
         try:
+            # Use generations 0 and 2 explicitly. Python 3.14.0-3.14.4's
+            # incremental (generation 1) stack walker faulted in mark_stacks
+            # during the Windows history stress test; neither path below uses it.
             if full:
                 self.last_full = now
                 gc.collect(2)

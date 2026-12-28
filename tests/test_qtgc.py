@@ -19,8 +19,12 @@ def test_workers_cannot_collect_gui_cycles_and_event_loop_reclaims_them():
         assert collector is qtgc.install(app)
         collector.timer.setInterval(1)
         owner = threading.get_ident()
-        disposed, collections, rejected = [], [], []
-        gc.callbacks.append(lambda phase, info: collections.append(threading.get_ident()) if phase == 'start' else None)
+        disposed, collections, rejected, generations = [], [], [], []
+        def collection(phase, info):
+            if phase == 'start':
+                collections.append(threading.get_ident())
+                generations.append(info['generation'])
+        gc.callbacks.append(collection)
 
         class Probe(QObject):
             def __init__(self):
@@ -52,6 +56,7 @@ def test_workers_cannot_collect_gui_cycles_and_event_loop_reclaims_them():
             app.processEvents()
         assert len(disposed) == 100 and set(disposed) == {owner}
         assert collections and set(collections) == {owner} and len(rejected) == 100
+        assert generations and set(generations) <= {0, 2}
 
         # Native widgets are also released safely, before another paint or popup.
         for _ in range(100):

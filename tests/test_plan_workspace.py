@@ -53,6 +53,8 @@ def test_draft_is_recoverable_on_restart_without_a_completed_route(app, tmp_path
     try:
         p.set_mode("stops")
         p._tap(1., 2.)
+        p.style_buttons["detour"].click()
+        p.cover_buttons["thorough"].click()
         p.workspace.notes.setPlainText("Bring lunch")
         p.workspace.stop_name.setText("Park")
         p.workspace.stop_name.textEdited.emit("Park")
@@ -68,6 +70,8 @@ def test_draft_is_recoverable_on_restart_without_a_completed_route(app, tmp_path
         assert panel.edits.pending and not p.stops
         panel.restore.click()
         assert not panel.edits.pending and p.stops == [(1., 2.)]
+        assert p.route_style == "detour" and p.style_buttons["detour"].isChecked()
+        assert p.coverage == "thorough" and p.cover_buttons["thorough"].isChecked()
         assert panel.stop_name.text() == "Park" and panel.notes.toPlainText() == "Bring lunch"
         p._clear()
         assert not p.stops and not panel.notes.toPlainText()

@@ -151,3 +151,19 @@ The upload chip in the top bar jumps straight here.
 - Each site's line shows what it has been sent, and **Upload now** sends everything waiting.
 
 See [Logs and uploads](Logs-and-uploads.md#uploads).
+
+
+## Custom alert sounds
+
+In the alert-sound controls, **Open sound folder** opens this app's local `tones` folder. Add short WAV files,
+then choose **Refresh sounds**. Up to 20 named sounds are offered; files are limited to 4 MB and playback to
+six seconds. MP3 is available when `ffmpeg` is installed. Sound preparation runs in the background with bounded
+work and cache storage. A missing or unreadable selection stays saved and falls back to Beep; the selector
+labels missing files as unavailable. Hush and shutdown cancel queued preparation and playback.
+
+## Remembered Wi-Fi names
+
+A hidden network can show a previous name followed by **(remembered)** in Wardrive and Recon. History matches
+an exact BSSID and keeps at most 20,000 names for 90 days. Actual observed names always take precedence.
+Hints are display-only: they are not written as advertised SSIDs, uploaded or used as detection evidence.
+The history is stored locally in `wifi-names.json` inside the application data folder.

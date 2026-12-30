@@ -338,16 +338,7 @@ def _replace(path, write):
 
 
 def settle(folder):
-    try:
-        fd = os.open(str(folder), os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(fd)
-    except OSError:
-        pass
-    finally:
-        os.close(fd)
+    wigle.sync_folder(folder)
 
 
 def write(path, sky, now):
@@ -381,32 +372,8 @@ def save_journal(journal, sky, name, now):
 
 def recover(logs):
     """Finish the aircraft files of a wardrive that a crash or a power cut ended. Returns the files written."""
-    logs, done = Path(logs), []
-    for journal in sorted(logs.glob(JOURNAL_GLOB)):
-        try:
-            data = json.loads(journal.read_text(encoding="utf-8"))
-            name = data.get("name")
-            if not isinstance(name, str) or not _NAME.fullmatch(name):
-                name = journal.name[1:].replace(".json.part", ".json.gz")
-            target = logs / name
-            if not target.exists() and _number(data.get("now")) is not None:
-                if write(target, Sky.restore(data), data["now"]):
-                    done.append(target)
-        except OSError:
-            faults.note("Finishing an earlier aircraft log")
-            continue
-        except (ValueError, AttributeError):
-            pass
-        try:
-            journal.unlink(missing_ok=True)
-        except OSError:
-            pass
-    for leftover in logs.glob(".quartermaster_*.aircraft.*.tmp"):
-        try:
-            leftover.unlink(missing_ok=True)
-        except OSError:
-            pass
-    return done
+    from .recovery import companions
+    return companions(logs, "aircraft", _NAME, Sky.restore, write)
 
 
 def load(path):
@@ -429,6 +396,49 @@ def rebased(data, now):
             if _number(item.get(key)) is not None:
                 item[key] = round(item[key] + shift, 1)
         out.append(item)
+    return out
+
+
+def wdgwars_records(data):
+    """WDGWars' signed aircraft payload, using each aircraft's own saved position and observation time.
+
+    WatchDogsGo's uploader sends a date string as first_seen. Our dump1090 file stores the position's age,
+    not the first-ever sighting, so reconstruct that saved observation time; never date it at upload time.
+    Missing optional altitude, speed and heading use the official client's zero defaults. No position or
+    observation time is inferred from the receiver, and the original dump1090 document is left intact.
+    """
+    epoch = _number(data.get("now"))
+    if epoch is None:
+        return []
+    out, taken = [], set()
+    for item in data.get("aircraft") or ():
+        if not isinstance(item, dict):
+            continue
+        code = item.get("hex")
+        if not isinstance(code, str):
+            continue
+        code = code.lower()
+        if not _HEX.fullmatch(code) or code in taken:
+            continue
+        lat, lon = _number(item.get("lat")), _number(item.get("lon"))
+        if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180) or \
+                abs(lat) < 1e-6 and abs(lon) < 1e-6:
+            continue
+        age = _number(item.get("seen_pos") if "seen_pos" in item else item.get("seen"))
+        if age is None or age < 0:
+            continue
+        when = epoch - age
+        if not wigle.MIN_EPOCH <= when <= 253402300799:  # Last second representable as a four-digit year.
+            continue
+        try:
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(when))
+        except (OverflowError, OSError, ValueError):
+            continue
+        out.append({"icao": code, "callsign": _text(item.get("flight"), 8), "lat": lat, "lon": lon,
+                    "alt_ft": int(_number(item.get("alt_baro")) or 0),
+                    "speed_kt": int(_number(item.get("gs")) or 0),
+                    "heading": int(_number(item.get("track")) or 0), "first_seen": stamp, "type": "ADSB"})
+        taken.add(code)
     return out
 
 

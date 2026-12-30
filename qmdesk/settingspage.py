@@ -3,8 +3,8 @@ of the release the engine comes from."""
 
 import time
 
-from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QFont
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLineEdit,
                                QListWidget, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
@@ -295,6 +295,7 @@ class CheckEditor(QDialog):
         grid = QGridLayout(inner)
         grid.setColumnStretch(0, 1)
         self.checks, self.tones, self.tone_on = {}, {}, {}
+        choices = tones.choices() if sounds is not None else ()
         for i, (kind, name) in enumerate(kinds):
             check = QCheckBox(name)
             check.setChecked(kind in chosen)
@@ -306,13 +307,13 @@ class CheckEditor(QDialog):
                 self.tone_on[kind] = on
                 grid.addWidget(on, i, 1)
                 combo = QComboBox()
-                for tone in tones.ORDER:        # shown by name ("Crow caw", "AAAAAAAA"), kept by key
+                for tone in choices:
                     combo.addItem(tones.name(tone), tone)
                 now = sounds.get(kind, drive_watch.DEFAULT_TONES.get(kind, "blip"))
-                if now in tones.TONES and combo.findData(now) < 0:
-                    combo.addItem(tones.name(now), now)     # a tone set by hand in the config file is kept
-                combo.setCurrentIndex(max(0, combo.findData(now if now in tones.TONES else "blip")))
-                combo.setMaxVisibleItems(len(tones.ORDER))
+                if tones.valid_selection(now) and combo.findData(now) < 0:
+                    combo.addItem(tones.name(now) + " (unavailable; uses Beep)", now)
+                combo.setCurrentIndex(max(0, combo.findData(now if tones.valid_selection(now) else "blip")))
+                combo.setMaxVisibleItems(min(20, len(choices)))
                 self.tones[kind] = combo
                 grid.addWidget(combo, i, 2)
                 play = button("▶", None, lambda _=False, c=combo: self._preview(c.currentData()))
@@ -320,6 +321,17 @@ class CheckEditor(QDialog):
                 grid.addWidget(play, i, 3)
         scroll.setWidget(inner)
         lay.addWidget(scroll, 1)
+        if sounds is not None:
+            custom = QHBoxLayout()
+            self.sound_folder = button("Open sound folder", None, self._sound_folder)
+            self.sound_folder.setEnabled(tones.folder() is not None)
+            custom.addWidget(self.sound_folder)
+            custom.addWidget(button("Refresh sounds", None, self._refresh_sounds))
+            custom.addStretch(1)
+            lay.addLayout(custom)
+            help_text = label("Add WAV files up to 4 MB. The first 6 seconds play. MP3 is available when ffmpeg is installed.", "muted")
+            help_text.setWordWrap(True)
+            lay.addWidget(help_text)
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
@@ -328,6 +340,26 @@ class CheckEditor(QDialog):
     def _preview(self, tone):
         if self.player is not None:
             self.player.play(tone, self.volume, preview=True)
+
+    def _sound_folder(self):
+        folder = tones.folder()
+        if folder is not None:
+            try:
+                folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+            except OSError:
+                popups.tell(self, "Custom sounds", "The sound folder could not be opened.")
+
+    def _refresh_sounds(self):
+        choices = tones.choices()
+        for combo in self.tones.values():
+            selected = combo.currentData()
+            combo.clear()
+            for tone in choices:
+                combo.addItem(tones.name(tone), tone)
+            if tones.valid_selection(selected) and combo.findData(selected) < 0:
+                combo.addItem(tones.name(selected) + " (unavailable; uses Beep)", selected)
+            combo.setCurrentIndex(max(0, combo.findData(selected)))
 
     def chosen(self):
         return [k for k, c in self.checks.items() if c.isChecked()]

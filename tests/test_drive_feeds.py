@@ -190,8 +190,11 @@ class FakeBlueZ:
         self.objects[path] = {"org.bluez.Device1": {"Address": mac, "RSSI": rssi, "AddressType": "random"}}
 
     # dbus
-    def SystemBus(self):
+    def SystemBus(self, **kwargs):
         return self
+
+    def close(self):
+        pass
 
     def get_object(self, service, path):
         return path
@@ -206,20 +209,23 @@ class FakeBlueZ:
         bluez = self
 
         class Proxy:
-            def GetManagedObjects(self):
+            def GetManagedObjects(self, **kwargs):
                 return bluez.objects
 
-            def SetDiscoveryFilter(self, f):
+            def GetAll(self, iface, **kwargs):
+                return dict(bluez.objects[path][iface])
+
+            def SetDiscoveryFilter(self, f, **kwargs):
                 bluez.calls.append(("filter", path, f["Transport"]))
 
-            def StartDiscovery(self):
+            def StartDiscovery(self, **kwargs):
                 bluez.calls.append(("start", path))
                 bluez.objects[path]["org.bluez.Adapter1"]["Discovering"] = True
 
-            def StopDiscovery(self):
+            def StopDiscovery(self, **kwargs):
                 bluez.calls.append(("stop", path))
 
-            def Set(self, iface, prop, value):
+            def Set(self, iface, prop, value, **kwargs):
                 bluez.calls.append(("set", path, prop, value))
                 bluez.objects[path]["org.bluez.Adapter1"][prop] = value
         return Proxy()

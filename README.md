@@ -66,6 +66,13 @@ Ordinary GNSS positioning does **not** require a correction subscription. RTK re
 
 On Linux, **Shared USB coverage** divides managed scan channels between participating USB adapters. **Adaptive wardriving** revisits popular channels learned from recent completed drives while retaining full sweeps. The computer's independent NetworkManager scans, external nodes and assignment handoffs can still overlap. Windows delegates channel selection to WLAN AutoConfig. [Setup and limits →](docs/Shared-USB-scanning.md)
 
+### Recording and upload reliability
+
+Final summaries account for individual device visits across memory eviction and log rotation. Storage failures
+pause observation recording visibly while keeping unsaved visits for retry. Logs exposes preserved recovery
+files and tracks queued upload jobs and confirmed multipart receipts. Linux Bluetooth uses bounded per-controller
+recovery, and hidden-network name hints are clearly labeled. [Recording and receipt guide →](docs/Logs-and-uploads.md#receipts-and-interrupted-uploads)
+
 ## Choose the right edition
 
 | Edition | Intended use |

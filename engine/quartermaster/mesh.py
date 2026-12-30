@@ -306,32 +306,8 @@ def save_journal(journal, mesh, name, now):
 
 def recover(logs):
     """Finish the mesh files of a wardrive that a crash or a power cut ended. Returns the files written."""
-    logs, done = Path(logs), []
-    for journal in sorted(logs.glob(JOURNAL_GLOB)):
-        try:
-            data = json.loads(journal.read_text(encoding="utf-8"))
-            name = data.get("name")
-            if not isinstance(name, str) or not _NAME.fullmatch(name):
-                name = journal.name[1:].replace(".json.part", ".json.gz")
-            target = logs / name
-            if not target.exists() and _number(data.get("now")) is not None:
-                if write(target, Mesh.restore(data), data["now"]):
-                    done.append(target)
-        except OSError:
-            faults.note("Finishing an earlier mesh log")
-            continue
-        except (ValueError, AttributeError):
-            pass
-        try:
-            journal.unlink(missing_ok=True)
-        except OSError:
-            pass
-    for leftover in logs.glob(".quartermaster_*.mesh.*.tmp"):
-        try:
-            leftover.unlink(missing_ok=True)
-        except OSError:
-            pass
-    return done
+    from .recovery import companions
+    return companions(logs, "mesh", _NAME, Mesh.restore, write)
 
 
 def load(path):

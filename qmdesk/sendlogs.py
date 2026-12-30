@@ -15,6 +15,7 @@ already, and the same drive twice would count twice on WiGLE and the war sites.
 
 import gzip
 import threading
+from collections import OrderedDict
 
 from quartermaster import accounts as keys, unlocated, uploads, wigle
 
@@ -52,12 +53,14 @@ class Uploader(uploads.Uploader):
         super().__init__(*args, **kwargs)
         self._ask = threading.Lock()
         self._asked = []            # names, in the order they were asked for
-        self._everything = False
+        self._requests = []         # file/destination snapshots waiting for durable admission
+        self._dispatch = threading.Lock()
         self._tickets = 0
         self._served = 0
         self._taking = None         # (names this pass is limited to, or None for all; names to send first)
         self._pass_thread = None
-        self._made_here = {}         # name: (size, mtime_ns, answer)
+        self._made_here = {}         # name: (metadata identity, answer)
+        self._display_entries = OrderedDict()
 
     # Only this computer's own wardriving
     def own(self, files):
@@ -65,46 +68,51 @@ class Uploader(uploads.Uploader):
         logs/imported/ is never in it)."""
         out = []
         for path in files:
-            try:
-                st = path.stat()
-            except OSError:
+            source = self._file_source(path)
+            if source is None:
                 continue
             got = self._made_here.get(path.name)
-            if got is None or got[:2] != (st.st_size, st.st_mtime_ns):
-                got = (st.st_size, st.st_mtime_ns, made_here(path))
+            if got is None or got[0] != source:
+                got = (source, made_here(path))
                 self._made_here[path.name] = got
-            if got[2]:
+                if len(self._made_here) > DISPLAY_LIMIT:
+                    self._made_here.pop(next(iter(self._made_here)))
+            if got[1]:
                 out.append(path)
         return out
 
     def from_elsewhere(self, name):
+        path = self.logs_dir / name
+        if path.exists():
+            self.own([path])
         got = self._made_here.get(name)
-        if got is None:
-            path = self.logs_dir / name
-            if path.exists():
-                self.own([path])
-                got = self._made_here.get(name)
-        return got is not None and not got[2]
+        return got is not None and not got[1]
 
     # Asking
     def send(self, names=None):
         """Send these logs now (every log a site lacks, when names is None). Returns a ticket for served()."""
+        wanted = None if names is None else set(names)
+        services = keys.ready(keys.load(self.accounts_path))
+        pairs, selected = [], []
+        for path in self.own(super().logs(wanted)):
+            if wanted is not None and path.name not in wanted:
+                continue
+            source = self._file_source(path)
+            if source is None:
+                continue
+            selected.append(path.name)
+            pairs.extend((path.name, service, source)
+                         for service in services if service in uploads.sites(path.name))
         with self._ask:
             self._tickets += 1
             ticket = self._tickets
-            if names is None:
-                self._everything = True
-            else:
-                for name in names:
-                    if name not in self._asked:
-                        self._asked.append(name)
-        if names is None:
-            self.ledger.reopen()
-        else:
-            for name in names:
-                self.ledger.reopen(name)
-        self.blocked.clear()
-        self.kick(manual=True)
+            self._requests.append((wanted is None, selected, pairs))
+            for name in selected:
+                if name not in self._asked:
+                    self._asked.append(name)
+        # Durable writes run in the existing worker. The click captures the exact
+        # files and destinations now, so later recordings/keys are never admitted.
+        self.kick()
         return ticket
 
     def served(self, ticket):
@@ -116,16 +124,42 @@ class Uploader(uploads.Uploader):
             return list(self._asked)
 
     # The pass
-    def run_pass(self):
+    def run_pass(self, pending_only=None):
+        with self._dispatch:
+            return self._run_requested_pass(pending_only)
+
+    def _run_requested_pass(self, pending_only):
         with self._ask:
             ticket = self._tickets
-            asked, everything = self._asked, self._everything
-            self._asked, self._everything = [], False
-        limit = None if everything or self.cfg.get("auto_upload", True) or not asked else set(asked)
-        self._taking = (limit, asked)
+            asked, requests = self._asked, self._requests
+            self._asked, self._requests = [], []
+        self._taking = (None, asked)
         self._pass_thread = threading.get_ident()
         try:
-            return super().run_pass()
+            for everything, selected, pairs in requests:
+                if not self.ledger.save():
+                    self.queue_error = "Upload queue could not be saved. Uploads are paused until storage recovers"
+                    with self._ask:
+                        self._requests[:0] = requests
+                        self._asked[:0] = [name for name in asked if name not in self._asked]
+                    return True
+                if everything:
+                    self.ledger.reopen()
+                else:
+                    for name in selected:
+                        self.ledger.reopen(name)
+                admitted = self.ledger.authorize(pairs, self.clock())
+                if self.ledger.unsaved:
+                    self.queue_error = "Upload queue could not be saved. Uploads are paused until storage recovers"
+                else:
+                    self.queue_error = ""
+                self.blocked.clear()
+                reset = set(admitted)
+                self._job_polls = {job: count for job, count in self._job_polls.items()
+                                   if (job[0], "wdgwars") not in reset}
+            if pending_only is None:
+                pending_only = not self.cfg.get("auto_upload", True)
+            return super().run_pass(pending_only=pending_only)
         finally:
             self._taking = None
             self._pass_thread = None
@@ -155,10 +189,32 @@ class Uploader(uploads.Uploader):
 
     def pending_for(self, names, accounts):
         ready = keys.ready(accounts)
+        records, _unsaved = self._snapshot(names)
         return [name for name in names
-                if any(s in ready and self.ledger.state(name, s) not in (uploads.DONE, uploads.DUPLICATE,
-                                                                          uploads.NOTHING)
+                if any(s in ready and records.get((name, s), {}).get("state") not in
+                       (uploads.DONE, uploads.DUPLICATE, uploads.NOTHING)
                        for s in uploads.sites(name))]
+
+    def _snapshot(self, names):
+        """Keep display reads responsive while the worker durably saves a receipt."""
+        found = self.ledger.status_entries(names, wait=False)
+        if found is not None:
+            records, unsaved = found
+            self._display_entries.update(records)
+            while len(self._display_entries) > DISPLAY_LIMIT * len(uploads.SERVICES):
+                self._display_entries.popitem(last=False)
+            return records, unsaved
+        return ({(name, service): self._display_entries.get((name, service), {})
+                 for name in names for service in uploads.sites(name)}, self.ledger.unsaved)
+
+    def status_for(self, files, accounts, *, snapshot=None):
+        return super().status_for(files, accounts, snapshot=snapshot or self._snapshot(files))
+
+    def status(self, *, wait=True):
+        # Controllers also request this directly from the GUI thread. Receipt
+        # persistence must not block their refresh while a disk write completes.
+        accounts = keys.load(self.accounts_path)
+        return self.status_for([path.name for path in self.logs()], accounts)
 
     def display(self, files, accounts, previous):
         """Cache only the header and row checks for unchanged files. Never used to decide what to send."""
@@ -195,6 +251,7 @@ class Uploader(uploads.Uploader):
         Returns {service: (word, detail)}."""
         accounts = accounts if accounts is not None else keys.load(self.accounts_path)
         current = self.current
+        records, _unsaved = self._snapshot([name])
         queued = name in self.asked()
         out = {}
         if elsewhere is None:
@@ -203,13 +260,13 @@ class Uploader(uploads.Uploader):
             if elsewhere and service in uploads.sites(name):
                 out[service] = (NOT_FOR, OTHER_DEVICE)
                 continue
-            entry = self.ledger.entry(name, service)
+            entry = records.get((name, service), {})
             state = entry.get("state", "")
             if service not in uploads.sites(name) or state == uploads.NOTHING:
                 out[service] = (NOT_FOR, "Local recording without GPS; never uploaded" if unlocated.is_local(name)
                                 else entry.get("detail", ""))
             elif current == (name, service):
-                out[service] = (SENDING, "")
+                out[service] = (SENDING, "Checking queued job" if self.current_action == "poll" else "")
             elif state in (uploads.DONE, uploads.DUPLICATE):
                 out[service] = (SENT, entry.get("detail", ""))
             elif not keys.configured(accounts, service):
@@ -226,6 +283,8 @@ class Uploader(uploads.Uploader):
 def outcome_words(uploader, names, accounts=None):
     """After an ask is served: one line on how it went, and a colour key ("ok", "warn", "bad")."""
     accounts = accounts if accounts is not None else keys.load(uploader.accounts_path)
+    if uploader.queue_error and uploader.ledger.unsaved:
+        return uploader.queue_error, "bad"
     sent, refused, waiting, why = 0, 0, 0, []
     to = []
     for name in names:

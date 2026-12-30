@@ -17,7 +17,7 @@ import time
 import zlib
 
 from . import deepscan, faults, hardware, radios, recon, tones, wigle
-from .ble import scanner as bluetooth_scanner
+from .ble import fresh_observation, poll_delay, scanner as bluetooth_scanner
 from .engine import DEFAULT_ROOT, MIN_FREE_BYTES, gps_epoch
 from .tracker import distance_m
 from .wifi import ScanUnavailable, WifiFleet
@@ -43,8 +43,9 @@ class AlertSound:
 
 class Recon:
     def __init__(self, cfg, gps, root=DEFAULT_ROOT, adapters=None, ble=None, fleet=WifiFleet, sound=None,
-                 clock=time.time, nodes=None, deep=deepscan.DeepScan):
+                 clock=time.time, nodes=None, deep=deepscan.DeepScan, wifi_names=None):
         self.cfg = dict(cfg)
+        self.wifi_names = wifi_names
         self.deep_class, self.deep = deep, None
         self.nodes = nodes
         self.gps = gps
@@ -236,27 +237,32 @@ class Recon:
             faults.note("Recon, a %s device" % transport)
 
     def _ble_loop(self):
+        bind_active = getattr(self.ble, "set_active", None)
+        if callable(bind_active):
+            bind_active(lambda: not self._stop.is_set())
         last_rssi = {}
         while not self._stop.is_set():
+            began = time.monotonic()
+            seen, item, pause = None, None, BLE_INTERVAL
             try:
                 seen = self.ble.scan()
                 self.errors.pop("ble", None)
                 for item in seen:
-                    if item["address"] and last_rssi.get(item["address"]) != item["rssi"]:
-                        last_rssi[item["address"]] = item["rssi"]
+                    if fresh_observation(item, last_rssi):
                         self._observe("ble", item)
+                pause = poll_delay(BLE_INTERVAL, began, time.monotonic())
             except ScanUnavailable as exc:
                 self.errors["ble"] = str(exc)
-                self._stop.wait(5)
-                continue
+                pause = 5
             except Exception:
                 faults.note("Recon Bluetooth scan")
                 self.errors["ble"] = "Bluetooth scan failed. Trying again."
-                self._stop.wait(5)
-                continue
-            if len(last_rssi) > 20000:
-                last_rssi.clear()
-            self._stop.wait(BLE_INTERVAL)
+                pause = 5
+            finally:
+                seen = item = None
+            # Leave the exception handler before waiting so its traceback also
+            # releases observer arguments and the previous device snapshot.
+            self._stop.wait(pause)
 
     def classify(self, transport, item):
         if transport == "wifi":
@@ -287,6 +293,15 @@ class Recon:
         fuller one is kept."""
         now = self.clock() if now is None else now
         address = item["bssid"] if transport == "wifi" else item["address"]
+        previous_name = ""
+        if transport == "wifi" and self.wifi_names is not None:
+            from .engine import ignoring
+            ignored_macs, ignored_names = ignoring(self.cfg.get("ignore", ()))
+            observed = item.get("ssid") or ""
+            if address.upper() not in ignored_macs and observed not in ignored_names:
+                self.wifi_names.observe(address, observed, now)
+                if not observed:
+                    previous_name = self.wifi_names.lookup(address, now)
         result = self.classify(transport, item)
         known = self.devices.get((transport, address)) if partial else None
         if known is not None and known.get("result", result)["confidence"] > result["confidence"]:
@@ -319,6 +334,7 @@ class Recon:
             device["name"] = item.get("ssid") if transport == "wifi" else (
                 item.get("name") or result.get("name", "") or (device.get("name", "") if partial else ""))
             device["result"] = result
+            device["previous_name"] = previous_name
             for field in ("channel", "frequency", "security", "band", "address_type"):
                 if item.get(field) not in (None, ""):
                     device[field] = item[field]

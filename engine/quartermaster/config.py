@@ -300,7 +300,6 @@ def load(path=PATH):
         cfg["ignore"] = [str(item)[:64] for item in ignore if isinstance(item, str) and item.strip()][:MAX_IGNORED]
     from .drive_watch import TYPES
     from .recon import CATEGORIES
-    from .tones import ORDER
     categories = data.get("recon_categories")
     if isinstance(categories, list):
         categories = renamed(categories)
@@ -320,11 +319,12 @@ def load(path=PATH):
     sounds = data.get("drive_alert_sounds")
     if isinstance(sounds, dict):
         from .drive_watch import RENAMED
+        from .tones import valid_selection
         for old, new in RENAMED.items():
-            if sounds.get(old) in ORDER:
+            if valid_selection(sounds.get(old)):
                 for key in new:
                     sounds.setdefault(key, sounds[old])
-        cfg["drive_alert_sounds"].update((k, v) for k, v in sounds.items() if k in TYPES and v in ORDER)
+        cfg["drive_alert_sounds"].update((k, v) for k, v in sounds.items() if k in TYPES and valid_selection(v))
     cfg["country_set"] = data.get("country_set") is True and "country" in data
     cfg["adsb_set"] = data.get("adsb_set") is True
     if cfg["adsb"] is False and not cfg["adsb_set"]:

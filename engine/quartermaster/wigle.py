@@ -171,7 +171,7 @@ def _shared_text(value, pool):
     return pool.setdefault(value, value) if len(pool) < 128 else pool.get(value, value)
 
 
-def compact(journal, path, names=None, *, selected=None):
+def compact(journal, path, names=None, *, selected=None, damaged=None):
     """Write the strongest and the weakest row of each device in a journal to a log, in the order they were seen.
 
     One pass over the journal keeps where each row that may still be chosen starts, and a second reads only those.
@@ -182,13 +182,18 @@ def compact(journal, path, names=None, *, selected=None):
     is unchanged. Returns the number of rows written for each (type, mac).
     An optional selected callback receives each original byte offset written;
     its caller must roll back side effects if compaction subsequently fails.
+    damaged() is called when salvage skips or repairs malformed input, so the original can be preserved.
     """
     found, header, offset, same, text = {}, [], 0, {}, {}
     unparsed = False
     with open(journal, "rb") as source:
         for seq, raw in enumerate(source):
             at, offset = offset, offset + len(raw)
-            line = raw.decode("utf-8", "replace")
+            try:
+                line = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                line = raw.decode("utf-8", "replace")
+                unparsed = True
             if seq < 2:
                 header.append(line)
                 continue
@@ -209,6 +214,8 @@ def compact(journal, path, names=None, *, selected=None):
     if len(header) < 2 or not header[0].startswith("WigleWifi-1.6,") or \
             header[1] != ",".join(COLUMNS) + "\n" or unparsed and not found:
         raise OSError(errno.EINVAL, "Recording journal is invalid; original kept")
+    if unparsed and damaged is not None:
+        damaged()
     kept, counts = [], {}
     # Conversion must not retain every set of extrema alongside the completed
     # row plan. Preserve callback order with a small key snapshot, then release

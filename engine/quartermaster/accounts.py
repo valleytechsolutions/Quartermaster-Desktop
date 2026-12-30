@@ -103,6 +103,8 @@ def masked(value):
 def stamp(path=None):
     """Changes whenever the keys are saved, so a rejected key is retried after an edit."""
     try:
-        return Path(path or PATH).stat().st_mtime_ns
+        # Atomic replacement can preserve the timestamp on coarse clocks.
+        info = Path(path or PATH).stat()
+        return info.st_mtime_ns, info.st_ino
     except OSError:
         return 0

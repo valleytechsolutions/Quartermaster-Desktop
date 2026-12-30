@@ -69,7 +69,9 @@ anything itself. Initialize the wiki Home page in GitHub before its first clone 
 
 ## A newer engine
 
-Managed scanning has a selective update from the 1.5.14 development branch. Read
+Recording, Bluetooth, upload receipts and worker lifetimes include selective 1.5.15 ports.
+Read [the Desktop integration inventory](../engine/PARITY.md) for owning modules, regression coverage and
+platform boundaries. Managed scanning also includes the earlier 1.5.14 integration. Read
 [the scanning provenance and integration notes](../engine/SCANNING_UPSTREAM.md) before
 updating those components. The flat-package sync script below predates upstream's
 module reorganization and cannot safely perform that migration.

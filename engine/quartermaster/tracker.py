@@ -8,6 +8,7 @@ row, and remembers which extremes still have to be written to the log.
 import bisect
 import heapq
 import math
+import re
 import threading
 import weakref
 
@@ -18,6 +19,7 @@ _UNKNOWN = float("inf")
 RECENT_CACHE_QUERIES = 8
 # Desktop displays up to 400 live rows; bound indexes to that visible budget.
 RECENT_CACHE_ROWS = 400
+_MAC = re.compile(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\Z")
 
 
 def distance_m(a, b):
@@ -145,6 +147,8 @@ class Tracker:
         self.bands = {"2.4": 0, "5": 0, "6": 0}
         self.security = {}
         self.sightings = 0
+        self._last_summary = {"wifi": 0, "ble": 0, "total": 0, "bands": dict(self.bands),
+                              "security": {}, "sightings": 0}
 
     def observe(self, kind, mac, rssi, now, fix=None, *, time_span=False, **fields):
         """Record one sighting and return (device, is_new, reason).
@@ -158,6 +162,12 @@ class Tracker:
             self._recent_cache.clear()
             self._recent_generation += 1
             device = self.devices.pop(key, None)
+            if device is None and _MAC.fullmatch(mac):
+                canonical = mac.upper()
+                if canonical != mac:
+                    mac = canonical
+                    key = (kind, mac)
+                    device = self.devices.pop(key, None)
             new = device is None
             if new:
                 device = Device(kind, mac, now, self.made)
@@ -274,7 +284,8 @@ class Tracker:
 
     def find(self, kind, mac):
         """The device a log row names, whose address may be written in another case."""
-        return self.devices.get((kind, mac.upper())) or self.devices.get((kind, mac))
+        return self.devices.get((kind, mac)) or (
+            self.devices.get((kind, mac.upper())) if _MAC.fullmatch(mac) else None)
 
     def log_rows(self, device):
         """Rows the device has in the log, or will have once the open part is finished."""
@@ -377,16 +388,19 @@ class Tracker:
         if len(rows) > RECENT_CACHE_ROWS:
             self._recent_members.pop(rows.pop()[1], None)
 
-    def recent(self, limit=50, kinds=None):
+    def recent(self, limit=50, kinds=None, *, wait=True):
         """The devices heard last, newest first, and those heard in the same moment in the order they were found.
 
-        After hours of driving there are far too many devices to walk them all for every frame."""
+        After hours of driving there are far too many devices to walk them all for every frame.
+        With wait=False, None means a recording transaction currently owns the tracker."""
         found = []
         if limit <= 0:
             return found
         kinds = None if kinds is None else frozenset(kinds)
         key = (limit, kinds) if limit <= RECENT_CACHE_ROWS else None
-        with self.lock:
+        if not self.lock.acquire(blocking=wait):
+            return None
+        try:
             cached = self._recent_cache.get(key) if key is not None else None
             if cached is not None:
                 return list(cached)
@@ -409,6 +423,8 @@ class Tracker:
                         found.append(device)
                         if len(found) >= there:
                             break
+        finally:
+            self.lock.release()
         if indexed:
             rebuild = {kind: heapq.nsmallest(RECENT_CACHE_ROWS, candidates) for kind, candidates in rebuild.items()}
             rows.extend(row for candidates in rebuild.values() for row in candidates)
@@ -416,8 +432,8 @@ class Tracker:
         else:
             found.sort(key=lambda d: (-d.last_seen, d.order))
             found = found[:limit]
-        if key is not None:
-            with self.lock:
+        if key is not None and self.lock.acquire(blocking=wait):
+            try:
                 # Sorting a large timestamp group must not delay observations.
                 # A concurrent sighting makes this result unsafe to cache.
                 if generation == self._recent_generation:
@@ -429,29 +445,42 @@ class Tracker:
                     if len(self._recent_cache) >= RECENT_CACHE_QUERIES:
                         self._recent_cache.pop(next(iter(self._recent_cache)))
                     self._recent_cache[key] = tuple(found)
+            finally:
+                self.lock.release()
         return found
 
-    def found(self):
-        """Every device, in the order it was first heard."""
-        with self.lock:
-            return sorted(self.devices.values(), key=lambda d: d.order)
+    def found(self, *, wait=True):
+        """Every device in discovery order; None when wait=False and a transaction owns the tracker."""
+        if not self.lock.acquire(blocking=wait):
+            return None
+        try:
+            devices = list(self.devices.values())
+        finally:
+            self.lock.release()
+        return sorted(devices, key=lambda d: d.order)
 
-    def forget(self, limit, idle_before):
+    def forget(self, limit, idle_before, *, before_remove=None, batch=None):
         """On a very long drive, free memory: past `limit` devices, drop the ones unheard for longest.
 
         Only devices unheard since idle_before with nothing left to log go. They are returned, and one
-        heard again later simply counts as new.
+        heard again later simply counts as new. before_remove runs with the tracker locked and must return True
+        before those records are removed; it must not re-enter this tracker. batch limits one persistence handoff.
         """
         gone = []
         with self.lock:
             spare = len(self.devices) - limit
             if spare <= 0:
                 return gone
+            target = spare + limit // 5
+            if batch is not None:
+                target = min(target, max(1, batch))
             for key, device in self.devices.items():
-                if len(gone) >= spare + limit // 5 or device.last_seen > idle_before:
+                if len(gone) >= target or device.last_seen > idle_before:
                     break
                 if device.best is None or device.ignored or self._done(device):
                     gone.append(key)
+            if gone and before_remove is not None and not before_remove([self.devices[key] for key in gone]):
+                return []
             keys, gone = gone, [self.devices.pop(key) for key in gone]
             if gone:
                 self._recent_cache.clear()
@@ -478,8 +507,15 @@ class Tracker:
                 del self._fresh[key]
         return gone
 
-    def summary(self):
-        with self.lock:
-            return {"wifi": self.counts.get(WIFI, 0), "ble": self.counts.get(BLE, 0) + self.counts.get(BT, 0),
+    def summary(self, *, wait=True):
+        """Exact counters normally; the last complete snapshot when a nonblocking display read is busy."""
+        if self.lock.acquire(blocking=wait):
+            try:
+                self._last_summary = {
+                    "wifi": self.counts.get(WIFI, 0), "ble": self.counts.get(BLE, 0) + self.counts.get(BT, 0),
                     "total": len(self.devices), "bands": dict(self.bands), "security": dict(self.security),
                     "sightings": self.sightings}
+            finally:
+                self.lock.release()
+        snapshot = self._last_summary
+        return dict(snapshot, bands=dict(snapshot["bands"]), security=dict(snapshot["security"]))

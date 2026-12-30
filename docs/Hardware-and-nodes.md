@@ -23,6 +23,16 @@ The **Hardware** page shows:
 A USB Meshtastic node can supply its own GPS through an explicit Settings choice.
 See [Meshtastic GPS](Meshtastic-GPS.md) for the required update interval and port reservation.
 
+### Linux Bluetooth recovery
+
+Each Bluetooth controller has independent discovery ownership and reception health. If fresh results stop for
+60 seconds, the app can renew its own discovery session, with a five-minute cooldown and at most three quiet
+renewals per controller session. Reconnects retain that budget. Stopped or replaced controllers cannot accept
+late results from an old connection, and a failing receiver does not suppress healthy receivers.
+
+Recovery is bounded; it is not a guarantee that a driver or disconnected adapter can be repaired in software.
+Check Hardware if reception remains absent. Windows continues to use its existing Bluetooth backend.
+
 ### When an adapter does not start
 
 Some USB adapters need firmware or a driver that is not installed, or they start as a "CD drive" with the driver on

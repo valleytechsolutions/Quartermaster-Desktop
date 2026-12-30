@@ -1,5 +1,5 @@
-"""Biscuit node mode: a spare USB adapter with 6 GHz scans 6 GHz for a Biscuit or Biscuit Pro, which logs it all
-with its own GPS.
+"""Biscuit node mode: a spare USB adapter with 6 GHz scans 6 GHz for a Biscuit or Biscuit Pro,
+which logs it all with its own GPS.
 
 The radio helper runs the node on a monitor interface it owns. It reports to the Biscuit as a Biscuit Pager node
 (`Pager:v1.1.0`) and sends what CodeHedge's Pager node sends. As with that node, there is no pairing here: the node
@@ -8,17 +8,25 @@ goes to 2.4 GHz channel 6 only to talk to the Biscuit. Closing the helper connec
 adapter back.
 """
 
+import errno
 import threading
 import time
 
-from . import faults, radio_helper
+from . import radio_helper as helper_client
+from . import faults
 
 OFF, STARTING, SEARCHING, JOINED, SCANNING, SECURE, OLD, STOPPING, FAILED = (
     "off", "starting", "searching", "joined", "scanning", "secure", "old", "stopping", "failed")
 FIRMWARE = "Pager:v1.1.0"
+GONE = "The 6 GHz adapter went away. Plug it back in and start again."
 SIX_GHZ = range(5955, 7116)
 HOME = 2437
 DRIVERS = ("mt7921u", "mt7925u")
+ADAPTER_WAIT = 3.0
+
+
+class _Stopped(Exception):
+    """A run was cancelled before its next startup step."""
 
 
 def pick_adapter(adapters):
@@ -30,36 +38,51 @@ def pick_adapter(adapters):
 
 
 def why_none(adapters):
+    """Why pick_adapter found none, in the words the screen shows."""
     six = [a for a in adapters if a.get("usb") and any(f in SIX_GHZ for f in a.get("freqs", ()))]
     if not [a for a in adapters if a.get("usb")]:
         return "Plug in a 6 GHz USB adapter, such as an ALFA AWUS036AXM."
     if not six:
-        return ("No 6 GHz channels on the USB adapter. It needs a Wi-Fi 6E chip (MT7921AU or MT7925U) and a Wi-Fi "
-                "country that allows 6 GHz.")
+        return ("No 6 GHz channels on the USB adapter. It needs a Wi-Fi 6E chip (MT7921AU or MT7925U) and a country "
+                "that allows 6 GHz.")
+    six = [a for a in six if a.get("driver") in DRIVERS]
+    if not six:
+        return "Node mode needs a 6 GHz adapter with an MT7921AU or MT7925U chip."
+    six = [a for a in six if a.get("monitor")]
+    if not six:
+        return "The 6 GHz adapter has no monitor mode."
+    if not [a for a in six if HOME in a.get("freqs", ())]:
+        return "Node mode talks on 2.4 GHz channel 6, and the 6 GHz adapter does not have it."
     return "The 6 GHz adapter is in use for a network. Disconnect it first."
 
 
-class BiscuitLink:
-    """Node mode as the screens see it. One thread owns each run from the helper connection to its close."""
+class NodeLink:
+    """A node mode as the screens see it. One thread owns each run from the helper connection to its close."""
+    LABEL = "Node"
+    LIVE = ()
 
-    def __init__(self, device="cardputer", connect=radio_helper.connect, diy=False):
-        self.device, self.connect, self.diy = device, connect, diy
+    def __init__(self, connect=helper_client.connect, diy=False):
+        self.connect, self.diy = connect, diy
         self.state, self.error = OFF, ""
         self.live = {}
+        self.ack_support = None
         self.adapter = ""
         self.started = None
         self._client = None
+        self._vif = None
         self._thread = None
         self._wanted = False
+        self._run_id = None
         self._lock = threading.Lock()
-
-    @property
-    def name(self):
-        return self.live.get("name") or ""
 
     @property
     def running(self):
         return self.state not in (OFF, FAILED)
+
+    @property
+    def first(self):
+        """The state while the helper starts the node."""
+        return self.LIVE[0]
 
     def start(self):
         with self._lock:
@@ -67,69 +90,141 @@ class BiscuitLink:
                 return False
             self.state, self.error = STARTING, ""
             self.live, self.adapter, self.started = {}, "", time.monotonic()
+            self.ack_support = None
             self._wanted = True
-            self._thread = threading.Thread(target=self._run, daemon=True, name="biscuit")
+            run = self._run_id = object()
+            self._thread = threading.Thread(target=self._run, args=(run,), daemon=True, name=self.LABEL.lower())
             self._thread.start()
         return True
 
-    def _run(self):
+    def _begin(self, client, vif):
+        """Ask the helper to run the node on the monitor."""
+        raise NotImplementedError
+
+    def _check_run(self, run, client=None):
+        with self._lock:
+            if run is not self._run_id or not self._wanted or client is not None and client is not self._client:
+                raise _Stopped()
+
+    def _run_error(self, run, client, error):
+        with self._lock:
+            if run is self._run_id and self._wanted and (client is None or client is self._client):
+                self.error = self.error or error
+                return True
+        return False
+
+    def _run(self, run):
         client = None
         try:
             client, state, detail = self.connect()
+            with self._lock:
+                if run is not self._run_id or not self._wanted:
+                    raise _Stopped()
+                self._client = client
             if client is None:
-                raise radio_helper.HelperError(radio_helper.words(state, detail, diy=self.diy))
-            self._client = client
-            adapter = pick_adapter(client.request("adapters")["adapters"])
+                raise helper_client.HelperError(helper_client.words(state, detail, diy=self.diy))
+            self._check_run(run, client)
+            adapters = client.request("adapters")["adapters"]
+            self._check_run(run, client)
+            end = time.monotonic() + ADAPTER_WAIT
+            while pick_adapter(adapters) is None and time.monotonic() < end and not client.closed.wait(0.5):
+                self._check_run(run, client)
+                adapters = client.request("adapters")["adapters"]
+                self._check_run(run, client)
+            self._check_run(run, client)
+            adapter = pick_adapter(adapters)
             if adapter is None:
-                raise radio_helper.HelperError(why_none(client.request("adapters")["adapters"]))
-            self.adapter = adapter["interface"]
+                raise helper_client.HelperError(why_none(adapters))
+            with self._lock:
+                if run is not self._run_id or not self._wanted:
+                    raise _Stopped()
+                self.adapter = adapter["interface"]
+            self._check_run(run, client)
             vif = client.request("monitor_start", iface=adapter["interface"])["vif"]
-            client.biscuit = self._message
-            client.request("biscuit_node", vif=vif, device=self.device)
-            if self._wanted:
-                self.state = SEARCHING
+            self._check_run(run, client)
+            client.biscuit = lambda message: self._message(message, run=run, client=client)
+            self._check_run(run, client)
+            started = self._begin(client, vif)
+            with self._lock:
+                if run is not self._run_id or not self._wanted:
+                    raise _Stopped()
+                self._vif = vif
+                answers = started.get("answers") if isinstance(started, dict) else None
+                self.ack_support = answers if isinstance(answers, bool) else None
+                if self.state == STARTING:
+                    self.state = self.first
             while self._wanted and not client.closed.wait(0.5):
                 pass
-            if self._wanted:
-                self.error = self.error or "The radio helper stopped."
-        except radio_helper.HelperError as exc:
-            self.error = str(exc)[:120] or "Node mode could not start."
+            self._run_error(run, client, "The radio helper stopped.")
+        except _Stopped:
+            pass
+        except helper_client.HelperError as exc:
+            self._run_error(run, client, str(exc)[:120] or "Node mode could not start.")
         except Exception:
-            faults.note("Biscuit node")
-            self.error = "Node mode hit a problem. See errors.log."
+            faults.note(self.LABEL)
+            self._run_error(run, client, "Node mode hit a problem. See errors.log.")
         finally:
-            self._client = None
-            if client is not None:
-                client.close()
-            with self._lock:
-                self.state = FAILED if self._wanted else OFF
-                self._wanted = False
+            try:
+                if client is not None:
+                    client.biscuit = None
+                    client.close()
+            finally:
+                with self._lock:
+                    if run is self._run_id:
+                        self._client = self._vif = self._run_id = None
+                        self.state = FAILED if self._wanted else OFF
+                        self._wanted = False
 
-    def _message(self, message):
-        kind = message.get("kind")
-        if kind == "status":
-            self.live = message
-            if self._wanted and message.get("state") in (
-                    SEARCHING, JOINED, SCANNING, SECURE, OLD):
-                self.state = message["state"]
-        elif kind == "error":
-            self.error = str(message.get("error", ""))[:120]
-            client = self._client
-            if client is not None:
-                client.close()
+    def _message(self, message, *, run=None, client=None):
+        closing = None
+        with self._lock:
+            if run is not None and (run is not self._run_id or client is not self._client or not self._wanted or
+                                    client.closed.is_set()):
+                return
+            kind = message.get("kind")
+            if kind == "status":
+                self.live = message
+                if self._wanted and message.get("state") in self.LIVE:
+                    self.state = message["state"]
+            elif kind == "error":
+                error = str(message.get("error", ""))
+                gone = any("[Errno %d]" % code in error for code in (errno.ENETDOWN, errno.ENODEV))
+                self.error = GONE if gone else error[:120]
+                closing = self._client
+        if closing is not None:
+            closing.close()
 
     def stop(self, wait=False):
+        client = None
         with self._lock:
             thread = self._thread
             if self.running and self.state != STOPPING:
                 self._wanted = False
                 self.state = STOPPING
                 client = self._client
-                if client is not None:
-                    client.close()
+        if client is not None:
+            client.close()
         if wait and thread is not None and thread is not threading.current_thread():
             thread.join(10)
 
     def status(self):
         return dict(self.live, state=self.state, error=self.error, adapter=self.adapter,
+                    ack_support=self.ack_support,
                     seconds=int(time.monotonic() - self.started) if self.started and self.running else 0)
+
+
+class BiscuitLink(NodeLink):
+    """Biscuit node mode."""
+    LABEL = "Biscuit node"
+    LIVE = (SEARCHING, JOINED, SCANNING, SECURE, OLD)
+
+    def __init__(self, device="cardputer", connect=helper_client.connect, diy=False):
+        super().__init__(connect=connect, diy=diy)
+        self.device = device
+
+    @property
+    def name(self):
+        return self.live.get("name") or ""
+
+    def _begin(self, client, vif):
+        return client.request("biscuit_node", vif=vif, device=self.device)

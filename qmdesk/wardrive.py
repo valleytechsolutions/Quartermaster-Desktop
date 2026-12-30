@@ -109,6 +109,8 @@ class LiveModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.BackgroundRole and fresh:
             return theme.qcolor(theme.GOLD, 26)
         if role == Qt.ItemDataRole.ToolTipRole:
+            if col == COL["Name"] and not row["name"] and row.get("previous_name"):
+                return "Previously observed name for this exact address. Not advertised now; excluded from uploads and detection rules."
             since = row.get("since", 0)
             found = "found %ds ago" % since if since < 120 else "found %dm ago" % (since // 60)
             maker = self.vendor(row["mac"])
@@ -151,6 +153,8 @@ class LiveModel(QAbstractTableModel):
         if name == "Type":
             return row["type"]
         if name == "Name":
+            if not row["name"] and row.get("previous_name"):
+                return "%s (remembered)" % row["previous_name"]
             return row["name"] or ("(hidden)" if row["kind"] == WIFI else "—")
         if name == "Address":
             return row["mac"]
@@ -534,6 +538,11 @@ class WardrivePage(Page):
         col.addLayout(row)
         col.addLayout(self.tools_more)
         self.map_tools = col        # the counters join the top of this while the map is full screen
+        self.recording_notice = label("", None, 9, QFont.Weight.DemiBold, wrap=True)
+        self.recording_notice.setTextFormat(Qt.TextFormat.PlainText)
+        self.recording_notice.setStyleSheet("color: %s;" % theme.RED)
+        self.recording_notice.hide()
+        col.addWidget(self.recording_notice)
         # What each radio is doing, and why one is not. One short line while all is well, every adapter when not.
         self.radio_line = label("", None, 8.5, QFont.Weight.DemiBold)
         self.radio_line.setTextFormat(Qt.TextFormat.PlainText)
@@ -1101,6 +1110,17 @@ class WardrivePage(Page):
             self.radio_line.setStyleSheet(look)
         self.radio_line.adjustSize()
         self.radio_line.show()
+
+    def _recording_state(self, st, running):
+        if running and st.get("storage_paused"):
+            text = "Recording paused: storage could not save earlier observations. Free space or restore access; recording retries automatically."
+        elif st.get("failed"):
+            text = "Recording warning: some data could not be saved. Review the recording and recovery files in Logs."
+        else:
+            text = ""
+        self.recording_notice.setText(text)
+        self.recording_notice.setToolTip(st.get("failed") or st.get("error") or "")
+        self.recording_notice.setVisible(bool(text))
 
     # The other radios on the map
     def _feed_menu(self, kind):
@@ -1719,9 +1739,14 @@ class WardrivePage(Page):
         self.s_time.set(fmt_time(st.get("elapsed", 0)), dist + ("  ·  " + speed if speed else ""))
 
         self._watch_fix(fix, running)
+        self._recording_state(st, running)
         if fix.get("valid"):
             self.gps_chip.hide()
             self.map.set_position(fix["latitude"], fix["longitude"], ctl.heading())
+        elif running and st.get("storage_paused"):
+            self.gps_chip.set("No GPS fix · storage paused", "bad")
+            self.gps_chip.setToolTip("Wi-Fi and Bluetooth observation recording is paused until earlier data can be saved.")
+            self.gps_chip.show()
         elif running and st.get("log_without_fix", "off") != "off":
             self.gps_chip.set("No GPS fix · recording locally", "warn")
             self.gps_chip.setToolTip("Wi-Fi and Bluetooth are saved without positions. Local records never upload. "

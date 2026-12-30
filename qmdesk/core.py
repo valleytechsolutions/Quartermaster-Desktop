@@ -5,8 +5,9 @@ Pi run. The windows only read from here and call into here, so a new engine feat
 as the windows show it.
 """
 
-from collections import deque
+from collections import OrderedDict, deque
 from fnmatch import fnmatch
+import hashlib
 import math
 import os
 from pathlib import Path
@@ -14,8 +15,10 @@ import random
 import tempfile
 import threading
 import time
+import weakref
 
 from quartermaster import accounts, adsb, config, flasher, mesh, recon, tones, unlocated, uploads, wigle
+from quartermaster.wifi_names import NameHistory
 from quartermaster.ble import scanner as platform_ble
 from quartermaster.engine import DEFAULT_ROOT, Wardrive
 from quartermaster.recon_engine import ACTIVE_SECONDS, Recon as EngineRecon
@@ -35,19 +38,47 @@ ROUTE_EVERY_M = 6.0          # a new route point once the car has moved this far
 MOVING_MPS = 1.0             # m/s: slower than this, the GPS course is noise
 HEAT_EVERY = 3.0             # seconds between heat map rebuilds
 LIVE_LIMIT = 400             # rows in the live list
+LIVE_CACHE_QUERIES = 8
+HUNT_LIMIT = 600
 
 
 class Recon(EngineRecon):
-    """The engine's Recon, with its list of graded sightings kept in bounds. The engine empties it past 8,000 for
-    Bluetooth and Deep scan frames, but never for Wi-Fi networks: hours of Recon in a city kept every network it
-    ever heard."""
+    """Desktop device views and a shared bounded classification cache."""
 
     CACHE_LIMIT = 8000
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._cache = OrderedDict()
+        self._classification_lock = threading.Lock()
+
     def classify(self, transport, item):
-        if len(self._cache) > self.CACHE_LIMIT:
-            self._cache.clear()
-        return super().classify(transport, item)
+        if transport == "wifi":
+            frame = bytes(item.get("frame") or b"")
+            if frame:
+                hopping = bool(item.get("hopping"))
+                key = ("frame", item["bssid"], hashlib.blake2s(frame, digest_size=16).digest(), hopping)
+                classify = lambda: recon.classify_wifi(item["bssid"], frame=frame, hopping=hopping)
+            else:
+                key = ("wifi", item["bssid"], item.get("ssid", ""))
+                classify = lambda: recon.classify_wifi(item["bssid"], item.get("ssid", ""))
+        else:
+            ad = bytes(item.get("raw_ad") or recon.advertisement_from_properties(
+                item.get("name"), item.get("uuids", ()), item.get("manufacturer"), item.get("service_data")))
+            key = ("ble", item["address"], item.get("address_type", 1), ad)
+            classify = lambda: recon.classify_ble(item["address"], item.get("address_type", 1), ad)
+        with self._classification_lock:
+            result = self._cache.get(key)
+            if result is not None:
+                self._cache.move_to_end(key)
+                return result
+        result = classify()
+        with self._classification_lock:
+            self._cache[key] = result
+            self._cache.move_to_end(key)
+            while len(self._cache) > self.CACHE_LIMIT:
+                self._cache.popitem(last=False)
+        return result
 
     def device_list(self, show_all=False, sort="threat", histories=True):
         """The engine's list, a copy of each device. histories=False copies the signal history of flagged devices
@@ -103,6 +134,7 @@ def device_row(device, now):
     """What the live list shows of one tracker device."""
     best = device.best or device.unlocated_best
     return {"kind": device.kind, "type": KIND_NAMES.get(device.kind, device.kind), "name": device.name or "",
+            "previous_name": device.previous_name if not device.name else "",
             "mac": device.mac, "channel": device.channel, "band": device.band or "", "security": device.security or "",
             "rssi": device.rssi, "best": best[0] if best else None, "sightings": device.sightings,
             "first": device.first_seen, "last": device.last_seen, "age": max(0.0, now - device.last_seen),
@@ -113,11 +145,15 @@ def device_row(device, now):
 class Controller:
     """Owns the engine objects for one run of the app."""
 
-    def __init__(self, cfg=None, gps=None, root=DEFAULT_ROOT, demo=False, config_path=None):
+    def __init__(self, cfg=None, gps=None, root=DEFAULT_ROOT, demo=False, config_path=None, wifi_names=None):
         self.demo = demo
         self.root = Path(root)
         self.logs_dir = self.root / "logs"
         self.config_path = config_path
+        tones.use_folder(self.root / "tones")
+        self.wifi_names = wifi_names if wifi_names is not None else (None if demo else NameHistory(self.root))
+        if self.wifi_names is not None and not demo:
+            self.wifi_names.start()
         self.cfg = cfg if cfg is not None else config.load(config_path or config.PATH)
         self.prefs = Prefs(None if demo else PREFS_PATH)
         self.player = tones.Player(directory=None if demo else tone_folder())
@@ -134,9 +170,10 @@ class Controller:
             self._factory = lambda: Wardrive(self.cfg, self.gps, root=self.root, adapters=DEMO_ADAPTERS,
                                              ble=DemoBle(self.world), fleet=self.world.fleet, player=self.player,
                                              deep=None, guard=None, display_profile="desktop",
-                                             alerts=alerts_factory(self.my_networks))
+                                             alerts=alerts_factory(self.my_networks), wifi_names=self.wifi_names)
             self.recon = Recon(self.cfg, self.gps, root=self.root, adapters=DEMO_ADAPTERS, ble=DemoBle(self.world),
-                               fleet=self.world.fleet, sound=ReconSound(self.player, lambda: self.recon), deep=None)
+                               fleet=self.world.fleet, sound=ReconSound(self.player, lambda: self.recon), deep=None,
+                               wifi_names=self.wifi_names)
         else:
             from quartermaster.nodes import NodeManager
             if WINDOWS:
@@ -161,10 +198,10 @@ class Controller:
             bluetooth_scanner = platform_ble if WINDOWS else AllBle
             self._factory = lambda: Wardrive(self.cfg, self.gps, root=self.root, nodes=self.nodes, cap=self.cap,
                                              player=self.player, display_profile="desktop", ble=bluetooth_scanner(),
-                                             alerts=alerts_factory(self.my_networks),
+                                             alerts=alerts_factory(self.my_networks), wifi_names=self.wifi_names,
                                              **hackrf_aircraft.drive_options(self.prefs))
             self.recon = Recon(self.cfg, self.gps, root=self.root, nodes=self.nodes, ble=bluetooth_scanner(),
-                               sound=ReconSound(self.player, lambda: self.recon))
+                               sound=ReconSound(self.player, lambda: self.recon), wifi_names=self.wifi_names)
         if demo:
             from .demohw import DemoFlasher, DemoNodes, demo_hardware
             self.nodes = DemoNodes()
@@ -193,6 +230,9 @@ class Controller:
         from .stats import PATH as STATS_PATH, Stats
         self.stats = Stats(None if demo else STATS_PATH)
         self.drive = None
+        self._live_source = None
+        self._live_rows = OrderedDict()
+        self._hunt_rows = None
         self.sky = None
         self.sky_by_drive = None   # the wardrive the aircraft viewer was opened for, to show planes on its map
         self._sky_declined = None  # the wardrive whose planes were turned off on the Aircraft page
@@ -275,6 +315,16 @@ class Controller:
         self._calls.append(call)
 
     def close(self):
+        try:
+            self._close()
+        finally:
+            try:
+                self.player.stop()
+            finally:
+                if self.wifi_names is not None:
+                    self.wifi_names.close()
+
+    def _close(self):
         # A wardrive that took the RTL-SDR tab's stick gives it back when it stops (_resume_sky): not while the app
         # closes, which would start a new rtl_adsb after the aircraft viewer was stopped, and leave it running.
         self._sky_resume = False
@@ -478,7 +528,7 @@ class Controller:
 
     def status(self):
         if self.drive is not None:
-            return self.drive.status()
+            return self.drive.status(wait=False)
         return {"state": "idle", "gps": self.gps_fix(), "wifi": 0, "ble": 0, "total": 0, "bands": {},
                 "security": {}, "sightings": 0, "rows": 0, "elapsed": 0}
 
@@ -504,7 +554,7 @@ class Controller:
         self._guide(here, speed, track)
         if not self.wardriving:
             return
-        total = self.drive.tracker.summary()["total"]
+        total = self.drive.tracker.summary(wait=False)["total"]
         found, self._last_total = max(0, total - self._last_total), total
         if self.route:
             last = self.route[-1]
@@ -517,8 +567,11 @@ class Controller:
         else:
             self.route.append((here[0], here[1], found))
         if now - self._heat_at >= HEAT_EVERY:
+            devices = self.drive.tracker.found(wait=False)
+            if devices is None:
+                return  # Keep the prior visible map while a spill owns the tracker.
             self._heat_at = now
-            found = [d for d in self.drive.tracker.found() if d.best is not None and d.best[1] is not None]
+            found = [d for d in devices if d.best is not None and d.best[1] is not None]
             self.heat = [(d.best[1], d.best[2], 1.0) for d in found]
             points = []
             for d in found:
@@ -639,7 +692,7 @@ class Controller:
         """Every device heard in the last moments gives a reading where you were when it was heard."""
         wall = time.time()
         if self.wardriving:
-            for d in self.drive.tracker.recent(3000):
+            for d in self.drive.tracker.recent(3000, wait=False) or ():
                 if wall - d.last_seen > 2.5:
                     break
                 at = self.place_at(d.last_seen) or here
@@ -782,11 +835,20 @@ class Controller:
                               "label": d.get("label") or "", "rssi": d.get("rssi"), "age": now - d["last_seen"],
                               "band": "", "kind": d["transport"]})
         elif self.wardriving:
-            for d in self.drive.tracker.recent(limit):
+            limit = min(max(0, limit), HUNT_LIMIT)
+            tracker = self.drive.tracker
+            self._display_tracker(tracker)
+            devices = tracker.recent(limit, wait=False)
+            if devices is None:
+                saved = self._hunt_rows
+                return [dict(row, age=row["age"] + max(0, now - saved[1]))
+                        for row in saved[2]] if saved is not None and saved[0] == limit else []
+            for d in devices:
                 found.append({"key": (d.kind, d.mac), "name": d.name or "", "address": d.mac,
                               "type": KIND_NAMES.get(d.kind, d.kind), "label": "", "rssi": d.rssi,
                               "age": now - d.last_seen, "band": d.band or "", "kind": d.kind})
             found.sort(key=lambda d: d["rssi"] if d["rssi"] is not None else -999, reverse=True)
+            self._hunt_rows = limit, now, tuple(dict(row) for row in found)
         return found
 
     def hunt_reading(self, key):
@@ -796,9 +858,19 @@ class Controller:
             if d is not None:
                 return d.get("rssi"), time.time() - d["last_seen"]
         if self.wardriving:
-            d = self.drive.tracker.devices.get(key)
-            if d is not None:
-                return d.rssi, time.time() - d.last_seen
+            tracker = self.drive.tracker
+            self._display_tracker(tracker)
+            if tracker.lock.acquire(blocking=False):
+                try:
+                    d = tracker.devices.get(key)
+                    if d is not None:
+                        return d.rssi, time.time() - d.last_seen
+                finally:
+                    tracker.lock.release()
+            elif self._hunt_rows is not None:
+                for row in self._hunt_rows[2]:
+                    if row["key"] == key:
+                        return row["rssi"], row["age"] + max(0, time.time() - self._hunt_rows[1])
         return None, None
 
     def heading(self):
@@ -853,9 +925,33 @@ class Controller:
 
     def live(self, kinds=None, limit=LIVE_LIMIT):
         if self.drive is None:
+            self._live_source = None
+            self._live_rows.clear()
+            self._hunt_rows = None
             return []
+        tracker = self.drive.tracker
+        self._display_tracker(tracker)
+        limit = min(max(0, limit), LIVE_LIMIT)
+        kinds = None if kinds is None else frozenset(kinds)
+        key = limit, kinds
         now = time.time() if not self.demo else self.drive.clock()
-        return [device_row(d, now) for d in self.drive.tracker.recent(limit, kinds)]
+        devices = tracker.recent(limit, kinds, wait=False)
+        if devices is None:
+            return [dict(row, age=max(0, now - row["last"]), since=max(0, now - row["first"]))
+                    for row in self._live_rows.get(key, ())]
+        rows = [device_row(d, now) for d in devices]
+        self._live_rows[key] = tuple(dict(row) for row in rows)
+        self._live_rows.move_to_end(key)
+        while len(self._live_rows) > LIVE_CACHE_QUERIES:
+            self._live_rows.popitem(last=False)
+        return rows
+
+    def _display_tracker(self, tracker):
+        """Display snapshots contain bounded row copies, never retained tracker devices."""
+        if self._live_source is None or self._live_source() is not tracker:
+            self._live_source = weakref.ref(tracker)
+            self._live_rows.clear()
+            self._hunt_rows = None
 
     def drive_banner(self):
         watch = self.drive.watch if self.wardriving else None
@@ -1158,7 +1254,14 @@ class Controller:
 
     def log_display(self, previous, files=None):
         """One read for the Logs table, its upload bar and the window's status chip."""
-        return self.uploader.display(self.log_files() if files is None else files, self.accounts(), previous)
+        result = list(self.uploader.display(self.log_files() if files is None else files, self.accounts(), previous))
+        result[4] = dict(result[4])
+        try:
+            with os.scandir(self.logs_dir / ".recovery") as entries:
+                result[4]["recovery_files"] = next(entries, None) is not None
+        except OSError:
+            result[4]["recovery_files"] = False
+        return tuple(result)
 
     def upload_now(self, names=None):
         """Send these logs now (every log a site lacks, when names is None), even with Automatic upload off.

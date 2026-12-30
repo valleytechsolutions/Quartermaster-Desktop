@@ -24,6 +24,16 @@ uploaded. Earlier logs are never touched.
 
 On a small screen the names end in … and the numbers shrink a little rather than being cut off.
 
+If storage cannot save older observations, a **Recording paused** notice explains the problem. Restore free
+space or write access; recording retries and resumes after a durable save. A warning after stopping directs you
+to Logs if some data could not be finalized. Final visit counts are reconciled after all recording parts finish;
+live and checkpoint counts remain provisional. See [recording recovery](Logs-and-uploads.md#recording-recovery-and-visit-counts).
+During a slow save, live rows and counters can briefly retain their previous values while the interface remains
+usable. Map refreshes resume after the recording transaction releases its data.
+
+A hidden network may show a name followed by **(remembered)**. This is a local display hint for the same BSSID,
+not a name advertised in the current observation. It is excluded from detection evidence and upload fields.
+
 ## The map
 
 | Button | |

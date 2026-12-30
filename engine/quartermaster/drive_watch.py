@@ -10,6 +10,7 @@ SquachWatch's detection types, in its order.
 
 from collections import OrderedDict, deque
 from fnmatch import fnmatchcase
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ import re
 import shutil
 import threading
 import time
+import weakref
 import zlib
 
 from . import faults, recon, tones, wigle
@@ -69,6 +71,8 @@ HEARD_BY = {"wifi": "Wi-Fi", "ble": "BLE", "dragon": "Dragon Detector", "lora": 
 BURST_WINDOW, BURST_TRACKERS, BURST_PAIRING = 5.0, 12, 24
 LOG_INTERVAL = 30.0
 QUEUE_LIMIT = 256
+WRITE_BATCH = 32
+CLASSIFICATION_CACHE_LIMIT = 8000
 MAX_DEVICES = 4096
 MAX_WATCH, WATCH_LENGTH = 8, 32
 APPLE = ("airtag", "ibeacon", "listener")
@@ -262,12 +266,48 @@ class SsidConflicts:
         return found
 
 
+class _Device(dict):
+    """Handoff relationships must not keep an evicted device's evidence alive."""
+
+    __slots__ = ("__weakref__",)
+
+
+def _handed(device):
+    reference = device.get("handed")
+    return reference() if reference is not None else None
+
+
+def _handoff_children(references):
+    if isinstance(references, weakref.ReferenceType):
+        child = references()
+        return [child] if child is not None else []
+    return list(references.values()) if references is not None else []
+
+
+def _link_handoff(parent, child):
+    # Both directions identify exact live instances without retaining an old
+    # address's evidence. Most handoffs form a chain, so one weakref suffices.
+    child["handed"] = weakref.ref(parent)
+    followers = parent.get("handed_to")
+    if followers is None or isinstance(followers, weakref.ReferenceType) and followers() is None:
+        parent["handed_to"] = weakref.ref(child)
+        return
+    if isinstance(followers, weakref.ReferenceType):
+        previous = followers()
+        followers = parent["handed_to"] = weakref.WeakValueDictionary()
+        if previous is not None:
+            followers[id(previous)] = previous
+    followers[id(child)] = child
+
+
 class DriveWatch:
     def __init__(self, cfg, gps, root, player=None, clock=time.time, monotonic=time.monotonic, threads=True):
         self.gps, self.root, self.clock, self.monotonic = gps, Path(root), clock, monotonic
+        self._owns_player = player is None
         self.player = player if player is not None else tones.Player()
         self.threads = threads
         self.urgent, self.rest = deque(), deque()
+        self._queue_lock = threading.Lock()
         self.dropped = 0
         self.alerts = deque(maxlen=100)
         self.devices = OrderedDict()
@@ -276,7 +316,7 @@ class DriveWatch:
         self.log_start = None
         self.errors = 0
         self.no_speaker = self.speaker_said = False
-        self._cache = {}
+        self._cache = OrderedDict()
         self._incidents = {}
         self._tones, self._tone_at = deque(), {}
         self._kind_tones, self._kind_alert_at, self._backoff, self._streak = {}, {}, {}, {}
@@ -289,6 +329,9 @@ class DriveWatch:
         self._clashes = OrderedDict()
         self._paused = {}
         self._log = None
+        self._log_batches = threading.local()
+        self._log_lock = threading.Lock()
+        self._discarded = threading.Event()
         self._synced = 0.0
         self._lock = threading.Lock()
         self._ready = threading.Event()
@@ -308,7 +351,7 @@ class DriveWatch:
         if hot & set(APPLE):
             hot.add("apple")
         sounds = dict(DEFAULT_TONES)
-        sounds.update((k, v) for k, v in (cfg.get("drive_alert_sounds") or {}).items() if v in tones.ORDER)
+        sounds.update((k, v) for k, v in (cfg.get("drive_alert_sounds") or {}).items() if tones.valid_selection(v))
         self.settings = {
             "types": frozenset(types), "hot": frozenset(hot), "burst": "hacker" in types, "watch": watch,
             "tones": cfg.get("drive_alert_tones", True), "volume": cfg.get("drive_alert_volume", "medium"),
@@ -320,56 +363,202 @@ class DriveWatch:
             "ignore": ignoring(cfg.get("ignore", ()))}
 
     def start(self, epoch):
+        if self._thread is not None and self._stop.is_set():
+            raise RuntimeError("Drive alerts are still finishing their recording")
         stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(epoch))
         self.log_path = self.root / "recon" / ("drive_%s.jsonl" % stamp)
         self.started = self.monotonic()
         self._stop.clear()
+        self._discarded.clear()
+        start_player = getattr(self.player, "start", None)
+        if self.threads and start_player is not None:
+            start_player()
         if self.threads and self._thread is None:
             self._thread = threading.Thread(target=self._run, daemon=True, name="drive-alerts")
-            self._thread.start()
+            try:
+                self._thread.start()
+            except (RuntimeError, OSError):
+                self._thread = None
+                raise
+        self.prepare()
+
+    def prepare(self):
+        prepare = getattr(self.player, "prepare", None)
+        settings = self.settings
+        if prepare is None or not settings["tones"]:
+            return None
+        wanted = {(settings["sounds"].get(kind, "blip"), settings["volume"])
+                  for kind in settings["types"] - settings["mute"]}
+        return prepare(wanted)
 
     def stop(self):
         self._stop.set()
         self._ready.set()
-        thread, self._thread = self._thread, None
+        thread = self._thread
         if thread is not None:
-            thread.join(timeout=5)
-            if thread.is_alive():
-                self._thread = thread
-        if self._thread is None:
-            self.drain()
-        with self._lock:
-            if self._log is not None:
-                try:
-                    self._log.close()
-                except OSError:
-                    pass
-                self._log = None
+            if thread is not threading.current_thread():
+                thread.join(timeout=5)
+            # A worker still blocked in storage owns its file until its accepted records finish.
+            return
+        self._finish_stop()
 
     def _run(self):
         try:
             os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
         except (AttributeError, OSError):
             pass
-        while not self._stop.is_set():
-            self._ready.wait()
-            self._ready.clear()
-            self.drain()
+        try:
+            while not self._stop.is_set():
+                self._ready.wait()
+                self._ready.clear()
+                self.drain()
+        finally:
+            try:
+                self._finish_stop()
+            finally:
+                if self._thread is threading.current_thread():
+                    self._thread = None
 
     def drain(self):
-        """Grade everything waiting. The worker thread calls this; a test may call it instead."""
-        while True:
+        """Grade a bounded group before its disk writes, so queued alerts can sound during a slow sync."""
+        owns_batch = getattr(self._log_batches, "records", None) is None
+        if owns_batch:
+            self._log_batches.records = deque()
+        processed = 0
+        self._busy = True
+        try:
+            while True:
+                try:
+                    with self._queue_lock:
+                        item = self.urgent.popleft() if self.urgent else self.rest.popleft()
+                except IndexError:
+                    return
+                try:
+                    self._process(item)
+                except Exception:
+                    faults.note("Drive alerts")
+                processed += 1
+                if processed >= WRITE_BATCH:
+                    self._flush_records()
+                    processed = 0
+        finally:
             try:
-                item = self.urgent.popleft() if self.urgent else self.rest.popleft()
-            except IndexError:
-                return
-            self._busy = True
-            try:
-                self._process(item)
-            except Exception:
-                faults.note("Drive alerts")
+                if owns_batch:
+                    try:
+                        self._flush_records()
+                    finally:
+                        del self._log_batches.records
             finally:
                 self._busy = False
+
+    def _finish_stop(self):
+        try:
+            self.drain()
+        finally:
+            try:
+                # The app's shared player must keep warnings alive after a drive ends.
+                if self._owns_player:
+                    self.player.stop()
+            finally:
+                self._close_recording()
+
+    def _close_recording(self):
+        with self._log_lock:
+            self._close_log()
+
+    def _close_log(self):
+        """Close the log while holding _log_lock, without blocking display state."""
+        if self._log is not None:
+            try:
+                self._log.close()
+            except OSError:
+                pass
+            self._log = None
+
+    def discard(self):
+        """Fence delayed writes, then remove only this recording's contribution.
+
+        Explicit discard may wait for an in-flight disk write. Save-mode stop
+        retains its bounded worker join and does not use this path.
+        """
+        self._discarded.set()
+        with self._log_lock:
+            self._close_log()
+            try:
+                if self.log_path is not None and self.log_start:
+                    return wigle.cut(self.log_path, self.log_start)
+                if self.log_path is not None and self.log_start == 0:
+                    self.log_path.unlink(missing_ok=True)
+                    wigle.sync_folder(self.log_path.parent)
+            except OSError:
+                faults.note("Removing discarded drive alerts")
+                return False
+        return True
+
+    def _put_many(self, entries, omitted=0):
+        # Publish a scan batch together. This lock never covers grading, audio, or storage.
+        with self._queue_lock:
+            if self._stop.is_set() or self._discarded.is_set():
+                return
+            self.dropped += omitted
+            for item, hint in entries:
+                line = self.urgent if hint in self.settings["hot"] else self.rest
+                if len(line) >= QUEUE_LIMIT:
+                    self.dropped += 1
+                    continue
+                line.append(item)
+        self._ready.set()
+
+    def _classify_cached(self, key, classify, *args, **kwargs):
+        """Bound all input paths without periodically discarding every hot result.
+
+        Only the alert worker owns this cache. Eviction never removes device
+        evidence or log records; the next observation is classified again.
+        """
+        result = self._cache.get(key)
+        if result is not None:
+            self._cache.move_to_end(key)
+            return result
+        result = classify(*args, **kwargs)
+        self._cache[key] = result
+        while len(self._cache) > CLASSIFICATION_CACHE_LIMIT:
+            self._cache.popitem(last=False)
+        return result
+
+    def _flush_records(self):
+        records = getattr(self._log_batches, "records", None)
+        while records:
+            record = records.popleft()
+            try:
+                self._write_record(record)
+            except Exception:
+                self.errors += 1
+                faults.note("Writing drive alerts")
+
+    def _write_record(self, record):
+        # Slow storage must not hold the lock used by banners and live counters.
+        # Close and explicit discard share this lock, so accepted writes retain
+        # their existing ordering and discard cannot race a delayed append.
+        with self._log_lock:
+            if self._discarded.is_set():
+                return
+            try:
+                if self._log is None:
+                    if self.log_path is None:
+                        return
+                    self.log_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    if shutil.disk_usage(self.log_path.parent).free < MIN_FREE_BYTES:
+                        return
+                    fd = os.open(str(self.log_path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                    self._log = os.fdopen(fd, "a", encoding="utf-8")
+                    self.log_start = os.fstat(fd).st_size
+                self._log.write(json.dumps(record, ensure_ascii=True, allow_nan=False, default=_plain) + "\n")
+                self._log.flush()
+                if time.monotonic() - self._synced >= wigle.SYNC_SECONDS:
+                    wigle.fsync(self._log.fileno())
+                    self._synced = time.monotonic()
+            except (OSError, ValueError):
+                self.errors += 1
 
     def idle(self, timeout=2.0):
         deadline = time.monotonic() + timeout
@@ -378,12 +567,7 @@ class DriveWatch:
         return not (self.urgent or self.rest or self._busy)
 
     def _put(self, item, hint):
-        line = self.urgent if hint in self.settings["hot"] else self.rest
-        if len(line) >= QUEUE_LIMIT:
-            self.dropped += 1
-            return
-        line.append(item)
-        self._ready.set()
+        self._put_many(((item, hint),))
 
     def offer_wifi(self, networks):
         """From a scan thread: one sweep. Never raises and never waits."""
@@ -488,22 +672,16 @@ class DriveWatch:
             while len(self._clashes) > 64:
                 self._clashes.popitem(last=False)
             return
-        if len(self._cache) > 8000:
-            self._cache.clear()
         if kind == "wifi":
             address, name = str(payload["bssid"]).upper(), payload.get("ssid") or ""
             key = ("wifi", address, name)
-            result = self._cache.get(key)
-            if result is None:
-                result = self._cache[key] = recon.classify_wifi(address, name)
+            result = self._classify_cached(key, recon.classify_wifi, address, name)
             return self._consider("wifi", 0, address, name, payload.get("rssi"), result, payload)
         address, address_type = str(payload.get("address", "")).upper(), payload.get("address_type", 1)
         ad = payload.get("raw_ad") or recon.advertisement_from_properties(
             payload.get("name"), payload.get("uuids", ()), payload.get("manufacturer"), payload.get("service_data"))
         key = ("ble", address, address_type, ad)
-        result = self._cache.get(key)
-        if result is None:
-            result = self._cache[key] = recon.classify_ble(address, address_type, ad)
+        result = self._classify_cached(key, recon.classify_ble, address, address_type, ad)
         self._burst(address, result, payload)
         self._consider("ble", address_type, address, payload.get("name") or result.get("name", ""),
                        payload.get("rssi"), result, payload)
@@ -511,10 +689,8 @@ class DriveWatch:
     def _frame(self, event):
         frame = event.get("frame") or b""
         hopping = bool(event.get("hopping"))
-        key = ("frame", event.get("address"), zlib.crc32(bytes(frame[:64])), hopping)
-        result = self._cache.get(key)
-        if result is None:
-            result = self._cache[key] = recon.classify_wifi(event.get("address"), frame=bytes(frame), hopping=hopping)
+        key = ("frame", event.get("address"), hashlib.blake2s(bytes(frame), digest_size=16).digest(), hopping)
+        result = self._classify_cached(key, recon.classify_wifi, event.get("address"), frame=bytes(frame), hopping=hopping)
         address = str(result.get("address") or event.get("address") or "").upper()
         item = {"channel": event.get("channel"), "frequency": event.get("frequency")}
         self._consider("wifi", 0, address, "", event.get("rssi"), result, item, source="monitor")
@@ -624,16 +800,16 @@ class DriveWatch:
             if fresh:
                 while len(self.devices) >= MAX_DEVICES:
                     self.devices.popitem(last=False)
-                device = self.devices[key] = {"first": now, "last": now, "run": now, "hits": 0, "notified": False,
+                device = self.devices[key] = _Device({"first": now, "last": now, "run": now, "hits": 0, "notified": False,
                                               "category": category, "confidence": confidence, "result": result,
                                               "logged_at": None, "best_rssi": rssi, "repeats": 0, "alert": None,
-                                              "sig": _signature(item, name) if transport == "ble" else None}
+                                              "sig": _signature(item, name) if transport == "ble" else None})
                 self._join_twin(key, device, now)
-                if device.get("handed") is not None:
+                if _handed(device) is not None:
                     device["replay"] = (transport, address_type, address, name, rssi, result, item, source, key)
             else:
                 self.devices.move_to_end(key)
-                handed = device.get("handed")
+                handed = _handed(device)
                 if handed is not None and handed["last"] > device["first"]:
                     device.update(notified=False, alert=None, skip=False, handed=None, replay=None)
                 handed_to = device.pop("handed_to", None) if not replay else None
@@ -687,8 +863,8 @@ class DriveWatch:
             self._write(record)
             if alert:
                 device["alert"] = self._raise(category, record, rssi)
-        for twin in handed_to or ():
-            if twin.get("handed") is device and twin.get("replay"):
+        for twin in _handoff_children(handed_to):
+            if _handed(twin) is device and twin.get("replay"):
                 again = twin.pop("replay")
                 self._consider(*again[:7], source=again[7], key=again[8], replay=True)
 
@@ -750,8 +926,7 @@ class DriveWatch:
                 if transport == "ble" and address_type == 1 and kind == "ble" and kind_type == 1 and \
                         now - candidate["last"] <= HANDOFF_SECONDS and _same_device(device["sig"], candidate["sig"]):
                     shown, other = candidate["alert"], candidate
-                    device["handed"] = candidate
-                    candidate.setdefault("handed_to", []).append(device)
+                    _link_handoff(candidate, device)
                     break
                 if {transport, kind} == {"wifi", "ble"} and abs(now - candidate["first"]) <= TWIN_SECONDS and \
                         _near(address, kind_address):
@@ -915,7 +1090,7 @@ class DriveWatch:
     def _sound(self, category, now):
         s = self.settings
         tone = s["sounds"].get(category, DEFAULT_TONES.get(category, "blip"))
-        if not s["tones"] or category in s["mute"] or tone == "silent" or tone not in tones.TONES:
+        if not s["tones"] or category in s["mute"] or tone == "silent" or not tones.valid_selection(tone):
             return False
         if self.started is not None and now - self.started < START_SILENCE:
             return False
@@ -958,24 +1133,13 @@ class DriveWatch:
         return True
 
     def _write(self, record):
-        with self._lock:
-            try:
-                if self._log is None:
-                    if self.log_path is None:
-                        return
-                    self.log_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                    if shutil.disk_usage(self.log_path.parent).free < MIN_FREE_BYTES:
-                        return
-                    fd = os.open(str(self.log_path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-                    self._log = os.fdopen(fd, "a", encoding="utf-8")
-                    self.log_start = os.fstat(fd).st_size
-                self._log.write(json.dumps(record, ensure_ascii=True, allow_nan=False, default=_plain) + "\n")
-                self._log.flush()
-                if time.monotonic() - self._synced >= wigle.SYNC_SECONDS:
-                    wigle.fsync(self._log.fileno())
-                    self._synced = time.monotonic()
-            except (OSError, ValueError):
-                self.errors += 1
+        # Only the draining thread batches records. Direct observations keep their synchronous writes.
+        records = getattr(self._log_batches, "records", None)
+        if records is None:
+            return self._write_record(record)
+        if len(records) >= WRITE_BATCH:
+            self._flush_records()
+        records.append(record)
 
     def banner(self):
         """The banner to show now, or None: {"alert", "category", "fold", "rssi", "since"}, with "summary" and

@@ -98,11 +98,21 @@ def ago(seconds):
     return "%d h" % (seconds // 3600)
 
 
+def display_name(device):
+    if device.get("name"):
+        return device["name"]
+    if device.get("previous_name"):
+        return "%s (remembered)" % device["previous_name"]
+    return device["address"]
+
+
 def device_tip(d, steady, now):
     """Everything known of a flagged device, for its row's tooltip."""
     lines = [d.get("label") or recon.CATEGORY_LABELS.get(d.get("category"), "")]
     lines.append("  ·  ".join(b for b in (d.get("name"), d["address"],
                                            "Wi-Fi" if d["transport"] == "wifi" else "Bluetooth") if b))
+    if not d.get("name") and d.get("previous_name"):
+        lines.append("Remembered name: %s (not advertised now; not detection evidence)." % d["previous_name"])
     why = recon.CONFIDENCE_NAMES.get(d.get("confidence"), "")
     if d.get("evidence"):
         why += ": " + d["evidence"]
@@ -779,8 +789,7 @@ def radar_items(ctl, devices):
                 "strong": bool(d.get("follow") or d.get("confidence", 0) >= recon.STRONG),
                 "fresh": now - d.get("last_seen", now) < 15, "rssi": rssi, "signal": steady, "device": d,
                 "sides": None,
-                "label": d.get("label") or recon.CATEGORY_LABELS.get(d.get("category"), "") or d.get("name") or
-                d["address"]}
+                "label": d.get("label") or recon.CATEGORY_LABELS.get(d.get("category"), "") or display_name(d)}
         sides = [side for side in (spot or {}).get("sides") or [] if "bearing" in side]
         if spot is not None and spot.get("fixed") and "bearing" in spot:
             item.update(kind="fixed", bearing=spot["bearing"], distance=spot["distance"], radius=spot["radius"])
@@ -1042,7 +1051,7 @@ class ReconPage(Page):
                               d.get("label") or recon.CATEGORY_LABELS.get(d["category"]))
             away = now - d.get("last_seen", now)
             stale = away >= STALE_S
-            bits = [d.get("name") or d["address"], SHORT_CONFIDENCE.get(d.get("confidence"), "")]
+            bits = [display_name(d), SHORT_CONFIDENCE.get(d.get("confidence"), "")]
             if steady is not None and not stale:
                 bits.append("≈ %d m" % round(rssi_distance(steady, d["transport"])))
             if stale:

@@ -118,7 +118,7 @@ class DeskWatch(drive_watch.DriveWatch):
             return super()._sound(category, now)
         s = self.settings
         tone = s["sounds"].get(category) or drive_watch.DEFAULT_TONES.get(category, "blip")
-        if not s["tones"] or category in s["mute"] or tone == "silent" or tone not in tones.TONES:
+        if not s["tones"] or category in s["mute"] or tone == "silent" or not tones.valid_selection(tone):
             return False
         if now - self._tone_at.get(category, -1e9) < gap:
             return False
@@ -153,7 +153,7 @@ class ReconSound:
         if chosen == "silent" or kind in (cfg.get("drive_alert_mute") or ()) or cfg.get("drive_alert_tones") is False:
             # Turned off for wardrive alerts, any of the three ways: Recon still beeps, as it does for every kind.
             return "beep"
-        if chosen in tones.TONES:
+        if tones.valid_selection(chosen):
             return chosen
         return drive_watch.DEFAULT_TONES.get(kind, "beep")
 

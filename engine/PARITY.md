@@ -1,104 +1,96 @@
-# Desktop and current Quartermaster functionality
+# Desktop engine integration
 
-This inventory records the reviewed normal application areas against official
-[Quartermaster 1.5.15 main, e10ce39](https://github.com/valleytechsolutions/Quartermaster/tree/e10ce39b8490aa41be4d79c995aa529c1744f6cc).
-It distinguishes working Desktop integrations from selective imports and work
-that still requires a broader engine migration. The general flat-engine baseline
-in `VERSION` remains 1.3.1; this update does not relabel that baseline as a full
-1.5.15 engine. GPL-3.0 attribution and the existing license files remain in place.
+Desktop 0.2.66 integrates the recording, Linux Bluetooth, upload and worker-lifetime
+updates reviewed against official [Quartermaster 1.5.15, e10ce39](https://github.com/valleytechsolutions/Quartermaster/tree/e10ce39b8490aa41be4d79c995aa529c1744f6cc).
+The flat engine `VERSION` remains the 1.3.1 API baseline. These selective ports
+preserve Desktop's Qt interface, Windows backends, detection extensions and GPL-3.0
+attribution; they do not claim identical hardware capabilities across editions.
 
-The official release-development head `9bc1ea5c03e5a8577b4aabfac23984e411709c22`
-is one commit behind main. The published Companion development head
-`9590eb4b8882eea491ea3f10cb1638777fed099b` is also behind main. The only open
-official application PR at review time was
-[Wardrive Go BLE sharing #11](https://github.com/valleytechsolutions/Quartermaster/pull/11),
-head `f8333310ad342380cd6b35d32d88106b9fb6f79e`. That optional phone relay is
-unmerged and is not included in Desktop. A local feature branch is not treated
-as a published upstream release.
+## Recording and recovery
 
-## Implemented in this update
-
-| Area | Desktop behavior and owning code | Validation |
+| Area | Integrated behavior | Validation coverage |
 | --- | --- | --- |
-| Live device lists | `quartermaster/tracker.py` retains bounded per-kind indexes and eight small query results. Desktop's visible budget is 400 rows per kind, instead of the handheld's 64. Equal timestamps preserve discovery order, rare Bluetooth remains available during continuous Wi-Fi activity, and cold sorting releases the observation lock. | Synthetic 30,000-device queries, concurrent updates, late timestamps, cache bounds and eviction tests. |
-| Long-drive device lifetime | Eviction releases full device records after the summary caller releases them. Open-part extrema retain only the data needed for final rows. Canonical address reuse and empty pending-table release reduce retained allocations. | Weak-reference checks for evicted devices, replacement addresses and coordinates; same-address reappearance and repeated rotation. |
-| CSV writing and compaction | A writer reuses a bounded serializer workspace and clears it after every row; unusually large fields release their expanded workspace. Compaction releases consumed extrema and shares only a fixed amount of common metadata. | Exact Unicode/quoted bytes and offsets, malformed-row recovery, allocation bounds and final selected rows. |
-| Damaged journal preservation | Invalid headers or an observation journal with no valid rows raise an error, so startup recovery retains the original. Mixed damaged/valid journals still salvage valid observations. Header-only journals remain empty. | Direct compaction and startup-recovery tests. |
-| Recording names and summary repair | Earlier aircraft/mesh-only recordings reserve their basenames. Summary tail repair reads bounded blocks. Failed summary replacement retains spilled device records; startup no longer deletes those fragments. | Companion-name collision checks, torn large-tail reads and simulated storage refusal. |
-| Idle worker memory | Bluetooth batches are released before ordinary or retry waits, including exception traceback references. The part-finishing worker releases completed address-count tables while idle. | Weak-reference checks during fake polling waits and an idle queue worker. |
-| Recording without a fix | Settings > Logging > Record without GPS offers Off, Summary only, and Summary + local rows. It defaults to Off. Optional local observations contribute a summary and, in rows mode, separate `.nofix.csv` files. | New workflow tests cover no initial fix, fix acquisition, later outages, delayed reports, filters, rotation, discard and failures. |
-| Local recording visibility | Local-only drives appear as Local Wi-Fi + BT in Logs. They open in the existing device tables. Unknown coordinates stay absent; positioned observations keep their actual coordinates. Live status describes local recording. | Library, report, numeric-corruption and active-file deletion tests. |
-| Local upload boundary | Local summaries and `.nofix.csv` files have no upload destination. Explicit upload calls also reject them. A later real fix starts normal WiGLE recording under the drive's existing basename. | Every service is tested with a request function that fails if invoked for a local file. |
-| Delayed observation placement | A bounded history of usable GPS intervals prevents late reports from receiving a coordinate from a GPS outage. Local timestamps use the computer's clock when the receiver clock is stale. | Synthetic outage followed by a delayed report, with only real positioned rows in the WiGLE file. |
-| Managed scan recovery and diagnostics | Failures retain trigger, completion or result phase. A late queued completion is inspected within a bounded tail; a completed scan's read-only results can be retried once without replaying its radio trigger. Result identity and ownership are rechecked. | In-memory event streams, fake session identity, timeout budgets, cancellation, replug fencing and existing recovery-budget tests. |
-| Coverage explanation | Recent independent internal scans are distinguished from unserved controlled channels. Disabled, blocked, failed or stale sources lose that explanation. Raw controlled ownership and assignments are unchanged. | Freshness, disabled/replaced interfaces, changed frequencies, multiple internal radios and reconnect tests. |
-| Legacy scan parser | Compatible PR #71 parsing/freshness changes and edge-frequency mappings are included. The modular parser also recognizes 4.9 GHz channel numbers. | Stale-block filtering preserves security metadata; between-sweep freshness, observation lag and interface-down behavior are tested. |
+| Per-visit row accounting | Private binary ownership sidecars and a disk-backed count index associate each retained public row with its original device visit. Counts commit only after successful compaction and replacement. | Eviction, returning addresses, rotation, equal signals, corrupt ownership, failed SQLite writes/commits and failed compaction. |
+| Durable memory reclamation | Summary batches of at most 512 devices are saved and synced before those devices leave memory. Partial writes roll back to a committed offset before retry. | Refused writes, partial append/retry, repeated storage refusal and bounded tracker growth. |
+| Storage pause | Failed spills pause new Wi-Fi/Bluetooth recording allocations. Housekeeping retries; Wardrive explains the pause and resumes after durable persistence succeeds. | Engine failure injection and visible pause/final-save notices. |
+| Responsive display during saves | Live rows and counters use bounded detached snapshots when a recording transaction owns the tracker. Map and locator refreshes can wait for a later tick. Exact engine queries retain their normal blocking behavior. | A real spill blocked inside sync while Controller status/live/tick/hunt return promptly, followed by exact final visit reconciliation. |
+| Device identity | Valid MAC addresses use a common canonical identity, so changing letter case cannot create a second visit. | Mixed-case observations and lookups; arbitrary non-MAC IDs remain unchanged. |
+| Coordinated recovery | Complete temporary aircraft/mesh journals can finish interrupted saves. Damaged or ambiguous evidence and journals with existing outputs are preserved privately in `.recovery`. Logs offers a recovery-folder action. | Missing, damaged, partial and temporary journals; existing outputs; storage refusal; recovery files excluded from uploads. |
+| Honest summary completion | Unresolved compaction or ownership failures retain evidence instead of publishing apparently exact final counts. Live/checkpoint counts remain provisional. | Interrupted finalization and failure preservation. |
 
-Local summary CSVs add an `UnlocatedSightings` column. It distinguishes actual
-local observations from ordinary positioned summaries when reports are opened.
-Local row CSVs have their own eight-column format with no coordinate columns.
-They are never disguised as WiGLE files. The Logs report remains a view of the
-selected drive; the separate Sightings map and its accumulated alert filters
-continue to use the existing history integration.
+Recovery can salvage public recording rows and retained fragments. It cannot
+reconstruct observations that never reached disk or invent a complete historical
+summary from visit ordinals alone. Keep retained evidence until it has been
+reviewed. Public WiGLE columns remain unchanged.
 
-## Existing integrations retained
+Desktop 0.2.65's indexed 400-row live views, bounded CSV workspace, delayed-GPS
+placement, companion basename reservations and optional local no-GPS recordings
+remain in place. `.nofix.csv` and local summary companions have no upload
+destinations. Analyze remains one wardrive at a time; the separate Alerts and
+Sightings maps retain accumulated history and their existing filters.
 
-| Area | Present Desktop implementation | Scope |
+## Bluetooth and helper lifecycle
+
+| Area | Integrated behavior | Validation coverage |
 | --- | --- | --- |
-| Wi-Fi discovery | Windows backend plus Linux ordinary and managed backends. | Operating-system channel permissions remain authoritative. |
-| Shared USB scans | Selective 1.5.14 scheduler, per-radio identity, channel shares, bounded recovery, ordinary fallback and work balancing. | Standard Linux path with Deep scan and Direct scans off; Windows controls its own channels. |
-| Adaptive wardriving | History-derived popular revisits inside managed USB shares. | Optional; a full assigned sweep remains part of the schedule. |
-| Independent built-in Wi-Fi | NetworkManager scanning and internet remain independent. | Independent scans and short handoffs can overlap managed USB channels. |
-| Bluetooth | Existing Windows and Linux implementations and Desktop multiple-controller wrapper. | New 1.5.15 quiet-session recovery is listed below as migration work. |
-| GPS | Serial/gpsd and Desktop Meshtastic integration. LG290P, RTK status, NTRIP and mixed-sentence handling are maintained by the Desktop GPS modules. | Source ownership, settings and hardware acceptance are documented separately in the GPS guide. |
-| Logs and analysis | One-drive wardrive reports, virtualized tables, cached log metadata, background analysis and imported formats. | Large-file policy and application memory pressure handling remain Desktop-specific. |
-| Alerts and reference map | Desktop detection extensions, Drive Alerts, Recon logs and accumulated Sightings map with filters. | Signature coverage is not claimed to match every newer upstream detection revision. |
-| Aircraft | RTL/system ADS-B, aircraft map and existing optional Linux HackRF path. | Hardware reception and selected-decoder compatibility require host acceptance. |
-| LoRa | Desktop USB Meshtastic/MeshCore messaging and recording integration. | This differs from handheld cap/GPIO implementations. |
-| SDR and sensors | Desktop spectrum, receiver checks, listening and sensor pages. | Radio/driver availability remains platform-dependent. |
-| Uploads | Desktop-owned recording admission, configured WiGLE/WDGWars/Wardrift accounts, manual and automatic upload controls. | Current upstream receipt/job improvements require a separate review below; key presence does not establish service acceptance. |
-| Lifecycle and memory | Existing page reclamation, bounded caches, memory-pressure handling, Qt-thread collection and local crash diagnostics. | Automated and simulated-radio results do not establish an overnight physical GUI run. |
-| Planning | Desktop map planning and saved routes. | A separate Desktop feature set; it is not a handheld-engine import. |
+| Linux Bluetooth discovery | A private connection and discovery lease per controller, explicit operation timeouts, physical identity checks and cancellation fencing. | Stopped/replaced controllers, cached data, late replies, failures, shutdown and reconnect. |
+| Quiet recovery | A 60-second quiet threshold, 300-second cooldown and at most three renewals per controller session; budgets survive reconnects. | Fake clocks, controller replacement and recovery budget exhaustion. |
+| Multiple Bluetooth controllers | Independent reception health and strongest-result deduplication; one failed receiver does not suppress healthy receivers. | Shared inventory snapshots, hci1/hci10 separation and stale RSSI with changed metadata. |
+| Idle memory | Wardrive/Recon release batches, final records and exception tracebacks before idle waits. | Weak-reference and retry-wait checks. |
+| Biscuit backend startup and shutdown | The bundled source has run/client identity guards, early status preservation, cancellation between requests, late callback detachment and bounded adapter-enumeration waits. Desktop does not yet expose this node mode. | Fake helper replies, startup/stop races and reconnects. |
+| Helper requests | Cancellation checks every 0.1 seconds within the original deadline, with each command sent once. | Closed connections, encoding/send races, invalid timeouts and cancelled waits. |
 
-## Remaining migration work and platform boundaries
+Desktop's bundled `SixGhzNode`, `BiscuitNode`, `JcmkNode`, `read_enow` and
+`read_espnow` already match the reviewed official snapshot by AST comparison.
+No firmware or daemon protocol change was needed. Windows Bluetooth keeps its
+existing operating-system backend. Physical BlueZ recovery and radio acceptance
+remain separate from simulated protocol tests.
 
-These are explicit remaining gaps, not features claimed by this selective
-update. The source inventory was checked against the upstream README, changelog
-and owning modules; physical acceptance is a separate task.
+## Uploads, alerts and display hints
 
-| Area | Current finding | Required next work |
+| Area | Integrated behavior | Validation coverage |
 | --- | --- | --- |
-| Exact final row accounting across evicted visits | `logbook/summary_rows.py` and the coordinated recovery layer are absent from the flat engine. The tracker lifetime improvement alone does not supply the newer per-visit accounting database. | Migrate accounting and recovery together; test returning addresses, asynchronous rotations, corruption and low-storage failures before claiming exact visit-level totals. |
-| Recovery of retained summary fragments | This update preserves failed/interrupted fragments rather than deleting them. It does not automatically reconstruct the newer visit-accounting database from those fragments. | Integrate the upstream recovery model and expose recoverable recordings in Logs. |
-| Linux Bluetooth quiet recovery | Upstream `radio/ble.py` tracks fresh metadata, selected controller identity and a bounded discovery renewal budget. Desktop still uses its older flat scanner behind `AllBle`. | Adapt scanner and controller lifecycle together and test stopped/replaced controllers, cached results, exceptions and physical Linux discovery. |
-| Alert handoff/cache lifetime | Desktop has its own alert wrapper and existing cache limits. New upstream shared classification LRU, handoff lifetime and sync-lock separation are not fully imported. | Review `alerts/drive_watch.py` with Desktop categories and repeat high-count/alert-storage tests. |
-| Custom audio preparation | New upstream bounded custom-file decoding, cancellation, fallback and retry delay are not part of Desktop's current player. | Adapt the player while preserving Desktop tones and Windows playback; validate shutdown and damaged/custom files. |
-| Upload receipts and queued jobs | Upstream has later job polling, damaged-ledger isolation, aircraft receipt validation and multipart progress behavior. Desktop's older upload engine plus `sendlogs.py` has not been replaced wholesale. | Port protocol-specific fixes with recorded synthetic responses and unchanged credential storage. Live service tests require an explicit test recording. |
-| Remembered SSID hints | Tracker accepts a display hint, but `logbook/wifi_names.py` persistence and UI distinction are absent. | Add bounded exact-BSSID history and separate observed names from remembered display hints. |
-| Per-adapter selection UI | Managed components understand selected capabilities, but Desktop Hardware does not expose every new handheld per-adapter band/controller choice. | Add Desktop selectors with migration, stable identity and active-recording locks. |
-| Generic ESP node firmware and shared participation | Desktop bundles the 1.2.0 generic node set and keeps generic nodes independent. New native wireless coordination requires compatible hub/leaf firmware and capability negotiation. | Review firmware/protocol ownership together; do not promise disjoint shares for independent nodes or flash devices during an app update. |
-| Biscuit/JCMK lifecycle updates | Current engine contains the older generic node modes; later early-reply, cancellation, receipt and reconnect fixes require a coordinated port. | Migrate those normal transport lifecycle fixes with simulated protocol tests, then physical pairing acceptance. |
-| Performance diagnostics | Desktop has crash/memory tooling; it does not expose all new handheld drive counters and support-export views. | Reuse normal process/scan metrics in a Desktop diagnostics page without collecting credentials. |
-| Interface languages | Desktop is English; newer handheld language catalogs/font shaping are tied to a different UI stack. | Translate Qt surfaces through a Desktop catalog and review layout with fluent speakers. |
-| Wardrive Go BLE relay | Official PR #11 is open and unmerged. | Review after upstream acceptance; include explicit enablement and phone/BlueZ lifecycle testing. |
-| Scout Companion and cap GPIO | CardputerZero-specific firmware, pin routing, setup and flasher paths. | Keep in the supported CardputerZero product; generic Desktop node support does not imply this hardware profile. |
-| DIY AIO, PALPack, CardConverter and display profiles | Board wiring, boot overlays, native cap buses and framebuffer drivers are platform integrations. | Keep in their owning hardware products; do not import host boot changes into Desktop. |
-| uConsole, Hackberry and Typix | Specialized handheld support belongs to Quartermaster Lite. | Coordinate shared-core changes through Lite's own pinned core and wrapper tests. |
+| Queued upload jobs | WDGWars job IDs remain pending until a receipt confirms completion; saved jobs are polled after restart. | Accepted/queued/failed jobs, bounded polling and retry budgets. |
+| Multipart uploads | Confirmed progress is durably checkpointed before the next aircraft or mesh request. | Cancellation, restart, interrupted checkpoints and individual part receipts. |
+| Receipt validation | Aircraft receipts distinguish parsed records from credited records. Missing or malformed confirmation is not success. | Synthetic service fixtures, optional metadata errors and partial receipts. |
+| Source and ledger identity | A receipt cannot mark replacement content delivered. Damaged ledger history is preserved and uncertain files are held. | Atomic source/key replacements, damaged ledgers and failed writes. |
+| Manual upload admission | Files and destinations are captured when requested; later logs or newly configured destinations are excluded. Admission persistence runs on the worker. | Concurrent selection, cancellation and responsive UI snapshots during fsync. |
+| Alert lifetime | Weak device handoffs, a bounded 8,000-entry classification LRU, full-frame cache identity and separate display/log locks. | Eviction, rotating addresses, later-frame evidence, concurrent classification and blocked storage. |
+| Alert disposal | Accepted work retains its file owner until complete; discard fences delayed writes and preserves earlier appended records. | Slow writes, stop/restart, discard and shared audio ownership. |
+| Custom audio | Bounded local WAV/optional MP3 preparation, cancellation, fallback, retry delay and generated-cache retention. Desktop's built-in sounds and Windows playback remain. | Synthetic decoder/player failures, shutdown races, retired workers and saved settings. |
+| Remembered names | A bounded exact-BSSID history supplies clearly labeled display hints to Wardrive and Recon. | Actual names take precedence; remembered names never become detection evidence, observed SSIDs or upload fields. |
 
-## Validation record
+No real wardrive uploads are required by these tests. Credentials keep their
+existing storage location. Service authentication and live receipt acceptance
+must be distinguished from synthetic response validation.
 
-The complete focused Windows Python 3.14 run covering tracker/CSV/local
-recording, legacy parsing, managed scan recovery and coverage passed **582
-tests**, with **13 expected platform skips**. The Python 3.12 run passed **579
-tests**, with the same **13 skips**, before the final three regression additions;
-its final local-recording/helper/parser selection then passed **71 tests**,
-including all **16 local-recording tests**. The existing Logs, upload and
-Wardrive UI selection also passed **62 tests**, with **4 platform skips**.
-These groups overlap and should not be added together.
+## Remaining platform work
 
-Helper completion/result tests use fake sockets, fake identities and fake
-command results. They run on Windows without opening a Linux privileged socket
-or transmitting radio traffic. Full dual-Qt suites, packaged build validation,
-Linux helper integration and physical multi-adapter/GPS acceptance must be
-recorded by the release checks. No performance claim here is based on reception
-yield or hardware tests that this review did not run.
+| Area | Boundary |
+| --- | --- |
+| Per-adapter UI | Desktop does not expose every newer handheld band/controller selector. Stable identity, settings migration and active-recording locks need a separate UI change. |
+| Generic ESP nodes | New coordinated participation and observation timing require compatible hub/leaf firmware and capability negotiation. Independent nodes can overlap managed USB shares. |
+| Biscuit/JCMK mode interfaces | Compatible engine/daemon backends are present in the source; the handheld node-mode wrappers are not exposed by Desktop. The unused Biscuit module is not included in the Windows executable. |
+| Diagnostics and languages | Handheld support-export screens and language/font catalogs use a different UI stack. Desktop retains its own crash/memory tooling and English interface. |
+| Wardrive Go BLE relay | Official PR #11 was unmerged at review; its optional phone relay is not included. |
+| Scout and board profiles | CardputerZero cap GPIO, boot overlays, DIY AIO, PALPack, CardConverter and framebuffer profiles belong to their hardware products. |
+| Handheld-specific work | New uConsole, Hackberry and Typix integration belongs in Quartermaster Lite. Existing Desktop compatibility remains. |
+
+Managed Linux USB sharing, adaptive popular-channel revisits and independent
+NetworkManager scans retain their existing scheduling behavior. Independent
+scans and assignment handoffs may overlap; Windows controls its own channels.
+See [scanning provenance](SCANNING_UPSTREAM.md) and the
+[shared scanning guide](../docs/Shared-USB-scanning.md).
+
+## Release validation
+
+The regression suite includes synthetic filesystem, network, D-Bus and helper
+failures and runs in both supported Windows Qt environments and Linux CI.
+Release gates also include lint, packaged startup, GUI disposal and simulated
+scan soaks. Exact completed results belong in the release record; focused test
+groups overlap and must not be added together.
+
+Software checks do not establish physical RF yield, live correction-source
+accuracy, hardware power-loss durability or overnight GUI stability. Linux
+multi-adapter hardware, extended driving, Meshtastic and low-memory acceptance
+remain explicit follow-up checks.

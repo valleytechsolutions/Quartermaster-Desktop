@@ -144,8 +144,8 @@ quartermaster-desktop --export ~/quartermaster/logs/WigleWifi_*.csv --format kml
 
 ![API Keys in Settings](screenshots/api-keys.png)
 
-Uploads use Quartermaster's own uploader: each log is sent once to each site, a failed upload is tried again later,
-and the state of every log is kept in a ledger.
+Uploads use Quartermaster's own uploader. Confirmed receipts and pending jobs are saved in a local ledger.
+Retryable failures are tried again later; an accepted job stays pending until its service confirms the result.
 
 1. Get your keys:
    - **WiGLE**: wigle.net, Account page, *Show My Token*. You need the API name and the API token.
@@ -173,6 +173,39 @@ and why the last try failed (no internet, a key refused…) with when the next t
 - **Upload all** sends every log a site with a key doesn't have yet. Logs a site refused before get another try.
 
 These work with Automatic uploads off too: then only the logs you ask for go. A note says how it went once they are
-sent. Logs a site already has are never sent to it again.
+sent. A saved confirmed receipt prevents an unchanged log from being sent to the same site again.
 
 The same keys show your own numbers on each site on the [Stats](Stats.md) page.
+
+
+## Receipts and interrupted uploads
+
+A queued WDGWars job is not a completed upload. Desktop saves its job ID and polls for the result, including
+after restart. Aircraft and mesh submissions retain confirmed part progress before sending another part.
+A Wardrift aircraft receipt distinguishes records parsed from records credited; incomplete or malformed
+confirmation does not mark a log sent. Point at a status cell for the service's explanation.
+
+A manual upload captures the selected files and configured destinations. Adding logs or keys afterward does
+not silently expand that request. Stopping prevents the next request; an HTTP request already in progress may
+finish within its timeout. The UI can continue reading status while the worker persists admission or receipts.
+
+A damaged upload ledger is preserved and files with uncertain history are held for review. An interrupted
+submission without a saved receipt is also held: the server may have accepted it before the app stopped.
+Automatic uploads and **Upload all** do not clear review holds. Check the service or restore a trusted backup
+first, then select the individual recording for an explicit retry if necessary. Retrying an accepted submission
+or deleting history can cause duplicates. A saved queued job remains pollable without resubmitting its file.
+Receipts use the source file's size, timestamps and filesystem identity, so an atomic replacement does not
+inherit a previous success merely because its name and timestamp match. Imported logs, other-device recordings
+and local no-GPS companions remain excluded.
+
+## Recording recovery and visit counts
+
+Final summary row counts follow individual visits even when a device leaves memory and returns later.
+Live and checkpoint counts are provisional until all recording parts finish. If storage cannot save older
+visits, Wardrive pauses observation recording, displays a warning and retries automatically. Restore free space
+or write access; the pause ends after a durable save succeeds.
+
+Startup finishes recoverable journals and preserves damaged or ambiguous originals in `logs/.recovery`.
+When files are present, Logs displays **Open recovery files**. These private files are not upload candidates,
+and existing finished recordings are never overwritten by recovery. Missing observations that never reached
+disk cannot be reconstructed; incomplete accounting is retained for review rather than presented as exact.

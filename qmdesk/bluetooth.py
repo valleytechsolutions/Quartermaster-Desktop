@@ -1,21 +1,20 @@
-"""Bluetooth on every adapter at once, and kept scanning.
+"""Passive Bluetooth discovery on every adapter, with independent recovery.
 
-The engine's scanner starts BlueZ discovery on the first adapter and reads what it hears. This one does the same on
-every adapter plugged in (a long-range USB dongle as well as the laptop's own), picks up an adapter plugged in
-during the drive, and starts discovery again whenever it stops: after the adapter is switched off and on, after a
-suspend, or when BlueZ restarts. Each device is reported once a read, at its strongest.
+The first adapter stays on Low Energy; extra adapters also listen for classic
+Bluetooth. Each private connection owns one discovery lease. A shared inventory
+read avoids fetching the full BlueZ device cache once for every adapter.
+"""
 
-The first adapter listens for Low Energy only, without a break. With two or more, the others also listen for classic
-Bluetooth (BlueZ takes turns between the two on those), so classic devices are found without the first adapter ever
-leaving Low Energy. It never connects to or pairs with anything. No Qt here."""
-
+from contextlib import suppress
+from threading import RLock
 import time
 
-from quartermaster import faults
-from quartermaster.ble import BleScanner, ble_refusal
+from quartermaster.ble import BleScanner, ble_refusal, controller_identity
+from quartermaster.bluetooth_health import DiscoveryHealth
 from quartermaster.wifi import ScanUnavailable
 
-CHECK_SECONDS = 5.0          # how often the adapters are looked over: new ones, gone ones, discovery stopped
+CHECK_SECONDS = 5.0
+HEALTH_HISTORY_LIMIT = 64
 
 
 class AllBle:
@@ -23,16 +22,18 @@ class AllBle:
 
     name = "BLE"
 
-    def __init__(self, dbus_module=None, clock=time.monotonic):
-        self._dbus = dbus_module
-        self.clock = clock
+    def __init__(self, dbus_module=None, clock=time.monotonic, active=lambda: True):
+        self._dbus, self.clock, self._active = dbus_module, clock, active
         self.started = False
         self.bus = self.manager = None
-        self.adapters = {}       # path: {"name", "classic", "discovering", "restarts", "error"}
-        self.errors = {}         # path: why it does not scan
+        self.adapters = {}
+        self.errors = {}
+        self._sessions = {}
+        self._health = {}
         self._checked = -1e9
+        self._generation = 0
+        self._lock = RLock()
 
-    # BlueZ
     def _module(self):
         if self._dbus is None:
             try:
@@ -42,121 +43,192 @@ class AllBle:
             self._dbus = dbus
         return self._dbus
 
+    def set_active(self, active):
+        self._active = active
+
+    def _guard(self, generation):
+        if generation != self._generation or not self._active():
+            raise ScanUnavailable("Bluetooth discovery stopped")
+
     def open(self):
-        dbus = self._module()
+        generation = self._generation
+        self._guard(generation)
+        if self.started:
+            return self
+        dbus, bus = self._module(), None
         try:
-            bus = dbus.SystemBus()
+            bus = dbus.SystemBus(private=True)
             manager = dbus.Interface(bus.get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager")
-            objects = manager.GetManagedObjects()
+            objects = manager.GetManagedObjects(byte_arrays=True, timeout=4)
+            with self._lock:
+                self._guard(generation)
+                self.bus, self.manager = bus, manager
+                self.started = True
+            self._look(objects, generation, force=True)
+            if not self._sessions:
+                raise ScanUnavailable("No Bluetooth adapter found")
+            for path, session in list(self._sessions.items()):
+                self._guard(generation)
+                try:
+                    session.open(objects=objects)
+                except ScanUnavailable as exc:
+                    self._result(path, session, str(exc), generation)
+                else:
+                    self._result(path, session, "", generation)
+            self._guard(generation)
+            return self
         except dbus.exceptions.DBusException as exc:
-            name = str(exc.get_dbus_name() or "")
-            if "AccessDenied" in name:
-                raise ScanUnavailable(ble_refusal(name)) from exc
-            raise ScanUnavailable("Bluetooth service (bluetoothd) is not running") from exc
-        self.bus, self.manager = bus, manager
-        self._look(objects, force=True)
-        if not self.adapters:
-            self.bus = self.manager = None
-            why = next(iter(self.errors.values()), "") or "No Bluetooth adapter found"
-            raise ScanUnavailable(why)
-        self.started = True
-        return self
+            raise ScanUnavailable(ble_refusal(exc.get_dbus_name(), str(exc))) from exc
+        except Exception:
+            if generation == self._generation:
+                self._disconnect()
+            raise
+        finally:
+            if bus is not None and bus is not self.bus:
+                with suppress(Exception):
+                    bus.close()
 
-    def _iface(self, path, name):
-        dbus = self._dbus
-        return dbus.Interface(self.bus.get_object("org.bluez", path), name)
-
-    def _start(self, path, classic, powered=True):
-        """Power the adapter on if needed and start discovery. True when it is discovering."""
-        dbus = self._dbus
-        try:
-            if not powered:
-                props = self._iface(path, "org.freedesktop.DBus.Properties")
-                props.Set("org.bluez.Adapter1", "Powered", dbus.Boolean(True))
-            adapter = self._iface(path, "org.bluez.Adapter1")
-            adapter.SetDiscoveryFilter({"Transport": dbus.String("auto" if classic else "le"),
-                                        "DuplicateData": dbus.Boolean(True)})
-            adapter.StartDiscovery()
-        except dbus.exceptions.DBusException as exc:
-            name = str(exc.get_dbus_name() or "")
-            if "InProgress" not in name:
-                self.errors[path] = ble_refusal(name, str(exc))
-                return False
-        self.errors.pop(path, None)
-        return True
-
-    def _look(self, objects, force=False):
-        """Adapters plugged in or out, and discovery that stopped: started again."""
+    def _look(self, objects, generation, *, force=False):
+        """Reconcile adapters; never renew a removed controller through its old path."""
+        self._guard(generation)
         now = self.clock()
         if not force and now - self._checked < CHECK_SECONDS:
             return
-        self._checked = now
-        found = {str(path): props for path, ifaces in objects.items()
-                 for name, props in ifaces.items() if name == "org.bluez.Adapter1"}
-        for path in [p for p in self.adapters if p not in found]:
-            self.adapters.pop(path)          # unplugged
-        for path in [p for p in self.errors if p not in found]:
-            self.errors.pop(path)
+        found = {str(path): ifaces["org.bluez.Adapter1"] for path, ifaces in objects.items()
+                 if "org.bluez.Adapter1" in ifaces}
         order = sorted(found)
-        for path in order:
-            props = found[path]
-            classic = len(order) > 1 and path != order[0]
-            known = self.adapters.get(path)
-            discovering = bool(props.get("Discovering", False))
-            if known is not None and known["classic"] == classic and discovering:
-                known["discovering"] = True
-                continue
-            powered = bool(props.get("Powered", False))
-            ok = self._start(path, classic, powered)
-            if known is None:
-                known = self.adapters[path] = {"name": path.rsplit("/", 1)[-1], "classic": classic,
-                                               "discovering": False, "restarts": 0}
-            elif ok:
-                known["restarts"] += 1
-            known["classic"], known["discovering"] = classic, ok
-            known["error"] = self.errors.get(path, "")
+        retired, reconfigured = [], []
+        with self._lock:
+            self._guard(generation)
+            self._checked = now
+            for path in list(self._sessions):
+                session = self._sessions[path]
+                props = found.get(path)
+                identity = controller_identity(path, props or {})
+                replaced = session._identity is not None and session._identity != identity
+                if props is None or replaced:
+                    retired.append(self._sessions.pop(path))
+                    self.adapters.pop(path, None)
+                    self.errors.pop(path, None)
+            for path in order:
+                classic = len(order) > 1 and path != order[0]
+                session = self._sessions.get(path)
+                if session is not None and session.classic != classic:
+                    # Reconfigure its owned lease while preserving its budget.
+                    session.classic = classic
+                    reconfigured.append(session)
+                if session is None:
+                    session = BleScanner(dbus_module=self._dbus, adapter_path=path, classic=classic,
+                                         clock=self.clock,
+                                         active=lambda token=generation: token == self._generation and self._active())
+                    if path not in self._health:
+                        if len(self._health) >= HEALTH_HISTORY_LIMIT:
+                            stale = next((key for key in self._health if key not in found), None)
+                            if stale is not None:
+                                self._health.pop(stale)
+                        self._health[path] = DiscoveryHealth(
+                            clock=self.clock,
+                            active=lambda token=generation: token == self._generation and self._active())
+                    session.health = self._health[path]
+                    self._sessions[path] = session
+                    self.adapters[path] = {"name": path.rsplit("/", 1)[-1], "classic": classic,
+                                           "discovering": False, "restarts": 0, "error": ""}
+                self.adapters[path]["classic"] = classic
+        for session in retired:
+            # Closing our private client releases its old lease. Do not send
+            # StopDiscovery to an object now occupied by another radio.
+            session._close_discovery(stop=False)
+            session._observations.clear()
+        for session in reconfigured:
+            session._close_discovery()
+            self._guard(generation)
 
-    # What the engine calls
+    def _result(self, path, session, error, generation):
+        with self._lock:
+            self._guard(generation)
+            if self._sessions.get(path) is not session:
+                return
+            status = self.adapters[path]
+            status["discovering"], status["error"] = bool(session.started), error
+            if error:
+                self.errors[path] = error
+            else:
+                self.errors.pop(path, None)
+
     def scan(self):
+        generation = self._generation
+        self._guard(generation)
         if not self.started:
             self.open()
-        dbus = self._dbus
+        manager = self.manager
         try:
-            objects = self.manager.GetManagedObjects()
-        except dbus.exceptions.DBusException as exc:
-            self.close()
+            objects = manager.GetManagedObjects(byte_arrays=True, timeout=4)
+        except self._dbus.exceptions.DBusException as exc:
+            self._guard(generation)
+            self._disconnect()
             raise ScanUnavailable("Bluetooth service stopped") from exc
-        self._look(objects)
-        if not any(a["discovering"] for a in self.adapters.values()):
-            raise ScanUnavailable(next(iter(self.errors.values()), "") or "No Bluetooth adapter is scanning")
-        mine = tuple(path + "/" for path in self.adapters)
-        best = {}
-        for path, interfaces in objects.items():
-            device = interfaces.get("org.bluez.Device1")
-            if not device or "RSSI" not in device or not str(path).startswith(mine):
-                continue
+        self._guard(generation)
+        self._look(objects, generation)
+        best, available = {}, False
+        for path, session in list(self._sessions.items()):
+            self._guard(generation)
+            old_generation, was_started = session._generation, session.started
             try:
-                record = BleScanner._record(device)
-            except Exception:
-                faults.note("Reading a Bluetooth device")
-                continue
-            held = best.get(record["address"])
-            if held is None or record["rssi"] > held["rssi"]:
-                best[record["address"]] = record
+                records = session.scan(objects=objects)
+                self._guard(generation)
+                self._result(path, session, "", generation)
+                if session.started and (old_generation != session._generation or not was_started):
+                    self.adapters[path]["restarts"] += 1
+                available = available or session.started
+                for record in records:
+                    held = best.get(record["address"])
+                    if held is None or record["rssi"] > held["rssi"]:
+                        best[record["address"]] = record
+            except ScanUnavailable as exc:
+                self._result(path, session, str(exc), generation)
+            finally:
+                records = None
+        self._guard(generation)
+        if not available:
+            raise ScanUnavailable(next(iter(self.errors.values()), "") or "No Bluetooth adapter is scanning")
         return list(best.values())
 
+    def _disconnect(self):
+        """Drop transport after a service failure, retaining per-session budgets."""
+        with self._lock:
+            bus = self.bus
+            self.started = False
+            self.bus = self.manager = None
+            sessions = list(self._sessions.values())
+            self._checked = -1e9
+        for session in sessions:
+            session._close_discovery(stop=False)
+        if bus is not None:
+            with suppress(Exception):
+                bus.close()
+
     def close(self):
-        if self.started and self.bus is not None:
-            for path in self.adapters:
-                try:
-                    self._iface(path, "org.bluez.Adapter1").StopDiscovery()
-                except Exception:
-                    pass
-        self.started = False
-        self.bus = self.manager = None
-        self.adapters = {}
-        self._checked = -1e9
+        with self._lock:
+            self._generation += 1
+            bus, sessions = self.bus, list(self._sessions.values())
+            policies = list(self._health.values())
+            self.started = False
+            self.bus = self.manager = None
+            self._sessions = {}
+            self._health = {}
+            self.adapters = {}
+            self.errors = {}
+            self._checked = -1e9
+        for session in sessions:
+            session.close()
+        for policy in policies:
+            policy.close()
+        if bus is not None:
+            with suppress(Exception):
+                bus.close()
 
     def status(self):
-        """Each adapter: its name, whether it is discovering, Low Energy only or classic too, and any trouble."""
-        return [dict(a) for a in self.adapters.values()]
+        """Adapter modes and bounded recovery counters, without observed device data."""
+        with self._lock:
+            return [dict(status, health=self._sessions[path].recovery_status())
+                    for path, status in self.adapters.items()]

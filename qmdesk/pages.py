@@ -307,6 +307,8 @@ class LogRows(QAbstractTableModel):
         if f["active"]:
             return "recording", theme.FAINT, "Uploads once the drive is over"
         text, color = CELL_LOOK[word]
+        if word == sendlogs.SENDING and detail == "Checking queued job":
+            text = "checking…"
         if word in (sendlogs.WAITING, sendlogs.REFUSED) and f["name"] not in self.sendable:
             text, color = "empty", "FAINT"
             detail = "Nothing in this log to send"
@@ -316,6 +318,8 @@ class LogRows(QAbstractTableModel):
                 sendlogs.SENT: "On %s." % site, sendlogs.SENDING: "Sending to %s…" % site,
                 sendlogs.QUEUED: "Goes to %s next." % site}
         tip = tips.get(word, "")
+        if word == sendlogs.SENDING and detail == "Checking queued job":
+            tip = "Checking the job already accepted by %s." % site
         if detail and detail not in tip:
             tip = "%s\n%s" % (tip, detail) if tip else detail
         return text, getattr(theme, color), tip
@@ -345,6 +349,13 @@ class LogsPage(Page):
         lay.addWidget(self.bar)
         self.import_bar = ImportBar(self)
         lay.addWidget(self.import_bar)
+        self.recovery_notice = label("Interrupted recording files were preserved for review. They are not upload candidates.",
+                                     "help", 9, wrap=True)
+        self.recovery_notice.hide()
+        lay.addWidget(self.recovery_notice)
+        self.b_recovery = button("Open recovery files", None, self.open_recovery)
+        self.b_recovery.hide()
+        lay.addWidget(self.b_recovery, 0, Qt.AlignmentFlag.AlignLeft)
         self.table = QTableView()
         self.rows = LogRows(self.table)
         self.table.setModel(self.rows)
@@ -564,9 +575,12 @@ class LogsPage(Page):
                     keys, [], busy)
         sites = [s["name"] for s in st["services"].values() if s["configured"]]
         to = "To " + ", ".join(sites)
+        if st.get("queue_error"):
+            return ("Uploads paused", st["queue_error"], theme.AMBER, keys, pending, busy)
         if st["uploading"] and st["current"]:
             name, service = st["current"]
-            return ("Uploading to %s…" % accounts.SERVICE_NAMES[service], name, theme.GOLD, keys, pending, True)
+            action = "Checking queued job on" if st.get("current_action") == "poll" else "Uploading to"
+            return ("%s %s…" % (action, accounts.SERVICE_NAMES[service]), name, theme.GOLD, keys, pending, True)
         if busy:
             return ("Getting ready to upload…", to, theme.GOLD, keys, pending, True)
         refused = sum(s["refused"] for s in st["services"].values())
@@ -872,6 +886,11 @@ class LogsPage(Page):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.ctl.logs_dir.resolve()))):
             self.window().toast(str(self.ctl.logs_dir))
 
+    def open_recovery(self):
+        folder = self.ctl.logs_dir / ".recovery"
+        if folder.is_dir():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder.resolve())))
+
     def hideEvent(self, event):
         super().hideEvent(event)
         self._listing.discard = True
@@ -937,6 +956,9 @@ class LogsPage(Page):
         if self.stack.currentIndex() != 0:
             return
         files, self._file_cache, cells, self._sendable, self.indicator, pending = result
+        recovery_files = bool(self.indicator.get("recovery_files"))
+        self.recovery_notice.setVisible(recovery_files)
+        self.b_recovery.setVisible(recovery_files)
         self._large_library = len(files) >= 256
         self.bar.show_state(*self._bar_state(self.indicator, pending))
         files = self._listed(files)

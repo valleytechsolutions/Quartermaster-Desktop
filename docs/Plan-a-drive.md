@@ -1,6 +1,6 @@
 # Plan a drive
 
-![Plan a drive](screenshots/plan.png)
+![Plan a drive](media/plan-tour.png)
 
 The Plan page is made for taking ground on WDGWars: pick the squares you want, and the app plans **one drive down
 their streets** (as much of each square as you choose), or drop pins on the places you want to go and it plans the
@@ -56,7 +56,7 @@ sharing a file.
 4. Under **How much of each square**, choose:
    - **Quick**: a fast pass. Only enough streets that no street of the square is more than about 250 m from the
      drive: long runs side by side, linked up into a sweep.
-   - **Thorough**: skips dead ends and side streets already in Wi-Fi range (about 100 m) of a street driven.
+   - **Thorough**: skips dead ends and side streets within about 100 m of a street driven.
    - **Complete** (the default): every street of every block, the whole square.
 5. Press **▶ Start drive**. The plan is saved, the wardrive starts and the Wardrive map gives the directions.
 
@@ -68,14 +68,16 @@ street it left.
 The panel says how long the drive is, about how long it takes at a wardriving pace, how many streets it covers, and
 how much of the driving goes over a street a second time to link the streets up.
 
+These distances describe the route geometry, not measured Wi-Fi range or guaranteed discovery. Reception varies
+with antennas, terrain, buildings, speed and channel timing. Review every route against current signs and road conditions.
+
 ### How the drive is planned
 
-It is not the quickest way anywhere: it is the shortest drive that goes down **every street** of the squares, a
-"route inspection" (Chinese postman) tour. The streets of the squares become a map of junctions; parts that do not
-touch are linked by the shortest way; dead ends and odd junctions get the shortest possible repeats; then one
-unbroken drive is read off, turning as little as it can. One-way streets are only ever driven their own way, and
-motorways are used to get somewhere but never swept. On a city grid, typically 5 to 15% of the driving repeats a
-street. Up to 25 squares fit in one plan.
+Coverage planning uses a route-inspection approach: the selected streets become a graph of junctions, connecting
+paths link the covered areas, and repeated segments produce a continuous tour. Some pairing choices are greedy,
+so the result is not guaranteed to be the globally shortest drive. Motorways can connect areas but are not swept.
+The planner uses the map's available direction information; it does not have live closures, traffic or every
+turn restriction. Review the result before travelling. Up to 25 squares fit in one area plan.
 
 The streets come from your offline maps (Settings > Offline maps), so a plan works with no signal. Where there is no
 offline map and the online map is allowed, the streets are read from the online map and kept on disk, so a plan made
@@ -113,16 +115,17 @@ destination is where it starts. An **End** pin is the last destination.
 
 Under **How to get there**, choose:
 
-- **Direct**: the quickest way to each destination, along the streets.
-- **Detour**: still heads to each destination, but on the way it sweeps every WDGWars square the quickest way runs
+- **Direct**: a street route to each destination, without coverage sweeps. It uses distance and road-class weights,
+  not live traffic or a fastest-travel-time service.
+- **Detour**: still heads to each destination, but on the way it sweeps every WDGWars square the direct route runs
   through: a Quick sweep of each (no street of the square more than about 250 m from the drive).
 - **Max**: every street of every block of each square on the way, as Complete does.
 
-A square the quickest way only clips a corner of (less than 150 m through it) is not swept, and a square swept on
+A square the direct route only clips a corner of (less than 150 m through it) is not swept, and a square swept on
 the way to one destination is not swept again on the way to the next. The squares are swept a few at a time, each
 sweep ending on the side of the next destination, so the drive keeps moving the right way. Squares swept show on
 the map, with the street in each, and fill in on the Wardrive map as you drive them. One trip sweeps up to 60
-squares: for a longer one, add a destination part way, or use Direct. Straight lines are drawn where there is no
+squares: for a longer journey, create separate plans or use Direct. Straight lines are drawn where there is no
 street map.
 
 ## Driving it

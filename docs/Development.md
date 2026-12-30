@@ -1,7 +1,7 @@
 # Development
 
-The app is Python with Qt for Python (PySide6). The map, radar and plane views are drawn with QPainter, with no
-browser engine, so it stays light on small CPUs.
+The app is Python with Qt for Python (PySide6). Standard map, radar and plane views are drawn with QPainter,
+without an embedded browser engine. The optional MapLibre map backend uses QtWebEngine.
 
 | Folder | |
 | --- | --- |

@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | A Wi-Fi adapter | Yes | The built-in one works. More USB adapters scan more bands at once, and a spare one lets Deep scan listen. A 6 GHz (Wi-Fi 6E or 7) adapter finds 6 GHz networks. |
 | Bluetooth | Recommended | The built-in one works. |
-| A GPS receiver | For wardriving | Any USB GPS (u-blox and the like), or one already served by `gpsd`. Without a fix, nothing is logged. |
+| A GPS receiver | For positioned wardriving | USB NMEA, LG290P, selected Meshtastic GPS or `gpsd`. Optional [local recording](Settings.md#recording-and-gps) preserves observations without a fix. |
 | An RTL-SDR stick | For the RTL-SDR page: Aircraft, Radio, Spectrum and Sensors | Any RTL2832U stick. A 1090 MHz antenna for aircraft. A second stick lets two of them run at once. |
 | Quartermaster Nodes | Optional | ESP32-C5, C3, C6 and S3 boards scanning beside your adapters. |
 

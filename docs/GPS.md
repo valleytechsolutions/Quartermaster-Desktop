@@ -1,11 +1,13 @@
 # GPS
 
-A wardrive needs a position. Wi-Fi and Bluetooth are heard without one, but **nothing is written to the log until the
-GPS has a fix**: a row with no place is no use to WiGLE, WDGWars or Wardrift. Aircraft and LoRa nodes carry their own
-positions, so their logs do not wait.
+A positioned Wi-Fi or Bluetooth row needs a usable GPS fix. By default, **Record without GPS** is Off, so those
+recordings wait for a position. Settings > Logging also offers **Summary only** and **Summary + local rows**:
+these preserve local observation counts and, optionally, `.nofix.csv` rows during reception gaps. They have no
+upload destination and no invented coordinates. See [Recording and GPS settings](Settings.md#recording-and-gps).
 
 While a wardrive runs without a fix, the Wardrive page says so: the GPS chip on the map turns red with
-**No GPS fix · not logging**, the radio line above the map counts how long it has been, and a message pops up once
+**No GPS fix · not logging** with local recording Off, or describes local recording when it is enabled.
+The radio line above the map counts how long it has been, and a message pops up once
 (again each time the fix is lost for long enough). The **Hardware** page's GPS card says why the GPS is not reading.
 
 ## Where the position comes from
@@ -14,6 +16,8 @@ While a wardrive runs without a fix, the Wardrive page says so: the GPS chip on 
 
 - **Auto** (the default) uses gpsd when it runs, else finds a USB receiver by itself.
 - **gpsd** reads only gpsd (`127.0.0.1:2947`).
+- **Meshtastic GPS (port)** reads the connected node's own position over USB. See [Meshtastic GPS](Meshtastic-GPS.md)
+  for source selection, polling and port ownership; this option does not need a bridge or gpsd.
 - **USB (ttyUSB0)**, **USB (ttyACM0)** and any receiver the app sees plugged in, by its port.
 - **Quectel LG290P (port)** selects the LG290P rover profile, including the Waveshare USB module. It checks
   460800 baud first, shows receiver diagnostics, and supports optional NTRIP corrections. See [LG290P and RTK](LG290P-RTK.md).
@@ -24,6 +28,9 @@ While a wardrive runs without a fix, the Wardrive page says so: the GPS chip on 
 The path can also go straight into the engine's settings file as `"gps_source": "/dev/..."`.
 
 ## Bring your own GPS
+
+The following pseudo-terminal and gpsd bridge workflow applies to **Linux**. Windows uses the receiver's COM port
+directly through the app's supported source profiles.
 
 Any program that can write NMEA can be a GPS: a phone app, a Meshtastic node's own GPS, a receiver on another
 computer. The dependable route is **source → pty → gpsd → GPS source: gpsd**:

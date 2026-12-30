@@ -43,3 +43,36 @@ discovery and 6 GHz country diagnostics remain in place.
 The legacy `tools/sync-engine.sh` copies a flat upstream package. Use a reviewed
 selective update for this modular snapshot. A future full engine migration must preserve
 the integrations above and the existing Desktop helper patches.
+
+## 1.5.15 selective update
+
+The next review used official main at
+[`e10ce39b8490aa41be4d79c995aa529c1744f6cc`](https://github.com/valleytechsolutions/Quartermaster/commit/e10ce39b8490aa41be4d79c995aa529c1744f6cc).
+The matching release-development head `9bc1ea5c03e5a8577b4aabfac23984e411709c22`
+is its parent; it does not contain a newer unpublished application update.
+
+This update imports the scan-trigger/completion/result failure phases, bounded
+completion-event tail handling, a single bounded retry of a completed scan's
+read-only results, and result ownership checks after stop or interface reuse.
+An accepted scan trigger is never repeated by that recovery path. Independent
+internal-radio activity is explained separately from missing controlled coverage;
+expired, failed or disabled internal activity cannot retain that explanation.
+
+The helper still permits 36 client sessions and at most four simultaneous scan
+commands. Desktop's scheduler queues work for additional managed adapters.
+Desktop's country initialization command and its argument checks remain present.
+
+Compatible legacy-parser changes from
+[Desktop PR #71](https://github.com/valleytechsolutions/Quartermaster-Desktop/pull/71)
+were reviewed separately: stale dump blocks and irrelevant lines are skipped,
+the previous read contributes a bounded 25-second freshness window, observed
+age is passed to GPS placement, and an interface-down error is visible. The
+5935 MHz channel-2 and 4.9 GHz mappings are retained; the latter is also applied
+to the modular parser. These mappings describe received observations and do not
+enable frequencies prohibited by the operating system.
+
+The older proposal to run sixteen helper scans at once is superseded by the
+current bounded scheduler. Its GPS-gap interpolation is superseded by optional
+local recording without coordinates. No guessed position is admitted to a
+WiGLE row by that workflow. See [PARITY.md](PARITY.md) for the complete reviewed
+feature inventory and remaining migration work.

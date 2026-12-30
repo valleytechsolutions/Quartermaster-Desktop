@@ -61,7 +61,7 @@ MODES = (("squares", "Squares", "Tap squares to drive every street in them"),
          ("end", "End", "Tap where the drive ends"))
 # How a drive to destinations goes: (key, name, what it does). Detour and Max sweep the WDGWars squares the quickest
 # way passes through (each one it runs PASS_INSIDE_M through), a few squares at a time, then go on to the destination.
-ROUTE_STYLES = (("direct", "Direct", "The quickest way to each destination, in order"),
+ROUTE_STYLES = (("direct", "Direct", "A street route to each destination, without coverage sweeps"),
                 ("detour", "Detour", "Through every square on the way, a Quick sweep of each"),
                 ("max", "Max", "Every street of every block of each square on the way"))
 STYLE_REACH = {"detour": roads.REACH["quick"], "max": 0.0}
@@ -1062,8 +1062,8 @@ def _route_job(job, net, progress=None):
         if style != "direct":
             keys = [k for k in squares_along(leg[0] if leg else [a, b]) if k not in done]
             if len(done) + len(keys) > TRIP_SQUARES_MOST:
-                return {"ok": False, "why": "That trip runs through more than %d squares. Add a destination part "
-                        "way, or use Direct." % TRIP_SQUARES_MOST}
+                return {"ok": False, "why": "That trip runs through more than %d squares. Create separate plans "
+                        "or use Direct." % TRIP_SQUARES_MOST}
             here = a
             for i in range(0, len(keys), CHUNK):
                 chunk = keys[i:i + CHUNK]
@@ -2139,7 +2139,7 @@ class PlanPage(Page):
             self.headline.setText("Nothing planned yet")
             if self._routing():
                 text = ("Tap the map to drop a destination, as many as you like, in order; tap one again to take "
-                        "it out. Direct goes the quickest way; Detour and Max also sweep the squares on the way.")
+                        "it out. Direct follows a street route; Detour and Max also sweep the squares on the way.")
             elif self.mode in ("squares", "territory"):
                 text = ("Tap one or more squares on the map. Their streets are planned into one drive, as much "
                         "of each square as you choose below.")
@@ -2177,7 +2177,7 @@ class PlanPage(Page):
             style = facts.get("style") or "direct"
             n = facts.get("legs", 0)
             lines.append("%s to %d destination%s" % (
-                {"direct": "The quickest way", "detour": "Detour", "max": "Max"}.get(style, "A drive"), n,
+                {"direct": "Direct route", "detour": "Detour", "max": "Max"}.get(style, "A drive"), n,
                 "" if n == 1 else "s"))
             if facts.get("swept"):
                 k = len(facts["swept"])
@@ -2185,7 +2185,7 @@ class PlanPage(Page):
                     k, "" if k == 1 else "s", facts.get("streets", 0), fmt_distance(facts.get("street_m", 0), miles)))
                 lines.append(self._reach_line(dict(facts, reach=STYLE_REACH.get(style, 0.0)), miles))
             elif style != "direct":
-                lines.append("No streets were found in the squares on the way: it goes the quickest way.")
+                lines.append("No streets were found in the squares on the way: it follows the direct route.")
             if facts.get("straight"):
                 lines.append("%d of %d legs are straight lines: there is no street map there." % (
                     facts["straight"], facts["legs"]))

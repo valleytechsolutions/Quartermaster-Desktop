@@ -18,3 +18,14 @@ def isolate(root):
     os.environ["QMDESK_OFFLINE"] = "1"
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
+
+def load_fonts():
+    """Offscreen Qt on Windows has no native font database; register the bundled licensed faces."""
+    from PySide6.QtGui import QFontDatabase
+    folder = Path(__file__).resolve().parents[1] / "engine" / "quartermaster" / "assets" / "fonts"
+    for path in sorted(folder.iterdir()):
+        if path.suffix.lower() in (".otf", ".ttf"):
+            QFontDatabase.addApplicationFont(str(path))
+    if "Inter" not in QFontDatabase.families():
+        raise RuntimeError("Documentation renderer needs the bundled Inter fonts")
+

@@ -36,6 +36,21 @@ each folder once per refresh and reuses the header and row checks for up to 4,09
 files. Recording, newly added, replaced and deleted files are checked on the next refresh. The list, upload bar
 and header use the same results. Sending still checks the files independently.
 
+## Local observations without GPS
+
+Enable **Settings > Logging > Record without GPS** to keep an optional local summary, or a summary plus
+unlocated Wi-Fi/Bluetooth rows. Local-only drives appear as **Local Wi-Fi + BT**. Open them in the device tables;
+their missing positions stay absent from maps. Active recordings cannot be deleted.
+
+| Companion file | Purpose |
+| --- | --- |
+| `.summary.csv` | Local per-device summary, including unlocated observation counts. |
+| `.nofix.csv` / `.nofix-N.csv` | Optional local rows recorded without usable coordinates. |
+
+These companions have **no upload destinations**, including when selected explicitly. A real fix acquired during
+the same drive starts the normal positioned WiGLE recording with the same basename. Local observations are not
+retroactively assigned coordinates. See [Recording and GPS settings](Settings.md#recording-and-gps).
+
 ## Import logs from other devices
 
 **Import…** (on a portrait screen, under **More**) brings wardrive logs made somewhere else into your own log

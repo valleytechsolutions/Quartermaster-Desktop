@@ -1,6 +1,6 @@
 # Wardrive
 
-![Wardrive](screenshots/wardrive.png)
+![Wardrive with synthetic demo data](media/wardrive-tour.png)
 
 Press **Start wardrive** and every Wi-Fi network and Bluetooth device you pass is logged in WiGLE format with where
 you heard it.

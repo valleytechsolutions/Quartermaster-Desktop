@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 
-from demo_environment import isolate
+from demo_environment import isolate, load_fonts
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
@@ -40,13 +40,15 @@ def render(work, output):
 
     output.mkdir(parents=True, exist_ok=True)
     app = QApplication([])
+    load_fonts()
+    theme.load_fonts()
     qtgc.install()
     app.setFont(theme.ui_font(10))
     app.setStyleSheet(theme.STYLE)
     cfg = config.load(os.devnull)
     cfg.update(drive_alert_tones=False, recon_sound=False, auto_upload=False)
     ctl = Controller(cfg=cfg, root=work / "drive", demo=True)
-    ctl.prefs.update(voice=False, drive_summary=False, sky_online=False, sky_types_auto=False)
+    ctl.prefs.update(voice=False, drive_summary=False, sky_online=False, sky_types_auto=False, sidebar="wide")
     window = MainWindow(ctl, splash=False)
     window.resize(1280, 800)
     window.show()

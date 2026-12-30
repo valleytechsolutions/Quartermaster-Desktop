@@ -1090,7 +1090,7 @@ class Wardrive:
         """Whether what is heard counts: not before the drive's first usable fix."""
         if self.waiting:
             self._position()
-        return not self.waiting or self.log_without_fix != "off"
+        return not self.waiting
 
     def _placed(self, record, now, fix):
         """When and where a node heard what it reports "lag" seconds late: the fix nearest that moment, its accuracy

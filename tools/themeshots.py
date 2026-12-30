@@ -39,7 +39,7 @@ def leaks(image, theme_name):
 
 
 def one(out, sizes):
-    from demo_environment import isolate
+    from demo_environment import isolate, load_fonts
     work = Path(tempfile.mkdtemp(prefix="qmdesk-themes-"))
     isolate(work)
     sys.path[:0] = [str(HERE), str(HERE / "tests")]
@@ -58,6 +58,8 @@ def one(out, sizes):
     folder = Path(out) / name
     folder.mkdir(parents=True, exist_ok=True)
     app = QApplication([])
+    load_fonts()
+    theme.load_fonts()
     app.setFont(theme.ui_font(10))
     app.setStyleSheet(theme.STYLE)
     app.setPalette(theme.qt_palette())

@@ -12,7 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from demo_environment import isolate
+from demo_environment import isolate, load_fonts
 
 # These paths must be replaced before any app module resolves its defaults.
 _SANDBOX = tempfile.TemporaryDirectory(prefix="qmdesk-shots-")
@@ -42,6 +42,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     work = Path(_SANDBOX.name)
     app = QApplication([])
+    load_fonts()
+    theme.load_fonts()
     app.setFont(theme.ui_font(10))
     app.setStyleSheet(theme.STYLE)
 

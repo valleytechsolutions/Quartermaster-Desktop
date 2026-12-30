@@ -95,6 +95,14 @@ def test_default_off_still_waits_for_fix_and_writes_no_local_files(drive_factory
     assert config.DEFAULTS["log_without_fix"] == "off"
 
 
+def test_local_wifi_bluetooth_mode_keeps_other_feeds_first_fix_gate(drive_factory):
+    subject, gps, _ = drive_factory()
+    subject._wifi_sink([NET], {})
+    assert subject.local_rows == 1 and not subject._counting()
+    gps.fix = FIX
+    assert subject._counting()
+
+
 @pytest.mark.parametrize("mode", ["summary", "rows"])
 def test_first_real_fix_keeps_local_records_and_earns_only_real_positioned_rows(drive_factory, mode):
     subject, gps, clock = drive_factory(mode)

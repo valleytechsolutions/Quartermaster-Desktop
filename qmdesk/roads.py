@@ -393,13 +393,15 @@ MAX_STREETS_M = 900000.0 # far more street than one drive: pick fewer squares
 # A street is still to drive when a point of the plan not yet driven is this close to it. Under plans.COVERED_M (a
 # plan point is driven once the car passes within 40 m), so a street driven past a point leaves no point this close.
 TODO_NEAR_M = 30.0
-# How much of a square a drive takes: every street, or only enough streets that no street of the area is further than
-# this from the drive (a car's Wi-Fi reaches about 100 m down a side street, so skipping one that close loses little).
+# How much of a square a drive takes: every street, or enough streets to put the remaining streets within this
+# geometric distance of the drive. This spacing does not predict radio reception.
 # (key, reach in metres, name, what it means)
 COVERAGES = (("quick", 250.0, "Quick", "A fast pass: no street left more than about 250 m from the drive"),
-             ("thorough", 100.0, "Thorough", "Skips dead ends and side streets already in Wi-Fi range (about 100 m)"),
+             ("thorough", 100.0, "Thorough", "Skips side streets within about 100 m of the drive (geometric distance)"),
              ("complete", 0.0, "Complete", "Every street of every block: the whole square"))
 REACH = {key: metres for key, metres, _n, _w in COVERAGES}
+UNAVAILABLE_ROUTE = ("A connected route could not be found using the mapped one-way directions. "
+                     "Move the start or end pin, choose Finish anywhere, or select a smaller area.")
 
 
 def square_key(lat, lon, size=SQUARE):
@@ -503,6 +505,7 @@ class Coverage:
         self.edges = []
         self.inc = {}
         self.missed = []          # streets of the area no legal drive reaches
+        self.error = None
 
     # The planning graph
     def _region(self):
@@ -683,24 +686,47 @@ class Coverage:
         all_m = sum(self.edges[i].metres for i in required)
         if self.reach > 0:
             required = self._thin(required)
-        if s is None or s not in self.inc:
+        if s is not None and s not in self.inc:
+            self.error = UNAVAILABLE_ROUTE
+            return None
+        if s is None:
             c = self.area.center()
             ends = {self.edges[i].u for i in required} | {self.edges[i].v for i in required}
             s = min(ends, key=lambda n: distance_m(g.nodes[n], c))
         if self.finish == "start":
             t = s
         if t is not None and t not in self.inc:
-            t = None
+            self.error = UNAVAILABLE_ROUTE
+            return None
         mult = {i: 1 for i in required}
         self._connect(mult, s, t)
         self._pair(mult, s, t)
         steps = self._euler(mult, s)
         steps = self._legal(steps, s)
+        if steps is None:
+            self.error = UNAVAILABLE_ROUTE
+            return None
         steps = self._catch_up(steps, s, set(required))
-        ids = [s if not steps else (self.edges[steps[0][0]].u if steps[0][1] else self.edges[steps[0][0]].v)]
+        # Pairing is an undirected heuristic. Its output must still reach the requested finish using allowed
+        # directions; an unmatched junction must never silently turn a return trip into an open drive.
+        last = self.edges[steps[-1][0]] if steps else None
+        here = (last.v if steps[-1][1] else last.u) if last is not None else s
+        if t is not None and here != t:
+            tail = self._path(here, t, directed=True)
+            if tail is None:
+                self.error = UNAVAILABLE_ROUTE
+                return None
+            steps += tail
+        ids = [s]
         for eid, fwd in steps:
             chain = self.edges[eid].ids if fwd else self.edges[eid].ids[::-1]
+            if chain[0] != ids[-1]:
+                self.error = UNAVAILABLE_ROUTE
+                return None
             ids += chain[1:]
+        if any(v not in g.adj[u] or not g.adj[u][v][3] for u, v in zip(ids, ids[1:])):
+            self.error = UNAVAILABLE_ROUTE
+            return None
         need = sum(self.edges[i].metres for i in required)
         return {"ids": ids, "street_m": need, "streets": len(required), "missed": len(self.missed),
                 "per_square": self._per_square(required), "area_m": all_m, "reach": self.reach}
@@ -903,7 +929,7 @@ class Coverage:
             free.discard(u)
             free.discard(v)
             self._add(mult, steps)
-        # What is left could not be paired within reach: the drive still covers every street, with a few hops.
+        # Anything left could not be paired within reach. _legal must bridge any resulting gaps or reject the tour.
 
     def _euler(self, mult, s):
         """One drive using each street as many times as mult says, starting at s (Hierholzer). At each junction:
@@ -940,14 +966,17 @@ class Coverage:
 
     def _legal(self, steps, s):
         """A one-way street the tour would drive the wrong way is swapped for the legal way around it. Any gap
-        (junctions that could not be paired within reach) is bridged the same way."""
+        (junctions that could not be paired within reach) is bridged the same way. None means no allowed connection
+        exists for this tour; an undirected fallback would draw an impossible drive."""
         out = []
         here = s
         for eid, fwd in steps:
             e = self.edges[eid]
             begin = e.u if fwd else e.v
             if begin != here:
-                gap = self._path(here, begin, directed=True) or self._path(here, begin, directed=False) or []
+                gap = self._path(here, begin, directed=True)
+                if gap is None:
+                    return None
                 out += gap
             here = e.v if fwd else e.u
             if e.fwd if fwd else e.bwd:
@@ -956,8 +985,7 @@ class Coverage:
             a, b = (e.u, e.v) if fwd else (e.v, e.u)
             around = self._path(a, b, directed=True, avoid=eid)
             if around is None:
-                out.append((eid, fwd))       # no other way: said as it is (rare: a one-way street with no way back)
-                continue
+                return None
             out += around
         return out
 
@@ -1001,6 +1029,8 @@ def cover_area(graph, area, start=None, end=None, finish="end", todo=None, reach
         tour = Coverage(graph, area, start, end, finish, todo, reach)
         result = tour.plan()
     if result is None:
+        if tour.error is not None:
+            return None, tour.error
         if todo is not None:
             return None, "No street of the plan is left to drive here."
         return None, "No streets were found in that area on the map."
@@ -1128,8 +1158,10 @@ class RoadNetwork:
 
         far_start = start if away(start) else None
         far_end = end if away(end) and finish == "end" else None
+        if finish == "start" and far_start is not None:
+            far_end = far_start
         tour_start = start if far_start is None else self._edge_point(area, start)
-        tour_end = end if far_end is None else self._edge_point(area, end)
+        tour_end = end if far_end is None else self._edge_point(area, far_end)
         ids, facts = cover_area(g, area, tour_start, tour_end, finish, todo, reach)
         if ids is None:
             return None, None, None, facts
@@ -1137,12 +1169,16 @@ class RoadNetwork:
             return None, None, None, "That is far too much street for one drive: pick fewer squares."
         if far_start is not None:
             lead = self._join(far_start, g.nodes[ids[0]])
-            if lead:
-                ids = lead[:-1] + ids
+            if not lead or lead[-1] != ids[0]:
+                return None, None, None, ("No allowed street route connects the start pin to this area. "
+                                          "Move the start pin closer or choose another approach.")
+            ids = lead[:-1] + ids
         if far_end is not None:
             tail = self._join(g.nodes[ids[-1]], far_end)
-            if tail:
-                ids = ids + tail[1:]
+            if not tail or tail[0] != ids[-1]:
+                return None, None, None, ("No allowed street route connects this area to the finish pin. "
+                                          "Move the finish pin or choose Finish anywhere.")
+            ids = ids + tail[1:]
         points, names, junctions = g.leg(ids)
         facts = dict(facts)
         facts["failed_tiles"] = self.failed

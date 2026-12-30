@@ -3,7 +3,7 @@
 The user guide for Quartermaster Desktop on Windows and Linux: installation, first drives, hardware, maps,
 planning, reports and troubleshooting. Pages here are maintained in the repository's `docs/` folder.
 
-![The Wardrive page](screenshots/wardrive.png)
+![The Wardrive page with synthetic demo data](media/wardrive-tour.png)
 
 ## Start here
 

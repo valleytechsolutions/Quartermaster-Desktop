@@ -248,7 +248,7 @@ def test_route_mode_on_the_plan_page(app, tmp_path, town):
         page._tap(*east(stray, 5))                # tapped again: taken out
         assert page.stops == [b, c]
         wait_plan(app, page)
-        assert "The quickest way to 2 destinations" in page.facts.text() and not page.map.squares
+        assert "Direct route to 2 destinations" in page.facts.text() and not page.map.squares
         page.style_buttons["max"].click()
         assert ctl.prefs["plan_route"] == "max" and page.route_style == "max"
         wait_plan(app, page)

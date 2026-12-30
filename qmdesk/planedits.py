@@ -43,6 +43,7 @@ class PlanEdits(QObject):
     def capture(self):
         p = self.page
         return dict(name=p.name.text(), mode=p.mode, finish=p.finish.currentData(), sweep=p.sweep.currentData(),
+                    coverage=p.coverage, route_style=p.route_style,
                     squares=list(p.squares), start=p.start, end=p.end, stops=list(p.stops),
                     rest_of=p.rest_of or "", corridor=p.corridor, labels=dict(self.labels),
                     notes=self.panel.notes.toPlainText(),
@@ -230,7 +231,8 @@ class PlanEdits(QObject):
         self._group = None
         try:
             # Editing a title or a note must not reload the trip or restart the planner.
-            geometry = ("mode", "finish", "sweep", "squares", "start", "end", "stops", "rest_of", "corridor", "source")
+            geometry = ("mode", "finish", "sweep", "squares", "start", "end", "stops", "rest_of", "corridor", "source",
+                        "coverage", "route_style")
             changed = any(state[key] != self.current[key] for key in geometry)
             if changed and state["source"]:
                 if not p._open_path(self.file.parent / state["source"]):
@@ -250,6 +252,8 @@ class PlanEdits(QObject):
                 p.rest_of, p.corridor = state["rest_of"] or None, state["corridor"]
                 p.todo = todo
             p.name.setText(state["name"])
+            p._set_choice(p.cover_buttons, state["coverage"], p._coverage_changed)
+            p._set_choice(p.style_buttons, state["route_style"], p._style_changed)
             for choice, field in ((p.finish, "finish"), (p.sweep, "sweep")):
                 choice.blockSignals(True)
                 choice.setCurrentIndex(choice.findData(state[field]))

@@ -48,6 +48,7 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             # directions spoken aloud, and the plan being driven, so its directions come back after a restart.
             "plan_finish": "start",     # "start" (back where it began), "end" (the end pin) or "anywhere"
             "plan_sweep": 400,          # metres either side of the line between the pins, with no squares picked
+            "plan_coverage": "complete", "plan_route": "direct",
             "voice": True, "guiding": "",
             "wars_ground_alerts": True,
             # ADS-B and the RTL-SDR tools (sdrpage.py): the tab last open, the settings every tool shares, and

@@ -62,6 +62,11 @@ def load_draft(path):
     if data.get("version") != 1 or not isinstance(data.get("edit"), dict):
         raise ValueError("Unknown draft format")
     state = data["edit"]
+    for key, default, choices in (("coverage", "complete", ("quick", "thorough", "complete")),
+                                  ("route_style", "direct", ("direct", "detour", "max"))):
+        state.setdefault(key, default)
+        if state[key] not in choices:
+            raise ValueError("Invalid draft route option")
     for key in ("name", "mode", "finish", "source", "notes", "rest_of"):
         if not isinstance(state.get(key), str):
             raise ValueError("Invalid draft field")

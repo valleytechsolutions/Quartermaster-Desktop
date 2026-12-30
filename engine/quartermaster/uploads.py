@@ -19,7 +19,7 @@ import time
 import urllib.parse
 import uuid
 
-from . import __version__, accounts as keys, adsb, faults, mesh, wigle
+from . import __version__, accounts as keys, adsb, faults, mesh, unlocated, wigle
 
 ENDPOINTS = {"wigle": "https://api.wigle.net", "wdgwars": "https://wdgwars.pl", "wardrift": "https://wardrift.net"}
 SERVICES = tuple(ENDPOINTS)
@@ -84,6 +84,8 @@ def _request(method, url, headers, parts=(), timeout=60, agent=USER_AGENT):
 
 def sites(name):
     """The sites a file is for: aircraft and mesh files are not for WiGLE."""
+    if unlocated.is_local(name):
+        return ()
     return AIRCRAFT_SERVICES if adsb.is_aircraft(name) or mesh.is_mesh(name) else SERVICES
 
 

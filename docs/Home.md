@@ -1,15 +1,21 @@
 # Quartermaster Desktop wiki
 
-Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles, on the Quartermaster engine.
+The user guide for Quartermaster Desktop on Windows and Linux: installation, first drives, hardware, maps,
+planning, reports and troubleshooting. Pages here are maintained in the repository's `docs/` folder.
 
 ![The Wardrive page](screenshots/wardrive.png)
 
 ## Start here
 
-1. [Install](Install.md): one line on Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS, Armbian, Fedora and Arch (Omarchy), and the
-   [Hackberry app](HackberryPi.md) for the HackberryPi CM5 and the [uConsole app](uConsole.md) for the
-   ClockworkPi uConsole, both in the [handheld edition](Handheld.md).
+1. [Install](Install.md): the Windows ZIP or Linux installer, supported hardware, updates and data locations.
 2. [Getting started](Getting-started.md): what hardware you need and your first drive.
+3. [GPS](GPS.md): source selection, fix status and recording during interruptions.
+4. [LG290P and RTK](LG290P-RTK.md): ordinary GNSS, optional corrections and receiver diagnostics.
+5. [Shared USB scanning](Shared-USB-scanning.md): adapter allocation, adaptive wardriving and overlap limits.
+
+For new Hackberry, uConsole and TypixDeck handheld work, use
+[Quartermaster Lite](https://github.com/valleytechsolutions/quartermaster-lite). Desktop retains its existing
+[handheld mode](Handheld.md), [Hackberry installer](HackberryPi.md) and [uConsole installer](uConsole.md).
 
 ## Using the app
 
@@ -28,7 +34,7 @@ Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles, 
 | [Analyze](Analyze.md) | After a drive: the route, security, most seen networks, vendors and every alert on the map, and a report to share. |
 | [Sightings](Sightings.md) | Every alert from every drive on one map: where the Flock and Ring cameras, ALPR, skimmers and trackers are, and how often you pass them. |
 | [Offline maps](Offline-maps.md) | Download the streets of an area so the maps work with no connection. |
-| [Logs and uploads](Logs-and-uploads.md) | Every log, the log analyzer (Wi-Fi, Bluetooth, LoRa, aircraft and alerts), and uploads., and exports to KML, GPX and GeoJSON. |
+| [Logs and uploads](Logs-and-uploads.md) | Recording library, local observations, uploads and exports to KML, GPX and GeoJSON. |
 | [Stats](Stats.md) | Your own numbers, ranks and growth on WiGLE, WDGWars and Wardrift. |
 | [Settings](Settings.md) | Every Quartermaster setting, the Maximum coverage profile and the map source. |
 | [Screen rotation](Screen-rotation.md) | Turn the screen any way up, or let a convertible turn it by itself; every page fits portrait too. |
@@ -39,3 +45,5 @@ Wardriving and counter-surveillance for Linux laptops, cyberdecks and consoles, 
 - [Troubleshooting](Troubleshooting.md)
 - [Keyboard shortcuts](Getting-started.md#keyboard)
 - [Development](Development.md): tests, screenshots and taking a newer engine.
+- [Contributing](../CONTRIBUTING.md): useful bug reports and changes to the app.
+- [Release notes](https://github.com/valleytechsolutions/Quartermaster-Desktop/releases)

@@ -125,6 +125,20 @@ def test_owned_scan_error_categories_count_after_worker_closes_and_only_once(mak
     assert record.failures == 2 and record.attempts == 1
 
 
+@pytest.mark.parametrize("phase", ["scan-trigger", "scan-completion", "scan-results"])
+def test_stage_specific_timeouts_keep_existing_recovery_budget(make, phase):
+    test = make()
+    fail(test, failure={"phase": phase, "category": "timeout"})
+    record = test.subject.stalls[radio(1)["radio_id"]]
+    assert record.failures == 1 and record.last_failure_phase == phase
+    assert test.subject.status["usb_stall_recovery"][0]["last_failure_phase"] == phase
+    retry(test)
+    fail(test, failure={"phase": phase, "category": "timeout"})
+    retry(test)
+    _, _, record = recovered(test)
+    assert record.failures == 2 and record.attempts == 1
+
+
 def test_real_proxy_worker_aborts_twice_then_recovers_and_verifies_new_scan(make):
     test = make()
     workers, helpers = [], []

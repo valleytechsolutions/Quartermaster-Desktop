@@ -82,6 +82,10 @@ SECTIONS = [
          "USB adapter. Add it from a node search on the Biscuit."),
     ]),
     ("LOGGING", [
+        ("log_without_fix", "Record without GPS", [("off", "Off"), ("summary", "Summary only"),
+                                                   ("rows", "Summary + local rows")],
+         "Keep Wi-Fi and Bluetooth observations locally when GPS is unavailable. Local rows contain no position "
+         "and are never uploaded. Normal positioned recording starts when a usable fix arrives."),
         ("log_rows", "Rows per device", [("extremes", "Closest + furthest"), ("track", "Full track")],
          "Closest + furthest keeps two rows per device in a log. Full track adds rows as you move."),
         ("rssi_step", "Log when signal changes", [(2, "2 dB"), (4, "4 dB"), (6, "6 dB"), (10, "10 dB")],
@@ -177,8 +181,8 @@ def gps_port(value):
     """Whether value is a device path the GPS may be pointed at."""
     if not isinstance(value, str) or len(value) > 200:
         return False
-    if value.startswith("meshtastic:"):
-        value = value[len("meshtastic:"):]
+    if value.startswith(("meshtastic:", "lg290p:")):
+        value = value.split(":", 1)[1]
         if os.name == "nt":
             from .hardware import COM_PORT
             return bool(COM_PORT.fullmatch(value))
@@ -277,8 +281,9 @@ def load(path=PATH):
     if os.name == "nt":
         from .hardware import COM_PORT
         source = data.get("gps_source")
-        if isinstance(source, str) and source.startswith("meshtastic:") and gps_port(source):
-            cfg["gps_source"] = "meshtastic:" + source[len("meshtastic:"):].upper()
+        if isinstance(source, str) and source.startswith(("meshtastic:", "lg290p:")) and gps_port(source):
+            prefix, path = source.split(":", 1)
+            cfg["gps_source"] = prefix + ":" + path.upper()
         elif isinstance(source, str) and COM_PORT.fullmatch(source):
             cfg["gps_source"] = source.upper()
         elif cfg["gps_source"].startswith("/dev/"):

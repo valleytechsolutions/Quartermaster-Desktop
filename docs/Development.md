@@ -56,6 +56,17 @@ QT_QPA_PLATFORM=offscreen python3 tools/screenshots.py
 
 Takes every page from the simulated drive into `docs/screenshots`, with a made-up town drawn by the offline map renderer.
 
+`python tools/render-tour.py` produces silent animated GIFs and static PNG alternatives in `docs/media`.
+Both renderers isolate configuration, accounts, data and caches before importing the app. Use synthetic fixtures
+for published media, and inspect the finished images before committing them.
+
+## Wiki publishing
+
+`docs/` is the source for the GitHub wiki. Run `python tools/prepare-wiki.py PATH_TO_WIKI_CHECKOUT` to prepare its
+pages; the script translates repository-relative links and uses repository-hosted images. Review the diff, then
+commit and push the separate wiki checkout with the usual maintainer credentials. This command does not publish
+anything itself. Initialize the wiki Home page in GitHub before its first clone if GitHub reports it is missing.
+
 ## A newer engine
 
 Managed scanning has a selective update from the 1.5.14 development branch. Read

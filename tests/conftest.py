@@ -9,9 +9,12 @@ os.environ.setdefault("QMDESK_OFFLINE", "1")
 # found through these, when the modules are first loaded, so they are pointed at an empty folder before that.
 _SETTINGS = tempfile.mkdtemp(prefix="qmdesk-tests-")
 os.environ["QUARTERMASTER_CONFIG"] = os.path.join(_SETTINGS, "quartermaster", "config.json")
+os.environ["QUARTERMASTER_ACCOUNTS"] = os.path.join(_SETTINGS, "quartermaster", "accounts.json")
 os.environ["XDG_CONFIG_HOME"] = _SETTINGS
 os.environ["APPDATA"] = _SETTINGS
 os.environ["LOCALAPPDATA"] = _SETTINGS
+os.environ["XDG_DATA_HOME"] = _SETTINGS
+os.environ["XDG_CACHE_HOME"] = _SETTINGS
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import qmdesk  # noqa: E402  puts the engine on the path
 
@@ -20,9 +23,10 @@ assert qmdesk.__version__
 
 def _settings_are_not_the_users():
     """Checked here, whichever test file is run."""
-    from quartermaster import config
+    from quartermaster import accounts, config
     from qmdesk import prefs
     assert str(config.PATH).startswith(_SETTINGS) and str(prefs.PATH).startswith(_SETTINGS)
+    assert str(accounts.PATH).startswith(_SETTINGS)
 
 
 _settings_are_not_the_users()

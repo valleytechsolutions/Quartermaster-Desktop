@@ -66,6 +66,12 @@ def failure_record(exc, phase):
         category = "io"
     else:
         category = "unknown"
+    if phase == "scan" and category == "timeout":
+        # Exact helper-owned messages distinguish bounded stages without
+        # persisting command text, device identities or raw exception output.
+        phase = {"exclusive scan trigger timed out": "scan-trigger",
+                 "exclusive scan completion timed out": "scan-completion",
+                 "exclusive scan results timed out": "scan-results"}.get(message, phase)
     return {"phase": phase if phase in FAILURE_PHASES else "request", "category": category}
 
 

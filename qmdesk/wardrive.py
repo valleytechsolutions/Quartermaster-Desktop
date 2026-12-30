@@ -966,11 +966,18 @@ class WardrivePage(Page):
             self._nofix_told = True
             win = self.window()
             if hasattr(win, "toast"):
-                win.toast("No GPS fix: this drive is not logging anything. See the Hardware page.", theme.RED)
+                local = getattr(getattr(self.ctl, "drive", None), "log_without_fix", "off")
+                words = "No GPS fix: observations are saved locally without positions." if local != "off" else \
+                    "No GPS fix: this drive is not logging anything. See the Hardware page."
+                win.toast(words, theme.AMBER if local != "off" else theme.RED)
 
     def _nofix_words(self, now):
         if self._nofix_since is None or now - self._nofix_since < NOFIX_WARN:
             return ""
+        local = getattr(getattr(self.ctl, "drive", None), "log_without_fix", "off")
+        if local != "off":
+            return "No GPS fix for %s  ·  saving locally without positions  ·  local records are not uploaded" % fmt_time(
+                now - self._nofix_since)
         return "No GPS fix for %s  ·  nothing is being logged  ·  Hardware page shows why" % fmt_time(
             now - self._nofix_since)
 
@@ -1040,7 +1047,10 @@ class WardrivePage(Page):
         elif bt_on:
             lines.append("Bluetooth  ·  %s" % ", ".join("%s %s" % (a["name"], "LE + classic" if a.get("classic")
                                                                      else "LE") for a in adapters))
-        if st.get("waiting_for_fix") and st.get("skipped_no_fix"):
+        if st.get("log_without_fix", "off") != "off":
+            lines.append("Local recording enabled · %s" % ("summary + %s local rows" % format(st.get("local_rows", 0), ",")
+                         if st["log_without_fix"] == "rows" else "summary only"))
+        elif st.get("waiting_for_fix") and st.get("skipped_no_fix"):
             lines.append("{:,} sightings heard; counting starts at the GPS fix".format(st["skipped_no_fix"]))
             trouble = True
         nofix = self._nofix_words(self._clock())
@@ -1061,8 +1071,13 @@ class WardrivePage(Page):
             if sharing_state not in ("independent", "incompatible"):
                 trouble = True
         if sharing.get("uncovered_channels"):
-            lines.append("%d channels currently uncovered" % sharing["uncovered_channels"])
-            trouble = True
+            independent = sharing.get("uncovered_independent_channels", 0)
+            unserved = sharing.get("uncovered_unserved_channels", sharing["uncovered_channels"])
+            if independent:
+                lines.append("%d channels outside USB shares have recent independent Wi-Fi coverage" % independent)
+            if unserved:
+                lines.append("%d channels currently have no confirmed coverage" % unserved)
+                trouble = True
         if trouble:
             text = "\n".join(lines)
         else:
@@ -1707,6 +1722,11 @@ class WardrivePage(Page):
         if fix.get("valid"):
             self.gps_chip.hide()
             self.map.set_position(fix["latitude"], fix["longitude"], ctl.heading())
+        elif running and st.get("log_without_fix", "off") != "off":
+            self.gps_chip.set("No GPS fix · recording locally", "warn")
+            self.gps_chip.setToolTip("Wi-Fi and Bluetooth are saved without positions. Local records never upload. "
+                                     "Positioned recording starts when GPS has a usable fix.")
+            self.gps_chip.show()
         elif running and self._nofix_since is not None and self._clock() - self._nofix_since >= NOFIX_WARN:
             self.gps_chip.set("No GPS fix · not logging", "bad")
             self.gps_chip.setToolTip("Wi-Fi and Bluetooth are heard but not written to the log until the GPS has "

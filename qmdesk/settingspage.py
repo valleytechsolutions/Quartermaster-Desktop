@@ -56,6 +56,7 @@ def choices_for(key, choices, gps_ports=(), source="auto"):
             choices = [(v, n) for v, n in choices if not str(v).startswith("/dev/")]
             choices.extend((p["path"], p["path"]) for p in gps_ports)
             choices.extend(("meshtastic:" + p["path"], "Meshtastic GPS (%s)" % p["path"]) for p in gps_ports)
+            choices.extend(("lg290p:" + p["path"], "Quectel LG290P (%s)" % p["path"]) for p in gps_ports)
             if isinstance(source, str) and hardware.COM_PORT.fullmatch(source) and all(v != source for v, _ in choices):
                 choices.append((source, source + " (disconnected)"))
             if config.gps_port(source) and all(v != source for v, _ in choices):
@@ -68,6 +69,8 @@ def choices_for(key, choices, gps_ports=(), source="auto"):
                 found.append((path, "%s (%s)" % (port.get("label") or "Serial", path.rsplit("/", 1)[-1])))
             if config.gps_port(path) and all(v != "meshtastic:" + path for v, _ in found):
                 found.append(("meshtastic:" + path, "Meshtastic GPS (%s)" % path.rsplit("/", 1)[-1]))
+            if config.gps_port(path) and all(v != "lg290p:" + path for v, _ in found):
+                found.append(("lg290p:" + path, "Quectel LG290P (%s)" % path.rsplit("/", 1)[-1]))
         if config.gps_port(source) and all(v != source for v, _ in found):
             found.append((source, source))
         found.append((OTHER_PORT, "Other port..."))
@@ -499,6 +502,13 @@ class SettingsPage(Page):
                     bl.addWidget(w, row, 2)
                 self.rows[key] = row
                 row += 1
+            if section == "GPS":
+                from . import rtksettings
+                bl.addWidget(label("RTK corrections", None, 10.5, QFont.Weight.DemiBold), row, 0)
+                bl.addWidget(label("LG290P rover corrections from an NTRIP service. Standalone GPS works without "
+                                   "a service; RTK float and fixed status appear on Hardware.", "help", 9, wrap=True), row, 1)
+                self.rtk_button = button("Configure", None, lambda: rtksettings.show(self.ctl, self))
+                bl.addWidget(self.rtk_button, row, 2)
             lay.addWidget(box)
         # API keys, last: what used to be the Uploads page. Saved keys are locked behind Test, Change and Remove.
         from .pages import ApiKeysCard

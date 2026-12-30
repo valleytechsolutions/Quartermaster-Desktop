@@ -405,6 +405,17 @@ class ScanCompletion:
         finally:
             self.sock.settimeout(1.0)
 
+    def _terminal(self, data, ifindex):
+        for kind, _, body in self.messages(data):
+            if kind in (NLMSG_ERROR, 4):
+                raise OSError(errno.ENOBUFS, "scan event stream failed")
+            if kind != self.family or len(body) < 4 or body[0] not in (34, 35):
+                continue  # NL80211_CMD_NEW_SCAN_RESULTS, NL80211_CMD_SCAN_ABORTED
+            index = dict(self.attributes(body[4:])).get(NL80211_ATTR_IFINDEX, b"")
+            if len(index) == 4 and struct.unpack("I", index)[0] == ifindex:
+                return body[0] == 34
+        return None
+
     def wait(self, ifindex, seconds):
         until = self.clock() + seconds
         while self.clock() < until:
@@ -413,14 +424,26 @@ class ScanCompletion:
                 data = self._receive()
             except socket.timeout:
                 continue
-            for kind, _, body in self.messages(data):
-                if kind in (NLMSG_ERROR, 4):
-                    raise OSError(errno.ENOBUFS, "scan event stream failed")
-                if kind != self.family or len(body) < 4 or body[0] not in (34, 35):
-                    continue  # NL80211_CMD_NEW_SCAN_RESULTS, NL80211_CMD_SCAN_ABORTED
-                index = dict(self.attributes(body[4:])).get(NL80211_ATTR_IFINDEX, b"")
-                if len(index) == 4 and struct.unpack("I", index)[0] == ifindex:
-                    return body[0] == 34
+            terminal = self._terminal(data, ifindex)
+            if terminal is not None:
+                return terminal
+        # Paging or scheduling can resume this thread after the deadline even
+        # though the real completion is already queued. Inspect only a bounded
+        # nonblocking tail; never replace missing kernel evidence with a dump.
+        self.sock.settimeout(0.0)
+        tail_until = self.clock() + 0.01
+        try:
+            for index in range(32):
+                if index and self.clock() >= tail_until:
+                    break
+                try:
+                    terminal = self._terminal(self._receive(), ifindex)
+                except (BlockingIOError, socket.timeout):
+                    break
+                if terminal is not None:
+                    return terminal
+        finally:
+            self.sock.settimeout(1.0)
         raise OSError(errno.ETIMEDOUT, "scan completion timed out")
 
     def close(self):
@@ -895,6 +918,68 @@ class Session:
         iface = self._external(iface)
         return self._scan(iface, freqs)
 
+    def _scan_result_owner(self, iface, entry):
+        """Fence read-only scan results against shutdown and interface reuse."""
+        with self.helper.lock:
+            if self.closed or self.stopping.is_set():
+                raise Refused("exclusive scan is stopping")
+            identity = entry["identity"]
+            if (self.exclusives.get(iface) is not entry or
+                    self.helper.exclusive.get(identity["phy"]) is not entry):
+                raise Refused("exclusive scan ownership changed")
+        current = self.system.scan_identity(iface)
+        if any(current[k] != identity[k] for k in ("phy", "mac", "ifindex")):
+            raise Refused("exclusive scan adapter identity changed")
+
+    def _exclusive_scan_result(self, iface, words, entry):
+        """One trigger and one bounded completion/result budget for this lease."""
+        events = entry["events"]
+        events.discard()
+        entry["settled"] = False
+        deadline = time.monotonic() + SCAN_TIMEOUT
+        trigger_timed_out = False
+        try:
+            code, out, err = self.system.run("iw", "dev", iface, "scan", "trigger", *words[3:], timeout=3)
+        except subprocess.TimeoutExpired:
+            # Killing iw does not cancel a request already accepted by Linux.
+            # Do not retrigger it or discard the matching completion event.
+            trigger_timed_out = True
+            code, out, err = 0, "", ""
+        if code:
+            return code, out, err
+        try:
+            finished = events.wait(entry["identity"]["ifindex"], max(0.0, deadline - time.monotonic()))
+        except OSError as exc:
+            if exc.errno == errno.ETIMEDOUT:
+                stage = "trigger" if trigger_timed_out else "completion"
+                raise Refused("exclusive scan %s timed out" % stage) from None
+            raise
+        entry["settled"] = True
+        if not finished:
+            raise Refused("exclusive scan was aborted")
+        # Preserve the previous twenty-second scan plus three-second result
+        # allowance. A retry can use spare time after an early completion, but
+        # neither attempt resets the original maximum transaction budget.
+        result_deadline = min(deadline + 3.0, time.monotonic() + 6.0)
+        for attempt in range(2):
+            self._scan_result_owner(iface, entry)
+            remaining = result_deadline - time.monotonic()
+            if remaining <= 0:
+                raise Refused("exclusive scan results timed out")
+            try:
+                result = self.system.run("iw", "dev", iface, "scan", "dump", timeout=min(3.0, remaining))
+            except subprocess.TimeoutExpired:
+                # The scan completed. Retry only its read-only results once,
+                # within the same budget, while the original owner is held.
+                if attempt:
+                    raise Refused("exclusive scan results timed out") from None
+                continue
+            self._scan_result_owner(iface, entry)
+            if time.monotonic() > result_deadline:
+                raise Refused("exclusive scan results timed out")
+            return result
+        raise Refused("exclusive scan results timed out")
+
     def _scan(self, iface, freqs, exclusive=None):
         phy = self.system.phy(iface)
         words = ["dev", iface, "scan"]
@@ -923,18 +1008,7 @@ class Session:
                 words += ["freq"] + [str(f) for f in check_freqs(freqs, allowed, MAX_SCAN_FREQS)]
             if exclusive is not None:
                 self.system.scan_safe(iface, exclusive["identity"])
-                events = exclusive["events"]
-                events.discard()
-                exclusive["settled"] = False
-                began = time.monotonic()
-                code, out, err = self.system.run("iw", "dev", iface, "scan", "trigger", *words[3:], timeout=3)
-                if not code:
-                    finished = events.wait(exclusive["identity"]["ifindex"],
-                                           max(0.001, SCAN_TIMEOUT - (time.monotonic() - began)))
-                    exclusive["settled"] = True
-                    if not finished:
-                        raise Refused("exclusive scan was aborted")
-                    code, out, err = self.system.run("iw", "dev", iface, "scan", "dump", timeout=3)
+                code, out, err = self._exclusive_scan_result(iface, words, exclusive)
             else:
                 code, out, err = self.system.run("iw", *words, timeout=SCAN_TIMEOUT)
         finally:

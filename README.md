@@ -1,184 +1,112 @@
 <div align="center">
-  <img src="qmdesk/assets/icon.png" width="96" alt="Quartermaster Desktop">
+  <img src="qmdesk/assets/icon.png" width="88" alt="Quartermaster Desktop icon">
 
 # Quartermaster Desktop
 
-**Wardriving and counter-surveillance for Linux and Windows.**
+**Explore radio activity. Plan your route. Understand your drive.**
 
-Quartermaster’s live radio views, maps and logs in a desktop app.
+A native Qt desktop for wardriving, maps, radio observations and drive reports on Windows and Linux.
 
-<img src="docs/screenshots/wardrive.png" width="860" alt="The Wardrive page: numbers on top, the map with the heat line and heat map, and the live list">
+[Download](https://github.com/valleytechsolutions/Quartermaster-Desktop/releases/latest) · [User guide](docs/Home.md) · [Wiki](https://github.com/valleytechsolutions/Quartermaster-Desktop/wiki) · [Report a bug](https://github.com/valleytechsolutions/Quartermaster-Desktop/issues/new/choose)
+
+[![Tests](https://github.com/valleytechsolutions/Quartermaster-Desktop/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/valleytechsolutions/Quartermaster-Desktop/actions/workflows/tests.yml)
+[![Windows](https://github.com/valleytechsolutions/Quartermaster-Desktop/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/valleytechsolutions/Quartermaster-Desktop/actions/workflows/windows.yml)
+[![Latest release](https://img.shields.io/github/v/release/valleytechsolutions/Quartermaster-Desktop)](https://github.com/valleytechsolutions/Quartermaster-Desktop/releases/latest)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
+
+![A simulated wardrive in the real desktop interface](docs/media/wardrive-tour.gif)
+
+*Silent demo with synthetic observations and an offline sample map. [Static view](docs/media/wardrive-tour.png).*
 </div>
 
-## Install
+## Start here
 
-On Windows 10 or 11 (x64), extract the [Windows ZIP](https://github.com/valleytechsolutions/Quartermaster-Desktop/releases/latest/download/Quartermaster-Desktop-Windows-x64.zip) and open `Quartermaster-Desktop.exe` inside the extracted folder.
-See [Windows setup and hardware support](docs/Install.md#windows-10-and-11).
+**Windows 10/11, x64:** download the [Windows ZIP](https://github.com/valleytechsolutions/Quartermaster-Desktop/releases/latest/download/Quartermaster-Desktop-Windows-x64.zip), extract the whole folder, and open `Quartermaster-Desktop.exe`. Keep `_internal` beside the executable. See [Windows setup](docs/Install.md#windows-10-and-11) for permissions and hardware support.
 
-On Parrot OS, Kali, Debian, Ubuntu, Raspberry Pi OS, Armbian, Fedora or Arch (Omarchy too), open a terminal, paste this line and press Enter:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/install.sh | bash
-```
-
-It asks for your password, installs everything, and puts **Quartermaster Desktop** in your apps menu and on your
-desktop. Reboot once if the installer added group permissions, so the app can use your radios, GPS and Bluetooth.
-
-### Hackberry app (HackberryPi CM5)
-
-On 64-bit Raspberry Pi OS, Debian or Kali, use the [HackberryPi installer](docs/HackberryPi.md).
-It sets up the 720 × 720 layout, BlackBerry keyboard shortcuts and battery gauge.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/hackberry.sh | bash
-```
-
-### uConsole app (ClockworkPi uConsole)
-
-Use the [uConsole installer](docs/uConsole.md) for a CM4 or CM5 with a 64-bit Debian-based system.
-The 1280 × 720 layout keeps controls alongside the main view.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/uconsole.sh | bash
-```
-
-Both installers select [Handheld mode](docs/Handheld.md) automatically on a fresh install.
-The app groups map redraws and limits image memory. You can change the mode in **Settings → Display**.
-
-## Update
-
-On Windows, open **Releases** in the sidebar. When a newer Windows ZIP is available, extract it and open the new executable.
-
-Press **Update** at the bottom of the side bar, just above Quit. It turns gold when a new version is out, installs it
-and opens the app again. Or close the app, open a terminal, paste this line and press Enter:
+**Linux:** the installer supports Debian, Ubuntu, Raspberry Pi OS, Kali, Parrot, Armbian, Fedora and Arch-based systems on x86-64 and ARM64. Review [the installer](install.sh), then run:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-Desktop/main/install.sh | bash
 ```
 
-Your logs, keys, settings, plans and maps are kept. **About** in the side bar shows the version you have.
+The installer sets up the application, radio helper and menu entry. Sign out and back in, or reboot, if it adds hardware-access groups. [Install, update and uninstall instructions →](docs/Install.md)
 
-The full guide, updating and uninstalling are in the [install page of the wiki](docs/Install.md).
+For a first drive, connect your adapters and GPS, check **Hardware**, select the GPS source in **Settings**, and open **Wardrive**. Add upload credentials only for the platforms you use. [First-drive walkthrough →](docs/Getting-started.md)
 
-## What it does
+## A complete drive workflow
 
-Quartermaster Desktop runs the same engine as [Quartermaster](https://github.com/valleytechsolutions/Quartermaster) on
-the CardputerZero and the Raspberry Pi: the same scanning, WiGLE logs, uploads, Recon, Drive Alerts and tones. On top
-of it sits a desktop app.
-
-- **[Wardrive](docs/Wardrive.md)**: your numbers on top, with 2.4, 5 and 6 GHz networks in their own colours; an
-  OpenStreetMap map with your route as a heat line and a density heat map; and the live list underneath. Every access
-  point and device is counted once.
-- **[Maximum coverage](docs/Settings.md#scan-profile)**: one click for the most thorough scanning the hardware can do,
-  so no access point is missed.
-- **[Recon](docs/Recon-and-Foxhunt.md)**: a radar of the devices around you, placed where they most likely are and
-  how far, with alerts and tones for cameras, trackers and devices following you, and a signal bar on each flagged
-  device that climbs as you get closer. Its History tab charts every past session from the logs: what was found, when
-  in the week, what keeps coming back and how close it came.
-- **[What it detects](docs/Detections.md)**: Flock and other plate cameras (with or without Deep scan), Axon body
-  cameras, trackers, drones, skimmers, Wi-Fi Pineapples, Flipper Zeros, Biscuits, Pwnagotchis, adult devices (off until you turn them on), deauth
-  floods and evil twins, plus wireless IDS checks: networks that drop their security, spoofed copies of your own
-  networks, Karma access points and malformed network names. All on from the start, each with a tone you choose:
-  a crow for Flock, a siren for Axon, and thirteen more.
-- **[Hardware and nodes](docs/Hardware-and-nodes.md)**: plug in any Wi-Fi adapter, Bluetooth dongle, GPS, RTL-SDR,
-  LoRa radio or ESP32 board and it is used straight away. Add, pair and flash Quartermaster Nodes from the app.
-- **[Foxhunt](docs/Recon-and-Foxhunt.md#foxhunt)**: walk or drive to one device, with a signal meter, warmer or
-  colder, Geiger clicks and its likely place on the map.
-- **[RTL-SDR](docs/RTL-SDR.md)**: everything an RTL-SDR stick does on one page, a tab for each: Aircraft, Radio,
-  Spectrum (with a bug sweep), Sensors and the Stick itself. Receive only.
-  - **[Aircraft](docs/Aircraft.md)**: a live map of the planes the stick hears, gliding along their tracks, with
-    everything each one says, its route and photo, military aircraft marked with a star, and every plane saved for
-    WDGWars and Wardrift, with a wardrive or without one.
-  - **[Radio](docs/Listen.md)**: hear airband, weather radio, marine, family radios, ham and FM, scan, and record.
-  - **[Spectrum](docs/RTL-SDR.md#spectrum)**: scan a band and see what is on the air, with the peaks held, a
-    waterfall and the strongest signals listed. Tap one to hear it on Radio.
-  - **[Sensors](docs/Sensors.md)**: tyre pressure sensors, weather stations, meters and remotes heard through
-    rtl_433, and a **Car following you?** alert when a car's tyre sensors keep turning up along your route.
-  - **[Stick](docs/RTL-SDR.md#stick)**: what each stick is doing, a check of the stick, its frequency error measured
-    and corrected, the gain for aircraft and the bias tee.
-- **[LoRa](docs/LoRa.md)**: plug in a Meshtastic or MeshCore radio, or a USB LoRa stick such as the Elecrow
-  MeshStick or Glytch Mesh Mod, and every node it hears is mapped, listed and logged packet by packet, ready for
-  WDGWars and Wardrift. Chat over the mesh on its channels or node to node with your own name and short name, add
-  and share channels, and pick your region and preset. With a LoRaPipe radio, capture raw LoRa the way Kismet does:
-  hop every Meshtastic and MeshCore channel of your region, decode with your keys, and save a PCAP for Wireshark.
-- **[Plan a drive](docs/Plan-a-drive.md)**: draw the streets you mean to cover and see how much you have done, with
-  WDGWars territory and White Rabbit targets over the map (also on the Wardrive map). Organize saved plans,
-  recover a draft, compare routes and print a PDF itinerary.
-- **[Analyze](docs/Analyze.md)**: after a drive, the route, security, most seen networks, vendors (OUI) and every
-  alert on the map, from your logs or any WiGLE CSV, and a report to share.
-- **[Sightings](docs/Sightings.md)**: every alert from every drive merged on one map, filtered by kind (Flock, Ring,
-  ALPR, trackers and more), drive, time and what moves, and exported to Google Earth, GeoJSON or CSV.
-- **[Offline maps](docs/Offline-maps.md)**: download the streets of your area in Settings and the maps work with no
-  connection.
-- **[Logs and uploads](docs/Logs-and-uploads.md)**: WigleWifi-1.6 CSV logs, uploaded to WiGLE, WDGWars and Wardrift
-  with Quartermaster's own uploader, and exports to KML (Google Earth), GPX and GeoJSON.
-- **[Import](docs/Logs-and-uploads.md#import-logs-from-other-devices)**: logs from your other devices and other
-  wardrivers in every format WiGLE takes (WiGLE CSV, Kismet, NetStumbler, GPX, KML …, zipped or not) and Biscuit
-  backups, into one library with individual drive reports and a shared Alerts map.
-- **[Stats](docs/Stats.md)**: your own numbers, ranks and a month of growth on WiGLE, WDGWars and Wardrift, side by
-  side.
-- **[Themes](docs/Themes.md)**: Dark (the standard Quartermaster look), Light, BWM (black and red), WDGWars
-  (cyberpunk blue and purple), Graphite, Tactical, Arctic and Night Drive, chosen in Settings. Maps, radar and charts
-  follow the theme.
-- It only listens. It never connects to the networks and devices it hears and sends them no commands: it scans the
-  way a phone does when it lists what is nearby. The one exception is LoRa messaging: a message you write on the
-  LoRa page goes out from your own radio.
-- On Windows, WLAN AutoConfig handles Wi-Fi discovery.
-
-## Screenshots
-
-| | |
+| Work on | What you can do |
 | --- | --- |
-| ![Analyze](docs/screenshots/analyze.png) Analyze | ![Analyze map](docs/screenshots/analyze-map.png) Analyze map |
-| ![Sightings](docs/screenshots/sightings.png) Sightings | ![A device on Sightings](docs/screenshots/sightings-detail.png) A device on Sightings |
-| ![Recon](docs/screenshots/recon.png) Recon | ![Foxhunt](docs/screenshots/foxhunt.png) Foxhunt |
-| ![Aircraft](docs/screenshots/aircraft.png) Aircraft | ![Plan a drive](docs/screenshots/plan.png) Plan a drive |
-| ![Settings and offline maps](docs/screenshots/settings.png) Settings and offline maps | ![Drive summary](docs/screenshots/drive-summary.png) Drive summary |
-| ![Hardware](docs/screenshots/hardware.png) Hardware | ![Nodes](docs/screenshots/nodes.png) Nodes |
-| ![Stats](docs/screenshots/stats.png) Stats | ![Logs](docs/screenshots/logs.png) Logs |
-| ![LoRa](docs/screenshots/lora.png) LoRa | ![Sensors](docs/screenshots/sensors.png) Sensors |
-| ![Spectrum](docs/screenshots/spectrum.png) Spectrum | ![Stick](docs/screenshots/stick.png) RTL-SDR stick |
-| ![Boot](docs/screenshots/boot.png) Start | |
+| **[Wardrive](docs/Wardrive.md)** | Follow the live map, route and device list; record Wi-Fi and Bluetooth observations with available location data. |
+| **[Plan](docs/Plan-a-drive.md)** | Choose destinations or coverage squares, compare routes, organize saved plans, recover drafts, name stops and export an itinerary PDF. |
+| **[Analyze](docs/Analyze.md)** | Open one wardrive at a time for route, security, vendor and alert reports, including imported logs. |
+| **[Alerts and Sightings](docs/Sightings.md)** | Keep a shared reference map across drives, with filters for alert category, drive and time. |
+| **[Recon and Foxhunt](docs/Recon-and-Foxhunt.md)** | Review nearby observations and follow signal changes for a selected device. Detection labels are indicators to investigate, not proof of identity. |
+| **[Logs and uploads](docs/Logs-and-uploads.md)** | Manage recordings and send supported data to WiGLE, WDGWars and Wardrift with your own accounts. Export KML, GPX or GeoJSON. |
+| **[Hardware and nodes](docs/Hardware-and-nodes.md)** | Inspect discovered radios, select sources and manage compatible Quartermaster nodes. |
+| **[Offline maps](docs/Offline-maps.md)** | Download an area ahead of time and use local maps while travelling. |
 
-## Runs on
+### Plan the drive you want
 
-Parrot OS, Kali, Debian 12 and 13 (trixie), Ubuntu 22.04 and later, Raspberry Pi OS, Armbian, Fedora 44 and later, Arch and Omarchy,
-on x86-64 and 64-bit ARM. It is tuned for small screens from 8 inches up and for low-power CPUs such as the Intel N100: the maps, radar and
-plane views are drawn without a browser engine.
+![Direct, Detour and Max planning in the desktop interface](docs/media/plan-tour.gif)
 
-On Windows x64, the app uses Native Wi-Fi, Bluetooth LE and COM ports. Deep scan and live RTL-SDR aircraft reception
-are available on Linux. See the [Windows feature list](docs/Install.md#windows-10-and-11).
+*Synthetic map and destinations. [Static view](docs/media/plan-tour.png).*
 
-## The wiki
+Use **Direct** to travel to your destinations, **Detour** to add quick coverage along the way, or **Max** to cover streets in the route's selected squares. Area plans offer **Quick**, **Thorough** and **Complete** coverage. Coverage estimates describe the route geometry; they do not guarantee RF reception. Review the route and current road conditions before driving. [Plan guide →](docs/Plan-a-drive.md)
 
-Everything else is in the [wiki](docs/Home.md): [getting started](docs/Getting-started.md),
-[keyboard shortcuts](docs/Getting-started.md#keyboard), [troubleshooting](docs/Troubleshooting.md) and
-[development](docs/Development.md).
+### GPS, RTK and interrupted reception
 
-## Roadmap
+USB NMEA receivers, gpsd and explicitly selected Meshtastic GPS sources feed the same mapping and logging workflow. The **[Quectel LG290P profile](docs/LG290P-RTK.md)** adds receiver identification, high-baud serial support, fix-quality details and optional NTRIP correction streaming through the GPS-owned connection.
 
-1. **Foundation** (done): Wardrive with map, heat line, heat map and live list; Recon radar; Settings; Logs; Uploads;
-   Hardware.
-2. **Find and follow** (done): device locations on the radar, Foxhunt, the Aircraft map, drive plans, Maximum coverage
-   and offline maps.
-3. **Nodes and hardware** (done): every dongle found as it is plugged in, and adding, pairing and flashing
-   Quartermaster Nodes from the app.
-4. **Your history**: every device across every drive in one database, a stats dashboard of your totals and best
-   streets, and exclusion zones.
-5. **Packages**: AppImage and .deb files on every GitHub release.
+Ordinary GNSS positioning does **not** require a correction subscription. RTK requires a compatible live correction source; the receiver's reported quality determines whether it has a standalone, float or fixed solution. Corrections are off until configured.
 
-## Credits
+**Record without GPS** offers **Off**, **Summary only** and **Summary + local rows**. Unlocated observations stay local; they are not assigned invented coordinates or uploaded as positioned observations. [GPS guide →](docs/GPS.md)
 
-Quartermaster Desktop is made by Valleytech Solutions. The engine is Quartermaster's, and so are its credits: Recon
-and Drive Alerts build on SquachWatch-CYD (GPL-3.0), Dragon Detector (MIT), flock-you (MIT) and the other work listed
-in [Quartermaster's credits](https://github.com/valleytechsolutions/Quartermaster#credits).
-The wireless checks, the Sensors tab and the exports take their ideas from the Kismet wireless IDS; none of its code
-is used. Sensors are decoded by [rtl_433](https://github.com/merbanan/rtl_433) (GPL-2.0), run as its own program.
+### Multiple adapters and adaptive scanning
 
-Maps © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. Offline map regions are cut from the
-[Protomaps](https://protomaps.com) OpenStreetMap builds. If you use online maps a lot, point the app at your own tile
-server with `QMDESK_TILES=https://your.server/{z}/{x}/{y}.png`, as the OpenStreetMap tile policy asks.
+On Linux, **Shared USB coverage** divides managed scan channels between participating USB adapters. **Adaptive wardriving** revisits popular channels learned from recent completed drives while retaining full sweeps. The computer's independent NetworkManager scans, external nodes and assignment handoffs can still overlap. Windows delegates channel selection to WLAN AutoConfig. [Setup and limits →](docs/Shared-USB-scanning.md)
 
-## License
+## Choose the right edition
 
-GPL-3.0. See [LICENSE](LICENSE).
+| Edition | Intended use |
+| --- | --- |
+| **Quartermaster Desktop** | Windows and Linux laptops, desktops and larger touch displays; detailed maps, reports and planning. |
+| **[Quartermaster Lite](https://github.com/valleytechsolutions/quartermaster-lite)** | Dedicated handheld interfaces, including Hackberry, uConsole and TypixDeck profiles. New handheld-specific work belongs here. |
+| **[Quartermaster](https://github.com/valleytechsolutions/Quartermaster)** | The CardputerZero and supported Raspberry Pi device interfaces; the upstream engine and device-specific integrations. |
+
+Desktop preserves its existing [handheld compatibility](docs/Handheld.md). Engine updates are integrated selectively to retain Desktop's Qt interface and Windows backends; the editions do not promise identical hardware capabilities. [Integration notes →](engine/SCANNING_UPSTREAM.md)
+
+## Platform and hardware support
+
+| Capability | Windows x64 | Linux x86-64 / ARM64 |
+| --- | --- | --- |
+| Maps, plans, reports, imports and upload services | Supported | Supported |
+| Wi-Fi discovery | Native WLAN API; driver controls scans | NetworkManager and supported USB scan backends |
+| Bluetooth LE observations | Windows Bluetooth LE | BlueZ and supported adapters |
+| Serial NMEA / LG290P GPS | COM ports | Serial devices / gpsd |
+| Optional LG290P NTRIP corrections | Supported client | Supported client |
+| Shared USB channel allocation and adaptive scanning | Unavailable through native WLAN API | Supported managed USB path |
+| Deep Scan, radio tuning, live RTL-SDR tools and USB LoRa discovery | Linux backends required | Requires compatible hardware and permissions |
+
+Linux radio pages include **[Aircraft](docs/Aircraft.md)**, **[Radio](docs/Listen.md)**, **[Spectrum and stick diagnostics](docs/RTL-SDR.md)**, **[Sensors](docs/Sensors.md)** and **[LoRa](docs/LoRa.md)**. Available bands and features depend on the adapter, driver, firmware and local regulations. Normal Wi-Fi discovery can send probe requests; monitor capture listens where supported. Optional mesh messaging and user-selected service requests transmit data.
+
+## Built for longer sessions
+
+The application uses native Qt drawing without an embedded browser engine for its standard maps. Bounded caches, virtualized tables, inactive-page reclamation, indexed device lookups and background report reads reduce repeated work and memory pressure. Recording journals and summaries preserve recoverable data after interruptions.
+
+Automated tests cover parsing, recording, uploads, route planning, cleanup and simulated radio coordination. Windows has separate supported and current Qt test jobs; Linux workflows exercise installer and platform behavior. These checks complement physical radio, driving and RTK acceptance tests. [Development and stability testing →](docs/Development.md)
+
+## More to explore
+
+- [User guide and complete topic index](docs/Home.md)
+- [Settings, scan profiles and themes](docs/Settings.md)
+- [Detection coverage and limitations](docs/Detections.md)
+- [Troubleshooting](docs/Troubleshooting.md)
+- [Release notes](https://github.com/valleytechsolutions/Quartermaster-Desktop/releases)
+- [Contributing and reporting bugs](CONTRIBUTING.md)
+
+## Credits and license
+
+Quartermaster Desktop is maintained by Valleytech Solutions and licensed under **GPL-3.0**. See [LICENSE](LICENSE). The Quartermaster engine retains its original authors and licenses. Recon and Drive Alerts build on SquachWatch-CYD, Dragon Detector, flock-you and the projects acknowledged in [Quartermaster's credits](https://github.com/valleytechsolutions/Quartermaster#credits).
+
+Sensors use [rtl_433](https://github.com/merbanan/rtl_433) as a separate program. Maps © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright); offline region downloads use [Protomaps](https://protomaps.com) builds. For sustained online map use, configure your own compatible tile service with `QMDESK_TILES` and follow its usage policy.

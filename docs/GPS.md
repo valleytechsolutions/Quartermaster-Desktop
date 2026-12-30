@@ -15,6 +15,8 @@ While a wardrive runs without a fix, the Wardrive page says so: the GPS chip on 
 - **Auto** (the default) uses gpsd when it runs, else finds a USB receiver by itself.
 - **gpsd** reads only gpsd (`127.0.0.1:2947`).
 - **USB (ttyUSB0)**, **USB (ttyACM0)** and any receiver the app sees plugged in, by its port.
+- **Quectel LG290P (port)** selects the LG290P rover profile, including the Waveshare USB module. It checks
+  460800 baud first, shows receiver diagnostics, and supports optional NTRIP corrections. See [LG290P and RTK](LG290P-RTK.md).
 - **Other port...** asks for any device path: `/dev/ttyUSB1`, `/dev/rfcomm0` (a Bluetooth GPS), a
   `/dev/serial/by-id/...` name that stays the same across reboots, or a pty that a bridge program makes.
 - **Off**.

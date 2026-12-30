@@ -22,9 +22,9 @@ so it may be less useful when travelling to a new area. Full sweeps continue to 
 
 ![Settings](screenshots/settings.png)
 
-Settings are built from the Quartermaster release the engine comes from, so the sections, choices and defaults are
-the same as on the CardputerZero and the Pi, and are saved to the same file. Settings that only apply to the
-CardputerZero's hardware (LoRa and Cap power) are left out.
+Settings combine the bundled Quartermaster engine with Desktop-specific controls. Upstream changes are ported
+selectively; some choices and defaults differ from the CardputerZero and Pi interfaces. Cardputer-only power
+and GPIO controls are not offered by Desktop.
 
 While a wardrive runs, the scanning, Deep scan, logging and GPS settings are locked so the log stays consistent.
 
@@ -33,7 +33,8 @@ While a wardrive runs, the scanning, Deep scan, logging and GPS settings are loc
 A new install starts on **Maximum coverage** and **Watch for everything**, with alert sounds on, so the app scans as
 hard as the hardware allows from the first drive.
 
-**Use Maximum coverage** sets everything for the most thorough scanning so no access point is missed:
+**Use Maximum coverage** selects a thorough scanning profile within the hardware's capabilities. Reception still
+depends on channel timing, signal strength and the environment:
 
 - every adapter, on every band, with no pause between scans;
 - the weakest signals kept (down to −100 dBm) and hidden networks logged;
@@ -77,6 +78,24 @@ your own when one of your cells is about to be lost. See [WDGWars on the map](Pl
 The line under the profiles says whether the radio helper is ready, and the **Flock detection** line says which ways
 of hearing a Flock camera can run on this computer (see [What it detects](Detections.md#flock-cameras-every-way-there-is)).
 **API Keys** is the last card, at the very bottom. If it is not installed, run the installer again.
+
+## Recording and GPS
+
+**Logging > Record without GPS** controls what a drive keeps while no usable position is available:
+
+| Choice | Result |
+| --- | --- |
+| **Off** (default) | Positioned recording waits for a usable GPS fix. |
+| **Summary only** | Keep a local drive summary and observation counts during GPS outages. |
+| **Summary + local rows** | Also save unlocated Wi-Fi/Bluetooth observations in a local `.nofix.csv` companion. |
+
+Local observations appear in Logs as **Local Wi-Fi + BT** and can be inspected without map positions. These files
+have no upload destinations. If GPS becomes usable during the same drive, positioned rows use the matching
+drive basename and can be uploaded normally. The app does not interpolate coordinates for the unlocated rows.
+
+**GPS source** selects a receiver explicitly or uses automatic discovery. For a Quectel LG290P, choose its named
+profile and check **Hardware** for receiver and fix status. **RTK corrections > Configure** opens the optional
+NTRIP settings; it stays disabled until configured. See [LG290P and RTK](LG290P-RTK.md).
 
 ## Display
 

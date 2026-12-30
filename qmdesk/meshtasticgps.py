@@ -82,7 +82,7 @@ class Session:
             if stamp <= self.last_stamp or self.gps.mode != self.mode:
                 continue
             self.last_stamp = stamp
-            self.gps.update(report, now=now - age)
+            self.gps.update(report, now=now - age, selected_mode=self.mode)
             self.gps.why[self.gps.port] = "reading Meshtastic GPS"
 
 
@@ -92,6 +92,8 @@ class GPS(gnss.GPS):
             self.mode = mode
             with self._lock:
                 self._fix, self._extra, self._updated, self._told = {}, {}, 0.0, None
+                self._extra_at = {}
+                self._nmea_date, self._pace = None, None
 
     def _search(self, stopped):
         if not str(self.mode).startswith(PREFIX):

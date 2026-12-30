@@ -12,6 +12,12 @@ import tempfile
 import time
 from pathlib import Path
 
+from demo_environment import isolate
+
+# These paths must be replaced before any app module resolves its defaults.
+_SANDBOX = tempfile.TemporaryDirectory(prefix="qmdesk-shots-")
+isolate(_SANDBOX.name)
+
 HERE = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(HERE), str(HERE / "tests")]
 
@@ -19,6 +25,7 @@ from PySide6.QtGui import QImage, QPainter  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import qmdesk  # noqa: E402,F401
+assert qmdesk.__version__
 from quartermaster import config  # noqa: E402
 
 from mapfixture import make_town  # noqa: E402
@@ -33,8 +40,7 @@ SIZE = (1280, 800)
 def main():
     out = Path(sys.argv[1] if len(sys.argv) > 1 else HERE / "docs" / "screenshots")
     out.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix="qmdesk-shots-"))
-    os.environ["QMDESK_OFFLINE"] = "1"
+    work = Path(_SANDBOX.name)
     app = QApplication([])
     app.setFont(theme.ui_font(10))
     app.setStyleSheet(theme.STYLE)

@@ -222,6 +222,8 @@ def channel_of(freq):
         return (freq - 2407) // 5
     if freq == 2484:
         return 14
+    if 4910 <= freq <= 4990:
+        return (freq - 4000) // 5
     if 5000 <= freq <= 5900:
         return (freq - 5000) // 5
     if freq == 5935:

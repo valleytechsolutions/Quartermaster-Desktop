@@ -321,8 +321,8 @@ def serial_key(path):
 def gps_device(source):
     """Physical port reserved by an explicit GPS source, including a Meshtastic node."""
     value = str(source or "")
-    if value.startswith("meshtastic:"):
-        value = value[len("meshtastic:"):]
+    if value.startswith(("meshtastic:", "lg290p:")):
+        value = value.split(":", 1)[1]
     return serial_key(value) if os.path.isabs(value) or COM_PORT.fullmatch(value) else None
 
 

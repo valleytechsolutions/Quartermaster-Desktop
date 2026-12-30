@@ -15,6 +15,7 @@ import time
 
 from quartermaster.radio import autoconnect, channel_priority, helper_client, managed_scan, selected_scan, work_plan
 from quartermaster.system.scan_policy import visit_mode
+from quartermaster.system.scan_status import SCAN_FAILURE_PHASES
 from quartermaster.system.radio_choices import BANDS, frequency_band
 
 MAX_PARTICIPANTS = 32
@@ -169,6 +170,7 @@ class _Stall:
     last_attempt: float | None = None
     state: str = "suspected"
     last_failure: str = ""
+    last_failure_phase: str = ""
 
 
 class _Share(selected_scan.Selection):
@@ -254,8 +256,8 @@ class _Share(selected_scan.Selection):
             return
         with self.controller.lock:
             failure = managed_scan.checked_failure(getattr(self.proxy, "last_failure", None))
-            if failure.get("phase") == "scan" and failure.get("category") in ("timeout", "busy", "buffers", "aborted"):
-                self.controller._stall_failure_locked(self.member, adapter, failure["category"])
+            if failure.get("phase") in SCAN_FAILURE_PHASES and failure.get("category") in ("timeout", "busy", "buffers", "aborted"):
+                self.controller._stall_failure_locked(self.member, adapter, failure["category"], failure["phase"])
             self.controller._quarantine_locked(self.member)
         self.close()
 
@@ -605,7 +607,7 @@ class Shared:
         self._remove_locked(member)
         self._request_topology_locked()
 
-    def _stall_failure_locked(self, member, adapter, category):
+    def _stall_failure_locked(self, member, adapter, category, phase="scan"):
         """Count only a current owned request, never acquisition or cleanup."""
         if self.closed or self.retired or self._activity_stopped() or \
                 self.members.get(member.identity) is not member or \
@@ -631,6 +633,7 @@ class Shared:
             record.incarnation, record.failures = incarnation, 0
         record.failures = min(255, record.failures + 1)
         record.last_failure = category
+        record.last_failure_phase = phase if phase in SCAN_FAILURE_PHASES else "scan"
         if record.state == "unsupported":
             return
         record.state = ("exhausted" if record.attempts >= STALL_RECOVERY_LIMIT else "queued") \
@@ -1300,9 +1303,12 @@ class Shared:
                 self.internal = internal
                 self.internal_inventory = tuple(_fingerprint(a) for a in adapters
                                                 if a.get("external") is False and not a.get("disabled"))
-                self.internal_receipts = {fp: stamp for fp, stamp in self.internal_receipts.items() if fp in internal}
-                self.internal_tokens = {fp: token for fp, token in self.internal_tokens.items() if fp in internal}
-                for fp in internal:
+                # Turning a radio off invalidates its observational evidence,
+                # without changing its independent scan policy or plan targets.
+                observable = {fp for fp, adapter in internal.items() if not adapter.get("disabled")}
+                self.internal_receipts = {fp: stamp for fp, stamp in self.internal_receipts.items() if fp in observable}
+                self.internal_tokens = {fp: token for fp, token in self.internal_tokens.items() if fp in observable}
+                for fp in observable:
                     if fp not in self.internal_tokens:
                         self.next_internal_token += 1
                         self.internal_tokens[fp] = self.next_internal_token
@@ -1350,7 +1356,7 @@ class Shared:
                             fp is not None and (_incarnation(fp) in self.quarantined or
                                 self.physical_failures.get(adapter.get("radio_id"), 0) >= MAX_PHYSICAL_FAILURES):
                         out.append(dict(adapter, scan_plan=self.paused, shared_scan=True))
-                    elif fp in self.internal:
+                    elif fp in self.internal_tokens:
                         out.append(dict(adapter, scan_observer=self._internal_observer(fp, self.internal_tokens[fp])))
                     else:
                         out.append(adapter)
@@ -1397,6 +1403,32 @@ class Shared:
                 result[member.original["interface"]] = status
             return result
 
+    def _coverage_status_locked(self):
+        """Explain residual work without treating independent scans as ownership.
+
+        A recent ordinary scan only shows that an internal radio is operating
+        and can visit its enabled frequencies. It does not prove per-channel
+        reception or permit reducing a controlled share or its remembered target.
+        """
+        now, independent, fresh_count = self.clock(), set(), 0
+        residual = set(self.uncovered)
+        if not self.closed and not self.retired and not self._activity_stopped() and _finite(now):
+            for fingerprint, adapter in self.internal.items():
+                stamp = self.internal_receipts.get(fingerprint)
+                if adapter.get("disabled") or not _finite(stamp) or not 0 <= now - stamp < FRESH_SECONDS:
+                    continue
+                fresh_count += 1
+                if residual:
+                    independent.update(residual.intersection(fingerprint[5]))
+        unserved = residual - independent
+        return {"uncovered_independent_channels": len(independent),
+                "uncovered_unserved_channels": len(unserved),
+                "uncovered_independent_bands": tuple(b for b in BANDS
+                    if any(frequency_band(f) == b for f in independent)),
+                "uncovered_unserved_bands": tuple(b for b in BANDS
+                    if any(frequency_band(f) == b for f in unserved)),
+                "internal_scan_fresh_count": fresh_count}
+
     @property
     def status(self):
         with self.lock:
@@ -1425,6 +1457,7 @@ class Shared:
                     "usb_stall_recovery": [{"interface": self.fallback_inventory[identity][1]["interface"],
                         "state": record.state, "failure_streak": record.failures, "attempts": record.attempts,
                         "max_attempts": STALL_RECOVERY_LIMIT, "last_failure": record.last_failure,
+                        "last_failure_phase": record.last_failure_phase,
                         "remaining_seconds": max(0., STALL_RECOVERY_SECONDS - (self.clock() - record.last_attempt))
                             if record.state == "queued" and record.last_attempt is not None else 0.}
                         for identity, record in self.stalls.items() if identity in self.fallback_inventory],
@@ -1444,6 +1477,7 @@ class Shared:
                     "participant_count": len(self.members) + len(self.node_rows),
                     "usb_participant_count": len(self.members), "node_participant_count": len(self.node_rows),
                     "fixed_participant_count": len(self.fixed), "uncovered_channels": len(self.uncovered),
+                    **self._coverage_status_locked(),
                     "assignments": [{"interface": m.original["interface"], "channels": len(m.current or ()),
                         "bands": tuple(b for b in BANDS if any(frequency_band(f) == b for f in m.current or ()))}
                         for m in list(self.members.values())[:MAX_PARTICIPANTS]]}

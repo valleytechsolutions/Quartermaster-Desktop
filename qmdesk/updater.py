@@ -37,6 +37,8 @@ UP_TO_DATE, AVAILABLE, OFFLINE, UNKNOWN = "latest", "available", "offline", "unk
 def latest(current=__version__, opener=updates_check.fetch):
     """(state, version): AVAILABLE with the newer version, UP_TO_DATE, OFFLINE when GitHub could not be reached, or
     UNKNOWN when it answered with something unexpected."""
+    # A locally labelled build follows the public version it was based on.
+    current = current.split("+", 1)[0]
     reached, found = updates_check._ask(opener, LATEST, current, updates_check.github_version)
     if not reached:
         return OFFLINE, None

@@ -706,7 +706,7 @@ class LogsPage(Page):
             box.setWindowTitle("Delete logs")
             names = [f["name"] for f in files]
             box.setText("Delete %s?" % (names[0] if len(names) == 1 else "%d logs" % len(names)))
-            pending = [f["name"] for f in files if f["kind"] != "LoRa packets" and
+            pending = [f["name"] for f in files if f["kind"] not in ("LoRa packets", "Local Wi-Fi + BT") and
                        any(self.ctl.uploader.ledger.state(f["name"], s) not in ("done", "duplicate")
                            for s in ("wigle", "wdgwars", "wardrift"))]
             more = "This can't be undone. Alerts found in them stay on the Sightings map."

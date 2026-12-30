@@ -16,7 +16,7 @@ already, and the same drive twice would count twice on WiGLE and the war sites.
 import gzip
 import threading
 
-from quartermaster import accounts as keys, uploads, wigle
+from quartermaster import accounts as keys, unlocated, uploads, wigle
 
 DISPLAY_LIMIT = 4096
 
@@ -206,7 +206,8 @@ class Uploader(uploads.Uploader):
             entry = self.ledger.entry(name, service)
             state = entry.get("state", "")
             if service not in uploads.sites(name) or state == uploads.NOTHING:
-                out[service] = (NOT_FOR, entry.get("detail", ""))
+                out[service] = (NOT_FOR, "Local recording without GPS; never uploaded" if unlocated.is_local(name)
+                                else entry.get("detail", ""))
             elif current == (name, service):
                 out[service] = (SENDING, "")
             elif state in (uploads.DONE, uploads.DUPLICATE):

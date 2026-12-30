@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 
-from quartermaster import accounts, adsb, config, flasher, mesh, recon, tones, uploads, wigle
+from quartermaster import accounts, adsb, config, flasher, mesh, recon, tones, unlocated, uploads, wigle
 from quartermaster.ble import scanner as platform_ble
 from quartermaster.engine import DEFAULT_ROOT, Wardrive
 from quartermaster.recon_engine import ACTIVE_SECONDS, Recon as EngineRecon
@@ -101,7 +101,7 @@ KIND_NAMES = {WIFI: "Wi-Fi", BLE: "BLE", BT: "Bluetooth"}
 
 def device_row(device, now):
     """What the live list shows of one tracker device."""
-    best = device.best
+    best = device.best or device.unlocated_best
     return {"kind": device.kind, "type": KIND_NAMES.get(device.kind, device.kind), "name": device.name or "",
             "mac": device.mac, "channel": device.channel, "band": device.band or "", "security": device.security or "",
             "rssi": device.rssi, "best": best[0] if best else None, "sightings": device.sightings,
@@ -1102,13 +1102,19 @@ class Controller:
     def log_files(self, imported=True):
         active, files = self.active_log(), []
         entries = self._log_entries(self.logs_dir, (wigle.LOG_GLOB, adsb.FILE_GLOB, mesh.FILE_GLOB, LORA_GLOB))
+        local = set(unlocated.local_logs(self.logs_dir))
+        entries += [item for item in self._log_entries(self.logs_dir, ("quartermaster_*.summary.csv",
+                    "quartermaster_*.nofix*.csv")) if item[0] in local]
+        entries.sort(reverse=True)
         writing = {active, self.active_log()}
         for path, stat in entries:
             kind = ("Aircraft" if adsb.is_aircraft(path) else "Mesh" if mesh.is_mesh(path) else
-                    "LoRa packets" if path.name.endswith(".lora.jsonl") else "Wi-Fi + BT")
+                    "LoRa packets" if path.name.endswith(".lora.jsonl") else
+                    "Local Wi-Fi + BT" if unlocated.is_local(path) else "Wi-Fi + BT")
+            local_active = self.drive is not None and getattr(self.drive, "active_local", lambda _: False)(path)
             files.append({"path": path, "name": path.name, "size": stat.st_size, "mtime": stat.st_mtime,
                           "stamp": (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino),
-                          "active": path in writing, "kind": kind})
+                          "active": path in writing or local_active, "kind": kind})
         if imported:
             files += self.imported_files()
         return files

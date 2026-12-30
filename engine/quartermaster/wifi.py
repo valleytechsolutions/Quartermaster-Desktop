@@ -15,6 +15,11 @@ import time
 
 from . import faults
 
+_SEEN = re.compile(r"\n\tlast seen: ([0-9]{1,12}) ms ago")
+_READ = re.compile(r"BSS |[\t ]\s*(?:freq:|signal:|last seen:|SSID:|DS Parameter set: channel|\* primary channel:"
+                   r"|RSN:|WPA:|WPS:|capability:)").match
+KEPT = 25.0
+
 
 class ScanUnavailable(RuntimeError):
     pass
@@ -27,8 +32,12 @@ def channel_of(freq):
         return (freq - 2407) // 5
     if freq == 2484:
         return 14
+    if 4910 <= freq <= 4990:
+        return (freq - 4000) // 5
     if 5000 <= freq <= 5900:
         return (freq - 5000) // 5
+    if freq == 5935:
+        return 2
     if 5955 <= freq <= 7115:
         return (freq - 5950) // 5
     return None
@@ -135,10 +144,25 @@ def security_label(net):
     return "OPEN"
 
 
+def recent(text, limit):
+    """Skip conclusively stale dump blocks before decoding their metadata."""
+    blocks = text.split("\nBSS ")
+    kept = [block for block in blocks[:1] if _heard_within(block, limit)]
+    kept += ["\nBSS " + block for block in blocks[1:] if _heard_within(block, limit)]
+    return "".join(kept)
+
+
+def _heard_within(block, limit):
+    seen = _SEEN.findall(block)
+    return not seen or block.count("ms ago") != len(seen) or int(seen[-1]) <= limit
+
+
 def parse_iw_scan(text):
     """Networks from `iw dev <if> scan` or `scan dump`, with everything WiGLE wants."""
     networks, current, block = [], None, None
     for line in text.split("\n"):
+        if block is None and not _READ(line):
+            continue
         match = re.match(r"BSS ((?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2})", line)
         if match:
             current = {"bssid": match.group(1).upper(), "ssid": "", "rssi": None, "channel": None,
@@ -250,6 +274,9 @@ class AdapterScanner:
                 self.direct, self.method, text = True, "iw", result.stdout
             elif "busy" in error or "(-16)" in error:
                 busy = True
+            elif "network is down" in error or "(-100)" in error:
+                self.last_error = "%s is switched off (down)" % self.interface
+                raise ScanUnavailable(self.last_error)
             elif "not permitted" in error or "(-1)" in error:
                 self.direct = False
             elif self.direct is None:
@@ -266,12 +293,18 @@ class AdapterScanner:
         elapsed = now - started
         self.sweeps += 1
         self.last_sweep_seconds = elapsed
-        limit = fresh_ms if fresh_ms is not None else int(elapsed * 1000) + 1500
-        self._last_read = now
-        networks = [n for n in parse_iw_scan(text)
+        before, self._last_read = self._last_read, now
+        if fresh_ms is not None:
+            limit = fresh_ms
+        else:
+            kept = elapsed if before is None else max(now - max(started, before), min(now - before, KEPT))
+            limit = int(kept * 1000) + 1500
+        networks = [n for n in parse_iw_scan(recent(text, limit))
                     if n["rssi"] is not None and (n["last_seen_ms"] is None or n["last_seen_ms"] <= limit)]
         for net in networks:
             net["interface"] = self.interface
+            if net["last_seen_ms"] is not None:
+                net["lag"] = net["last_seen_ms"] / 1000.0
         return networks
 
     def _helper_sweep(self, helper):

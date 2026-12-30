@@ -15,10 +15,12 @@ import csv
 import gzip
 import io
 import json
+import math
 from pathlib import Path
 import time
 
-from quartermaster import adsb, mesh, wigle
+from quartermaster import adsb, mesh, unlocated, wigle
+from quartermaster.config import is_mac
 
 from . import analysis
 from .analysis import BLE, WIFI
@@ -27,11 +29,14 @@ READ_LIMIT = 64 * 1024 * 1024
 
 # Kinds of file
 WIGLE_LOG, AIRCRAFT_LOG, MESH_LOG, LORA_LOG = "wigle", "aircraft", "mesh", "lora"
+LOCAL_LOG = "local"
 LORA_GLOB = "quartermaster_*.lora.jsonl"     # every LoRa packet heard by a USB radio, one JSON object a line
 
 
 def file_kind(path):
     name = Path(path).name
+    if unlocated.is_local(path):
+        return LOCAL_LOG
     if adsb.is_aircraft(name):
         return AIRCRAFT_LOG
     if mesh.is_mesh(name):
@@ -44,6 +49,9 @@ def file_kind(path):
 def companions(path):
     """Every file of the drive that path belongs to, path first: its WiGLE log, aircraft file and mesh file."""
     path = Path(path)
+    original = path
+    if unlocated.is_local(path):
+        path = unlocated.base(path)
     name = path.name
     for suffix in (".aircraft.json.gz", ".mesh.json.gz", ".lora.jsonl"):
         if name.endswith(suffix):
@@ -51,14 +59,15 @@ def companions(path):
             break
     else:
         stem = name.split(".wigle.csv")[0] if ".wigle.csv" in name else None
-    out = [path]
+    out = [original]
     if stem is None:
         return out
     for other in (stem + ".wigle.csv", stem + ".wigle.csv.gz", stem + ".aircraft.json.gz", stem + ".mesh.json.gz",
                   stem + ".lora.jsonl"):
         p = path.with_name(other)
-        if p != path and p.exists():
+        if p != original and p.exists():
             out.append(p)
+    out.extend(p for p in unlocated.companions(path) if p not in out)
     return out
 
 
@@ -787,6 +796,91 @@ def alerted_section(alerts):
 
 
 # Reading it all
+def read_local(path):
+    """Read bounded local summary/row CSVs without manufacturing coordinates."""
+    path = Path(path)
+    if path.stat().st_size > READ_LIMIT:
+        raise ValueError("Local recording exceeds the 64 MiB report limit")
+    summary = path.name.endswith(".summary.csv")
+    found = {}
+
+    def number(value):
+        parsed = _num(value)
+        return parsed if parsed is not None and math.isfinite(parsed) else None
+
+    with path.open(encoding="utf-8", errors="replace", newline="") as source:
+        reader = csv.DictReader(source)
+        required = {"MAC", "Type", "Sightings", "Name"} if summary else set(unlocated.COLUMNS)
+        if not required <= set(reader.fieldnames or ()):
+            raise ValueError("Not a Quartermaster local recording")
+        for item in reader:
+            kind, mac = item.get("Type"), item.get("MAC", "").upper()
+            if kind not in ("WIFI", "BLE", "BT") or not is_mac(mac):
+                continue
+            first = number(_utc(item.get("FirstSeen", "")))
+            last = number(_utc(item.get("LastSeen", ""))) if summary else first
+            count = max(0, int(number(item.get("Sightings")) or 0)) if summary else 1
+            best = number(item.get("StrongestRSSI" if summary else "RSSI"))
+            frequency = number(item.get("FrequencyMHz" if summary else "Frequency"))
+            band = item.get("Band", "") if summary else \
+                "2.4" if frequency and 2400 <= frequency < 2500 else \
+                "6" if frequency and 5925 <= frequency <= 7125 else "5" if frequency and 4900 <= frequency < 5925 else ""
+            lat, lon = (number(item.get(k)) for k in ("StrongestLatitude", "StrongestLongitude"))
+            if lat is None or lon is None or not -90 <= lat <= 90 or not -180 <= lon <= 180:
+                lat = lon = None
+            if summary and lat is not None and not (number(item.get("UnlocatedSightings")) or 0):
+                # Ordinary positioned summaries already have their WiGLE report;
+                # only local observations extend it here.
+                continue
+            name = item.get("Name" if summary else "SSID", "")
+            row = {"kind": kind, "mac": mac, "name": name, "count": count, "best": best,
+                   "first": first, "last": last, "security": item.get("Security", ""),
+                   "auth": item.get("AuthMode", ""), "channel": number(item.get("Channel")),
+                   "freq": frequency, "band": "%s GHz" % band if band else "", "band_key": band,
+                   "lat": lat, "lon": lon, "place": "%.5f, %.5f" % (lat, lon) if lat is not None else "No position recorded",
+                   "trail": [], "flags": ["Local observations"], "logs": path.name, "vendor": "",
+                   "type": "Bluetooth LE" if kind == "BLE" else "Classic" if kind == "BT" else "Wi-Fi",
+                   "heard_for": _span_text(last - first) if first is not None and last is not None else "",
+                   "level": "", "detection": "", "spread": "", "name_kind": "", "_summary": summary}
+            key = kind, mac
+            old = found.get(key)
+            if old is not None:
+                row["count"] += old["count"]
+                for field, choose in (("first", min), ("last", max), ("best", max)):
+                    values = [v for v in (old[field], row[field]) if v is not None]
+                    row[field] = choose(values) if values else None
+                if not name:
+                    row["name"] = old["name"]
+            found[key] = _finish(row, row["name"], mac, kind, row["security"], "local observations")
+    return list(found.values())
+
+
+def _add_local(book, rows):
+    for key, title, color, columns, facets, details in (
+            ("wifi", "Wi-Fi", "wifi", WIFI_COLUMNS, WIFI_FACETS, WIFI_DETAIL),
+            ("bluetooth", "Bluetooth", "ble", BT_COLUMNS, BT_FACETS, BT_DETAIL)):
+        section = book.sections.setdefault(key, Section(key, title, color, columns, facets, details))
+        known = {(row["kind"], row["mac"].upper()): row for row in section.rows}
+        for row in rows:
+            if (row["kind"] == "WIFI") != (key == "wifi"):
+                continue
+            old = known.get((row["kind"], row["mac"]))
+            if old is None:
+                section.rows.append(row)
+                known[(row["kind"], row["mac"])] = row
+            else:
+                # The summary covers the same drive's positioned and local
+                # sightings. Summing them would count positioned rows twice.
+                old["count"] = max(old.get("count", 0), row["count"]) if row["_summary"] else \
+                    old.get("count", 0) + row["count"]
+                old["flags"] = sorted(set(old.get("flags", ())) | {"Local observations"})
+                old["logs"] = ", ".join(sorted(set(old["logs"].split(", ")) | {row["logs"]}))
+            book._span(row["first"], row["last"])
+        if any((row["kind"] == "WIFI") == (key == "wifi") for row in rows):
+            section.facts = [("Devices", "{:,}".format(len(section.rows))), ("With a position", "{:,}".format(section.mapped))]
+            section.highlights.append(("info", "Local observations are kept on this computer and are never uploaded."))
+
+
 def open_logs(paths, root=None, with_companions=True, progress=None):
     """Read the logs picked (and, with_companions, the other files of the same drives) into one Book."""
     book = Book()
@@ -798,7 +892,8 @@ def open_logs(paths, root=None, with_companions=True, progress=None):
                 seen.add(q)
                 ordered.append(q)
     wigle_logs = [p for p in ordered if file_kind(p) == WIGLE_LOG]
-    air_rows, lora_rows = [], []
+    air_rows, lora_rows, local_rows = [], [], []
+    local_summaries = {unlocated.base(p) for p in ordered if p.name.endswith(".summary.csv")}
     for i, p in enumerate(ordered):
         kind = file_kind(p)
         if kind == WIGLE_LOG:
@@ -810,6 +905,9 @@ def open_logs(paths, root=None, with_companions=True, progress=None):
                 air_rows.extend(read_aircraft(p))
             elif kind == LORA_LOG:
                 lora_rows.extend(read_lora_packets(p))
+            elif kind == LOCAL_LOG:
+                if p.name.endswith(".summary.csv") or unlocated.base(p) not in local_summaries:
+                    local_rows.extend(read_local(p))
             else:
                 lora_rows.extend(read_mesh(p))
             book.files.append(p)
@@ -859,6 +957,8 @@ def open_logs(paths, root=None, with_companions=True, progress=None):
     sections += [lora_section(lora_rows), aircraft_section(air_rows)]
     for s in sections:
         book.sections[s.key] = s
+    if local_rows:
+        _add_local(book, local_rows)
     book.files.sort(key=lambda p: p.name)
     if progress:
         progress("Done", 1.0)
@@ -904,6 +1004,8 @@ def files_to_delete(path):
     capture of the same frames (.lora.pcap)."""
     path = Path(path)
     out = [path] + [p for p in summary_files(path) if p.exists()]
+    if file_kind(path) in (WIGLE_LOG, LOCAL_LOG):
+        out += [p for p in unlocated.companions(path) if p not in out]
     if path.name.endswith(".lora.jsonl"):
         pcap = path.with_name(path.name[:-len(".lora.jsonl")] + ".lora.pcap")
         if pcap.exists():
@@ -917,7 +1019,8 @@ def delete_logs(paths, active=None):
     active = Path(active) if active else None
     for p in paths:
         p = Path(p)
-        if active is not None and p == active:
+        active_base = wigle.log_of(active) if active is not None and active.name.endswith(".wigle.csv.part") else active
+        if active is not None and (p == active or unlocated.base(p) == unlocated.base(active_base)):
             failed.append((p, "it is being recorded"))
             continue
         for q in files_to_delete(p):

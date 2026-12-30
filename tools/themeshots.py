@@ -39,10 +39,14 @@ def leaks(image, theme_name):
 
 
 def one(out, sizes):
+    from demo_environment import isolate
+    work = Path(tempfile.mkdtemp(prefix="qmdesk-themes-"))
+    isolate(work)
     sys.path[:0] = [str(HERE), str(HERE / "tests")]
     from PySide6.QtWidgets import QApplication
 
     import qmdesk  # noqa: F401
+    assert qmdesk.__version__
     from qmdesk import theme
     name = theme.apply_saved()
     from quartermaster import config
@@ -53,9 +57,6 @@ def one(out, sizes):
 
     folder = Path(out) / name
     folder.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix="qmdesk-themes-"))
-    os.environ["QMDESK_OFFLINE"] = "1"
-    os.environ["XDG_CONFIG_HOME"] = str(work / "config")
     app = QApplication([])
     app.setFont(theme.ui_font(10))
     app.setStyleSheet(theme.STYLE)

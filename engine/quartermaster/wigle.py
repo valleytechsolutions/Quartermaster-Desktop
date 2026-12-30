@@ -11,12 +11,13 @@ import errno
 import io
 import os
 from pathlib import Path
+import re
 import time
 
 from . import APP_NAME, __version__
+from .tracker import Ends
 from .config import is_mac
 from .names import one_line
-from .tracker import Ends
 
 COLUMNS = ("MAC", "SSID", "AuthMode", "FirstSeen", "Channel", "Frequency", "RSSI", "CurrentLatitude",
            "CurrentLongitude", "AltitudeMeters", "AccuracyMeters", "RCOIs", "MfgrId", "Type")
@@ -26,13 +27,16 @@ LOG_GLOB = "quartermaster_*.wigle.csv"
 JOURNAL_GLOB = ".quartermaster_*.wigle.csv.part"
 SYNC_SECONDS = 5.0
 DEVICE_TREE_MODEL = Path("/proc/device-tree/model")
-DISPLAY_SIZES = {"cardputer": "320x170", "st7735-128": "128x128", "st7789-240": "240x240"}
+DISPLAY_SIZES = {"cardputer": "320x170", "st7735-128": "128x128", "st7789-240": "240x240", "r36max": "720x720"}
+_COMPANION = re.compile(r"(\.?)quartermaster_(\d{8}-\d{6})(-\d+)?\.(?:aircraft|mesh)\.json\.(gz|part)")
 
 
 def pre_header(os_version="", *, display_profile="cardputer"):
     display = DISPLAY_SIZES[display_profile]
     model, board = "CardputerZero", "M5Stack CardputerZero"
-    if display_profile != "cardputer":
+    if display_profile == "r36max":
+        model = board = "R36MAX"
+    elif display_profile != "cardputer":
         try:
             board = one_line(DEVICE_TREE_MODEL.read_text(errors="replace")).strip() or "Raspberry Pi"
         except OSError:
@@ -48,7 +52,7 @@ def _text(value):
 
 
 def accuracy_m(fix):
-    """Estimated horizontal error in metres, or "" when the receiver gives no hint."""
+    """Estimated horizontal error in meters, or "" when the receiver gives no hint."""
     if isinstance(fix.get("accuracy"), (int, float)):
         return fix["accuracy"]
     errors = [fix[k] for k in ("epx", "epy") if isinstance(fix.get(k), (int, float))]
@@ -95,6 +99,30 @@ def new_log_path(directory, epoch, taken=()):
         serial += 1
 
 
+def companion_log_names(directory):
+    """Reserve earlier AIR/MESH recording basenames before this drive starts its own journals.
+
+    A previous companion-only recording has no Wi-Fi CSV to reserve its name. A new CSV with that basename
+    would make its companion writer overwrite the earlier recording. Keep only one basename per recording;
+    no log contents are read. Directory errors propagate to the normal start-up storage warning.
+    """
+    names = set()
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            match = _COMPANION.fullmatch(entry.name)
+            if match is None:
+                continue
+            hidden, stamp, serial, suffix = match.groups()
+            if bool(hidden) != (suffix == "part"):
+                continue
+            try:
+                time.strptime(stamp, "%Y%m%d-%H%M%S")
+            except ValueError:
+                continue
+            names.add("quartermaster_%s%s.wigle.csv" % (stamp, serial or ""))
+    return names
+
+
 def journal_path(path):
     """The hidden file a log's candidate rows wait in until the log is compacted."""
     path = Path(path)
@@ -136,15 +164,27 @@ def _named(line, ssid, auth):
     return out.getvalue()
 
 
-def compact(journal, path, names=None):
+def _shared_text(value, pool):
+    """Reuse common journal metadata within a bounded, part-local pool."""
+    if len(value) > 256:
+        return value
+    return pool.setdefault(value, value) if len(pool) < 128 else pool.get(value, value)
+
+
+def compact(journal, path, names=None, *, selected=None):
     """Write the strongest and the weakest row of each device in a journal to a log, in the order they were seen.
 
     One pass over the journal keeps where each row that may still be chosen starts, and a second reads only those.
     Both rows of a device carry the last name and capabilities known for it: names(type, mac, ssid, auth) gives the
     ones to write, or None to leave the device out. The log appears under its name only once it is whole and on
-    disk. A journal without rows writes nothing. Returns the number of rows written for each (type, mac).
+    disk. A valid header-only journal writes nothing. Invalid headers or observation content with no parseable
+    rows raise an error so the caller retains the original. Existing salvage of valid rows among damaged ones
+    is unchanged. Returns the number of rows written for each (type, mac).
+    An optional selected callback receives each original byte offset written;
+    its caller must roll back side effects if compaction subsequently fails.
     """
-    found, header, offset, same = {}, [], 0, {}
+    found, header, offset, same, text = {}, [], 0, {}, {}
+    unparsed = False
     with open(journal, "rb") as source:
         for seq, raw in enumerate(source):
             at, offset = offset, offset + len(raw)
@@ -154,17 +194,28 @@ def compact(journal, path, names=None):
                 continue
             row = _fields(line)
             if row is None:
+                unparsed = True
                 continue
-            entry = found.get((row[13], row[0]))
+            key = (same.setdefault(row[13], row[13]), row[0])
+            entry = found.get(key)
             if entry is None:
-                entry = found[(row[13], row[0])] = [Ends(), "", ""]
+                entry = found[key] = [Ends(), "", ""]
             entry[0].add((int(row[6]), seq, at, same.setdefault(row[3], row[3]), None,
                           same.setdefault(row[10], row[10])))
-            entry[1], entry[2] = row[1] or entry[1], row[2] or entry[2]
-    if len(header) < 2 or not header[0].startswith("WigleWifi-1.6,") or header[1] != ",".join(COLUMNS) + "\n":
-        return {}
+            if row[1] and row[1] != entry[1]:
+                entry[1] = _shared_text(row[1], text)
+            if row[2] and row[2] != entry[2]:
+                entry[2] = _shared_text(row[2], text)
+    if len(header) < 2 or not header[0].startswith("WigleWifi-1.6,") or \
+            header[1] != ",".join(COLUMNS) + "\n" or unparsed and not found:
+        raise OSError(errno.EINVAL, "Recording journal is invalid; original kept")
     kept, counts = [], {}
-    for (kind, mac), (ends, ssid, auth) in found.items():
+    # Conversion must not retain every set of extrema alongside the completed
+    # row plan. Preserve callback order with a small key snapshot, then release
+    # each entry as its offsets are transferred. Long drives can compact a part
+    # while the next part is still collecting on the same low-memory host.
+    for kind, mac in list(found):
+        ends, ssid, auth = found.pop((kind, mac))
         if names:
             known = names(kind, mac, ssid, auth)
             if known is None:
@@ -184,6 +235,8 @@ def compact(journal, path, names=None):
             for _, _, at, ssid, auth in kept:
                 source.seek(at)
                 out.write(_named(source.readline().decode("utf-8", "replace"), ssid, auth).encode("utf-8"))
+                if selected is not None:
+                    selected(at)
             out.flush()
             fsync(out.fileno())
         os.replace(tmp, path)
@@ -196,25 +249,56 @@ def compact(journal, path, names=None):
     return counts
 
 
-def data_rows(path, limit=None):
-    """Observation rows in a log, not counting the two header lines."""
-    count = 0
+def count_lines(path, headers=0, limit=None, cancelled=None):
+    """Count physical records in bounded chunks, retaining an unterminated final line."""
+    count, last = 0, b""
     try:
         with open(path, "rb") as source:
-            for index, _ in enumerate(source):
-                if index >= 2:
+            if limit:
+                # Upload eligibility often asks for just one row. Keep that read small.
+                for _ in source:
+                    if cancelled is not None and cancelled():
+                        return None
                     count += 1
-                    if limit and count >= limit:
-                        break
+                    if count > headers and count - headers >= limit:
+                        return count - headers
+                return max(0, count - headers)
+            while True:
+                if cancelled is not None and cancelled():
+                    return None
+                block = source.read(256 * 1024)
+                if not block:
+                    break
+                count += block.count(b"\n")
+                last = block[-1:]
     except OSError:
         return None
-    return count
+    return max(0, count + bool(last and last != b"\n") - headers)
+
+
+def data_rows(path, limit=None, cancelled=None):
+    """Observation rows in a log, not counting the two header lines."""
+    return count_lines(path, headers=2, limit=limit, cancelled=cancelled)
+
+
+def rows(path):
+    """The observation rows of a log, one at a time, each as its list of fields in the order of COLUMNS. A line that
+    is damaged or cut short comes as None, so that the reader can count it. A file that is not a WiGLE log has no
+    rows at all. A log saved on Windows, with CR LF line ends, reads the same."""
+    with open(path, "r", encoding="utf-8", errors="replace", newline="") as source:
+        if not source.readline().startswith("WigleWifi-") or source.readline().rstrip("\r\n") != ",".join(COLUMNS):
+            return
+        for line in source:
+            yield _fields(line[:-2] + "\n" if line.endswith("\r\n") else line)
 
 
 def prune_empty(directory):
-    """Delete logs that hold headers but no observations. Unreadable files are left alone."""
+    """Delete logs that hold headers but no observations, and cut the half row a power loss left at the end of a log.
+    Unreadable files are left alone."""
     removed = []
     for path in sorted(Path(directory).glob(LOG_GLOB)):
+        if not _ends_whole(path):
+            trim(path)
         if data_rows(path, limit=1) == 0:
             try:
                 path.unlink()
@@ -224,6 +308,14 @@ def prune_empty(directory):
     return removed
 
 
+def _ends_whole(path):
+    try:
+        with open(path, "rb") as log:
+            return log.seek(0, os.SEEK_END) == 0 or (log.seek(-1, os.SEEK_END), log.read(1))[1] == b"\n"
+    except OSError:
+        return True
+
+
 def fsync(fd):
     """Wait until what a file was given is on disk. A file system that cannot do that at all has still taken it."""
     try:
@@ -231,6 +323,22 @@ def fsync(fd):
     except OSError as exc:
         if exc.errno not in (errno.EINVAL, errno.ENOTSUP):
             raise
+
+
+def sync_folder(folder):
+    """Persist renamed files, ignoring only platforms/filesystems without directory fsync."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(str(folder), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    except OSError as exc:
+        if exc.errno in (errno.EINVAL, errno.ENOTSUP):
+            return
+        raise
+    try:
+        fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def trim(path, window=65536):
@@ -266,20 +374,29 @@ def cut(path, size):
 
 
 class WigleWriter:
+    @staticmethod
+    def headers(os_version, display_profile):
+        return [pre_header(os_version, display_profile=display_profile), COLUMNS]
+
     def __init__(self, path, os_version="", sync_every=SYNC_SECONDS, *, display_profile="cardputer"):
         self.path = Path(path)
         self.size = self.path.stat().st_size if self.path.exists() else 0
-        header = pre_header(os_version, display_profile=display_profile) if not self.size else None
+        headers = self.headers(os_version, display_profile) if not self.size else None
         fd = os.open(str(self.path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         self.file = os.fdopen(fd, "a", encoding="utf-8", newline="")
         self.rows = 0
         self.sync_every = sync_every
         self._synced, self._waiting = time.monotonic(), False
         self._emitted, self._safe, self._dropped = 0, (self.size, 0), False
-        if header is not None:
+        # CSV allocates a sizeable record workspace. Reuse it for this journal
+        # instead of allocating and freeing it while holding the recording lock
+        # for every observation. The text buffer never retains the previous row.
+        self._line = io.StringIO(newline="")
+        self._csv = None
+        if headers is not None:
             try:
-                self._emit(header)
-                self._emit(COLUMNS)
+                for header in headers:
+                    self._emit(header)
                 self.sync(force=True)
             except OSError:
                 self._let_go()
@@ -287,9 +404,20 @@ class WigleWriter:
                 raise
 
     def _emit(self, row):
-        line = io.StringIO()
-        csv.writer(line, lineterminator="\n", quoting=csv.QUOTE_MINIMAL).writerow(row)
-        text = line.getvalue()
+        try:
+            if self._csv is None:
+                self._csv = csv.writer(self._line, lineterminator="\n", quoting=csv.QUOTE_MINIMAL)
+            self._csv.writerow(row)
+            text = self._line.getvalue()
+            if len(text) > 32 * 1024:
+                # Do not retain an unusually large field's expanded workspace.
+                self._csv = None
+        except BaseException:
+            self._csv = None
+            raise
+        finally:
+            self._line.seek(0)
+            self._line.truncate(0)
         self._waiting = True
         self.file.write(text)
         self.size += len(text.encode("utf-8"))
@@ -342,13 +470,18 @@ class WigleWriter:
         try:
             self.sync(force=True)
         finally:
-            self.file.close()
+            try:
+                self.file.close()
+            finally:
+                self._csv = None
 
     def _let_go(self):
         try:
             self.file.close()
         except OSError:
             pass
+        finally:
+            self._csv = None
 
     def abandon(self, exc):
         """Give up a file that refused a write. Returns how many of the rows counted are not in it.

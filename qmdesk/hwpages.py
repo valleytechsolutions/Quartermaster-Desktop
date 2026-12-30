@@ -73,6 +73,11 @@ def gps_ports_words(likely, gps, valid=False):
             line += ": " + reason
         lines.append(line)
     words = ("Receivers: " + ", ".join(lines)) if lines else "No USB GPS seen. gpsd is used if it runs."
+    if not lines and str(getattr(gps, "mode", "")).startswith("lg290p:"):
+        path = hardware.gps_device(gps.mode)
+        words = "Selected LG290P port: %s" % path
+        if why.get(path) and not valid:
+            words += ": " + why[path]
     state = getattr(gps, "gpsd_state", "")
     if not valid and state and state not in ("not running", "reading"):
         words += "\ngpsd: %s." % state
@@ -223,15 +228,14 @@ class HardwarePage(Page):
         self._attention(hw.stalled)
 
         fix = ctl.gps_fix()
+        from .rtkgps import description
         likely = [g for g in hw.gps_ports if g.get("likely")]
         if fix.get("valid"):
-            self.s_gps.set("Fix", "%s satellites" % fix.get("satellites", "?"))
-            self.gps.setText("Fix from %s  ·  %.5f, %.5f  ·  %s satellites  ·  HDOP %s" % (
-                fix.get("source"), fix["latitude"], fix["longitude"], fix.get("satellites", "?"), fix.get("hdop", "?")))
+            state = {4: "RTK fixed", 5: "RTK float", 2: "DGNSS"}.get(fix.get("quality"), "Fix")
+            self.s_gps.set(state, "%s satellites" % fix.get("satellites", "?"))
         else:
             self.s_gps.set("No fix", "%d receiver%s" % (len(likely), "" if len(likely) == 1 else "s"))
-            self.gps.setText("No fix yet. Source: %s. Outdoors a fix takes about a minute." % (
-                fix.get("source") or ctl.cfg.get("gps_source", "auto")))
+        self.gps.setText(description(fix))
         self.gps_ports.setText(gps_ports_words(likely, ctl.gps, fix.get("valid")))
 
         bt = hw.bluetooth

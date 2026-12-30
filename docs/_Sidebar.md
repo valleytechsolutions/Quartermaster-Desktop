@@ -9,6 +9,7 @@
 - [Wardrive](Wardrive.md)
   - [Shared USB scanning](Shared-USB-scanning.md)
   - [GPS](GPS.md)
+  - [LG290P and RTK](LG290P-RTK.md)
 - [Recon and Foxhunt](Recon-and-Foxhunt.md)
 - [What it detects](Detections.md)
 - [RTL-SDR](RTL-SDR.md)

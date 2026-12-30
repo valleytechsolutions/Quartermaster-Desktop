@@ -79,7 +79,8 @@ def main(argv=None):
 
     stopped = threading.Event()
     from quartermaster import hardware
-    from .meshtasticgps import GPS
+    from .rtkgps import GPS
+    from . import rtkconfig
     faults.path = DEFAULT_ROOT / "errors.log"
     cfg = config.load()
     # The first time the desktop app runs (and once after an update that changes them), it starts on its own
@@ -100,8 +101,9 @@ def main(argv=None):
     if cfg.get("gps_source") == "/dev/ttyS0" and edition.device_name() != edition.UCONSOLE:
         cfg["gps_source"] = "auto"  # carried over from a CardputerZero's Cap / Grove port (a uConsole board's GPS may be there)
     gps = GPS(cfg.get("gps_source", "auto"), candidates=lambda: hardware.gps_candidates(cardputer=False),
-              power=False)
-    threading.Thread(target=gps.run, args=(stopped,), daemon=True, name="gps").start()
+              power=False, corrections=rtkconfig.load())
+    gps_worker = threading.Thread(target=gps.run, args=(stopped,), daemon=True, name="gps")
+    gps_worker.start()
     ctl = Controller(cfg=cfg, gps=gps, root=DEFAULT_ROOT)
     ctl.start()
 
@@ -126,6 +128,7 @@ def main(argv=None):
         code = app.exec()
     finally:
         stopped.set()
+        gps_worker.join(7)
         if trace is not None:
             trace.stop()
     if window.reopen_args is not None:

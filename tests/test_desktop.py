@@ -726,6 +726,8 @@ def test_update_check_and_the_update_script(tmp_path):
     assert updater.latest("0.2.2", answer("v0.2.3")) == (updater.AVAILABLE, "0.2.3")
     assert updater.latest("0.2.2", answer("v0.2.2")) == (updater.UP_TO_DATE, "0.2.2")
     assert updater.latest("0.2.10", answer("v0.2.9"))[0] == updater.UP_TO_DATE
+    assert updater.latest("0.2.64+lg290p.1", answer("v0.2.65")) == (updater.AVAILABLE, "0.2.65")
+    assert updater.latest("0.2.64+lg290p.1", answer("v0.2.64")) == (updater.UP_TO_DATE, "0.2.64")
 
     def offline(url, current):
         raise OSError("no network")

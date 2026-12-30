@@ -4,8 +4,11 @@ and again after it is pulled out and put back. What it logs goes to WDGWars and 
 Nothing here touches a real stick or the network: rtl_adsb is a pipe the test writes frames to, and the sites are a
 list the requests are put on. Everything between them is the real engine."""
 
+import base64
 import functools
 import gzip
+import hashlib
+import hmac
 import json
 import os
 import time
@@ -138,16 +141,26 @@ def test_a_stick_alone_wardrives_aircraft_and_they_go_to_wdgwars_and_wardrift(st
 
     def request(method, url, headers, parts=(), timeout=60, agent=uploads.USER_AGENT):
         sent.append((method, url, dict(headers), list(parts)))
-        return 200, b'{"ok":true,"job_id":"j7","item_count":1}'
+        if url == "https://wdgwars.pl/api/upload":
+            return 200, b'{"ok":true,"aircraft_imported":1,"aircraft_already_seen":0}'
+        assert url == "https://wardrift.net/v1/ingest/signals"
+        return 200, b'{"accepted":true,"capture":{"aircraft_count":1},"adsb_count":1}'
     monkeypatch.setattr(uploads, "_request", request)
     uploader = uploads.Uploader(tmp_path, cfg, accounts_path=keyfile)
     assert uploader.logs() == [path]
     assert uploader.run_pass() is False                     # nothing left to try again
-    assert [url for _, url, _, _ in sent] == ["https://wdgwars.pl/api/v2/upload-csv",
+    assert [url for _, url, _, _ in sent] == ["https://wdgwars.pl/api/upload",
                                              "https://wardrift.net/v1/ingest/signals"]
     _, _, headers, parts = sent[0]
-    assert headers["X-API-Key"] == "k" * 64 and parts[1] == path
-    assert ('filename="%s"' % path.name).encode() in parts[0] and b"Content-Type: application/gzip" in parts[0]
+    assert headers["X-API-Key"] == "k" * 64 and headers["Content-Type"] == "application/json"
+    envelope = json.loads(parts[0])
+    expected = hmac.new(b"k" * 64, (envelope["nonce"] + envelope["data"]).encode("ascii"), hashlib.sha256).hexdigest()
+    assert hmac.compare_digest(envelope["sig"], expected)
+    payload = json.loads(base64.b64decode(envelope["data"]))
+    assert payload["networks"] == [] and payload["meshcore_nodes"] == []
+    aircraft, = payload["aircraft"]
+    assert aircraft["icao"] == "a00001" and abs(aircraft["lat"] - lat) < 0.01
+    assert abs(aircraft["lon"] - lon) < 0.01 and aircraft["first_seen"]
     _, _, headers, parts = sent[1]
     assert headers["X-API-Key"] == "w" * 40 and headers["Content-Type"] == "application/gzip"
     assert headers["X-File-Name"] == path.name

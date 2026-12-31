@@ -26,6 +26,10 @@ SHOW = (("All", lambda r: True), ("Sound", lambda r: r["kind"] == recordings.SOU
 SKIP = 10.0
 
 
+def length(seconds):
+    return fmt_time(max(1, round(seconds)))
+
+
 class Picture(QWidget):
     """The recording from start to end: how loud the sound is, or the waterfall of an IQ recording. Tap or drag on it
     to play from there."""
@@ -123,9 +127,10 @@ class RecordingsPage(Page):
         super().__init__(ctl, parent)
         self.library = ctl.recordings
         self.rows, self.row, self.player = [], None, None
-        self._shown_key = self._drawn = None
+        self._shown_key = None
         self._filling = False
         self._pictures = {}
+        self._drawing = threading.Event()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 8, 12, 10)
         lay.setSpacing(8)
@@ -357,7 +362,7 @@ class RecordingsPage(Page):
             when = time.localtime(row["began"])
             stamp = time.strftime("%d %b %H:%M" if when.tm_year == time.localtime().tm_year else "%d %b %Y %H:%M", when)
             item = QListWidgetItem("%s%s%s\n%s  ·  %s  ·  %s" % (
-                "★ " if row["star"] else "", top, "  ·  " + under if under else "", stamp, fmt_time(row["seconds"]),
+                "★ " if row["star"] else "", top, "  ·  " + under if under else "", stamp, length(row["seconds"]),
                 "IQ, " + fmt_size(row["size"]) if row["kind"] == recordings.IQ else fmt_size(row["size"])))
             item.setData(Qt.ItemDataRole.UserRole, row["name"])
             item.setToolTip(row["text"] or row["name"])
@@ -373,7 +378,7 @@ class RecordingsPage(Page):
         self.hint.check()
         count = len(kept)
         self.total.setText("%d recording%s  ·  %s  ·  %s" % (
-            count, "" if count == 1 else "s", fmt_time(sum(k[0]["seconds"] for k in kept)),
+            count, "" if count == 1 else "s", length(sum(k[0]["seconds"] for k in kept)),
             fmt_size(sum(k[0]["size"] for k in kept))) if count else "")
 
     def _picked(self, *_args):
@@ -422,6 +427,7 @@ class RecordingsPage(Page):
         self._controls()
 
     def _draw(self, row, key):
+        self._drawing.set()                 # the picture of another one is not needed any more, and holds its file
         if row is None:
             self.picture.show_nothing()
             return
@@ -430,12 +436,13 @@ class RecordingsPage(Page):
             self._put(row["kind"], done)
             return
         self.picture.show_nothing("Drawing…")
-        send, path = self.inbox.begin(), row["path"]
+        send, path, stop = self.inbox.begin(), row["path"], threading.Event()
+        self._drawing = stop
         make = recordings.waterfall if row["kind"] == recordings.IQ else recordings.loudness
 
         def work():
             try:
-                send(key, row["kind"], make(path))
+                send(key, row["kind"], make(path, stopped=stop.is_set))
             except Exception:               # whatever is wrong with the file, the page says so
                 send(key, row["kind"], None)
         threading.Thread(target=work, daemon=True, name="recording-picture").start()
@@ -529,8 +536,8 @@ class RecordingsPage(Page):
         for w in (self.b_back, self.b_next, self.volume):
             w.setVisible(not iq)
         self.quiet.setVisible(not iq)
-        self.clock.setText("" if row is None else fmt_time(row["seconds"]) if iq else "%s / %s" % (
-            fmt_time(self.picture.at * row["seconds"]), fmt_time(row["seconds"])))
+        self.clock.setText("" if row is None else length(row["seconds"]) if iq else "%s / %s" % (
+            fmt_time(self.picture.at * row["seconds"]), length(row["seconds"])))
 
     def _volume(self, value):
         if self.player is not None:
@@ -601,6 +608,7 @@ class RecordingsPage(Page):
         if row is None:
             return
         self.stop()
+        self._drawing.set()
         try:
             live = self.window().pages["Waterfall"]
             if live.playing and Path(live.playing) == Path(row["path"]):

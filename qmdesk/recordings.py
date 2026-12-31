@@ -195,7 +195,15 @@ class Library:
 
     def delete(self, name):
         """Delete a recording and what was written about it. OSError when it could not be."""
-        (self.folder / Path(name).name).unlink(missing_ok=True)
+        path, end = self.folder / Path(name).name, time.monotonic() + 1.0
+        while True:
+            try:
+                path.unlink(missing_ok=True)
+                break
+            except PermissionError:         # Windows: something has it open, such as the list being read just now
+                if time.monotonic() > end:
+                    raise
+                time.sleep(0.02)
         with self._lock:
             if self._load().pop(name, None) is not None:
                 self._save()
@@ -220,14 +228,16 @@ def samples(raw, width):
     return np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
 
 
-def loudness(path, columns=600):
-    """How loud each part of a sound recording is, 0 to 1."""
+def loudness(path, columns=600, stopped=lambda: False):
+    """How loud each part of a sound recording is, 0 to 1. None when it was stopped."""
     with wave.open(str(path), "rb") as f:
         frames, width = f.getnframes(), f.getsampwidth()
         columns = max(1, min(columns, frames))
         out = np.zeros(columns, dtype=np.float32)
         most = max(256, MOST_READ // columns)
         for i in range(columns):
+            if stopped():
+                return None
             start, end = frames * i // columns, frames * (i + 1) // columns
             f.setpos(start)
             part = samples(f.readframes(min(end - start, most)), width)
@@ -236,8 +246,9 @@ def loudness(path, columns=600):
     return out
 
 
-def waterfall(path, columns=400, lines=96):
-    """An IQ recording as a picture: dB, time from left to right and the highest frequency on top."""
+def waterfall(path, columns=400, lines=96, stopped=lambda: False):
+    """An IQ recording as a picture: dB, time from left to right and the highest frequency on top. None when it was
+    stopped."""
     size = 2048
     with wave.open(str(path), "rb") as f:
         frames, width = f.getnframes(), f.getsampwidth()
@@ -245,6 +256,8 @@ def waterfall(path, columns=400, lines=96):
         out = np.full((lines, columns), -120.0, dtype=np.float32)
         window = np.hanning(size).astype(np.float32)
         for i in range(columns):
+            if stopped():
+                return None
             start = frames * i // columns
             f.setpos(start)
             part = samples(f.readframes(min(size * 4, frames - start)), width)

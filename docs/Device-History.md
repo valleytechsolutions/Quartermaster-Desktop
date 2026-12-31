@@ -61,7 +61,7 @@ a complete log from Logs shows all its supported protocols; opening a specific
 signal selects that signal's recorded protocol.
 
 The source selector, address/name search and protocol selector filter the **device
-list**. Open **Time & place** to add a date range, latitude/longitude and radius,
+list**. Open **Time and place** to add a date range, latitude/longitude and radius,
 or the visible map area. Date controls and displayed times use this computer's
 **local timezone**; timestamps are compared as absolute instants in the index.
 Records without a timestamp cannot match an explicit time range. Records without

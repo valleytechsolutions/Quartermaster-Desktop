@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 
 
@@ -19,18 +20,26 @@ def run(report=None):
         os.environ["QUARTERMASTER_ACCOUNTS"] = str(Path(temporary) / "accounts.json")
         os.environ["QMDESK_OFFLINE"] = "1"
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        code = _render()
+        if sys.platform == "win32":
+            # This standalone check uses Windows' WARP software device, which
+            # remains available on headless build runners. The normal app never
+            # enters this path or changes its selected renderer/driver policy.
+            os.environ["QSG_RHI_BACKEND"] = "d3d11"
+            os.environ["QSG_RHI_PREFER_SOFTWARE_RENDERER"] = "1"
+            os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--ignore-gpu-blocklist"
+        details = {}
+        code = _render(details)
         if report:
             from PySide6 import __version__
             from PySide6.QtWebEngineCore import qWebEngineChromiumVersion
             Path(report).write_text(json.dumps({"passed": code == 0, "qt": __version__,
                                               "chromium": qWebEngineChromiumVersion(),
-                                              "network": "blocked", "hardware": "unused"}, indent=2) + "\n",
+                                              "network": "blocked", "hardware": "unused", **details}, indent=2) + "\n",
                                     encoding="utf-8")
         return code
 
 
-def _render():
+def _render(details):
     from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, QUrl
     from PySide6.QtWidgets import QApplication
     QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
@@ -70,9 +79,20 @@ def _render():
         if result["finished"]:
             return
         if value == "ready":
-            finish(0)
+            timer.stop()
+            page.runJavaScript("JSON.stringify(window.qmRendererDetails)", verified)
         elif value == "failed":
             finish(1)
+
+    def verified(value):
+        if result["finished"]:
+            return
+        try:
+            details.update(json.loads(value))
+        except (TypeError, ValueError):
+            finish(1)
+        else:
+            finish(0)
 
     def poll():
         if not result["pending"]:
@@ -97,6 +117,11 @@ try {
     const pixels = new Uint8Array(4);
     if (!gl || gl.isContextLost()) { window.qmRendererStatus = 'failed'; return; }
     gl.readPixels(100,100,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    const debug = gl.getExtension('WEBGL_debug_renderer_info');
+    window.qmRendererDetails = {pixels:Array.from(pixels),
+      renderer:gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
+      vendor:gl.getParameter(debug ? debug.UNMASKED_VENDOR_WEBGL : gl.VENDOR),
+      version:gl.getParameter(gl.VERSION)};
     window.qmRendererStatus = pixels[0] === 24 && pixels[1] === 64 && pixels[2] === 47 && pixels[3] === 255
       ? 'ready' : 'failed';
   });

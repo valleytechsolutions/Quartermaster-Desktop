@@ -673,7 +673,6 @@ class LogsPage(Page):
         self.tools.setSpacing(6 if narrow else 8)
         self.b_delete.setText("Delete" if narrow else "Delete…")
         self.b_import.setVisible(not narrow)         # under More on a portrait screen
-        self.analyzer.set_narrow(narrow)
         self._fit_tools()
         self._selection_changed()
 
@@ -685,16 +684,34 @@ class LogsPage(Page):
         """On a landscape screen too small for every tool (800 x 480), which logs to show and the logs folder go
         under More."""
         narrow = self.shape == "narrow"
+        analyzer_width = max(0, self.width() - 32)
+        if narrow:
+            # A hidden portrait page can still have its old landscape geometry.
+            # Release its header minimum for the supported 480px layout first.
+            analyzer_width = min(analyzer_width, 480 - 32)
+        self.analyzer.set_narrow(self.shape in ("narrow", "short"), width=analyzer_width)
         full = [self.b_open, self.b_upload, self.b_report, self.b_history, self.b_export, self.b_delete, self.show_pick,
                 self.b_import, self.b_folder]
         need = sum(w.sizeHint().width() for w in full) + 8 * (len(full) - 1) + 32 + 24
-        roomy = not narrow and need <= self.width()
+        # A short page must release the full row's minimum before a resize.
+        # Otherwise Qt clamps the requested width before resizeEvent can hide it.
+        roomy = self.shape not in ("narrow", "short") and need <= self.width()
+        reduced = [self.b_open, self.b_upload, self.b_report, self.b_export, self.b_delete,
+                   self.b_import, self.b_more]
+        reduced_need = sum(w.sizeHint().width() for w in reduced) + 8 * (len(reduced) - 1) + 56
+        compact = self.shape in ("narrow", "short") or reduced_need > self.width()
         self.show_pick.setVisible(roomy)
         self.b_history.setVisible(roomy)
         self.b_folder.setVisible(roomy)
+        self.b_report.setVisible(not compact)
+        self.b_export.setVisible(not compact)
         self.b_more.setVisible(not roomy)
-        self.b_more.setToolTip("Drive report, Export, Import, which logs to show, and the logs folder" if narrow
-                               else "Which logs to show, and the logs folder")
+        hidden = ["Device history"]
+        if compact:
+            hidden.extend(("Drive report", "Export"))
+        if narrow:
+            hidden.append("Import")
+        self.b_more.setToolTip(", ".join(hidden + ["which logs to show", "and the logs folder"]))
         # The list is hidden while a log is open: its layout would keep the width of the tools as they were, and that
         # stale width held the whole page wider than a 960 x 600 screen leaves it beside the side bar.
         self.tools.invalidate()
@@ -706,9 +723,11 @@ class LogsPage(Page):
     def _more(self):
         m = QMenu(self)
         m.addAction("Device history", self.device_history).setEnabled(self.b_history.isEnabled())
-        if self.shape == "narrow":
+        if self.b_report.isHidden():
             m.addAction("Drive report", self.analyze).setEnabled(self.b_report.isEnabled())
+        if self.b_export.isHidden():
             m.addAction("Export…", self.export).setEnabled(self.b_export.isEnabled())
+        if self.b_import.isHidden():
             m.addSeparator()
             busy = self._importing is not None
             m.addAction("Import log files or archives…", self.import_files).setEnabled(not busy)

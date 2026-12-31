@@ -24,6 +24,10 @@ QtWebEngine dependencies and packages their notices. The ordinary source install
 keeps QtWebEngine optional. The Windows build runs `--check-maplibre` against the
 finished executable: an isolated local map verifies rendered pixels without
 network, accounts or radios. `--out FILE` writes its JSON result.
+On Windows this check selects the D3D11 WARP software renderer so it also runs
+on headless build hosts. The report includes the renderer and sampled pixels;
+normal application rendering preferences are unchanged. Physical graphics-driver
+acceptance remains a separate check. See [Qt's Windows graphics documentation](https://doc.qt.io/qt-6/windows-graphics.html).
 
 ## Tests
 

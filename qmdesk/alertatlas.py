@@ -852,5 +852,5 @@ class AlertAtlas(QWidget):
 
     def shown(self):
         if self.atlas is None or self._fit_next:
-            QTimer.singleShot(0, lambda: self.fit() if self.atlas is not None else None)
+            QTimer.singleShot(0, self.map, lambda: self.fit() if self.atlas is not None else None)
         self.load()

@@ -1210,6 +1210,8 @@ class NavButton(QPushButton):
     def short(name):
         """The words a folded side bar shows: an update's version number goes to the tool tip, and a check for one
         says how it went in a message of its own."""
+        if name == "Device History":
+            return "History"
         return "Update" if name.startswith("Update to ") or name == "Checking…" else name
 
     @staticmethod

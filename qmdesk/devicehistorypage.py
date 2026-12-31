@@ -327,7 +327,7 @@ class DeviceHistoryPage(Page):
             self.protocol.addItem(text, kind)
         self.protocol.setCurrentIndex(self.protocol.findData("bluetooth"))
         self.protocol.setToolTip("Bluetooth includes LE and classic. Choose Wi-Fi or All signals to search those records.")
-        self.b_filters = button("Time & place", None, self._toggle_filters, checkable=True)
+        self.b_filters = button("Time and place", None, self._toggle_filters, checkable=True)
         for index, field in enumerate((self.search, self.source, self.protocol, self.b_filters)):
             self.filter_grid.addWidget(field, 0, index)
         self.filter_grid.setColumnStretch(0, 3)
@@ -1399,7 +1399,7 @@ class DeviceHistoryPage(Page):
         self._layout_detail()
         filters_only = self.b_filters.isChecked() and self.height() < 760
         self.body.setVisible(not filters_only)
-        self.b_filters.setText("Show results" if filters_only else "Time && place")
+        self.b_filters.setText("Show results" if filters_only else "Time and place")
 
     def set_shape(self, shape):
         super().set_shape(shape)

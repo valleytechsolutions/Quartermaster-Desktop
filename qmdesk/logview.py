@@ -10,12 +10,12 @@ from pathlib import Path
 import threading
 import time
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, QTimer, Qt, Signal
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSize, QSortFilterProxyModel, QTimer, Qt, Signal
 from PySide6.QtGui import (QAction, QColor, QFont, QFontMetrics, QGuiApplication, QKeySequence, QPainter, QPen,
                            QShortcut)
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-                               QMenu, QPushButton, QScrollArea, QSplitter, QStackedWidget, QTableView,
-                               QVBoxLayout, QWidget)
+                               QMenu, QPushButton, QScrollArea, QSplitter, QStackedWidget, QStyle, QStyleOptionButton,
+                               QTableView, QVBoxLayout, QWidget)
 
 from . import logbook, theme
 from .analyzepage import Elide
@@ -1019,7 +1019,7 @@ class LogAnalyzer(QWidget):
 
     def _refit(self):
         """Bring everything that passed the filters into view, once the map has its size."""
-        QTimer.singleShot(0, lambda: self.map.fit_rows(self.book.route if self.book else ()))
+        QTimer.singleShot(0, self.map, lambda: self.map.fit_rows(self.book.route if self.book else ()))
 
     def _apply_search(self):
         self.proxy.set_search(self.search.text())
@@ -1187,7 +1187,9 @@ class LogAnalyzer(QWidget):
 
     def portrait(self):
         w, h = self.width(), self.height()
-        return h > w * PORTRAIT_RATIO or w < NARROW
+        # A narrow landscape window can still be too short to stack the table
+        # above a usable map. Keep those panes alongside each other in that case.
+        return h > w * PORTRAIT_RATIO or (w < NARROW and h >= 480)
 
     def _arrange(self, force=False):
         tall = self.portrait()
@@ -1215,29 +1217,77 @@ class LogAnalyzer(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._arrange()
         self.set_narrow(self.width() < 640)
+        self._arrange()
 
-    def set_narrow(self, narrow):
+    def set_narrow(self, narrow, width=None):
         """Short labels when space is tight, so the bars always fit. The Logs page calls this on a turn too, as a
-        hidden analyzer is not resized until it is shown and would hold the page wide meanwhile."""
-        self.b_back.setText("‹" if narrow else "‹  All logs")
-        self.b_report.setText("Report" if narrow else "Drive report")
-        self.b_history.setText("History" if narrow else "Device history")
-        if narrow and self.head.indexOf(self.b_history) >= 0:
+        hidden analyzer is not resized until it is shown and would hold the page wide meanwhile. Width is the
+        space its parent will provide; measure the actual fonts before deciding which controls need another row."""
+        width = self.width() if width is None else max(0, width)
+        titles = ((self.b_back, "‹  All logs", "‹"), (self.b_report, "Drive report", "Report"),
+                  (self.b_history, "Device history", "History"), (self.b_export, "Export CSV", "CSV"))
+        actions = (self.b_back, self.b_upload, self.b_report, self.b_history, self.b_export)
+
+        def text_width(b, text):
+            b.ensurePolished()
+            option = QStyleOptionButton()
+            b.initStyleOption(option)
+            option.text = text
+            fm = b.fontMetrics()
+            return b.style().sizeFromContents(QStyle.ContentsType.CT_PushButton, option,
+                                             QSize(fm.horizontalAdvance(text), fm.height()), b).width()
+
+        full_need = (sum(text_width(b, full) for b, full, _ in titles) + self.b_upload.sizeHint().width()
+                     + self.title.minimumSizeHint().width() + self.head.spacing() * len(actions))
+        compact = narrow or full_need > width
+        changed = False
+        for b, full, short in titles:
+            text = short if compact else full
+            if b.text() != text:
+                b.setText(text)
+                changed = True
+
+        def header_width():
+            return (sum(b.sizeHint().width() for b in actions) + self.title.minimumSizeHint().width()
+                    + self.head.spacing() * len(actions))
+
+        separate_history = header_width() > width
+        if separate_history and self.head.indexOf(self.b_history) >= 0:
             self.head.removeWidget(self.b_history)
             self.history_row.addWidget(self.b_history)
-        elif not narrow and self.history_row.indexOf(self.b_history) >= 0:
+            changed = True
+        elif not separate_history and self.history_row.indexOf(self.b_history) >= 0:
             self.history_row.removeWidget(self.b_history)
             self.head.insertWidget(4, self.b_history)
-        self.b_export.setText("CSV" if narrow else "Export CSV")
+            changed = True
+        filters = (self.search, self.b_filter, *self.views.values(), self.count)
+        filter_width = (sum(max(w.minimumWidth(), w.minimumSizeHint().width()) for w in filters)
+                        + self.bar.spacing() * (len(filters) - 1))
+        separate_views = filter_width > width
         moved = self.bar2.indexOf(self.count) >= 0
-        if narrow != moved:
+        if separate_views != moved:
             for w in list(self.views.values()) + [self.count]:
-                (self.bar if narrow else self.bar2).removeWidget(w)
+                (self.bar if separate_views else self.bar2).removeWidget(w)
             for w in self.views.values():
-                (self.bar2 if narrow else self.bar).addWidget(w)
-            (self.bar2 if narrow else self.bar).addWidget(self.count, 1)
+                (self.bar2 if separate_views else self.bar).addWidget(w)
+            (self.bar2 if separate_views else self.bar).addWidget(self.count, 1)
+            changed = True
+        if changed:
+            # Hidden stacked pages do not receive the usual geometry update.
+            # Invalidate from the changed row outwards so the old wide minimum
+            # cannot keep the visible log list wider than its window.
+            for layout in (self.head, self.history_row, self.bar, self.bar2, self.section_page.layout(),
+                           self.stack.layout(), self.layout()):
+                layout.invalidate()
+            self.section_page.updateGeometry()
+            self.stack.updateGeometry()
+            self.layout().invalidate()
+            self.updateGeometry()
+            holder = self.parentWidget()
+            if holder is not None and holder.layout() is not None:
+                holder.layout().invalidate()
+                holder.updateGeometry()
 
     # Actions
     def _report(self):

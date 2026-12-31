@@ -353,6 +353,7 @@ def ui_checks(root, store, paths, args):
                 "heartbeat_p95_seconds": sorted(intervals)[int((len(intervals) - 1) * .95)] if intervals else 0,
                 "callback_errors": errors}
     finally:
+        unwinding = sys.exc_info()[0] is not None
         tracked.release.set()
         try:
             if page is not None:
@@ -364,6 +365,8 @@ def ui_checks(root, store, paths, args):
         finally:
             heartbeat.stop()
             sys.excepthook = original_hook
+        if not unwinding:
+            assert not errors, errors  # Include callbacks delivered during teardown.
 
 
 def main():

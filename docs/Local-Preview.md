@@ -22,8 +22,8 @@ release description, see [0.2.67 release notes](../packaging/release-notes/v0.2.
   existing experimental Linux HackRF receiver. GPS and node probes exclude
   descriptor-qualified ADSBee devices. HackRF cancellation and cleanup are
   updated; Windows discovery does not enable the Linux transport.
-- Radio has a speaker mute independent of recording and receive settings, plus
-  optional Windows ffplay playback. Slow tool-capability checks leave the UI
+- Radio has a speaker mute independent of recording and receive settings. On
+  Windows the app plays the sound itself. Slow tool-capability checks leave the UI
   event thread free.
 - Logs can upload to one selected service. Existing receipt, source-identity,
   uncertain-delivery and automatic-upload behavior is preserved.

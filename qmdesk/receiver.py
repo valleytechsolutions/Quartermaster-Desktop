@@ -454,13 +454,11 @@ class Speaker:
         self.error = ""
         self.process = None
         self.queue = queue.Queue(maxsize=14)
-        player = listen.find_player(which, channels=2)
-        if player is None:
+        if not listen.has_sound(which):
             self.error = listen.NO_SPEAKER
             return
         try:
-            self.process = launcher(player(dsp.AUDIO_RATE), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL)
+            self.process = listen.open_player(dsp.AUDIO_RATE, 2, which, launcher)
         except OSError as exc:
             self.error = "No sound: %s" % (exc.strerror or exc)
             return

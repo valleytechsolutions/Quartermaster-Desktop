@@ -15,14 +15,14 @@ import threading
 import time
 import wave
 
-from . import distro
+from . import WINDOWS, distro
 
 BINARY = "rtl_fm"
 INSTALL_HINT = "rtl_fm is missing. Install it with: " + distro.install("rtl-sdr")
 NO_SPEAKER = "No sound player found. Install one with: " + distro.install("alsa-utils")
 if os.name == "nt":
-    from .windows_tools import PLAYER, missing as missing_tool
-    INSTALL_HINT, NO_SPEAKER = missing_tool("rtl_fm"), PLAYER
+    from .windows_tools import missing as missing_tool
+    INSTALL_HINT = missing_tool("rtl_fm")
 CHUNK = 4096
 STOP_WAIT = 2.0
 LEVEL_FLOOR_DB = -60.0
@@ -253,11 +253,28 @@ def find_player(which=shutil.which, channels=1):
     return None
 
 
+def has_sound(which=shutil.which):
+    """Whether something here can play sound: the app itself on Windows, one of the player programs elsewhere."""
+    return WINDOWS or find_player(which) is not None
+
+
+def open_player(rate, channels=1, which=shutil.which, launcher=subprocess.Popen):
+    """Something that plays what is written to its `stdin`, and is ended like a program. OSError says why not."""
+    # A player program is a console program, and on Windows it brings a console window along.
+    if WINDOWS and which is shutil.which:
+        from . import winaudio
+        return winaudio.Player(rate, channels)
+    player = find_player(which, channels)
+    if player is None:
+        raise OSError(NO_SPEAKER)
+    return launcher(player(rate), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def lacks(which=shutil.which):
     """What is missing before this can start, in words that say how to install it, or ""."""
     if not which(BINARY):
         return INSTALL_HINT
-    return "" if find_player(which) is not None else NO_SPEAKER
+    return "" if has_sound(which) else NO_SPEAKER
 
 
 def pick_stick(count, aircraft=False, sensors=None):
@@ -346,7 +363,7 @@ class Listener:
         if why:
             self.state, self.error = "missing", why
             return False
-        binary, player = self.which(BINARY), find_player(self.which)
+        binary = self.which(BINARY)
         try:
             direct = self.model == "v3" and below_hf(self.freqs)
         except ValueError as exc:
@@ -363,8 +380,7 @@ class Listener:
             self.state, self.error = "failed", "Could not start rtl_fm: %s" % (exc.strerror or exc)
             return False
         try:
-            self._player = self.launcher(player(self.rate), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                         stderr=subprocess.DEVNULL)
+            self._player = open_player(self.rate, which=self.which, launcher=self.launcher)
         except OSError as exc:
             self._player = None
             self.error = "No sound: %s" % (exc.strerror or exc)

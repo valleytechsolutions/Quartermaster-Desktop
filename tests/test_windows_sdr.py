@@ -151,7 +151,7 @@ def test_v4_lite_requires_its_own_driver_confirmation():
     assert sdrcheck.verdict(result, v4l=True)[0] == "ok"
 
 
-def test_windows_audio_player_uses_raw_pcm_without_a_video_window():
+def test_ffplay_gets_raw_pcm_without_a_video_window():
     command = listen.find_player({"ffplay": "ffplay.exe"}.get)(24000)
     assert command == ["ffplay.exe", "-nodisp", "-autoexit", "-loglevel", "error", "-f", "s16le",
                        "-ar", "24000", "-ch_layout", "mono", "-i", "pipe:0"]

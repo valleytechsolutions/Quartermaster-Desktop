@@ -33,9 +33,16 @@ def main(archive):
         old.write_bytes(b"")
         links = folder / "links"
         links.mkdir()
-        link = links / "Quartermaster.lnk"
-        powershell(READ + "$l.TargetPath = $env:QM_OLD; $l.WorkingDirectory = Split-Path -Parent $env:QM_OLD; "
-                   "$l.IconLocation = $env:QM_OLD + ',0'; $l.Save()", QM_LINK=str(link), QM_OLD=str(old))
+        earlier, elsewhere = folder / "programs" / "9.9.8" / winupdate.EXE, folder / "mine" / "9.9.7" / winupdate.EXE
+        for copy in (earlier, elsewhere):
+            copy.parent.mkdir(parents=True)
+            copy.write_bytes(b"")
+        # The copy in use, a version installed earlier, one kept to go back to, and one unpacked somewhere else.
+        made = {"Quartermaster": old, "Start menu": earlier, "Quartermaster 9.9.8": earlier, "Mine": elsewhere}
+        for name, target in made.items():
+            powershell(READ + "$l.TargetPath = $env:QM_OLD; $l.WorkingDirectory = Split-Path -Parent $env:QM_OLD; "
+                       "$l.IconLocation = $env:QM_OLD + ',0'; $l.Save()", QM_LINK=str(links / (name + ".lnk")),
+                       QM_OLD=str(target))
         steps = []
         exe, moved = winupdate.install(
             "9.9.9", lambda step, part: steps.append(step), root=folder / "programs", current=old,
@@ -44,9 +51,11 @@ def main(archive):
         assert moved, "the shortcut did not move"
         assert exe == folder / "programs" / "9.9.9" / winupdate.EXE and exe.is_file(), exe
         assert list(dict.fromkeys(steps)) == ["download", "install", "check"], set(steps)
-        got = powershell(READ + "$l.TargetPath; $l.WorkingDirectory; $l.IconLocation", QM_LINK=str(link)).splitlines()
-        want = [str(exe), str(exe.parent), str(exe) + ",0"]
-        assert [g.lower() for g in got] == [w.lower() for w in want], got
+        for name, target in {**made, "Quartermaster": exe, "Start menu": exe}.items():
+            got = powershell(READ + "$l.TargetPath; $l.WorkingDirectory; $l.IconLocation",
+                             QM_LINK=str(links / (name + ".lnk"))).splitlines()
+            want = [str(target), str(target.parent), str(target) + ",0"]
+            assert [g.lower() for g in got] == [w.lower() for w in want], (name, got)
         assert old.is_file(), "the old copy was touched"
         assert not list((folder / "programs").glob(winupdate.PARTIAL + "*")), "an unfinished folder was left"
         print("Installed, started and linked: %s" % exe.name)

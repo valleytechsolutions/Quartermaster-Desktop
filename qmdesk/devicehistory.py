@@ -996,7 +996,9 @@ class DeviceHistory:
             cached_values.extend(types)
         source = data.pop("source", data.pop("path", None))
         source_id = data.pop("source_id", None)
-        where, values = self._filters(data)
+        text = str(data.get("text", data.get("search", "")) or "").strip()[:256]
+        context = {key: value for key, value in data.items() if key not in ("text", "search")}
+        where, values = self._filters(context)
         with self._connection(cancel=cancel) as con:
             ready = self._types_ready(con)
             result["classification_status"] = "ready" if ready else "pending"
@@ -1018,12 +1020,12 @@ class DeviceHistory:
                     source_id = saved["id"]
                 # Start with this source's indexed references instead of asking
                 # every archive identity whether one of its rows came from it.
-                inner, inner_values = self._filters(dict(data, kind=kind))
+                inner, inner_values = self._filters(dict(context, kind=kind))
                 tables += (" JOIN (SELECT DISTINCT o.kind,o.address FROM refs r JOIN observations o "
                            "ON o.id=r.observation_id WHERE r.source_id=? AND " + inner +
                            ") matched ON matched.kind=d.kind AND matched.address=d.address")
                 clause, values = cached, [int(source_id), *inner_values, *cached_values]
-            elif where == "1":
+            elif where == "1" and not text:
                 # The initial Bluetooth list and protocol switches need only
                 # the small cached device table, including its cached totals.
                 clause, values = cached, cached_values
@@ -1068,6 +1070,11 @@ class DeviceHistory:
             else:
                 clause = cached + " AND EXISTS(SELECT 1 FROM observations o WHERE o.kind=d.kind AND o.address=d.address AND %s)" % where
                 values = [*cached_values, *values]
+            # Context requires actual observations there; names can be learned
+            # elsewhere in the archive for the same recorded protocol/address.
+            searched, search_values = self._identity_search(text, search_ready)
+            clause += " AND " + searched
+            values = [*values, *search_values]
             query = " FROM " + tables + " WHERE " + clause
             result["total"] = con.execute("SELECT COUNT(*)" + query, values).fetchone()[0]
             canonical = address(_search_address(data.get("text", data.get("search", ""))))
@@ -1077,6 +1084,22 @@ class DeviceHistory:
                               " ORDER BY " + order + "d.last DESC,d.kind,d.address LIMIT ? OFFSET ?",
                               (*values, *ranked, limit, offset))]
             return result
+
+    @staticmethod
+    def _identity_search(text, ready, alias="d"):
+        """Archive-wide names select identities; they never supply context facts."""
+        text = str(text or "").strip()[:256]
+        if not text:
+            return "1", []
+        canonical = address(_search_address(text))
+        address_match = "%s.address=?" % alias if canonical else "%s.address LIKE ? ESCAPE '\\'" % alias
+        names, words = _name_search(text, alias)
+        old_names, old_words = _name_search(text, "a")
+        table = "search_aliases" if ready else "observations"
+        predicate = ("(" + address_match + " OR (" + alias + ".name!='' AND ((" + names +
+                     ") OR EXISTS(SELECT 1 FROM " + table + " a WHERE a.kind=" + alias +
+                     ".kind AND a.address=" + alias + ".address AND " + old_names + "))))")
+        return predicate, [canonical or _search_terms(text)[0], *words, *old_words]
 
     def trail(self, source, limit=1000, cancel=None):
         """A bounded sample of one log's actual timed receiver positions.
@@ -1135,6 +1158,8 @@ class DeviceHistory:
         with self._connection(cancel=cancel) as con:
             ready = self._types_ready(con)
             result["classification_status"] = "ready" if ready else "pending"
+            search_ready = self._search_ready(con)
+            result["search_status"] = "ready" if search_ready else "pending"
             if types and not ready:
                 result["error"] = "Type hints are not ready. Update the local index to prepare them."
                 return result
@@ -1152,7 +1177,7 @@ class DeviceHistory:
             if anchor is None:
                 return result
             result.update(anchor=dict(anchor, source=name, source_sha=saved["sha"]), status="ready", error="")
-            where, values = self._filters({"source": name, "kind": kind, "text": text,
+            where, values = self._filters({"source": name, "kind": kind,
                                            "center": (anchor["lat"], anchor["lon"], radius_m)})
             # A direct epoch range lets SQLite use observations_time for the
             # time window. Unknown timestamps and summary ranges are not fixes.
@@ -1164,16 +1189,17 @@ class DeviceHistory:
                        "MIN(o.epoch) AS context_first,MAX(o.epoch) AS context_last "
                        "FROM observations o WHERE " + where + " GROUP BY o.kind,o.address")
             typed = "d.device_type IN (%s)" % ",".join("?" for _ in types) if types else "1"
-            joined = " FROM context c JOIN devices d ON d.kind=c.kind AND d.address=c.address WHERE " + typed
+            searched, search_values = self._identity_search(text, search_ready)
+            joined = " FROM context c JOIN devices d ON d.kind=c.kind AND d.address=c.address WHERE " + typed + " AND " + searched
             result["total"] = con.execute("WITH context AS (" + context + ") SELECT COUNT(*)" + joined,
-                                          (*values, *types)).fetchone()[0]
+                                          (*values, *types, *search_values)).fetchone()[0]
             canonical = address(_search_address(text))
             order = "CASE WHEN d.address=? THEN 0 ELSE 1 END," if canonical else ""
             ranked = [canonical] if canonical else []
             rows = con.execute("WITH context AS (" + context + ") SELECT d.*,c.context_records,c.context_observations,"
                                "c.context_summary_samples,c.context_first,c.context_last" + joined + " "
                                "ORDER BY " + order + "CASE d.kind WHEN 'BLE' THEN 0 WHEN 'BT' THEN 1 ELSE 2 END,"
-                               "c.context_last DESC,d.address LIMIT ? OFFSET ?", (*values, *types, *ranked, limit, offset))
+                               "c.context_last DESC,d.address LIMIT ? OFFSET ?", (*values, *types, *search_values, *ranked, limit, offset))
             result["rows"] = [devicetypes.decorate(row, ready) for row in rows]
             for row in result["rows"]:
                 _check(cancel)

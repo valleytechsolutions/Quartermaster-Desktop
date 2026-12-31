@@ -164,7 +164,7 @@ def test_keywords_stay_within_one_alias_and_protocol_and_keep_wildcards_literal(
         store.devices({"text": " ".join("word%d" % n for n in range(17))})
 
 
-def test_context_filters_use_recorded_name_time_place_but_selection_history_is_complete(tmp_path):
+def test_context_filters_use_actual_time_place_and_archive_aliases_but_history_is_complete(tmp_path):
     first = log(tmp_path, rows=[row(name="Old Model-X Pro", kind="BLE")])
     log(tmp_path, "later.csv", [row(name="Current name", kind="BLE", when=NOW + 3600, lat=41, lon=-74)])
     store = history.DeviceHistory(tmp_path)
@@ -173,10 +173,55 @@ def test_context_filters_use_recorded_name_time_place_but_selection_history_is_c
     assert store.devices(filters)["total"] == 1
     assert store.devices(dict(filters, start=NOW + 10, end=NOW + 20))["total"] == 0
     assert store.devices(dict(filters, center=(41, -74, 50)))["total"] == 0
-    assert store.devices(dict(filters, text="current"))["total"] == 0
+    assert store.devices(dict(filters, text="current"))["total"] == 1
     complete = store.history("BLE", MAC)
     assert complete["total"] == 2 and len(complete["points"]) == 2
     assert set(complete["device"]["names"]) == {"Old Model-X Pro", "Current name"}
+
+
+@pytest.mark.parametrize("pending_cache", [False, True])
+def test_unnamed_context_matches_archive_alias_without_borrowing_other_identity_or_context(tmp_path, pending_cache):
+    previous = log(tmp_path, "prior.csv", [
+        row(name="Galaxy Buds Pro", kind="BLE", when=NOW - 100, lat=42, lon=-77),
+        row(name="Renamed audio", kind="BLE", when=NOW - 50, lat=42, lon=-77),
+        row(mac=OTHER, name="Galaxy Buds Pro", kind="BLE", when=NOW - 100),
+        row(name="Independent Wi-Fi", kind="WIFI", when=NOW - 100)])
+    current = log(tmp_path, "current.csv", [row(name="", kind="BLE", when=NOW + n) for n in range(3)] +
+                  [row(name="", kind="WIFI", when=NOW)])
+    store = history.DeviceHistory(tmp_path)
+    store.sync()
+    if pending_cache:
+        old_index(store)
+    filters = {"source": current, "kind": "bluetooth", "device_type": "headphones", "text": "pro galaxy"}
+    result = store.devices(filters)
+    assert result["total"] == 1 and result["rows"][0]["address"] == MAC
+    assert result["search_status"] == ("pending" if pending_cache else "ready")
+    source_id = next(item["id"] for item in store.sources() if item["path"] == store._path(current))
+    assert store.devices(dict(filters, source_id=source_id, source=None))["total"] == 1
+    assert store.devices(dict(filters, text="renamed audio"))["total"] == 1
+    assert store.devices(dict(filters, text="galaxy audio"))["total"] == 0  # Not across two aliases.
+    assert store.devices(dict(filters, kind="WIFI", device_type="all"))["total"] == 0
+    assert store.devices(dict(filters, text=OTHER))["total"] == 0
+    assert store.devices(dict(filters, start=NOW + 10, end=NOW + 20))["total"] == 0
+    assert store.devices(dict(filters, center=(42, -77, 10)))["total"] == 0
+    assert store.devices(dict(filters, source=None, start=NOW, end=NOW + 2,
+                              center=(40, -75, 10)))["total"] == 1
+
+    point = store.trail(current)["points"][0]
+    scoped = store.near_event(current, point["id"], text="pro galaxy", device_type="headphones",
+                              radius_m=10, window_seconds=5)
+    assert scoped["total"] == 1
+    selected = scoped["rows"][0]
+    assert (selected["kind"], selected["address"]) == ("BLE", MAC)
+    assert selected["context_records"] == selected["context_observations"] == 3
+    assert selected["context_first"] == NOW and selected["context_last"] == NOW + 2
+    assert selected["earlier_records"] == selected["earlier_other_records"] == 2
+    assert selected["earlier_other_sources"] == 1
+    assert store.near_event(current, point["id"], text="galaxy audio")["total"] == 0
+    assert store.near_event(current, point["id"], kind="WIFI", text="pro galaxy")["total"] == 0
+    complete = store.history("BLE", MAC)
+    assert complete["total"] == 5
+    assert {row["source"] for row in complete["rows"]} == {store._path(current), store._path(previous)}
 
 
 def test_search_selection_keeps_every_distinct_record_reachable_by_page(tmp_path):

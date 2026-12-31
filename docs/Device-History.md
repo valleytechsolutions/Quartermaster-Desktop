@@ -108,6 +108,14 @@ are not combined across different historical names or identifiers. Partial
 addresses also work, for example `02-11-22` or `021122`, with common separators
 normalized for matching.
 
+Names are searched across the local archive for the **same recorded address and
+protocol**, including when a log, time, place or trail point is selected. For
+example, a signal recorded without a name in the selected log can still match
+`AirPods` if another log recorded that name for the same identifier. The selected
+context must still contain an observation of that identifier; a name from another
+log does not place it in a recording, time or location where it was not observed.
+A matching name never merges different identifiers.
+
 Use **Ctrl+F** to focus Search, then press **Enter** or **Search** to run it
 immediately. Typing also updates results after a short pause. A model such as
 AirPods or Pixel matches only when that text exists in a recorded name; it is

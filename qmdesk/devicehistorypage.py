@@ -26,6 +26,9 @@ TYPE_HELP = "Estimates from recorded Bluetooth names across the archive, not ver
 WIFI_TYPE_HELP = "Wi-Fi SSIDs do not identify physical hardware type. All Wi-Fi history remains available without a type filter."
 IDENTITY_NOTE = "An address match is recorded evidence, not proof of one physical device or its owner."
 MAP_NOTE = "Reception locations · local map tiles · not measured transmitter positions"
+SEARCH_SCOPE_HELP = ("Names are matched across all indexed logs for the same protocol and address. "
+                     "Log, time and place limits still require that identity to have been observed there. "
+                     "Matching names do not combine different addresses. Selected history always spans the complete archive.")
 
 
 def type_label(row):
@@ -133,6 +136,8 @@ class HistoryRows(QAbstractTableModel):
         if not index.isValid() or index.row() >= len(self.rows):
             return None
         row = self.rows[index.row()]
+        if role == Qt.ItemDataRole.ToolTipRole and self.columns[index.column()][0] == "Recorded name / identity":
+            return signal_label(row) + "\nThe recorded name may come from another indexed log.\n" + SEARCH_SCOPE_HELP
         if role == Qt.ItemDataRole.ToolTipRole and self.columns[index.column()][0] == "Likely device":
             return type_label(row) + "\n" + type_evidence(row) + "\nAn estimate, not verified hardware identity."
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
@@ -336,8 +341,11 @@ class DeviceHistoryPage(Page):
         self.search = QLineEdit()
         self.search.setPlaceholderText("Name, model or address — e.g. AirPods, Pixel, AA:BB:CC…")
         self.search.setAccessibleName("Search local signals by recorded name, model or address")
-        self.search.setToolTip("Search recorded names or addresses, including historical names. Model names only match when present in a log. Ctrl+F focuses this field; Enter searches immediately.")
+        self.search.setToolTip("Search recorded names or addresses, including historical names. Model names only match when present in a log. " +
+                               SEARCH_SCOPE_HELP + " Ctrl+F focuses this field; Enter searches immediately.")
+        self.search.setAccessibleDescription(SEARCH_SCOPE_HELP)
         self.search.setClearButtonEnabled(True)
+        self.search.setMaxLength(256)
         self.search.setMinimumWidth(80)
         self.search_box = QWidget()
         search_row = QHBoxLayout(self.search_box)
@@ -363,7 +371,7 @@ class DeviceHistoryPage(Page):
         self.source.lineEdit().editingFinished.connect(self._restore_source_label)
         self.source.addItem("All indexed logs", "")
         self.source.setAccessibleName("Search and select an indexed log")
-        self.source.setToolTip("Type part of a log filename to find it. Select a match to limit this list to that log; selected signal history still spans every log.")
+        self.source.setToolTip("Type part of a log filename and select a match to find identities observed in that log. " + SEARCH_SCOPE_HELP)
         self.protocol = QComboBox()
         for text, kind in (("All signals", ""), ("Wi-Fi", "WIFI"), ("Bluetooth", "bluetooth"),
                            ("Bluetooth LE", "BLE"), ("Bluetooth classic", "BT")):
@@ -520,6 +528,8 @@ class DeviceHistoryPage(Page):
         self.devices.verticalHeader().setDefaultSectionSize(48)
         self.devices.viewport().installEventFilter(self)
         self.devices.selectionModel().currentRowChanged.connect(self._device_picked)
+        self.devices.clicked.connect(self._reopen_device)
+        self.devices.activated.connect(self._reopen_device)
         left.addWidget(self.devices, 1)
         self.device_empty = plain("Choose Update index to include your local wardrive logs.", size=10)
         left.addWidget(self.device_empty)
@@ -1105,7 +1115,8 @@ class DeviceHistoryPage(Page):
             source = self.source.currentData()
             self.scope_note.setText("Selected log: " + self.source.currentText() if source else
                                     "All indexed logs · select a signal for its complete history.")
-            self.scope_note.setToolTip(str(source or "Discovery searches all indexed logs; selecting a signal always opens its complete archive history."))
+        source = self.source.currentData()
+        self.scope_note.setToolTip((str(source) + "\n" if source else "") + SEARCH_SCOPE_HELP)
         limits = []
         if self.time_enabled.isChecked():
             limits.append("time limit")
@@ -1306,6 +1317,16 @@ class DeviceHistoryPage(Page):
             self._set_type_detail(row)
             self._selected_context = dict(row) if self._anchor else None
             self._set_context_note()
+
+    def _reopen_device(self, index):
+        if not index.isValid() or index.row() >= len(self.device_model.rows):
+            return
+        row = self.device_model.rows[index.row()]
+        if self._selected == (row["kind"], row["address"]):
+            # A same-row click or Enter emits no currentRowChanged. Reopen
+            # the existing detail without duplicating a new-row worker query.
+            self._showing_devices = False
+            self._layout_detail()
 
     def select_device(self, kind, address):
         selected = str(kind).upper(), str(address).upper()

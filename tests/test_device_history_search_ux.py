@@ -251,6 +251,50 @@ def test_ctrl_f_is_scoped_to_history_children_and_selects_search_text(app, tmp_p
         window.close()
 
 
+def test_clicking_same_selected_signal_reopens_detail_after_devices_return(app, tmp_path):
+    calls = []
+
+    class Counting(Store):
+        def history(self, kind, address, **kwargs):
+            calls.append((kind, address))
+            return super().history(kind, address, **kwargs)
+
+    page = DeviceHistoryPage(SimpleNamespace(root=tmp_path), store=Counting())
+    try:
+        page.resize(480, 800)
+        page.set_shape("narrow")
+        page.show()
+        page._devices_ready(dict(rows=[dict(kind="BLE", address=MAC, name="Travel headphones"),
+                                       dict(kind="BLE", address="02:11:22:33:44:66", name="Other signal")], total=2))
+        page.devices.setCurrentIndex(page.device_model.index(0, 0))
+        wait_for(app, lambda: not page._busy["history"])
+        assert page.detail_panel.isVisible()
+        page.back_to_devices()
+        app.processEvents()
+        assert page.list_panel.isVisible() and page.detail_panel.isHidden()
+        index = page.devices.currentIndex()
+        assert index.isValid()
+        QTest.mouseClick(page.devices.viewport(), Qt.MouseButton.LeftButton,
+                         pos=page.devices.visualRect(index).center())
+        app.processEvents()
+        assert page.detail_panel.isVisible() and page.list_panel.isHidden()
+        assert page._selected == ("BLE", MAC)
+        assert calls == [("BLE", MAC)]
+        page.back_to_devices()
+        page.devices.setFocus()
+        QTest.keyClick(page.devices, Qt.Key.Key_Return)
+        assert page.detail_panel.isVisible() and page.list_panel.isHidden()
+        assert calls == [("BLE", MAC)]
+        page.back_to_devices()
+        app.processEvents()
+        QTest.mouseClick(page.devices.viewport(), Qt.MouseButton.LeftButton,
+                         pos=page.devices.visualRect(page.device_model.index(1, 0)).center())
+        wait_for(app, lambda: not page._busy["history"])
+        assert calls == [("BLE", MAC), ("BLE", "02:11:22:33:44:66")]
+    finally:
+        dispose(page)
+
+
 def test_all_logs_removes_old_selection_and_scope_but_retains_search_and_type(app, tmp_path):
     page = DeviceHistoryPage(SimpleNamespace(root=tmp_path), store=Store())
     try:
@@ -383,6 +427,58 @@ def test_failed_query_does_not_leave_searching_or_ready_status(app, tmp_path):
         page._sync_progress["latest"] = {"phase": "preparing_search"}
         page._show_progress()
         assert "Preparing local name search" in page.status.text()
+    finally:
+        dispose(page)
+
+
+def test_search_visible_historical_name_in_unnamed_log_then_point_keeps_all_context_records(app, tmp_path):
+    from qmdesk.devicehistory import DeviceHistory
+    from test_device_history import NOW, OTHER, log, row
+
+    selected = log(tmp_path, "selected.csv", [row(name="", kind="BLE", when=NOW + n) for n in range(3)])
+    log(tmp_path, "imported/previous.csv", [
+        row(name="Travel headphones", kind="BLE", when=NOW - 3600, lat=41, lon=-74),
+        row(mac=OTHER, name="Travel headphones", kind="BLE", when=NOW - 3600),
+        row(name="Travel headphones", kind="WIFI", when=NOW - 3600),
+    ])
+    store = DeviceHistory(tmp_path)
+    assert not store.sync()["errors"]
+    page = DeviceHistoryPage(SimpleNamespace(root=tmp_path), store=store)
+    try:
+        page.resize(480, 800)
+        page.set_shape("narrow")
+        page.show()
+        page._sources_ready(store.sources())
+        page._started = True
+        page.source.setCurrentIndex(page.source.findData(store._path(selected)))
+        wait_for(app, lambda: page.device_model.rows and not page._busy["devices"])
+        assert len(page.device_model.rows) == 1
+        assert page.device_model.rows[0]["name"] == "Travel headphones"
+        page.search.setText(page.device_model.rows[0]["name"])
+        QTest.keyClick(page.search, Qt.Key.Key_Return)
+        wait_for(app, lambda: page.device_model.rows and not page._busy["devices"])
+        assert [(item["kind"], item["address"]) for item in page.device_model.rows] == [("BLE", MAC)]
+        assert "another indexed log" in page.device_model.data(page.device_model.index(0, 0), Qt.ItemDataRole.ToolTipRole)
+        assert "same protocol and address" in page.search.toolTip()
+        assert "observed there" in page.scope_note.toolTip()
+        page.devices.setCurrentIndex(page.device_model.index(0, 0))
+        wait_for(app, lambda: page._record_total == 4)
+        assert {item["name"] for item in page.record_model.rows} == {"", "Travel headphones"}
+        assert "2 logs" in page.summary.text()
+        page.back_to_devices()
+        page.b_trail.click()
+        wait_for(app, lambda: page.trail_point.count() == 4)
+        page.trail_point.setCurrentIndex(1)
+        wait_for(app, lambda: page.device_model.rows and "context_records" in page.device_model.rows[0])
+        assert len(page.device_model.rows) == 1
+        assert page.device_model.rows[0]["context_records"] == 3
+        assert page.device_model.rows[0]["earlier_other_records"] == 1
+        app.processEvents()
+        QTest.mouseClick(page.devices.viewport(), Qt.MouseButton.LeftButton,
+                         pos=page.devices.visualRect(page.device_model.index(0, 0)).center())
+        wait_for(app, lambda: page._record_total == 4 and bool(page.record_model.rows) and page.detail_panel.isVisible())
+        assert len(page.record_model.rows) == 4
+        assert page._selected == ("BLE", MAC)
     finally:
         dispose(page)
 

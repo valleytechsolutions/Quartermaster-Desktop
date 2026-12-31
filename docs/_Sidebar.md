@@ -23,6 +23,7 @@
 - [Analyze](Analyze.md)
 - [Sightings](Sightings.md)
 - [Device History](Device-History.md)
+- [Bookmarks](Bookmarks.md)
 - [Offline maps](Offline-maps.md)
 - [Logs and uploads](Logs-and-uploads.md)
 - [Stats](Stats.md)

@@ -61,6 +61,15 @@ imported recordings and compatible local Recon/drive JSONL observations can
 participate. Only Wi-Fi, BLE and Bluetooth classic addresses are included;
 aircraft, cellular and LoRa identifiers use their existing pages.
 
+## Read when it was heard
+
+A selected signal opens on **Visits**: one row for each time it was around, with the day, the local time, how long,
+where you were, the best signal and the number of records. Records at most 10 minutes apart make one visit. Click a
+visit, a point on the map or a mark on the timeline to select it. **Every record** shows the full table of single
+records with its page controls.
+
+**☆ Bookmark** keeps the signal on the [Bookmarks](Bookmarks.md) page.
+
 ## Filter likely Bluetooth device types
 
 ![A previous log filtered to likely headphones, with complete selected history](screenshots/device-history-types.png)

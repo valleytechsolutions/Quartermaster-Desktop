@@ -266,7 +266,8 @@ def test_real_cross_log_history_and_source_drilldown(app, tmp_path):
         assert window.pages.loaded("Device History") is None
         window.device_history([path1], "WIFI", mac)
         page = window.pages["Device History"]
-        assert until(app, lambda: page._record_total == 2 and not page._syncing)
+        assert until(app, lambda: page._record_total == 2 and not page._syncing and page.devices.currentIndex().isValid()
+                     and page.record_model.rowCount() == 2)
         assert page.source.currentData() == os.path.normcase(str(path1.absolute()))
         assert page.devices.currentIndex().isValid()
         assert page.device_model.rows[page.devices.currentIndex().row()]["address"] == mac

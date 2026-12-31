@@ -231,6 +231,11 @@ class Controller:
         self.stats = Stats(None if demo else STATS_PATH)
         self.drive = None
         self.recording_revision = 0
+        from .signalmarks import SignalMarks
+        self.marks = SignalMarks(None if demo else self.root / "device-history" / "bookmarks.json")
+        self._marks_heard = {}
+        self.session = 0           # counts drives and Recon sessions
+        self.drive_began = None    # when the drive of this run last started, epoch seconds
         self._live_source = None
         self._live_rows = OrderedDict()
         self._hunt_rows = None
@@ -444,6 +449,7 @@ class Controller:
         self.route, self.heat, self.points, self._last_total, self._heading = [], [], [], 0, None
         self.progress_kept = []
         self.locator = Locator()
+        self.session, self.drive_began = self.session + 1, time.time()
         self.drive.start()
         if self.prefs.get("sensors", "auto") == "auto" and not self.sensors_running():
             self.sensor_by_drive = self.start_sensors() == ""
@@ -528,6 +534,7 @@ class Controller:
         if self.wardriving:
             self.stop_wardrive()
         self.recon.cfg = dict(self.cfg)
+        self.session += 1
         self.recon.start()
 
     def stop_recon(self):
@@ -957,6 +964,40 @@ class Controller:
         while len(self._live_rows) > LIVE_CACHE_QUERIES:
             self._live_rows.popitem(last=False)
         return rows
+
+    def heard_marks(self):
+        """The bookmarked signals heard on the drive or the Recon session that runs:
+        {(protocol, address): {"rssi", "sightings", "first", "last", "age", "lat", "lon"}}, times as epoch seconds."""
+        keys, wall = self.marks.items, time.time()
+        if not keys:
+            return {}
+        out = {}
+        if self.wardriving:
+            tracker = self.drive.tracker
+            if not tracker.lock.acquire(blocking=False):
+                return {k: dict(v, age=max(0, wall - v["last"])) for k, v in self._marks_heard.items() if k in keys}
+            try:
+                now = time.time() if not self.demo else self.drive.clock()
+                rows = {key: device_row(d, now) for key in keys if (d := tracker.devices.get(key)) is not None}
+            finally:
+                tracker.lock.release()
+            for key, row in rows.items():
+                out[key] = {"rssi": row["rssi"], "sightings": row["sightings"], "first": wall - row["since"],
+                            "last": wall - row["age"], "age": row["age"], "lat": row["lat"], "lon": row["lon"]}
+        elif self.recon_running:
+            now = self.recon.clock()
+            with self.recon.lock:
+                rows = {key: (d["first_seen"], d["last_seen"], d.get("rssi"), d.get("count", 0)) for key in keys
+                        if (d := self.recon.devices.get((key[0].lower(), key[1]))) is not None}
+            for key, (first, last, rssi, count) in rows.items():
+                out[key] = {"rssi": rssi, "sightings": count, "first": wall - max(0, now - first),
+                            "last": wall - max(0, now - last), "age": max(0, now - last), "lat": None, "lon": None}
+        self._marks_heard = out
+        return out
+
+    def listening_session(self):
+        """The number of the drive or Recon session heard_marks reads from, or None."""
+        return self.session if self.wardriving or self.recon_running else None
 
     def _display_tracker(self, tracker):
         """Display snapshots contain bounded row copies, never retained tracker devices."""

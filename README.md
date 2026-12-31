@@ -48,6 +48,7 @@ For a first drive, connect your adapters and GPS, check **Hardware**, select the
 | **[Plan](docs/Plan-a-drive.md)** | Choose destinations or coverage squares, compare routes, organize saved plans, recover drafts, name stops and export an itinerary PDF. |
 | **[Analyze](docs/Analyze.md)** | Open one wardrive at a time for route, security, vendor and alert reports, including imported logs. |
 | **[Device History](docs/Device-History.md)** | Search Bluetooth and Wi-Fi identifiers across local recordings. Filter likely Bluetooth device types, inspect a log or trail point, then open every saved encounter for the selected identifier. |
+| **[Bookmarks](docs/Bookmarks.md)** | Bookmark a Bluetooth or Wi-Fi signal, also during a wardrive, and see every day, time and place your own logs heard it. |
 | **[Alerts and Sightings](docs/Sightings.md)** | Keep a shared reference map across drives, with filters for alert category, drive and time. |
 | **[Recon and Foxhunt](docs/Recon-and-Foxhunt.md)** | Review nearby observations and follow signal changes for a selected device. Detection labels are indicators to investigate, not proof of identity. |
 | **[Logs and uploads](docs/Logs-and-uploads.md)** | Drag in saved logs, folders, ZIPs or Biscuit backups; manage recordings and send supported data to WiGLE, WDGWars and Wardrift with your own accounts. Export KML, GPX or GeoJSON. |

@@ -20,6 +20,7 @@ from . import drivefeeds, pins, theme, units, wars
 from .core import distance_m
 from .drivefeeds import MESH, SKY, FeedBar, FeedRow, WardriveMap
 from .navview import NavBanner
+from .signalstrip import SignalStrip
 from .widgets import BandCard, Chip, Page, Reflow, StatCard, button, fmt_time, label
 
 KINDS = {"Wi-Fi + BLE": None, "Wi-Fi": (WIFI,), "Bluetooth": (BLE, BT)}
@@ -54,6 +55,7 @@ class LiveModel(QAbstractTableModel):
     def __init__(self):
         super().__init__()
         self.rows = []
+        self.marks = None            # the bookmarks (signalmarks.py), to put a star before a name
         self.mark_new = False        # off for the first half minute of a drive, when everything is new
         self._vendors = {}
         self.sort_column, self.sort_order = None, Qt.SortOrder.AscendingOrder
@@ -153,6 +155,9 @@ class LiveModel(QAbstractTableModel):
         if name == "Type":
             return row["type"]
         if name == "Name":
+            mark = self.marks.items.get((row["kind"], row["mac"])) if self.marks is not None else None
+            if mark is not None:
+                return "★ " + (mark["label"] or row["name"] or mark["name"] or "—")
             if not row["name"] and row.get("previous_name"):
                 return "%s (remembered)" % row["previous_name"]
             return row["name"] or ("(hidden)" if row["kind"] == WIFI else "—")
@@ -664,6 +669,7 @@ class WardrivePage(Page):
         llay.addLayout(bar)
         llay.addLayout(self.find_row)
         self.model = LiveModel()
+        self.model.marks = ctl.marks
         self.proxy = SortProxy()
         self.proxy.setSourceModel(self.model)
         self.proxy.setFilterCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
@@ -698,7 +704,13 @@ class WardrivePage(Page):
         self.table.doubleClicked.connect(self._picked)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._row_menu)
+        self.table.activated.connect(self._picked)
+        self.strip = SignalStrip(ctl)
+        self.strip.mark.connect(self._mark)
+        self.strip.history.connect(self._history)
+        self.strip.closed.connect(self.table.clearSelection)
         llay.addWidget(self.table)
+        llay.addWidget(self.strip)
         self.table.viewport().installEventFilter(self)
         # Said in the middle of the empty list: what to do next.
         self.empty = label("", "muted", 10, wrap=True)
@@ -725,6 +737,7 @@ class WardrivePage(Page):
         # Short words on a narrow screen, so the kind buttons never cut their own names.
         self.filters["Wi-Fi + BLE"].setText("All" if narrow else "Wi-Fi + BLE")
         self.filters["Wi-Fi + BLE"].setToolTip("Wi-Fi and Bluetooth" if narrow else "")
+        self.strip.set_narrow(narrow)
         self.b_open.setText("Open" if narrow else "Open only")
         if narrow == (self.find_row.indexOf(self.search) >= 0):
             return
@@ -1580,6 +1593,10 @@ class WardrivePage(Page):
 
     def _picked(self, index):
         row = self._row(index)
+        window = self.window()
+        if row is not None and hasattr(window, "history_index"):
+            window.history_index.ensure()
+            self.strip.pick(row, window.history_index)
         if row is not None and row["lat"] is not None:
             self.map.follow(False)
             self.map.hold()
@@ -1594,6 +1611,10 @@ class WardrivePage(Page):
         where = menu.addAction("Show on the map", lambda: self._picked(self.table.indexAt(point)))
         where.setEnabled(row["lat"] is not None)
         menu.addAction("Foxhunt this device", lambda: self._hunt(row))
+        window = self.window()
+        if hasattr(window, "mark_action"):
+            window.mark_action(menu, row["kind"], row["mac"], row["name"], rssi=row["rssi"], here=True)
+            menu.addAction("Every time it was heard before", lambda: self._history(row))
         menu.addSeparator()
         clip = QApplication.clipboard()
         menu.addAction("Copy address", lambda: clip.setText(row["mac"]))
@@ -1602,6 +1623,17 @@ class WardrivePage(Page):
         menu.addAction("Copy row", lambda: clip.setText("\t".join(
             self.model._text(row, c) for c in range(len(COLUMNS)))))
         menu.exec(self.table.viewport().mapToGlobal(point))
+
+    def _mark(self, row):
+        self.window().toggle_mark(row["kind"], row["mac"], row["name"], rssi=row["rssi"], here=True, quiet=True)
+
+    def _history(self, row):
+        self.window().device_history((), row["kind"], row["mac"])
+
+    def marks_changed(self):
+        """A bookmark was made, changed or removed, here or on another page."""
+        self.strip.show_mark()
+        self.table.viewport().update()
 
     def _hunt(self, row):
         win = self.window()

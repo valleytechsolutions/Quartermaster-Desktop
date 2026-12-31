@@ -1143,6 +1143,10 @@ class LogAnalyzer(QWidget):
         m = QMenu(self)
         if s.key in ("wifi", "bluetooth") and row.get("mac"):
             m.addAction("History across all logs", lambda: self._history(row))
+            window = self.window()
+            if hasattr(window, "mark_action"):
+                window.mark_action(m, row.get("kind") or ("WIFI" if s.key == "wifi" else "BLE"), row["mac"],
+                                   row.get("name") or "")
         if row.get("mac"):
             m.addAction("Copy address", lambda: QGuiApplication.clipboard().setText(row["mac"]))
         if row.get("name"):

@@ -515,6 +515,7 @@ def test_search_identity_and_selected_encounter_controls_fit_compact_screens(app
             assert control.isVisible() and origin.x() >= 0 and origin.y() >= 0
             assert origin.x() + control.width() <= page.width()
         seed_detail(page)
+        page.show_visits(False)
         page._layout_detail()
         app.processEvents()
         assert page.width() <= size[0] and page.height() <= size[1]

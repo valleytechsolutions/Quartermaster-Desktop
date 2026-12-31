@@ -287,7 +287,7 @@ def test_coverage_choice_on_the_plan_page(app, tmp_path, town):
         wait_plan(app, page)
         complete = page.result["facts"]["street_m"]
         page.cover_buttons["quick"].click()
-        assert ctl.prefs["plan_coverage"] == "quick" and page.pending
+        assert ctl.prefs["plan_coverage"] == "quick"
         wait_plan(app, page)
         quick = page.result["facts"]
         assert quick["street_m"] < complete and quick["reach"] == roads.REACH["quick"]

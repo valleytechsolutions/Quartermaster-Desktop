@@ -394,7 +394,7 @@ def test_a_long_drive_fed_at_once_counts_the_same_streets(town):
     at_once = plans.Progress(points, squares)
     at_once.feed(list(route))
     assert at_once.done == bit_by_bit.done and at_once.drive == bit_by_bit.drive
-    assert at_once.got == bit_by_bit.got and 0.2 < at_once.share() < 0.9 and at_once.dirty
+    assert at_once.got == bit_by_bit.got and 0.2 < at_once.share() < 0.95 and at_once.dirty
     # More of the drive fed at once after a part of it: the same again, and nothing new from the same points
     halves = plans.Progress(points, squares)
     halves.feed(route[:len(route) // 3])

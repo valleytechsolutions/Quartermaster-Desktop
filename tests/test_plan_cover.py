@@ -318,12 +318,13 @@ def test_plan_page_squares_pins_and_drive(app, tmp_path, town):
         page._tap(HOME[0], HOME[1] + 0.02)
         wait_plan(app, page)
         assert len(page.squares) == 1 and "1 square" in page.facts.text()
-        # Start and end pins: the Start button arms the start, then the end comes next.
+        # Start and end pins: a start with squares picked goes back to picking squares.
         k = square_key(*HOME)
         s, w, n, e = roads.square_box(k)
         page.modes["start"].click()
         page._tap(s + 0.001, w + 0.001)
-        assert page.start is not None and page.mode == "end"
+        assert page.start is not None and page.mode == "squares"
+        page.modes["end"].click()
         page._tap(n - 0.001, e - 0.001)
         assert page.finish.currentData() == "end"
         wait_plan(app, page)

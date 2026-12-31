@@ -5,12 +5,14 @@ Nothing here touches the network. The roads come from the same region files the 
 car with no signal. Tiles are read once and kept; the graph grows as plans reach new places.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from heapq import heapify, heappop, heappush
 import math
 import threading
 
 from .core import bearing, distance_m
 from .offline import tile_range
+from .tour import Tour, strong_parts
 from .vector import OMT_ROADS, PM_ROADS, decode
 
 DRIVABLE = {"highway", "major", "minor"}
@@ -298,6 +300,26 @@ class RoadGraph:
                         heappush(heap, (ng + distance_m(self.nodes[v], goal), ng, v))
             return None
 
+    def reach(self, a, others, limit_m=300000.0):
+        """{node: cost} of the shortest drives from node a to each of the others that can be reached."""
+        with self.lock:
+            wanted, found = set(others), {}
+            best, heap = {a: 0.0}, [(0.0, a)]
+            while heap and len(found) < len(wanted):
+                g, u = heappop(heap)
+                if g > best[u]:
+                    continue
+                if g > limit_m:
+                    break
+                if u in wanted:
+                    found[u] = g
+                for v, (metres, _name, cls, allowed) in self.adj[u].items():
+                    ng = g + metres * COST.get(cls, 1.0)
+                    if allowed and ng < best.get(v, 1e18):
+                        best[v] = ng
+                        heappush(heap, (ng, v))
+            return found
+
     def leg(self, ids):
         """(points, names, junctions) of a path of node ids: names[i] is the street from point i to point i+1."""
         with self.lock:
@@ -386,8 +408,12 @@ class RoadGraph:
 
 # The ground a drive has to cover
 SQUARE = 0.02            # degrees: a WDGWars territory cell (wars.GRID), south-west corner first
+READERS = 6              # online map pieces asked for at once
 REGION_PAD_M = 450.0     # streets this far outside the area may be driven to get from one part of it to another
+WIDE_PAD_M = 1600.0      # and this far, when streets of the area cannot be got to or away from any nearer
+CUT_OFF_SHARE = 0.01     # the share of the area's street out of reach from which the wider ring is looked at
 INSIDE_SHARE = 0.5       # a street counts as the area's when at least this much of it is inside
+INSIDE_LEAST_M = 80.0    # a street that runs on far past the area is cut at its edge when this much is inside
 MAX_SQUARES = 25
 MAX_STREETS_M = 900000.0 # far more street than one drive: pick fewer squares
 # A street is still to drive when a point of the plan not yet driven is this close to it. Under plans.COVERED_M (a
@@ -486,17 +512,18 @@ class Coverage:
     postman") tour: each street once where the streets allow it, the fewest metres of driving twice to get between
     them, from the start to the end. One-way streets are driven their own way.
 
-    Steps: the streets of the area become a graph of junctions; pieces of it that do not touch are joined by the
-    shortest links; junctions with an odd number of streets are paired off by short repeats (greedily, nearest
-    first, which on street grids comes close to the best pairing); then one unbroken drive along every street is
-    read off (Hierholzer), picking at each junction the way that keeps on the legal side and turns least.
+    The streets of the area become a graph of junctions (_build), and tour.Tour makes the drive. Where no drive can
+    come back (a one-way street from the start to the end and nothing else), a plainer way of planning is left:
+    pieces joined by the shortest links, odd junctions paired nearest first, one unbroken drive read off
+    (Hierholzer), and the streets it met the wrong way swapped for the legal way round (_open_tour).
 
     todo: points of an earlier plan not driven yet ([(lat, lon)], plans.Progress.todo). Given, only the streets of
     the area with one of them within TODO_NEAR_M are to be driven: the rest of a plan. The drive still links them
     by whatever streets are shortest, driven or not."""
 
-    def __init__(self, graph, area, start=None, end=None, finish="end", todo=None, reach=0.0):
+    def __init__(self, graph, area, start=None, end=None, finish="end", todo=None, reach=0.0, pad=REGION_PAD_M):
         self.graph = graph
+        self.pad = pad
         self.area = area
         self.reach = float(reach or 0.0) if todo is None else 0.0   # the rest of a plan: every street it left
         self.start_pin, self.end_pin = start, end
@@ -505,11 +532,13 @@ class Coverage:
         self.edges = []
         self.inc = {}
         self.missed = []          # streets of the area no legal drive reaches
+        self.missed_m = 0.0
+        self.blocked = []         # the metres of each street signed one-way against itself, which none can drive
         self.error = None
 
     # The planning graph
     def _region(self):
-        box = self.area.bbox(REGION_PAD_M)
+        box = self.area.bbox(self.pad)
         g = self.graph
         cy0, cx0 = _cell(box[1], box[0])
         cy1, cx1 = _cell(box[3], box[2])
@@ -554,7 +583,7 @@ class Coverage:
                     chains.append(walk(i, j))
         area = self.area
         near = self._near_todo() if self.todo is not None else None
-        for ids in chains:
+        for ids in [part for whole in chains for part in self._cut(whole)]:
             metres = inside = 0.0
             fwd = bwd = True
             squares = {}
@@ -572,6 +601,9 @@ class Coverage:
                 elif area.corridor is not None and area.contains(*mid):
                     inside += m
             if not (fwd or bwd):
+                # One-way from both ends (or to both): no car drives through it. Owned up to, not planned.
+                if near is None and metres > 0 and inside / metres >= INSIDE_SHARE:
+                    self.blocked.append(metres)
                 continue
             e = _Edge(ids[0], ids[-1], ids, metres, fwd, bwd)
             e.inside = inside
@@ -590,6 +622,26 @@ class Coverage:
             self.inc.setdefault(e.u, []).append(eid)
             if e.v != e.u:
                 self.inc.setdefault(e.v, []).append(eid)
+
+    def _cut(self, ids):
+        """A street that is mostly outside the area but has a good stretch inside it, cut where it goes in and out,
+        so that the stretch inside is driven. Any other street stays whole: [its nodes]."""
+        g, area = self.graph, self.area
+        inside, metres, total = [], 0.0, 0.0
+        for a, b in zip(ids, ids[1:]):
+            pa, pb = g.nodes[a], g.nodes[b]
+            inside.append(area.contains((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2))
+            total += g.adj[a][b][0]
+            metres += g.adj[a][b][0] * inside[-1]
+        if metres < INSIDE_LEAST_M or metres >= INSIDE_SHARE * total:
+            return [ids]
+        out, start = [], 0
+        for i in range(1, len(inside)):
+            if inside[i] != inside[i - 1]:
+                out.append(ids[start:i + 1])
+                start = i
+        out.append(ids[start:])
+        return out
 
     def _near_todo(self):
         """The street pieces {(a, b), a < b} with a point still to drive within TODO_NEAR_M. Each point looks only
@@ -684,10 +736,129 @@ class Coverage:
         if not required:
             return None
         all_m = sum(self.edges[i].metres for i in required)
+        made = self._tour(required, s, t)
+        if made is None:
+            made = self._open_tour(required, s, t)
+            if made is None:
+                self.error = UNAVAILABLE_ROUTE
+                return None
+        steps, s, required = made
+        ids = [s]
+        for eid, fwd in steps:
+            chain = self.edges[eid].ids if fwd else self.edges[eid].ids[::-1]
+            if chain[0] != ids[-1]:
+                self.error = UNAVAILABLE_ROUTE
+                return None
+            ids += chain[1:]
+        if len(ids) < 2 or any(v not in g.adj[u] or not g.adj[u][v][3] for u, v in zip(ids, ids[1:])):
+            self.error = UNAVAILABLE_ROUTE
+            return None
+        need = sum(self.edges[i].metres for i in required)
+        return {"ids": ids, "street_m": need, "streets": len(required), "missed": len(self.missed) + len(self.blocked),
+                "missed_m": self.missed_m + sum(self.blocked), "per_square": self._per_square(required),
+                "area_m": all_m + sum(self.blocked),
+                "reach": self.reach}
+
+    def _tour(self, required, s, t):
+        """(steps, start, the streets driven) on the streets a car can both get to and get away from, or None."""
+        g = self.graph
+        out = {}
+        for e in self.edges:
+            if e.fwd:
+                out.setdefault(e.u, []).append(e.v)
+            if e.bwd:
+                out.setdefault(e.v, []).append(e.u)
+        part = strong_parts(self.inc, lambda n: out.get(n, ()))
+        metres = {}
+        for eid in required:
+            e = self.edges[eid]
+            if part[e.u] == part[e.v]:
+                metres[part[e.u]] = metres.get(part[e.u], 0.0) + e.metres
+        if not metres:
+            return None
+        main = max(metres, key=metres.get)
+        inside = {n for n, k in part.items() if k == main}
+        lead, tail = [], []
+        if s is not None and s not in inside:
+            found = self._dijkstra([s], inside.__contains__, directed=True)
+            if found is not None and self.finish == "start" and found[1] > NEAREST_M:
+                return None                     # it could not come back to anywhere near the start
+            if found is not None:
+                s, _metres, lead = found
+            else:
+                s = self._closest(s, inside)
+                if s is None:
+                    return None
+        if self.finish == "end" and t is not None and t not in inside:
+            back = self._way_out(inside, t)
+            if back is None:
+                return None
+            t, tail = back
+        keep = [eid for eid in required if part[self.edges[eid].u] == main == part[self.edges[eid].v]]
+        lost = set(required) - set(keep) - {eid for eid, _f in lead + tail}
+        all_kept = keep
+        if self.reach > 0:
+            keep = self._thin(keep)
+        finish = self.finish
+        if finish == "end" and t is None:
+            finish = "anywhere"                 # an end pin that is on no street here
+        if s is None and finish != "anywhere":
+            c = self.area.center()
+            s = min({n for i in keep for n in (self.edges[i].u, self.edges[i].v)},
+                    key=lambda n: distance_m(g.nodes[n], c))
+        made = Tour(self.edges, inside).drive(keep, s, t, finish)
+        if made is None:
+            for eid in all_kept:
+                self.edges[eid].required = True
+            return None
+        steps, s = made
+        self.missed = sorted(lost)
+        self.missed_m = sum(self.edges[eid].metres for eid in lost)
+        steps = lead + steps + tail
+        if lead:
+            e = self.edges[lead[0][0]]
+            s = e.u if lead[0][1] else e.v
+        driven = {eid for eid, _f in lead + tail}
+        return steps, s, keep + [eid for eid in required if eid in driven and eid not in keep]
+
+    def _closest(self, node, inside):
+        """The junction of `inside` nearest a pin that is on a street cut off from the others, or None (too far)."""
+        at = self.graph.nodes[node]
+        best = min(inside, key=lambda n: distance_m(self.graph.nodes[n], at))
+        return best if distance_m(self.graph.nodes[best], at) <= NEAREST_M else None
+
+    def _way_out(self, inside, t):
+        """(junction, steps) of the shortest legal way from one of `inside` to t, or None."""
+        dist, came = {t: 0.0}, {}
+        heap = [(0.0, t)]
+        while heap:
+            d, u = heappop(heap)
+            if d > dist[u]:
+                continue
+            if u in inside:
+                steps, n = [], u
+                while n != t:
+                    eid, fwd, n = came[n]
+                    steps.append((eid, fwd))
+                return u, steps
+            for eid in self.inc.get(u, ()):
+                e = self.edges[eid]
+                fwd = e.v == u                  # driven toward u
+                if e.u == e.v or not (e.fwd if fwd else e.bwd):
+                    continue
+                v = e.u if fwd else e.v
+                if d + e.metres < dist.get(v, 1e18):
+                    dist[v] = d + e.metres
+                    came[v] = (eid, fwd, u)
+                    heappush(heap, (d + e.metres, v))
+        return None
+
+    def _open_tour(self, required, s, t):
+        """_tour for streets no drive can come back over: (steps, start, the streets driven) or None."""
+        g = self.graph
         if self.reach > 0:
             required = self._thin(required)
-        if s is not None and s not in self.inc:
-            self.error = UNAVAILABLE_ROUTE
+        if s is not None and s not in self.inc or t is not None and t not in self.inc:
             return None
         if s is None:
             c = self.area.center()
@@ -695,16 +866,11 @@ class Coverage:
             s = min(ends, key=lambda n: distance_m(g.nodes[n], c))
         if self.finish == "start":
             t = s
-        if t is not None and t not in self.inc:
-            self.error = UNAVAILABLE_ROUTE
-            return None
         mult = {i: 1 for i in required}
         self._connect(mult, s, t)
         self._pair(mult, s, t)
-        steps = self._euler(mult, s)
-        steps = self._legal(steps, s)
+        steps = self._legal(self._euler(mult, s), s)
         if steps is None:
-            self.error = UNAVAILABLE_ROUTE
             return None
         steps = self._catch_up(steps, s, set(required))
         # Pairing is an undirected heuristic. Its output must still reach the requested finish using allowed
@@ -714,22 +880,11 @@ class Coverage:
         if t is not None and here != t:
             tail = self._path(here, t, directed=True)
             if tail is None:
-                self.error = UNAVAILABLE_ROUTE
                 return None
             steps += tail
-        ids = [s]
-        for eid, fwd in steps:
-            chain = self.edges[eid].ids if fwd else self.edges[eid].ids[::-1]
-            if chain[0] != ids[-1]:
-                self.error = UNAVAILABLE_ROUTE
-                return None
-            ids += chain[1:]
-        if any(v not in g.adj[u] or not g.adj[u][v][3] for u, v in zip(ids, ids[1:])):
-            self.error = UNAVAILABLE_ROUTE
-            return None
-        need = sum(self.edges[i].metres for i in required)
-        return {"ids": ids, "street_m": need, "streets": len(required), "missed": len(self.missed),
-                "per_square": self._per_square(required), "area_m": all_m, "reach": self.reach}
+        self.missed_m = sum(self.edges[eid].metres for eid in set(self.missed))
+        gone = set(self.missed)
+        return steps, s, [eid for eid in required if eid not in gone]
 
     def _thin(self, required):
         """The streets to drive when not every one has to be: as few as leave no street point of the area further
@@ -1022,11 +1177,11 @@ class Coverage:
         return steps
 
 
-def cover_area(graph, area, start=None, end=None, finish="end", todo=None, reach=0.0):
+def cover_area(graph, area, start=None, end=None, finish="end", todo=None, reach=0.0, pad=REGION_PAD_M):
     """(node ids, facts) of a drive over every street of the area (with todo, only those still to drive), or
     (None, why)."""
     with graph.lock:
-        tour = Coverage(graph, area, start, end, finish, todo, reach)
+        tour = Coverage(graph, area, start, end, finish, todo, reach, pad)
         result = tour.plan()
     if result is None:
         if tour.error is not None:
@@ -1035,6 +1190,58 @@ def cover_area(graph, area, start=None, end=None, finish="end", todo=None, reach
             return None, "No street of the plan is left to drive here."
         return None, "No streets were found in that area on the map."
     return result["ids"], result
+
+
+def best_order(table, ends=False):
+    """The cheapest order through all of 0..n-1 from 0 (to n-1 with ends), table[i][j] being the way from i to j.
+    Exact up to 10 stops; past that the nearest next one, then stops and runs of stops moved while it helps."""
+    n = len(table)
+    middle = list(range(1, n - 1 if ends else n))
+    last = [n - 1] if ends else []
+    if len(middle) <= 9:
+        best = {(1 << k, i): (table[0][i], (i,)) for k, i in enumerate(middle)}
+        for _ in range(len(middle) - 1):
+            step = {}
+            for (seen, i), (cost, way) in best.items():
+                for k, j in enumerate(middle):
+                    if seen >> k & 1:
+                        continue
+                    key, total = (seen | 1 << k, j), cost + table[i][j]
+                    if key not in step or total < step[key][0]:
+                        step[key] = (total, way + (j,))
+            best = step
+        way = min(best.values(), key=lambda b: b[0] + (table[b[1][-1]][last[0]] if last else 0.0))[1]
+        return [0] + list(way) + last
+    way, left = [0], set(middle)
+    while left:
+        nearest = min(left, key=lambda j: (table[way[-1]][j], j))
+        left.discard(nearest)
+        way.append(nearest)
+    way += last
+
+    def cost(w):
+        return sum(table[a][b] for a, b in zip(w, w[1:]))
+
+    now, better = cost(way), True
+    while better:
+        better = False
+        for size in (1, 2, 3):
+            for i in range(1, len(way) - len(last) - size + 1):
+                run, rest = way[i:i + size], way[:i] + way[i + size:]
+                for j in range(1, len(rest) - len(last) + 1):
+                    for piece in (run, run[::-1]):
+                        new = rest[:j] + piece + rest[j:]
+                        total = cost(new)
+                        if total < now - 0.5:
+                            way, now, better = new, total, True
+                            break
+                    if better:
+                        break
+                if better:
+                    break
+            if better:
+                break
+    return way
 
 
 class RoadNetwork:
@@ -1081,9 +1288,10 @@ class RoadNetwork:
             return f.tile(z, x, y) if f is not None and f.vector else None
         return self.online().fetch_now(z, x, y)
 
-    def ensure(self, points=None, pad_m=600.0, bbox=None, progress=None, most=900):
+    def ensure(self, points=None, pad_m=600.0, bbox=None, progress=None, most=900, along=False):
         """Reads the streets around and between these points (or in bbox, (west, south, east, north)). False when
-        no map has them, or the area is far too big to read at once."""
+        no map has them, or the area is far too big to read at once. along: when the ground between the first and
+        the last point is too big, the streets near the line between them are read instead."""
         if bbox is None:
             if not points:
                 return False
@@ -1095,43 +1303,100 @@ class RoadNetwork:
         if z is None:
             return False
         x0, y0, x1, y1 = tile_range(bbox, z)
-        tiles = [(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)]
-        if len(tiles) > most:
+        if (x1 - x0 + 1) * (y1 - y0 + 1) <= most:
+            tiles = [(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)]
+        elif along and points:
+            tiles = self._strip(points[0], points[-1], z, most)
+        else:
+            tiles = None
+        if not tiles:
             return False
         with self.lock:
-            for n, (x, y) in enumerate(tiles):
-                if progress is not None:
-                    progress(n, len(tiles))
-                key = (z, x, y)
-                if key in self.loaded:
-                    continue
-                try:
-                    data = self._tile(where, z, x, y)
-                except Exception:  # a damaged tile leaves a gap, not a crash
-                    data = None
-                if not data:
-                    # Asked again next time: the internet may be back, or the area downloaded by then.
-                    self.failed += where == "online"
-                    continue
-                self.loaded.add(key)
-                try:
-                    self.graph.add_lines(tile_lines(data, z, x, y))
-                except Exception:
-                    continue
+            todo = [(z, x, y) for x, y in tiles if (z, x, y) not in self.loaded]
+            read = len(tiles) - len(todo)
+            if where != "online" or len(todo) < 2:
+                for n, key in enumerate(todo):
+                    if progress is not None:
+                        progress(read + n, len(tiles))
+                    self._read(key, self._piece(where, key), where)
+                return True
+            # Several at once: most of the time goes on waiting for the map server.
+            pool = ThreadPoolExecutor(READERS, thread_name_prefix="streets")
+            try:
+                for n, (key, data) in enumerate(zip(todo, pool.map(lambda k: self._piece(where, k), todo))):
+                    if progress is not None:
+                        progress(read + n, len(tiles))
+                    self._read(key, data, where)
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)      # a newer plan does not wait for the old one
         return True
 
-    def route(self, a, b):
+    def _piece(self, where, key):
+        try:
+            return self._tile(where, *key)
+        except Exception:  # a damaged tile leaves a gap, not a crash
+            return None
+
+    def _read(self, key, data, where):
+        """A tile's streets into the graph."""
+        if not data:
+            # Asked again next time: the internet may be back, or the area downloaded by then.
+            self.failed += where == "online"
+            return
+        self.loaded.add(key)
+        try:
+            self.graph.add_lines(tile_lines(data, *key))
+        except Exception:
+            return
+
+    @staticmethod
+    def _strip(a, b, z, most):
+        """The tiles along the line from a to b, as wide a strip of them as `most` allows, or None (too far)."""
+        ax, ay, _x, _y = tile_range((a[1], a[0], a[1], a[0]), z)
+        bx, by, _x, _y = tile_range((b[1], b[0], b[1], b[0]), z)
+        n = max(abs(bx - ax), abs(by - ay), 1)
+        wide = min(8, (most // (n + 1) - 1) // 2)
+        if wide < 2:
+            return None
+        flat = abs(bx - ax) >= abs(by - ay)
+        out = {(ax + i, ay + j) for i in range(-wide, wide + 1) for j in range(-wide, wide + 1)}
+        out |= {(bx + i, by + j) for i in range(-wide, wide + 1) for j in range(-wide, wide + 1)}
+        for k in range(n + 1):
+            x, y = round(ax + (bx - ax) * k / n), round(ay + (by - ay) * k / n)
+            out.update((x, y + j) if flat else (x + j, y) for j in range(-wide, wide + 1))
+        top = 1 << z
+        return sorted((x, y) for x, y in out if 0 <= x < top and 0 <= y < top)
+
+    def route(self, a, b, progress=None):
         """(points, names, junctions) along the streets from a to b, or None to go straight."""
-        if not self.ensure([a, b]):
+        if not self.ensure([a, b], progress=progress, along=True):
             return None
         g = self.graph
         na, nb = g.nearest(*a), g.nearest(*b)
         if na is None or nb is None:
             return None
-        ids = g.path(na, nb)
+        ids = g.path(na, nb, limit_m=max(60000.0, 3.0 * distance_m(a, b)))
         if ids is None:
             return None
         return g.leg(ids)
+
+    def order(self, stops, ends=False, progress=None):
+        """The order to visit the stops in for the shortest drive, as indexes: the first stays first, and with ends
+        the last stays last. Along the streets where the map has them, else as the crow flies."""
+        n = len(stops)
+        if n < 3 or (ends and n < 4):
+            return list(range(n))
+        nodes = [None] * n
+        if self.ensure(stops, progress=progress):
+            nodes = [self.graph.nearest(*p) for p in stops]
+        known = [i for i in nodes if i is not None]
+        table = []
+        for i in range(n):
+            row = self.graph.reach(nodes[i], known) if nodes[i] is not None else {}
+            # Where the streets give no way, longer than any that they do
+            table.append([0.0 if i == j else row.get(nodes[j], 3.0 * distance_m(stops[i], stops[j]))
+                          for j in range(n)])
+        return best_order(table, ends)
 
     def cover(self, area, start=None, end=None, finish="end", progress=None, todo=None, reach=0.0):
         """(points, names, junctions, facts) of a drive over every street of the area, or (None, None, None, why).
@@ -1163,6 +1428,12 @@ class RoadNetwork:
         tour_start = start if far_start is None else self._edge_point(area, start)
         tour_end = end if far_end is None else self._edge_point(area, far_end)
         ids, facts = cover_area(g, area, tour_start, tour_end, finish, todo, reach)
+        if ids is None or facts["missed_m"] > CUT_OFF_SHARE * facts["area_m"]:
+            # The way back from a one-way street, or to a street cut off by a river, may be further out.
+            if self.ensure(bbox=area.bbox(WIDE_PAD_M + 150), progress=progress, most=1600):
+                wide = cover_area(g, area, tour_start, tour_end, finish, todo, reach, WIDE_PAD_M)
+                if wide[0] is not None and (ids is None or wide[1]["missed_m"] < facts["missed_m"]):
+                    ids, facts = wide
         if ids is None:
             return None, None, None, facts
         if facts["street_m"] > MAX_STREETS_M:

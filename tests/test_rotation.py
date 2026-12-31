@@ -307,7 +307,7 @@ def overflow(page):
             opt = QStyleOptionButton()
             w.initStyleOption(opt)
             room = w.style().subElementRect(QStyle.SubElement.SE_PushButtonContents, opt, w).width()
-            if w.fontMetrics().horizontalAdvance(w.text()) > room + 1:
+            if max(map(w.fontMetrics().horizontalAdvance, w.text().split("\n"))) > room + 1:
                 bad.append("button %r cut off: %d px for its words" % (w.text(), room))
         top_left = w.mapTo(page, w.rect().topLeft())
         right = top_left.x() + w.width()

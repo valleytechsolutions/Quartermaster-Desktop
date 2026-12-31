@@ -14,8 +14,9 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QMenu, QScrollArea, QSplitter, QStackedWidget,
                                QVBoxLayout, QWidget)
 
-from . import distro, sdrtools, theme, units
+from . import distro, sdrtools, theme, tilemap, units
 from .skylist import SORTS, KindChips, PlaneHead, PlaneList, climb_of, list_row, sorted_rows
+from .skytilt import SkyTilt
 from .skyscope import NEAR_REACH, SkyScope, ring_plate, unit_metres
 from .tilemap import MIN_ZOOM, TileMap, latlon, world_px
 from .widgets import Chip, ElideLabel, EmptyHint, Page, Reflow, StatCard, button, card, label
@@ -234,7 +235,7 @@ class SkyMap(TileMap):
         self.near = False           # stays on you at a close zoom, instead of showing every plane
         self.rings = True           # rings of distance around you
         self.ring_miles = False
-        self.scope = None           # the Radar view (skyscope.py) while it covers the map: nothing is drawn under it
+        self.scopes = ()            # the Radar and 3D views: while one covers the map, nothing is drawn under it
         self._ring_paths = {}
         self._sides = {}            # code -> the side its name was put on last, tried first so names stay put
         self._fitted = None         # the size of the map when it was last fitted to every plane
@@ -270,15 +271,29 @@ class SkyMap(TileMap):
             for child in self.findChildren(SkyScope):
                 child.update()
 
+    def scope(self):
+        """The Radar or 3D view that covers the map now, or None."""
+        return next((s for s in self.scopes if not s.isHidden()), None)
+
+    # What the 3D view lays its planes on
+    def draw_ground(self, p, center, zoom, width, height):
+        """The streets around a place, whatever engine draws the flat map. True while tiles are still missing."""
+        self._vector_shown, self._credit = False, ""
+        return not self._draw_tiles(p, center, zoom, width, height)
+
+    def tiles_changed(self):
+        """Something that is new whenever the map files or their source are."""
+        return getattr(tilemap.renderer().library, "revision", None), tilemap.renderer().generation, \
+            tilemap.SOURCE["mode"]
+
     # Every plane in view
     def _follow_center(self, place):
-        # While the map shows every plane its middle is theirs, not yours.
-        if self._fitted is not None and not self.near:
-            return self.center
+        # With a GPS fix every plane is shown around you; the zoom is theirs, the middle is yours.
         return super()._follow_center(place)
 
-    def show_all(self, points, max_zoom=11):
-        """Every (lat, lon) in view, clear of the buttons. The map then stays still until a plane nears its edge, or
+    def show_all(self, points, max_zoom=11, here=None):
+        """Every (lat, lon) in view, clear of the buttons: around you when here is given (the GPS has a fix), so you
+        are always in the middle and the map moves with you. It then keeps its zoom until a plane nears its edge, or
         until they have drawn together enough for a closer look, and glides to the new view: refitted every second
         it would never rest."""
         if not points or self._refit.state() == QVariantAnimation.State.Running:
@@ -286,6 +301,14 @@ class SkyMap(TileMap):
         w, h = self.width(), self.height()
         left, right = min(FIT_ROOM[0], w * 0.16), min(FIT_ROOM[2], w * 0.2)
         top, bottom = min(FIT_ROOM[1], h * 0.18), min(FIT_ROOM[3], h * 0.16)
+        if here is not None:
+            left = right = max(left, right)
+            top = bottom = max(top, bottom)
+            # As far on every side as the furthest plane is on any: that keeps you in the middle.
+            hx, hy = world_px(*here, 0)
+            far = [(abs(x - hx), abs(y - hy)) for x, y in (world_px(*pt, 0) for pt in points)]
+            dx, dy = max(f[0] for f in far), max(f[1] for f in far)
+            points = [here, latlon(hx - dx, hy - dy, 0), latlon(hx + dx, hy + dy, 0)]
         lats, lons = [pt[0] for pt in points], [pt[1] for pt in points]
 
         def span(zoom):
@@ -308,7 +331,7 @@ class SkyMap(TileMap):
                     not (zoom > self.zoom and fits(zoom, 1.15)):
                 return
         x0, y0, x1, y1 = span(zoom)
-        centre = latlon((x0 + x1) / 2 + (right - left) / 2, (y0 + y1) / 2 + (bottom - top) / 2, zoom)
+        centre = here or latlon((x0 + x1) / 2 + (right - left) / 2, (y0 + y1) / 2 + (bottom - top) / 2, zoom)
         self._stop_snap()
         self._fitted = (w, h)
         if again and self.isVisible() and self.smooth_zoom:
@@ -323,6 +346,8 @@ class SkyMap(TileMap):
             return
         k = k * k * (3 - 2 * k)
         (a, za), (b, zb) = self._refit_from, self._refit_to
+        if self.position:
+            b = self._follow_center(self._now_shown())      # you may have moved meanwhile
         self.zoom = za + (zb - za) * k if k < 1.0 else zb
         self.center = (a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k)
         self.update()
@@ -399,17 +424,17 @@ class SkyMap(TileMap):
             self.planePicked.emit(code)
 
     def paintEvent(self, event):
-        if self.scope is not None and self.scope.isVisible():
-            return                      # the Radar view covers all of it
+        if self.scope() is not None:
+            return                      # the Radar or 3D view covers all of it
         super().paintEvent(event)
         p = QPainter(self)
         try:
             self._draw_planes(p)
-            self._round_corners(p)
+            self.round_corners(p)
         finally:
             p.end()
 
-    def _round_corners(self, p):
+    def round_corners(self, p):
         """The card it lies in has round corners, so the map does too."""
         whole, inside = QPainterPath(), QPainterPath()
         whole.addRect(QRectF(self.rect()))
@@ -501,7 +526,7 @@ class SkyMap(TileMap):
     def controls_over(self, but=None):
         """Where the buttons and the small scope lie over the map, and the line with its scale and credit."""
         over = [QRectF(c.geometry()) for c in self.children()
-                if isinstance(c, QWidget) and c is not but and c is not self.scope and c.isVisibleTo(self)]
+                if isinstance(c, QWidget) and c is not but and c not in self.scopes and c.isVisibleTo(self)]
         if but is None:
             over.append(QRectF(self.width() - 330, self.height() - 28, 330, 28))
         return over
@@ -1031,7 +1056,11 @@ class AircraftPage(Page):
         self.radar.picked.connect(self._pick)
         self.mini = SkyScope(self.map)
         self.mini.opened.connect(self.show_every)
-        self.map.scope = self.radar
+        self.tilted = SkyTilt(self.map)
+        self.tilted.picked.connect(self._pick)
+        self.map.scopes = (self.radar, self.tilted)
+        self.map.glide = True               # you move smoothly from fix to fix, and the map with you
+        self.map._frames.setInterval(self.map._flying.interval())       # at the pace of the planes
         over = QVBoxLayout(self.map)
         over.setContentsMargins(9, 9, 9, 30)
 
@@ -1045,11 +1074,14 @@ class AircraftPage(Page):
         self.b_map = tool("Map", "The planes on the map", lambda *_: self.set_view("map"))
         self.b_radar = tool("Radar", "The planes on a radar scope: you in the middle, north up, no streets",
                             lambda *_: self.set_view("radar"))
+        self.b_tilt = tool("3D", "The map laid flat with every plane as high over it as it flies. Drag to turn and tilt "
+                                 "it, double-click to put it straight.", lambda *_: self.set_view("3d"))
         self.b_all = tool("All planes", "Show every plane heard", lambda *_: self.show_every())
         self.b_near = tool("Near me", "Stay on you, close in", lambda *_: self.show_near())
         self.b_full = tool("⤢", "The map over the whole page", self.full_map)
         top.addWidget(self.b_map)
         top.addWidget(self.b_radar)
+        top.addWidget(self.b_tilt)
         top.addSpacing(8)
         top.addWidget(self.b_all)
         top.addWidget(self.b_near)
@@ -1063,7 +1095,9 @@ class AircraftPage(Page):
         zoom.setSpacing(5)
         self.b_in = tool("+", "Closer", lambda *_: self.zoom_by(1), checkable=False)
         self.b_out = tool("−", "Further out", lambda *_: self.zoom_by(-1), checkable=False)
-        for b in (self.b_in, self.b_out):
+        self.b_save = tool("⤓", "Save this map, for when there is no internet", self.save_map, checkable=False)
+        self.b_save.setAccessibleName("Save this map")
+        for b in (self.b_save, self.b_in, self.b_out):
             b.setFixedWidth(34)
             zoom.addWidget(b)
         low.addLayout(zoom)
@@ -1193,24 +1227,25 @@ class AircraftPage(Page):
 
     # What the map shows
     def set_view(self, view, remember=True):
-        """ "map" or "radar"."""
-        radar = view == "radar"
-        self.radar.setVisible(radar)
-        if radar:
-            self.radar.setGeometry(self.map.rect())
-            self.radar.lower()          # under the buttons
+        """ "map", "radar" or "3d"."""
+        for name, scope in (("radar", self.radar), ("3d", self.tilted)):
+            scope.setVisible(view == name)
+            if view == name:
+                scope.setGeometry(self.map.rect())
+                scope.lower()           # under the buttons
         if remember:
-            self.ctl.prefs.set("sky_view", "radar" if radar else "map")
+            self.ctl.prefs.set("sky_view", view if view in ("radar", "3d") else "map")
         self._show_mode()
         self.map.update()
 
     def _show_mode(self):
         """The buttons on the map say what it shows, and the small scope is there when that is not every plane."""
-        m, radar = self.map, not self.radar.isHidden()
-        self.b_map.setChecked(not radar)
-        self.b_radar.setChecked(radar)
-        if radar:
-            every, near = self.radar.step is None, m.near
+        m, scope = self.map, self.map.scope()
+        self.b_map.setChecked(scope is None)
+        self.b_radar.setChecked(scope is self.radar)
+        self.b_tilt.setChecked(scope is self.tilted)
+        if scope is not None:
+            every, near = scope.step is None, m.near
         else:
             every, near = m.following and not m.near, m.following and m.near
         self.b_all.setChecked(every)
@@ -1220,7 +1255,7 @@ class AircraftPage(Page):
         self.b_all.setText("All planes" if w >= 420 else "All")     # a map this narrow has no room for more
         self.b_near.setText("Near me" if w >= 420 else "Near")
         size = max(96, min(160, int(min(w, h) * 0.36)))
-        show = not radar and not every and bool(m.planes) and w >= 300 and h >= 190
+        show = scope is None and not every and bool(m.planes) and w >= 300 and h >= 190
         self.mini.setVisible(show)
         if show:
             self.mini.setGeometry(9, h - size - 9, size, size)
@@ -1229,6 +1264,7 @@ class AircraftPage(Page):
         """Every plane in view, and none followed."""
         self.map.near = False
         self.radar.near(False)
+        self.tilted.near(False)
         self._unpick()
 
     def show_near(self):
@@ -1236,6 +1272,7 @@ class AircraftPage(Page):
         self.map.near = True
         self.map.let_fit_go()
         self.radar.near(True)
+        self.tilted.near(True)
         self._unpick()
         if self.map.position:
             metres = NEAR_REACH[bool(self.map.ring_miles)] * unit_metres(self.map.ring_miles)
@@ -1244,9 +1281,17 @@ class AircraftPage(Page):
             self.map.set_zoom(max(MIN_ZOOM, round(self.map.zoom - math.log2(metres / room / now))))
         self._show_mode()
 
+    def save_map(self, *_):
+        """Keep the ground under these planes on this computer: what the map shows, or all the radar reaches."""
+        from . import mapsave
+        scope = self.map.scope()
+        middle = scope.centre() if scope is not None else None
+        box = mapsave.around(*middle, scope.reach()) if middle is not None else mapsave.shown_on(self.map)
+        return mapsave.open_for(self, box, "Aircraft map")
+
     def zoom_by(self, by):
-        if not self.radar.isHidden():
-            self.radar.zoom_by(by)
+        if self.map.scope() is not None:
+            self.map.scope().zoom_by(by)
         else:
             if self.map.following and not self.map.near:
                 self.map.user_moved()       # off the view of every plane, for as long as after a drag
@@ -1264,6 +1309,7 @@ class AircraftPage(Page):
     def eventFilter(self, watched, event):
         if watched is self.map and event.type() == QEvent.Type.Resize:
             self.radar.setGeometry(self.map.rect())
+            self.tilted.setGeometry(self.map.rect())
             self._show_mode()
         return False
 
@@ -1287,6 +1333,7 @@ class AircraftPage(Page):
             action.setChecked(bool(prefs.get(key, default)))
             action.toggled.connect(lambda on, k=key: (prefs.set(k, bool(on)), self.refresh()))
         menu.addSeparator()
+        menu.addAction("Save this map…", self.save_map)
         types = menu.addAction(self.b_types.text())
         types.setEnabled(self.b_types.isEnabled())
         types.triggered.connect(self.get_types)
@@ -1578,7 +1625,7 @@ class AircraftPage(Page):
         fix = ctl.gps_fix()
         here = (fix["latitude"], fix["longitude"]) if fix.get("valid") else None
         miles = units.imperial(ctl.cfg, ctl.prefs)
-        self.map.ring_miles = self.radar.miles = self.mini.miles = miles
+        self.map.ring_miles = self.radar.miles = self.tilted.miles = self.mini.miles = miles
         self.map.rings = bool(ctl.prefs.get("sky_rings", True))
         if here is not None:
             self.map.set_position(here[0], here[1], ctl.heading(), center=self.map.selected is None)
@@ -1608,6 +1655,7 @@ class AircraftPage(Page):
             self._log_line()
             self._show_mode()
             self.radar.update()
+            self.tilted.update()
             return
         st = sky.status()
         program = self._program()
@@ -1691,8 +1739,8 @@ class AircraftPage(Page):
             self.map.let_fit_go()
         elif self.map.following and not self.map.near:
             # Never closer than a town: one plane alone would otherwise fill the map with nothing around it.
-            self.map.show_all(([here] if here is not None else []) + [(p[1], p[2]) for p in planes],
-                              max_zoom=10 if here is None else 11)
+            self.map.show_all([(p[1], p[2]) for p in planes], max_zoom=10 if here is None else 11, here=here)
         self._show_mode()
         self.radar.update()
+        self.tilted.update()
         self.mini.update()

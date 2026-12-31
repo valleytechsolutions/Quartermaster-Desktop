@@ -5,7 +5,7 @@ import shutil
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, Qt, QUrl
+from PySide6.QtCore import QProcess, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QProgressBar, QWidget)
@@ -16,10 +16,11 @@ from .widgets import button, card, fmt_size, label, stack
 SOURCES = (("auto", "Offline files first, then online"), ("offline", "Offline files and cache only"),
            ("online", "Online only"))
 AREAS = ((5, "Around me, 5 km"), (10, "Around me, 10 km"), (25, "Around me, 25 km"), (50, "Around me, 50 km"),
+         (100, "Around me, 100 km"), (250, "Around me, 250 km"),
          ("view", "What the Wardrive map shows"))
 ENGINES = (("builtin", "Built in: lightest, best on small computers"),
            ("maplibre", "MapLibre + OpenFreeMap"))
-DETAIL = ((15, "Streets and buildings"), (14, "Streets only, smaller file"))
+DETAIL = ((15, "Streets and buildings"), (14, "Streets only, smaller file"), (11, "Main roads and towns, for aircraft"))
 BYTES_PER_TILE = 9000    # a rough average for a mix of town and country
 MAX_TILES = 90000
 
@@ -47,6 +48,9 @@ class MapsCard(QWidget):
         self.ctl = ctl
         self.job = None
         self._note_until = 0.0
+        self._watch = QTimer(self)      # follows a download also while Settings is not the page on screen
+        self._watch.setInterval(500)
+        self._watch.timeout.connect(self.refresh)
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         box, g = card(QGridLayout, spacing=10)
@@ -179,8 +183,14 @@ class MapsCard(QWidget):
         self.status.setText("About %s tiles, roughly %s" % ("{:,}".format(n), fmt_size(n * BYTES_PER_TILE))
                             if n <= MAX_TILES else "That area is too big for one file. Pick a smaller one.")
 
+    def busy(self):
+        return self.job is not None and not self.job.state["finished"]
+
+    def cancel(self):
+        self._cancel()
+
     def _download(self):
-        if self.job is not None and not self.job.state["finished"]:
+        if self.busy():
             return
         bbox = self._bbox()
         if bbox is None:
@@ -188,7 +198,13 @@ class MapsCard(QWidget):
         maxzoom = self.detail.values[self.detail.currentIndex()]
         if tile_count(bbox, maxzoom) > MAX_TILES:
             return self.window().toast("That area is too big for one file. Pick a smaller one.", theme.AMBER)
-        name = self.name.text().strip() or time.strftime("Region %Y-%m-%d %H%M")
+        self.begin(self.name.text(), bbox, maxzoom)
+
+    def begin(self, name, bbox, maxzoom):
+        """Start saving an area, from here or from a map's Save this map sheet (mapsave.py)."""
+        if self.busy() or tile_count(bbox, maxzoom) > MAX_TILES:
+            return False
+        name = name.strip() or time.strftime("Region %Y-%m-%d %H%M")
         self.job = offline.Download(name, bbox, maxzoom, folder=self._library().folder).start()
         # The WDGWars territory of the same region, so the Wars layer has it with no internet too.
         try:
@@ -201,7 +217,9 @@ class MapsCard(QWidget):
         self.progress.setValue(0)
         self.b_cancel.setVisible(True)
         self.b_get.setEnabled(False)
+        self._watch.start()
         self.refresh()
+        return True
 
     def _cancel(self):
         if self.job is not None:
@@ -354,6 +372,7 @@ class MapsCard(QWidget):
                 st["bytes"])) if total else ""))
             return
         self.job = None
+        self._watch.stop()
         self._note_until = time.monotonic() + 30
         self.progress.setVisible(False)
         self.b_cancel.setVisible(False)

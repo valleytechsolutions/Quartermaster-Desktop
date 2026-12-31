@@ -83,3 +83,38 @@ def test_trim_keeps_the_newest(tmp_path):
         os.utime(path, (1000 + i, 1000 + i))
     assert online.trim(keep=2500) == 3
     assert sorted(p.name for p in (tmp_path / "14" / "1").iterdir()) == ["3.pbf", "4.pbf"]
+
+
+def test_an_old_address_is_replaced_once_there_is_internet(tmp_path):
+    """Started with no internet, the app knows only an address of an old build. It must not keep it all day."""
+    now, up, asked = [1000.0], {"net": False}, []
+
+    class Gone(OSError):
+        code = 404
+
+    def fetch(url, timeout=12):
+        asked.append(url)
+        if not up["net"]:
+            raise OSError("no internet")
+        if url == onlinemap.TILEJSON:
+            return json.dumps({"tiles": ["https://tiles.openfreemap.org/planet/%s/{z}/{x}/{y}.pbf" % up["build"]]}
+                              ).encode()
+        if "/%s/" % up["build"] not in url:
+            raise Gone("taken down")
+        return omt_tile()
+    online = onlinemap.OnlineVector(tmp_path, fetch=fetch, clock=lambda: now[0])
+    assert online.fetch_now(10, 1, 1) is None
+    up.update(net=True, build="new")
+    now[0] += onlinemap.ADDRESS_S + 1
+    assert online.fetch_now(10, 1, 1) is not None and "/new/" in asked[-1]
+    # Left running, the build is taken down: the current one is asked for without waiting for tomorrow.
+    up["build"] = "newer"
+    now[0] += 3600
+    assert online.fetch_now(10, 2, 2) is None
+    now[0] += onlinemap.RETRY_S + 1
+    assert online.fetch_now(10, 2, 2) is not None and "/newer/" in asked[-1]
+    # A tile that just does not exist does not ask for the address over and over.
+    before = asked.count(onlinemap.TILEJSON)
+    online._outdated()
+    online._template()
+    assert asked.count(onlinemap.TILEJSON) == before

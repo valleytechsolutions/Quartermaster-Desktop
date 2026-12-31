@@ -82,8 +82,10 @@ The buttons over the map choose what you see:
 
 - **Map** or **Radar**. Radar draws the same planes on a round scope with you in the middle and north at the top, with
   no map behind them. Tap a plane on it to follow it.
+- **3D** lays the map flat and stands every plane over it as high as it flies: see [below](#3d-how-high-they-fly).
 - **All planes** fits every plane in view. **Near me** shows the sky close around you.
 - **⤢** gives the map the whole page, and **+** and **−** zoom.
+- **⤓** [saves this map](Offline-maps.md#save-the-map-you-are-looking-at) for when there is no internet.
 
 The thin rings are the distance from you, in miles or kilometres as set in Settings.
 
@@ -95,10 +97,25 @@ The blue outline is **how far the stick hears**: the furthest plane in each dire
 appears once planes were heard on enough sides of you, and the **Furthest** card gives the distance. A dent in it shows the antenna's blind side or a hill in
 the way. Turn it off with the list's **⋯** button or on the [Stick](RTL-SDR.md#aircraft-settings) tab.
 
-The map fits every plane in view by itself, with you in it when there is a GPS fix. Drag, pinch or zoom it and it
+With a GPS fix you are in the middle of the map, and it moves with you as you drive, zoomed so that every plane is in
+view. With no fix it is centred on the planes. Drag, pinch or zoom it and it
 stays where you put it; 15 seconds after your last touch it shows every plane again. A plane beyond the edge of the
 map is marked at the edge, pointing the way it flies, with its name, so none is out of sight. A plane you follow
 that is no longer heard lets go of the map by itself.
+
+### 3D: how high they fly
+
+**3D** shows the map from the side, like a table, with each plane over the place it is above:
+
+- The line under a plane drops to the ground, where its shadow is. The longer the line, the higher the plane.
+- The ribbon behind it is the way it came, climbing and falling as it did.
+- The dashed curves behind the map mark 10,000, 20,000, 30,000 and 40,000 feet.
+- **Heights ×12** in the corner says how much taller the heights are drawn than the distances. Planes 100 miles away
+  fly only 7 miles high, so at true scale they would all look flat on the map.
+
+Drag to turn and tilt it, and double-click an empty spot to put it straight again. The wheel, two fingers or **+** and
+**−** change how far it reaches. Tap a plane to follow it. A plane that has not sent its height is drawn on the
+ground. It uses the same map as the flat view, saved maps too, and needs no graphics card.
 
 ### Listed but not on the map
 

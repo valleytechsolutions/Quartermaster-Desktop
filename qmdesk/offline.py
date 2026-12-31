@@ -460,6 +460,7 @@ class MapFile:
         self._key = _map_key(path)
         self.lock = _map_lock(path)
         self.db = None
+        self.absent = set()         # tiles inside its bounds that it does not have: another file or source is asked
         with self.lock:
             try:
                 self._open()
@@ -507,6 +508,8 @@ class MapFile:
         if z > self.maxzoom:
             d = z - self.maxzoom
             z, x, y = self.maxzoom, x >> d, y >> d
+        if (z, x, y) in self.absent:
+            return False
         n = 1 << z
         west, east = x / n * 360 - 180, (x + 1) / n * 360 - 180
         north = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / n))))
@@ -527,6 +530,10 @@ class MapFile:
                                       "tile_row=?", (z, x, (1 << z) - 1 - y)).fetchone()
                 data = row[0] if row else None
             vector = self.vector
+            if data is None:
+                if len(self.absent) > 50000:
+                    self.absent.clear()
+                self.absent.add((z, x, y))
         return unzip(data) if data is not None and vector else data
 
     def close(self):

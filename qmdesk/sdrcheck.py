@@ -33,6 +33,7 @@ PROGRAMS = (("dump1090", "Aircraft: hears far more planes than rtl_adsb, and is 
             ("rtl_adsb", "Aircraft, when dump1090 is not installed (or the bias tee is on)", ("rtl_adsb",), False),
             ("rtl_fm", "Radio", ("rtl_fm",), False),
             ("rtl_power", "Spectrum", ("rtl_power",), False),
+            ("rtl_tcp", "Waterfall", ("rtl_tcp",), False),
             ("rtl_433", "Sensors", ("rtl_433",), False),
             ("rtl_test", "Checking the stick, here", ("rtl_test",), False),
             ("readsb", "Aircraft, when the system already runs one", ("readsb",), True))
@@ -84,9 +85,9 @@ def has_bias_tee(binary, runner=subprocess.run):
 
 
 def bias_tee_tools(which=shutil.which, runner=subprocess.run):
-    """{program name: it can switch the bias tee on} for the four programs that open a stick to listen."""
+    """{program name: it can switch the bias tee on} for the programs that open a stick to listen."""
     found = {}
-    for name in ("rtl_adsb", "rtl_fm", "rtl_power", "rtl_433"):
+    for name in ("rtl_adsb", "rtl_fm", "rtl_power", "rtl_tcp", "rtl_433"):
         path = which(name)
         found[name] = bool(path) and has_bias_tee(path, runner)
     return found

@@ -1,6 +1,6 @@
-"""RTL-SDR: everything an RTL-SDR stick does, in one page: Aircraft (ADS-B), Radio, Spectrum, Sensors and the Stick
-itself, each a tab. The side bar item was called ADS-B until 0.2.41, and that name still opens it. A line under the
-tabs says what the stick, or each of the sticks, is doing right now, since one stick does one thing at a time
+"""RTL-SDR: everything an RTL-SDR stick does, in one page: Aircraft (ADS-B), Waterfall, Radio, Spectrum, Sensors
+and the Stick itself, each a tab. The side bar item was called ADS-B until 0.2.41, and that name still opens it. A
+line under the tabs says what the stick, or each of the sticks, is doing right now, since one stick does one thing at a time
 (sdrtools.py has the rules). Receive only, all of it.
 
 The tabs are the pages that used to be side bar items of their own (AircraftPage, ListenPage, SensorsPage) and two
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QPushButton, QS
 
 from . import sdrtools, theme
 from .listenpage import ListenPage
+from .receiverpage import ReceiverPage
 from .sensorspage import SensorsPage
 from .skypage import AircraftPage
 from .spectrumpage import SpectrumPage
@@ -21,8 +22,8 @@ from .widgets import SHORT, ElideLabel, Page
 
 NAME = "RTL-SDR"            # the side bar item
 ALIASES = ("ADS-B",)        # what the side bar item was called before: --page and old code still find it
-TABS = (("Aircraft", AircraftPage), ("Radio", ListenPage), ("Spectrum", SpectrumPage), ("Sensors", SensorsPage),
-        ("Stick", StickPage))
+TABS = (("Aircraft", AircraftPage), ("Waterfall", ReceiverPage), ("Radio", ListenPage), ("Spectrum", SpectrumPage),
+        ("Sensors", SensorsPage), ("Stick", StickPage))
 BEFORE = {"Listen": "Radio"}    # what a tab was called as a page of its own
 
 
@@ -155,7 +156,8 @@ class SdrPage(Page):
     def _marks(self):
         ctl = self.ctl
         job = ctl.stick_job
-        running = {"Aircraft": ctl.sky is not None, "Radio": ctl.listening(), "Spectrum": ctl.scanning_spectrum(),
+        running = {"Aircraft": ctl.sky is not None, "Waterfall": ctl.receiving(), "Radio": ctl.listening(),
+                   "Spectrum": ctl.scanning_spectrum(),
                    "Sensors": ctl.sensors_running(), "Stick": job is not None and job.state == "running"}
         for name, b in self.buttons.items():
             b.set_running(bool(running.get(name)))
@@ -170,7 +172,8 @@ class SdrPage(Page):
     def is_running(ctl):
         """Whether any tool of the page has a stick, for the dot on the side bar."""
         job = ctl.stick_job
-        return ctl.sky is not None or ctl.listening() or ctl.scanning_spectrum() or ctl.sensors_running() or \
+        return ctl.sky is not None or ctl.receiving() or ctl.listening() or ctl.scanning_spectrum() or \
+            ctl.sensors_running() or \
             job is not None and job.state == "running"
 
     def shape_inside(self, shape):

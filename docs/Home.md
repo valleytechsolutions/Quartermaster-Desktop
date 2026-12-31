@@ -40,7 +40,8 @@ For new Hackberry, uConsole and TypixDeck handheld work, use
 | [Recon and Foxhunt](Recon-and-Foxhunt.md) | See what is around you on a radar, get alerts for cameras and trackers, and walk to one. |
 | [What it detects](Detections.md) | Every camera, tracker, hacker tool and attack it alerts on, and what each needs. |
 | [Hardware and nodes](Hardware-and-nodes.md) | Adapters, dongles and GPS found as you plug them in; adding, pairing and flashing ESP32 nodes. |
-| [RTL-SDR](RTL-SDR.md) | Everything an RTL-SDR stick does, in tabs: Aircraft, Radio, Spectrum, Sensors and the stick's own check and settings. |
+| [RTL-SDR](RTL-SDR.md) | Everything an RTL-SDR stick does, in tabs: Aircraft, Waterfall, Radio, Spectrum, Sensors and the stick's own check and settings. |
+| [Waterfall](Waterfall.md) | A live receiver with a spectrum and a waterfall: click a signal to hear it, scan, keep and record. |
 | [Aircraft](Aircraft.md) | A live map of the planes an RTL-SDR stick hears. |
 | [Radio](Listen.md) | Hear airband, weather radio, marine, family radios, ham and FM, scan and record. |
 | [Sensors](Sensors.md) | Tyre sensors, weather stations and meters an RTL-SDR stick hears, and cars that follow you. |

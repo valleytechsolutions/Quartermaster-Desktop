@@ -268,6 +268,7 @@ class Controller:
         # The other tools of the RTL-SDR tab (sdrtools.py): the spectrum scan, the stick's own check, and lines about
         # a stick that changed hands. What the Stick tab sets is used by every tool, the engine's rtl_adsb too.
         self.spectrum, self.spectrum_note, self.stick_job, self.stick_notes = None, "", None, []
+        self.receiver, self.receiver_note, self.receiver_ending = None, "", None        # the Waterfall tab's live receiver
         if not demo:
             self._sdr_defaults()
         sdrset.load(self.prefs)
@@ -1071,6 +1072,16 @@ class Controller:
     def stop_spectrum(self):
         return sdrtools.stop_spectrum(self)
 
+    def receiving(self):
+        return sdrtools.receiving(self)
+
+    def start_receiver(self, center, rate, gain="auto", **more):
+        """Start the live receiver of the Waterfall tab. Returns "" when it started, or words saying why not."""
+        return sdrtools.start_receiver(self, center, rate, gain, **more)
+
+    def stop_receiver(self, wait=False):
+        return sdrtools.stop_receiver(self, wait)
+
     def check_stick(self, index=0, measure=False, **hooks):
         """Check a stick with rtl_test, or measure its frequency error. Returns "" when it started, or why not."""
         return sdrtools.start_job(self, index, measure, **hooks)
@@ -1096,6 +1107,8 @@ class Controller:
                     return False
         saved = self.prefs.set(key, value)
         sdrset.load(self.prefs)
+        if key == "sdr_ppm" and self.receiving():
+            self.receiver.set_ppm(sdrset.ppm())     # the one tool that can change it while it runs
         return saved
 
     def take_stick_notes(self):

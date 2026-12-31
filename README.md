@@ -123,13 +123,13 @@ Desktop preserves its existing [handheld compatibility](docs/Handheld.md). Engin
 | Serial NMEA / LG290P GPS | COM ports | Serial devices / gpsd |
 | Optional LG290P NTRIP corrections | Supported client | Supported client |
 | Shared USB channel allocation and adaptive scanning | Unavailable through native WLAN API | Supported managed USB path |
-| RTL-SDR reception, Spectrum, Radio, Sensors and Aircraft | Compatible USB driver and separate Windows receive tools | Compatible hardware, tools and permissions |
+| RTL-SDR reception, Waterfall, Spectrum, Radio, Sensors and Aircraft | Compatible USB driver and separate Windows receive tools | Compatible hardware, tools and permissions |
 | Meshtastic / MeshCore serial companions and TCP hosts | COM ports or explicit host connection | Serial devices or explicit host connection |
 | USB-to-SPI MeshStick | Separate Linux host, including WSL 2 | Separate compatible host service |
 | ADSBee USB aircraft input | Explicit serial selection | Explicit serial selection |
 | Deep Scan, Wi-Fi radio tuning and native HackRF aircraft transport | Linux backends required | Compatible hardware and permissions; HackRF aircraft and Radio reception are experimental |
 
-Radio pages include **[Aircraft](docs/Aircraft.md)**, **[Radio](docs/Listen.md)**, **[Spectrum and stick diagnostics](docs/RTL-SDR.md)**, **[Sensors](docs/Sensors.md)** and **[LoRa](docs/LoRa.md)**. [Windows SDR setup](docs/Windows-SDR.md) covers the separate tools and driver. Available bands and features depend on the adapter, driver, firmware and local regulations. Normal Wi-Fi discovery can send probe requests; monitor capture listens where supported. Optional mesh messaging and user-selected service requests transmit data.
+Radio pages include **[Aircraft](docs/Aircraft.md)**, **[Waterfall](docs/Waterfall.md)**, **[Radio](docs/Listen.md)**, **[Spectrum and stick diagnostics](docs/RTL-SDR.md)**, **[Sensors](docs/Sensors.md)** and **[LoRa](docs/LoRa.md)**. [Windows SDR setup](docs/Windows-SDR.md) covers the separate tools and driver. Available bands and features depend on the adapter, driver, firmware and local regulations. Normal Wi-Fi discovery can send probe requests; monitor capture listens where supported. Optional mesh messaging and user-selected service requests transmit data.
 
 The macOS mesh client supports serial and TCP connections; a MeshStick can use a compatible native MeshtasticD host. This is a documented source workflow, not a packaged macOS release or a claim of full desktop hardware acceptance. See [platform connection routes](docs/meshstick.md).
 

@@ -26,9 +26,9 @@ Install the Windows tools separately from the Desktop executable:
 
 | Tool | Folder under `%LOCALAPPDATA%\Quartermaster Desktop\tools` | Purpose |
 | --- | --- | --- |
-| [RTL-SDR Blog tools](https://github.com/rtlsdrblog/rtl-sdr-blog/releases) | `rtl-sdr` | `rtl_test`, `rtl_power`, `rtl_fm`, `rtl_adsb` and matching DLLs |
+| [RTL-SDR Blog tools](https://github.com/rtlsdrblog/rtl-sdr-blog/releases) | `rtl-sdr` | `rtl_test`, `rtl_power`, `rtl_fm`, `rtl_adsb`, `rtl_tcp` and matching DLLs |
 | [rtl_433](https://github.com/merbanan/rtl_433/releases) | `rtl_433` | Sensors, with the DLLs from its own archive |
-| [FFmpeg/ffplay](https://ffmpeg.org/download.html) | `ffmpeg\bin` | Radio speaker playback |
+| [FFmpeg/ffplay](https://ffmpeg.org/download.html) | `ffmpeg\bin` | Radio and Waterfall speaker playback |
 
 Executables on PATH are also accepted. Portable installations can use a `tools`
 folder beside the executable with these subfolders. For the Windows x64 app,

@@ -346,7 +346,15 @@ class SpectrumPage(Page):
                                 "sweep anywhere else on the same band, and every signal that was not here is "
                                 "listed in red as new. A bug sweep band covers 500 MHz at a time.")
         self.b_clean.setMinimumHeight(34)
-        sl.addWidget(self.b_clean)
+        both = QHBoxLayout()
+        both.setSpacing(6)
+        self.b_live = button("Waterfall", None, self.open_waterfall)
+        self.b_live.setToolTip("Look at the marked signal live on the Waterfall tab, and hear it there")
+        self.b_live.setMinimumHeight(34)
+        for b in (self.b_live, self.b_clean):
+            b.setStyleSheet("padding: 6px 4px;")
+            both.addWidget(b, 1)
+        sl.addLayout(both)
         self.body.addWidget(self.side)
         lay.addLayout(self.body, 1)
 
@@ -553,6 +561,24 @@ class SpectrumPage(Page):
         radio = window.pages["Radio"]
         window.open_page("Radio")
         radio.tune(text, mode)
+
+    def open_waterfall(self):
+        """The marked signal, or the middle of the band, live: the scan stops, so the stick is free."""
+        scan = self.ctl.spectrum
+        band = scan.band if scan is not None else self.band.currentData()
+        hz = self.marker
+        if hz is None:
+            try:
+                hz = sum(self.wanted_range()) // 2
+            except ValueError as exc:
+                self.window().toast(str(exc), theme.AMBER, 6)
+                return
+        text, mode = spectrum.tune_for(hz, band)
+        self.ctl.stop_spectrum()
+        window = self.window()
+        live = window.pages["Waterfall"]
+        window.open_page("Waterfall")
+        live.listen_to(round(float(text) * 1e6) if text else int(hz), mode or "fm")
 
     # Drawing
     def _tick(self):

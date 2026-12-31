@@ -61,7 +61,14 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             "sdr_defaults": 0,          # the RTL-SDR defaults an install has taken (Controller._sdr_defaults)
             "sdr_bias_tee": False,      # 4.5 V on the antenna lead, for an amplifier that needs it
             "sdr_gains": [],            # the gains the stick offers, read by the Stick tab's check
-            "spectrum_band": "fm", "spectrum_start": "", "spectrum_end": "", "spectrum_gain": "auto"}
+            "spectrum_band": "fm", "spectrum_start": "", "spectrum_end": "", "spectrum_gain": "auto",
+            # The Waterfall tab, as it was left (receiverpage.py).
+            "rx_hz": 101_100_000, "rx_mode": "wbfm", "rx_width": 180_000, "rx_rate": 0, "rx_gain": "auto",
+            "rx_squelch": None, "rx_volume": 70, "rx_source": "stick", "rx_address": "", "rx_size": 8192,
+            "rx_palette": "theme", "rx_speed": 25, "rx_auto_levels": True, "rx_low": -100, "rx_high": -30,
+            "rx_peaks": True, "rx_bands": True, "rx_marks": True, "rx_smooth": 50, "rx_stereo": True,
+            "rx_quiet": False, "rx_centered": False, "rx_auto_mode": True, "rx_steps": {}, "rx_panel": True,
+            "rx_trigger": 12, "rx_linger": 3, "rx_only_open": False, "rx_scan": "range", "rx_scan_range": "airband"}
 
 
 class Prefs(dict):

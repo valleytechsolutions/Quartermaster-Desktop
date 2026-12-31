@@ -85,13 +85,13 @@ class Tool:
 
 # The page and its tabs
 
-def test_one_side_bar_item_holds_the_six_tabs(app, ctl):
+def test_one_side_bar_item_holds_the_tabs(app, ctl):
     from qmdesk.sdrpage import TABS, SdrPage
     from qmdesk.window import NAV
     names = [name for name, *_ in NAV]
     assert NAME == "RTL-SDR" and NAME in names
     assert not {"Aircraft", "Sensors", "Listen", "Radio", "Spectrum", "Stick"} & set(names)
-    assert [tab for tab, _cls in TABS] == ["Aircraft", "Waterfall", "Radio", "Spectrum", "Sensors", "Stick"]
+    assert [tab for tab, _cls in TABS] == ["Aircraft", "Waterfall", "Radio", "Recordings", "Spectrum", "Sensors", "Stick"]
     w = window_with(ctl, app)
     try:
         hub = w.pages[NAME]
@@ -143,11 +143,11 @@ def test_the_header_has_the_open_tabs_buttons_only(app, ctl):
     w = window_with(ctl, app)
     try:
         hub = w.pages[NAME]
-        wanted = {"Aircraft": ["Stop listening"], "Waterfall": ["Controls", "Mute", "Start"],
+        wanted = {"Aircraft": ["Stop listening"], "Waterfall": ["Controls", "Mute", "Record", "Start"],
                   "Radio": ["Mute speaker", "Record", "Listen"], "Spectrum": ["Scan"],
                   "Sensors": ["Listen", "Mine", "My car"], "Stick": ["Check"]}
         every = hub.actions()
-        assert hub.actions() == every and len(every) == 12   # asked twice, the same buttons
+        assert hub.actions() == every and len(every) == 13   # asked twice, the same buttons
         for tab, texts in wanted.items():
             w.open_page(tab)
             w.refresh()

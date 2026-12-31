@@ -1209,6 +1209,9 @@ class MainWindow(QMainWindow):
         history = self.pages.loaded("Device History")
         if history is not None:
             history.shutdown()
+        radio = self.pages.loaded(SDR)
+        if radio is not None:
+            radio.tabs["Recordings"].stop()
         for inbox in self.findChildren(WorkerInbox):
             inbox.close()
         plan = self.pages.loaded("Plan")

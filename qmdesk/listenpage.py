@@ -2,8 +2,8 @@
 FM radio or any frequency, with a squelch, a scanner, a signal meter and recording. Receive only."""
 
 
-from PySide6.QtCore import QRectF, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath
+from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath
 from PySide6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QScrollArea, QSizePolicy,
                                QSlider, QToolButton, QVBoxLayout, QWidget)
 
@@ -152,9 +152,10 @@ class ListenPage(Page):
         lay.addWidget(tune)
 
         files = QHBoxLayout()
-        self.files_note = label("Recordings are saved as WAV files in %s." % self._folder(), "muted", 9, wrap=True)
+        self.files_note = label("What you record is kept on the Recordings tab, as WAV files in %s." % self._folder(),
+                                "muted", 9, wrap=True)
         files.addWidget(self.files_note, 1)
-        self.b_folder = button("Open folder", None, self.open_folder)
+        self.b_folder = button("Recordings", None, lambda: self.window().open_page("Recordings"))
         files.addWidget(self.b_folder, 0, Qt.AlignmentFlag.AlignTop)
         lay.addLayout(files)
         lay.addStretch(1)
@@ -303,36 +304,34 @@ class ListenPage(Page):
         if why:
             self.window().toast(why, theme.AMBER, 7)
         self.refresh()
+        return not why
 
     def stop(self):
         self.ctl.stop_listen()
         self.refresh()
 
     def toggle_record(self):
-        listener = self.ctl.listener
-        if listener is None or not self.ctl.listening():
-            self.window().toast("Press Listen first, then Record", theme.AMBER)
+        if not self.ctl.listening() and not self.start():
             return
+        listener = self.ctl.listener
         if listener.recording:
             path = listener.stop_recording()
-            self.window().toast("Saved %s" % (path.name if path else "the recording"))
+            self.window().toast("Saved %s. It is on the Recordings tab" % path.name if path and path.exists() else
+                                "Nothing was heard, so nothing was saved")
         else:
             try:
                 path = listener.record(self._folder())
             except OSError as exc:
                 self.window().toast("Could not record: %s" % (exc.strerror or exc), theme.RED, 6)
                 return
+            first = int(listener.freqs[0].split(":")[0])
+            self.ctl.recordings.begun(path, first, listener.mode,
+                                      scan=listen.words_for(listener.freqs) if listen.scanning(listener.freqs) else "")
             self.window().toast("Recording to %s" % path.name)
         self.refresh()
 
     def _folder(self):
         return self.ctl.root / "listen"
-
-    def open_folder(self):
-        folder = self._folder()
-        folder.mkdir(parents=True, exist_ok=True)
-        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder.resolve()))):
-            self.window().toast(str(folder))
 
     def _meter(self):
         listener = self.ctl.listener
@@ -349,7 +348,6 @@ class ListenPage(Page):
 
     def set_shape(self, shape):
         super().set_shape(shape)
-        self.b_folder.setText("Folder" if shape == "narrow" else "Open folder")
         self.tiles.set_min_width(112 if shape == "narrow" else 128)
 
     def refresh(self):

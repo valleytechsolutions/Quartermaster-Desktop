@@ -24,7 +24,7 @@ from quartermaster.engine import DEFAULT_ROOT, Wardrive
 from quartermaster.recon_engine import ACTIVE_SECONDS, Recon as EngineRecon
 from quartermaster.tracker import BLE, BT, WIFI
 
-from . import WINDOWS, enginefit, hackrf_aircraft, sdrset, sdrtools, sensors
+from . import WINDOWS, enginefit, hackrf_aircraft, recordings, sdrset, sdrtools, sensors
 from .bluetooth import AllBle
 from .deskwatch import ReconSound, factory as alerts_factory, tone_folder
 from .devices import FlashJob, HardwareWatch, flash_targets
@@ -268,6 +268,8 @@ class Controller:
         # The other tools of the RTL-SDR tab (sdrtools.py): the spectrum scan, the stick's own check, and lines about
         # a stick that changed hands. What the Stick tab sets is used by every tool, the engine's rtl_adsb too.
         self.spectrum, self.spectrum_note, self.stick_job, self.stick_notes = None, "", None, []
+        # What Radio and the Waterfall recorded (recordings.py).
+        self.recordings = recordings.Library(self.root / "listen", self.gps_fix)
         self.receiver, self.receiver_note, self.receiver_ending = None, "", None        # the Waterfall tab's live receiver
         if not demo:
             self._sdr_defaults()

@@ -162,6 +162,8 @@ class ReceiverPage(Page):
         self.b_run = button("Start", "primary", self.toggle)
         self.b_mute = button("Mute", None, self.toggle_mute, checkable=True)
         self.b_mute.setToolTip("Silence the speaker. What is recorded is not changed")
+        self.b_record = button("Record", None, self.toggle_sound)
+        self.b_record.setToolTip("Keep what you hear. The Record section has more, and Recordings has what was kept")
         self.b_panel = button("Controls", None, self.toggle_panel, checkable=True)
         self.b_panel.setToolTip("Show or hide the controls beside the waterfall")
         self.b_panel.setChecked(bool(prefs.get("rx_panel", True)))
@@ -406,6 +408,10 @@ class ReceiverPage(Page):
         self.only_open = self._check("Leave out the silence", "rx_only_open", self._only_open,
                                      "Record only while the squelch is open. Good with a scan")
         column.addWidget(self.only_open)
+        self.split = self._check("A file for each signal", "rx_split", self._split,
+                                 "Start a new recording each time the squelch opens, named after its frequency. Good "
+                                 "with a scan")
+        column.addWidget(self.split)
         self.b_iq = button("Record everything (IQ)", None, self.toggle_iq)
         self.b_iq.setMinimumHeight(34)
         self.b_iq.setToolTip("Keep all the receiver sees, not only what you hear. Play it here later and tune around "
@@ -509,7 +515,7 @@ class ReceiverPage(Page):
 
     # Starting and stopping
     def actions(self):
-        return [self.b_panel, self.b_mute, self.b_run]
+        return [self.b_panel, self.b_mute, self.b_record, self.b_run]
 
     def toggle(self):
         if self.ctl.receiving():
@@ -1009,35 +1015,54 @@ class ReceiverPage(Page):
         return self.ctl.root / "listen"
 
     def toggle_sound(self):
-        live = self.live
-        if live is None:
-            self.window().toast("Press Start first, then Record sound", theme.AMBER)
+        if self.live is None and not self.start():
             return
+        live = self.live
         if live.recording:
             path = live.stop_recording()
-            self.window().toast("Saved %s" % (path.name if path else "the recording"))
+            self.window().toast("Nothing was heard, so nothing was saved" if path is None else
+                                ("Saved %d recording%s on the Recordings tab" % (live.made, "" if live.made == 1 else "s"))
+                                if path.is_dir() else "Saved %s. It is on the Recordings tab" % path.name)
+            live.split = self.split.isChecked()
         else:
+            live.split = self.split.isChecked()
+            live.began = self._sound_began
             try:
-                self.window().toast("Recording to %s" % live.record(self.folder()).name)
+                path = live.record(self.folder())
+                self.window().toast("Recording. Each signal gets a file of its own" if live.split else
+                                    "Recording to %s" % path.name)
             except OSError as exc:
                 self.window().toast("Could not record: %s" % (exc.strerror or exc), theme.RED, 6)
         self.refresh()
 
     def toggle_iq(self):
-        live = self.live
-        if live is None:
-            self.window().toast("Press Start first, then Record everything", theme.AMBER)
+        if self.live is None and not self.start():
             return
+        live = self.live
         if live.iq is not None:
             path = live.stop_iq()
             self.window().toast("Saved %s" % (path.name if path else "the recording"))
             self._fill_files()
         else:
             try:
-                self.window().toast("Recording to %s" % live.record_iq(self.folder()).name)
+                path = live.record_iq(self.folder())
+                self.ctl.recordings.begun(path, live.center, "")
+                self.window().toast("Recording to %s" % path.name)
             except OSError as exc:
                 self.window().toast("Could not record: %s" % (exc.strerror or exc), theme.RED, 6)
         self.refresh()
+
+    def _sound_began(self, path, hz, mode):
+        """On the thread that records: a name is worth keeping where the station or the list gave one."""
+        live = self.ctl.receiver
+        station = ""
+        if live is not None and mode == "wbfm":
+            station = (live.status()["rds"] or {}).get("name", "")
+        self.ctl.recordings.begun(path, hz, mode, station=station)
+
+    def _split(self, on):
+        if self.live is not None and not self.live.recording:
+            self.live.split = on
 
     def _only_open(self, on):
         if self.live is not None:
@@ -1206,7 +1231,9 @@ class ReceiverPage(Page):
         if st["tone"]:
             words.append("CTCSS %.1f" % st["tone"])
         if st["recording"]:
-            words.append("recording sound")
+            words.append("recording each signal, %d so far" % st["recorded"] if live.split else "recording sound")
+        elif st["record_note"]:
+            words.append(st["record_note"])
         if st["iq"]:
             words.append("recording IQ, %s" % size_text(st["iq_bytes"]))
         words.append(st["receiver"])
@@ -1232,6 +1259,8 @@ class ReceiverPage(Page):
         self.b_skip.setEnabled(scanning)
         self.b_lock.setEnabled(scanning)
         self._paint(self.b_sound, "Stop recording" if on and live.recording else "Record sound",
+                    "danger" if on and live.recording else "")
+        self._paint(self.b_record, "Stop recording" if on and live.recording else "Record",
                     "danger" if on and live.recording else "")
         self._paint(self.b_iq, "Stop recording" if on and live.iq is not None else "Record everything (IQ)",
                     "danger" if on and live.iq is not None else "")

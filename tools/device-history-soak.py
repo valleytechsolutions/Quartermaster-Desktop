@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -222,23 +223,38 @@ def ui_checks(root, store, paths, args):
         def record(self, *a, **kw):
             return self.call("record", *a, **kw)
 
+        def trail(self, *a, **kw):
+            return self.call("trail", *a, **kw)
+
+        def near_event(self, *a, **kw):
+            return self.call("near_event", *a, **kw)
+
+        def verify_source(self, *a, **kw):
+            return self.call("verify_source", *a, **kw)
+
     app = QApplication.instance() or QApplication([])
     app.setQuitOnLastWindowClosed(False)
     collector = qtgc.install(app)
     tracked = TrackingStore()
     errors, beats, cycles = [], [], []
     original_hook = sys.excepthook
-    sys.excepthook = lambda kind, value, trace: errors.append("%s: %s" % (kind.__name__, value))
+
+    def callback_error(kind, value, trace):
+        errors.append("".join(traceback.format_exception(kind, value, trace)))
+        traceback.print_exception(kind, value, trace, file=sys.stderr)
+
+    sys.excepthook = callback_error
     heartbeat = QTimer()
     heartbeat.setInterval(20)
     heartbeat.timeout.connect(lambda: beats.append(time.perf_counter()))
     heartbeat.start()
 
-    def pump(condition, seconds=15):
+    def pump(condition, seconds=15, *, check_errors=True):
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             app.processEvents()
-            assert not errors, errors
+            if check_errors:
+                assert not errors, errors
             if condition():
                 return
             time.sleep(.002)
@@ -338,11 +354,16 @@ def ui_checks(root, store, paths, args):
                 "callback_errors": errors}
     finally:
         tracked.release.set()
-        if page is not None:
-            dispose(page)
-        pump(lambda: tracked.active == 0)
-        heartbeat.stop()
-        sys.excepthook = original_hook
+        try:
+            if page is not None:
+                dispose(page)
+            # Cleanup must finish even after the normal pumps have failed their
+            # callback assertions. Never leave a swallowing hook installed if a
+            # teardown check raises while propagating the original failure.
+            pump(lambda: tracked.active == 0, check_errors=False)
+        finally:
+            heartbeat.stop()
+            sys.excepthook = original_hook
 
 
 def main():
@@ -362,12 +383,21 @@ def main():
         for name in ("APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"):
             os.environ[name] = str(root / "settings")
         os.environ["QUARTERMASTER_CONFIG"] = str(root / "settings" / "config.json")
-        store, paths, report = backend_checks(root, args)
-        report.update(devices_requested=args.devices, logs=args.logs, cycles=args.cycles, python=sys.version)
-        if not args.backend_only:
-            report["ui"] = ui_checks(root, store, paths, args)
-        args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        report = {"devices_requested": args.devices, "logs": args.logs, "cycles": args.cycles,
+                  "python": sys.version, "status": "running"}
+        try:
+            store, paths, backend_report = backend_checks(root, args)
+            report.update(backend_report)
+            if not args.backend_only:
+                report["ui"] = ui_checks(root, store, paths, args)
+            report["status"] = "passed"
+        except BaseException as exc:
+            report.update(status="failed", error="%s: %s" % (type(exc).__name__, exc),
+                          traceback=traceback.format_exc())
+            raise
+        finally:
+            args.report.parent.mkdir(parents=True, exist_ok=True)
+            args.report.write_text(json.dumps(report, indent=2), encoding="utf-8")
         print("PASS: Device History synthetic archive checks", flush=True)
 
 

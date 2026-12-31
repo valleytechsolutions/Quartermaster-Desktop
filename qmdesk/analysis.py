@@ -13,7 +13,6 @@ import calendar
 from collections import Counter, defaultdict
 import csv
 import gzip
-import io
 import json
 import math
 from pathlib import Path
@@ -600,10 +599,11 @@ def clock(seconds):
 
 # Reading
 def _open_text(path):
-    raw = Path(path).read_bytes()
-    if raw[:2] == b"\x1f\x8b":
-        raw = gzip.decompress(raw)
-    return io.StringIO(raw.decode("utf-8", errors="replace"), newline="")
+    """Open plain or gzip text without materializing the whole decoded log."""
+    with Path(path).open("rb") as probe:
+        compressed = probe.read(2) == b"\x1f\x8b"
+    opener = gzip.open if compressed else open
+    return opener(path, "rt", encoding="utf-8", errors="replace", newline="")
 
 
 def _num(value, cast=float):
@@ -618,7 +618,11 @@ def _num(value, cast=float):
 
 def read_log(path, report, fixes):
     """Add one WiGLE CSV to the report. fixes collects (epoch, lat, lon) for the route."""
-    f = _open_text(path)
+    with _open_text(path) as source:
+        return _read_log(source, path, report, fixes)
+
+
+def _read_log(f, path, report, fixes):
     reader = csv.reader(f)
     first = next(reader, None)
     if first is None:

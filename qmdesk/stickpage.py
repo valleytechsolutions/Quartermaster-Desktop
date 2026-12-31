@@ -3,13 +3,25 @@
 tool shares (the frequency correction, the gain for aircraft, the bias tee), and whether the programs the tools
 need are installed. sdrcheck.py does the asking; this page shows it."""
 
+import os
+import shutil
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QScrollArea,
                                QSpinBox, QVBoxLayout, QWidget)
 
 from . import distro, hackrf_aircraft, sdrcheck, sdrset, sdrtools, theme
-from .widgets import Chip, Page, Regrid, button, card, label
+from .widgets import BackgroundRead, Chip, Page, Regrid, button, card, label
+
+
+def _capabilities(which=None, runner=None):
+    """Plain data only: subprocess help never runs on the Qt event thread."""
+    from . import adsbfit
+    which = which or shutil.which
+    bias = sdrcheck.bias_tee_tools(which, **({"runner": runner} if runner else {}))
+    dump = adsbfit.find_dump1090(which, runner)
+    return bias, dump, which("rtl_adsb") or ""
 
 
 # What a stick is doing, short enough for a chip (sdrtools.holders has the long words).
@@ -199,6 +211,7 @@ class StickPage(Page):
         self.aircraft_source.setMinimumHeight(36)
         self.aircraft_source.addItem("Auto (RTL-SDR or system feed)", "auto")
         self.aircraft_source.addItem("HackRF / PortaPack HRF (experimental)", "hackrf")
+        self.aircraft_source.addItem("ADSBee USB (experimental)", "adsbee")
         self.aircraft_source.setCurrentIndex(max(0, self.aircraft_source.findData(
             hackrf_aircraft.source(ctl.prefs))))
         self.aircraft_source.activated.connect(self._source_picked)
@@ -211,6 +224,12 @@ class StickPage(Page):
         self.hackrf_help = label("", "help", 9, wrap=True)
         al.addWidget(self.hackrf_help)
         self._hackrf_choices = None
+        self.adsbee_device = QComboBox()
+        self.adsbee_device.setMinimumHeight(36)
+        self.adsbee_device.activated.connect(lambda _i: self.ctl.set_sdr(
+            "adsb_adsbee_serial", self.adsbee_device.currentData()))
+        al.addWidget(self.adsbee_device)
+        self._adsbee_choices = None
         self._show_hackrf()
         self.air_boxes = {}
         for key, text, about in AIR_OPTIONS:
@@ -238,7 +257,7 @@ class StickPage(Page):
         self.install_words = label("", "muted", 9, wrap=True)
         il.addWidget(self.install_words, 1)
         self.b_copy = button("Copy", None, self.copy_install)
-        self.b_copy.setToolTip("Copy the install line, to paste in a terminal")
+        self.b_copy.setToolTip("Copy the setup instructions")
         il.addWidget(self.b_copy, 0, Qt.AlignmentFlag.AlignTop)
         self.programs_box.addWidget(self.install_row)
         lay.addWidget(programs)
@@ -247,6 +266,9 @@ class StickPage(Page):
         self.b_check = button("Check", "primary", self.check)
         self.measured = None        # the ppm of the last measurement
         self._probed = False
+        self._decoder_info = ("", "")
+        self._capability_reader = BackgroundRead(self)
+        self._capability_reader.ready.connect(self._capabilities_ready)
         self._job_seen = None
         self._jobs = {}             # the last check and the last measurement: each has a card of its own
         self._ended = {}            # and what each said when it ended, read once
@@ -292,16 +314,15 @@ class StickPage(Page):
     def _show_decoder(self):
         """What hears the aircraft now, in words, under the choice."""
         from . import adsbfit
-        try:
-            dump = adsbfit.find_dump1090()
-            now = adsbfit.program_words()
-        except Exception:
-            dump, now = "", ""
+        dump, rtl = self._decoder_info
+        now = os.path.basename(dump) if dump and adsbfit.wanted() else "rtl_adsb" if rtl else ""
         words = "The program that turns the stick's signal into aircraft. dump1090 hears far more planes than " \
                 "rtl_adsb and mends damaged messages. "
         if not dump:
-            words += "dump1090 is not installed, so rtl_adsb is used: %s  (or run the installer again)." \
-                % distro.dump1090_hint()
+            words += ("Windows uses the installed rtl_adsb receiver. A native dump1090 build must support explicit "
+                      "USB serial selection." if os.name == "nt" else
+                      "dump1090 is not installed, so rtl_adsb is used: %s  (or run the installer again)." %
+                      distro.dump1090_hint())
         elif now:
             words += "In use: %s." % now
             if now == "rtl_adsb" and self.ctl.prefs.get("sdr_bias_tee") and \
@@ -334,7 +355,10 @@ class StickPage(Page):
         ctl = self.ctl
         which = self.which or ((lambda name: name) if ctl.demo else None)
         rows = sdrcheck.programs(which) if which is not None else sdrcheck.programs()
-        self._bias = sdrtools.bias_tools(ctl, self.which, self.runner)
+        if ctl.demo or self.which is not None or self.runner is not None:
+            self._capabilities_ready(_capabilities(which, self.runner or (sdrcheck.demo_runner if ctl.demo else None)))
+        else:
+            self._capability_reader.start(_capabilities)
         self._probed = True
         while self.program_rows.count():
             _gone(self.program_rows.takeAt(0).widget())
@@ -355,6 +379,12 @@ class StickPage(Page):
         self.install_words.setText("Missing: %s. Install with:  %s" % (", ".join(lacking), sdrcheck.INSTALL_LINE))
         self._show_bias()
         return rows
+
+    def _capabilities_ready(self, result):
+        self._bias, dump, rtl = result
+        self._decoder_info = (dump, rtl)
+        self._show_bias()
+        self._show_decoder()
 
     def copy_install(self):
         QApplication.clipboard().setText(sdrcheck.INSTALL_LINE)
@@ -415,17 +445,38 @@ class StickPage(Page):
             self.hackrf_device.setCurrentIndex(max(0, self.hackrf_device.findData(chosen)))
         active = ctl.wardriving or ctl.sky is not None
         selected = hackrf_aircraft.source(ctl.prefs) == "hackrf"
+        selected_adsbee = hackrf_aircraft.source(ctl.prefs) == "adsbee"
         self.aircraft_source.setCurrentIndex(max(0, self.aircraft_source.findData(
             hackrf_aircraft.source(ctl.prefs))))
-        self.aircraft_source.setEnabled(hackrf_aircraft.LINUX and not active)
+        self.aircraft_source.setEnabled(not active)
+        self.aircraft_source.model().item(self.aircraft_source.findData("hackrf")).setEnabled(hackrf_aircraft.LINUX)
         self.hackrf_device.setVisible(selected)
         self.hackrf_device.setEnabled(hackrf_aircraft.LINUX and not active)
-        words = ("Native HackRF reception requires Linux." if not hackrf_aircraft.LINUX else
+        adsbee_chosen = hackrf_aircraft.adsbee_aircraft.serial(ctl.prefs)
+        adsbees = getattr(ctl.hw, "adsbees", ())
+        adsbee_choices = [("", "Only connected ADSBee")]
+        adsbee_choices += [(row["serial"], "%s · %s" % (row["label"], row["serial"][-8:]))
+                          for row in adsbees if row.get("serial")]
+        if adsbee_chosen and not any(value == adsbee_chosen for value, _ in adsbee_choices):
+            adsbee_choices.append((adsbee_chosen, "Not connected · " + adsbee_chosen[-8:]))
+        if (adsbee_choices, adsbee_chosen) != self._adsbee_choices:
+            self._adsbee_choices = (adsbee_choices, adsbee_chosen)
+            self.adsbee_device.clear()
+            for value, text in adsbee_choices:
+                self.adsbee_device.addItem(text, value)
+            self.adsbee_device.setCurrentIndex(max(0, self.adsbee_device.findData(adsbee_chosen)))
+        self.adsbee_device.setVisible(selected_adsbee)
+        self.adsbee_device.setEnabled(not active)
+        words = ("Native HackRF reception requires Linux." if selected and not hackrf_aircraft.LINUX else
                  "Stop Aircraft and the wardrive to change receivers." if active else
+                 "ADSBee reads decoded aircraft over USB. Keep the host GPS connected separately. "
+                 "Select its unique USB serial; console output settings are changed temporarily and restored on close. "
+                 "No firmware or saved device settings are changed. RTL-SDR gain and bias tee do not apply." if selected_adsbee else
                  "HackRF is receive-only at 1090 MHz. Put a PortaPack in HRF mode. Install hackrf and "
                  "dump1090-fa; compatibility is checked when listening starts. The experimental 2.4 MS/s "
                  "path has not been measured for sensitivity. RTL-SDR gain and bias tee do not apply." if selected else
-                 "Auto keeps the existing RTL-SDR and system-feed behavior. HackRF is selected separately.")
+                 "Auto keeps the existing RTL-SDR and system-feed behavior. HackRF and ADSBee are selected separately." +
+                 (" An ADSBee is connected; select ADSBee USB to use it." if adsbees else ""))
         self.hackrf_help.setText(words)
 
     def _show_sticks(self):
@@ -435,7 +486,8 @@ class StickPage(Page):
         except OSError:
             sticks = []
         uses = sdrtools.uses(ctl)
-        sig = [(s.get("usb_id"), s.get("label"), s.get("port")) for s in sticks]
+        sig = [(s.get("usb_id"), s.get("label"), s.get("port"), s.get("driver"),
+                s.get("problem"), s.get("selection_error")) for s in sticks]
         if sig != self._sticks_sig:
             self._sticks_sig = sig
             while self.stick_rows.count():
@@ -453,8 +505,13 @@ class StickPage(Page):
                 row.addWidget(label("Stick %d" % (i + 1), None, 10.5, QFont.Weight.DemiBold), 0, 0)
                 chip = Chip("Free")
                 row.addWidget(chip, 0, 1, Qt.AlignmentFlag.AlignRight)
-                about = label("%s  ·  USB port %s  ·  %s" % (stick.get("label") or "RTL-SDR", stick.get("port", "?"),
-                                                             stick.get("usb_id", "")), "muted", 9, wrap=True)
+                description = "%s  ·  %s  ·  %s" % (stick.get("label") or "RTL-SDR",
+                                                      stick.get("location") or stick.get("port", "?"),
+                                                      stick.get("usb_id", ""))
+                if "ready" in stick:
+                    from quartermaster.winsdr import problem_words
+                    description += "\n" + (stick.get("selection_error") or problem_words(stick))
+                about = label(description, "muted", 9, wrap=True)
                 row.addWidget(about, 1, 0, 1, 2)
                 self._use_chips.append(chip)
                 self.stick_rows.addLayout(row)
@@ -476,7 +533,9 @@ class StickPage(Page):
                 "for aircraft; a wardrive keeps its sticks until it ends.")
         for i, chip in enumerate(self._use_chips):
             words = uses.get(i)
-            chip.set(SHORT_USE.get(words, words) if words else "Free", "ok" if words else "")
+            blocked = sticks[i].get("selection_error") or sticks[i].get("ready") is False
+            chip.set(SHORT_USE.get(words, words) if words else "Setup needed" if blocked else "Free",
+                     "ok" if words else "warn" if blocked else "")
             chip.setToolTip("Stick %d: %s" % (i + 1, words) if words else "Nothing is using this stick")
 
     def refresh(self):

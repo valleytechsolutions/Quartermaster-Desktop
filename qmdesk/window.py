@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBox
 
 from quartermaster import drive_watch, recon
 
-from . import WINDOWS, edition, memory, qtgc, theme, tilecache
+from . import WINDOWS, __version__, edition, memory, qtgc, theme, tilecache
 from .boot import ASSETS, BootScreen
 from .hwpages import HardwarePage, NodesPage
 from .pages import AboutPage, LogsPage
@@ -27,6 +27,7 @@ from .plans import PlanPage
 from .reconpage import ReconPage
 from .settingspage import SettingsPage
 from .sightingspage import SightingsPage
+from .devicehistorypage import DeviceHistoryPage
 from .statspage import StatsPage
 from .wardrive import WardrivePage
 from .widgets import (BackgroundRead, Banner, BatteryChip, Chip, ElideLabel, WorkerInbox, fmt_time, is_square,
@@ -34,7 +35,8 @@ from .widgets import (BackgroundRead, Banner, BatteryChip, Chip, ElideLabel, Wor
 
 NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt", "✛", FoxhuntPage),
        (SDR, "≋", SdrPage), ("LoRa", "⌇", LoraPage), ("Plan", "⤳", PlanPage),
-       ("Analyze", "▦", AnalyzePage), ("Sightings", "⌖", SightingsPage), ("Logs", "≡", LogsPage),
+       ("Analyze", "▦", AnalyzePage), ("Sightings", "⌖", SightingsPage),
+       ("Device History", "↶", DeviceHistoryPage), ("Logs", "≡", LogsPage),
        ("Stats", "▲", StatsPage),
        ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),
        ("About", "ℹ", AboutPage))
@@ -118,7 +120,12 @@ class MainWindow(QMainWindow):
         qtgc.install()   # also covers embedded windows and the test harness
         super().__init__()
         self.ctl = ctl
-        self.setWindowTitle("Quartermaster Desktop")
+        # Settings is lazy-loaded. Apply persisted map policy before creating
+        # the first map or renderer, including an offline-only restart.
+        from . import tilemap
+        tilemap.set_source(ctl.prefs.get("map_source") or "auto")
+        self.setWindowTitle("Quartermaster Desktop %s%s" % (
+            __version__, " · Local preview" if ".dev" in __version__ else ""))
         self.setWindowIcon(QIcon(str(ASSETS / "icon.png")))
         # Small enough for a 480 x 800 touch screen either way up; every page fits itself to the shape (Page.set_shape).
         self.setMinimumSize(480, 480)
@@ -640,6 +647,9 @@ class MainWindow(QMainWindow):
         if text is not None:
             self._rec = (text, color)
         text, color = getattr(self, "_rec", ("", None))
+        # An empty recording label still reserves a font-height row in Qt. Reclaim
+        # that space while idle so the expanded page list fits compact windows.
+        self.rec.setVisible(bool(text))
         if self._side_mode == "icons" and text:
             self.rec.setText(text.split()[0])
             self.rec.setToolTip(text)
@@ -758,6 +768,25 @@ class MainWindow(QMainWindow):
         """Open the first drive and list any others separately on the Analyze page."""
         self.pages["Analyze"].open_paths(paths)
         self.open_page("Analyze")
+
+    def device_history(self, paths=(), kind=None, address=None):
+        """One local log or identifier, with its history spanning the indexed library."""
+        page = self.pages["Device History"]
+        page.open_context(paths, kind, address)
+        self.open_page("Device History")
+
+    def open_history_source(self, row):
+        """Open the original source and select the matching identifier in its analyzer."""
+        from pathlib import Path
+        path = Path(row["source"])
+        if "source_text" in row:
+            self.pages["Device History"].show_record_details(row)
+            return
+        if not path.is_file():
+            self.toast("The source file is unavailable. Its retained history remains visible.", theme.AMBER, 7)
+            return
+        self.pages["Logs"].open_paths([path], identity=(row["kind"], row["address"]))
+        self.open_page("Logs")
 
     def later(self, function):
         """Run on the window's thread. Safe from any thread."""
@@ -887,6 +916,9 @@ class MainWindow(QMainWindow):
         logs = self.pages.loaded("Logs")
         if logs is not None:
             logs._release_hidden()
+        history = self.pages.loaded("Device History")
+        if history is not None:
+            history._release_hidden()
 
     def refresh(self, periodic=False):
         ctl = self.ctl
@@ -1120,6 +1152,9 @@ class MainWindow(QMainWindow):
         self.timer.stop()
         self.fast.stop()
         self._calls.clear()
+        history = self.pages.loaded("Device History")
+        if history is not None:
+            history.shutdown()
         for inbox in self.findChildren(WorkerInbox):
             inbox.close()
         plan = self.pages.loaded("Plan")
@@ -1165,12 +1200,18 @@ class NavButton(QPushButton):
     @staticmethod
     def fonts(mode):
         icon, name = NavButton.FONTS[mode]
-        return theme.ui_font(icon), theme.ui_font(NavButton.NAME_SIZE.get(mode, name), QFont.Weight.DemiBold)
+        symbol = QFont()
+        symbol.setFamilies(["Segoe UI Symbol", "Noto Sans Symbols 2", "Noto Sans Symbols", "DejaVu Sans",
+                            "Apple Symbols", "Symbola", "Sans Serif"])
+        symbol.setPointSizeF(icon)
+        return symbol, theme.ui_font(NavButton.NAME_SIZE.get(mode, name), QFont.Weight.DemiBold)
 
     @staticmethod
     def short(name):
         """The words a folded side bar shows: an update's version number goes to the tool tip, and a check for one
         says how it went in a message of its own."""
+        if name == "Device History":
+            return "History"
         return "Update" if name.startswith("Update to ") or name == "Checking…" else name
 
     @staticmethod

@@ -57,6 +57,7 @@ class OnlineVector:
         self.template = None
         self.ready = None                  # called (no arguments) when a tile arrives
         self.enabled = True
+        self.network_enabled = True
         self._lock = threading.Lock()
         self._wake = threading.Condition(self._lock)
         self._queue = []
@@ -97,6 +98,15 @@ class OnlineVector:
     def covers(self, z, x, y):
         return self.enabled
 
+    def set_network_enabled(self, enabled):
+        """Keep disk tiles available while preventing new requests in offline mode."""
+        with self._lock:
+            self.network_enabled = bool(enabled)
+            if not self.network_enabled:
+                for key in self._queue:
+                    self._pending.discard(key)
+                self._queue.clear()
+
     def usable(self, z, x, y):
         """False while this tile is on neither the disk nor fetchable (it failed a moment ago)."""
         if not self.enabled:
@@ -105,6 +115,8 @@ class OnlineVector:
         key = (z - d, x >> d, y >> d)
         if self._file(*key).exists():
             return True
+        if not self.network_enabled:
+            return False
         failed = self._failed.get(key)
         return failed is None or self.clock() - failed > RETRY_S
 
@@ -125,6 +137,8 @@ class OnlineVector:
     def want(self, z, x, y):
         key = (z, x, y)
         with self._lock:
+            if not self.network_enabled or not self.enabled:
+                return
             failed = self._failed.get(key)
             if key in self._pending or (failed is not None and self.clock() - failed < RETRY_S):
                 return
@@ -141,8 +155,16 @@ class OnlineVector:
     def _fetch_one(self, key):
         """Fetch one tile and keep it on disk: its bytes, or None (and not asked for again for a while)."""
         data = None
+        with self._lock:
+            if not self.network_enabled or not self.enabled:
+                self._pending.discard(key)
+                return None
         try:
             url = self._template().format(z=key[0], x=key[1], y=key[2])
+            if not self.network_enabled:
+                with self._lock:
+                    self._pending.discard(key)
+                return None
             data = self._fetch(url)
             path = self._file(*key)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -161,7 +183,7 @@ class OnlineVector:
                 self.failures += 1
         return data
 
-    def fetch_now(self, z, x, y):
+    def fetch_now(self, z, x, y, *, network=True):
         """The tile's bytes, waiting for the network if it is not on disk: for the MapLibre engine, which asks
         from threads of its own. None when it cannot be had (no internet a moment ago, or switched off)."""
         if not self.enabled:
@@ -171,11 +193,13 @@ class OnlineVector:
         path = self._file(*key)
         try:
             data = path.read_bytes()
-            if self.clock() - path.stat().st_mtime > STALE_DAYS * 86400:
+            if network and self.network_enabled and self.clock() - path.stat().st_mtime > STALE_DAYS * 86400:
                 self.want(*key)
         except OSError:
             data = None
         if data is None:
+            if not network or not self.network_enabled:
+                return None
             failed = self._failed.get(key)
             if failed is not None and self.clock() - failed < RETRY_S:
                 return None
@@ -244,11 +268,20 @@ class OnlineLibrary:
 
 
 _source = None
+_network_enabled = True
+
+
+def set_network_enabled(enabled):
+    global _network_enabled
+    _network_enabled = bool(enabled)
+    if _source is not None:
+        _source.set_network_enabled(_network_enabled)
 
 
 def source():
     global _source
     if _source is None:
         _source = OnlineVector()
+        _source.set_network_enabled(_network_enabled)
         threading.Thread(target=_source.trim, daemon=True, name="map-trim").start()
     return _source

@@ -160,9 +160,11 @@ class UploadBar(QFrame):
         row.addLayout(words, 1)
         self.b_keys = button("Add keys", None, self.page.add_keys)
         self.b_keys.setToolTip("Settings › API Keys: paste a WiGLE, WDGWars or Wardrift key")
-        self.b_all = button("Upload all", "primary", self.page.upload_all)
-        self.b_all.setToolTip("Send every log that a site with a key does not have yet (refused ones get another "
-                              "try)")
+        self.b_all = button("Upload all", "primary")
+        self.b_all.setToolTip("Choose all eligible destinations or one site for every finished log")
+        all_menu = QMenu(self.b_all)
+        all_menu.aboutToShow.connect(lambda: self.page._fill_upload_menu(all_menu))
+        self.b_all.setMenu(all_menu)
         row.addWidget(self.b_keys)
         row.addWidget(self.b_all)
         self._look = None
@@ -375,10 +377,15 @@ class LogsPage(Page):
         tools = self.tools = QHBoxLayout()
         tools.setSpacing(8)
         self.b_open = button("Open", "primary", lambda: self.open_logs())
-        self.b_upload = button("Upload", None, lambda: self.upload())
-        self.b_upload.setToolTip("Send the picked logs now to every site with a key that does not have them yet")
+        self.b_upload = button("Upload")
+        self.b_upload.setToolTip("Choose all eligible destinations or one site for the selected logs")
+        selected_menu = QMenu(self.b_upload)
+        selected_menu.aboutToShow.connect(lambda: self._fill_upload_menu(selected_menu, self._selected()))
+        self.b_upload.setMenu(selected_menu)
         self.b_report = button("Drive report", None, self.analyze)
         self.b_report.setToolTip("Select one Wi-Fi log for a drive report")
+        self.b_history = button("Device history", None, self.device_history)
+        self.b_history.setToolTip("Browse every Wi-Fi/Bluetooth identifier in this log and its other local encounters")
         self.b_delete = button("Delete…", "danger", lambda: self.delete())
         self.b_export = button("Export", None, self.export)
         self.b_export.setToolTip("Save the picked Wi-Fi logs for Google Earth (KML), GPS tools (GPX) or web maps "
@@ -392,7 +399,7 @@ class LogsPage(Page):
             self.show_pick.addItem(text, data)
         self.show_pick.setToolTip("Which logs to list: all of them, the ones this computer made, or imported ones")
         self.show_pick.currentIndexChanged.connect(self._show_changed)
-        for b in (self.b_open, self.b_upload, self.b_report, self.b_export, self.b_delete):
+        for b in (self.b_open, self.b_upload, self.b_report, self.b_history, self.b_export, self.b_delete):
             tools.addWidget(b)
         tools.addStretch(1)
         tools.addWidget(self.show_pick)
@@ -404,6 +411,13 @@ class LogsPage(Page):
         self.b_more.hide()
         tools.addWidget(self.b_more)
         lay.addLayout(tools)
+        self.drop_hint = label("", size=9, wrap=True)
+        self.drop_hint.setAccessibleName("Import local wardrive logs by dragging and dropping files or folders")
+        self.drop_hint.setToolTip("Drop local log files, Biscuit Manager backups, ZIP or other supported archives, "
+                                 "or a whole folder. Files are copied into your local library; originals stay in place. "
+                                 "Website links are not imported. For large collections, drop the folder.")
+        self._drop_state = None
+        lay.addWidget(self.drop_hint)
         lay.addWidget(self.table, 1)
         self.hint = label("Double-click a log to open it. Tap a log's WiGLE, WDGWars or Wardrift cell, or pick logs "
                           "and press Upload, to send them now. Ctrl or Shift + click picks several. Export saves "
@@ -415,6 +429,7 @@ class LogsPage(Page):
         self.analyzer = LogAnalyzer(root=ctl.root, toast=lambda *a, **k: self.window().toast(*a, **k))
         self.analyzer.back.connect(self.show_list)
         self.analyzer.report.connect(self._drive_report)
+        self.analyzer.history.connect(lambda paths, kind, address: self.window().device_history(paths, kind, address))
         self.analyzer.upload.connect(lambda paths: self.upload(names=[Path(p).name for p in paths]))
         holder = QWidget()
         hl = QVBoxLayout(holder)
@@ -443,6 +458,12 @@ class LogsPage(Page):
         self._asks = []             # (ticket, names, what was said) of uploads asked for here and not yet over
         self._importing = None      # {"progress": (text, fraction), "result", "error", "cancel"} while one runs
         self._selection_changed()
+        # QAbstractItemView otherwise consumes drops over its viewport. Route
+        # every list drop through the same importer, without changing selection.
+        for target in (self, lst, self.table.viewport(), self.drop_hint, self.b_import):
+            target.setAcceptDrops(True)
+            target.installEventFilter(self)
+        self._drop_look()
 
     def _selected(self):
         rows = sorted({i.row() for i in self.table.selectionModel().selectedRows()})
@@ -459,6 +480,7 @@ class LogsPage(Page):
         self.b_report.setEnabled(len(picked) <= 1 and any(f["kind"] == "Wi-Fi + BT"
                                                           for f in (picked or self._paths)))
         self.b_export.setEnabled(any(f["kind"] == "Wi-Fi + BT" for f in (picked or self._paths)))
+        self.b_history.setEnabled(len(picked) <= 1 and bool(picked or self._paths))
 
     # Opening
     def open_logs(self, files=None):
@@ -467,10 +489,18 @@ class LogsPage(Page):
             return
         self.open_paths([f["path"] for f in files])
 
-    def open_paths(self, paths):
+    def open_paths(self, paths, identity=None):
         self._listing.discard = True
-        self.analyzer.open(paths)
+        if identity is None:
+            self.analyzer.open(paths)
+        else:
+            self.analyzer.open(paths, identity=identity)
         self.stack.setCurrentIndex(1)
+
+    def device_history(self):
+        picked = self._selected() or self._paths[:1]
+        if picked and hasattr(self.window(), "device_history"):
+            self.window().device_history([picked[0]["path"]])
 
     def _double_clicked(self, row, col):
         if not self._site_at(row, col):
@@ -484,7 +514,7 @@ class LogsPage(Page):
         f = self._paths[row]
         word = self.ctl.uploader.cells(f["name"]).get(service, ("", ""))[0]
         if word in (sendlogs.WAITING, sendlogs.REFUSED):
-            self.upload([f])
+            self.upload([f], service=service)
         elif word == sendlogs.NO_KEY:
             self.window().toast("Add your %s key, then tap the log again" % accounts.SERVICE_NAMES[service],
                                 theme.AMBER, 5)
@@ -498,7 +528,34 @@ class LogsPage(Page):
         return service
 
     # Uploading
-    def upload(self, files=None, names=None):
+    def _fill_upload_menu(self, menu, files=None):
+        """Capture this selection; destination choices never change Auto or earlier queued work."""
+        menu.clear()
+        selected = None if files is None else list(files)
+        ready = set(accounts.ready(self.ctl.accounts()))
+        eligible = set(sendlogs.uploads.SERVICES) if selected is None else {
+            site for f in selected if f["name"] in self._sendable for site in sendlogs.uploads.sites(f["name"])}
+
+        def choose(site):
+            if selected is None:
+                return self.upload_all(service=site)
+            return self.upload(selected, service=site)
+
+        action = menu.addAction("All eligible destinations", lambda: choose(None))
+        action.setData(None)
+        action.setEnabled(bool(eligible & ready))
+        menu.addSeparator()
+        for service in sendlogs.uploads.SERVICES:
+            if service not in eligible:
+                continue
+            text = accounts.SERVICE_NAMES[service] + (" — no key saved" if service not in ready else "")
+            action = menu.addAction(text, lambda _checked=False, site=service: choose(site))
+            action.setData(service)
+            action.setEnabled(service in ready)
+        menu.addSeparator()
+        menu.addAction("Automatic uploads and earlier queued work continue unchanged").setEnabled(False)
+
+    def upload(self, files=None, names=None, *, service=None):
         """Send the picked logs (or these) now to every site with a key that lacks them."""
         if names is None:
             names = [f["name"] for f in (files or self._selected())]
@@ -510,32 +567,38 @@ class LogsPage(Page):
         if not names:
             window.toast("Nothing to upload: a log goes once it is finished and holds something", theme.AMBER, 5)
             return None
-        if not accounts.ready(self.ctl.accounts()):
+        ready = accounts.ready(self.ctl.accounts())
+        if service is not None and service not in ready:
+            window.toast("Add your %s key first" % accounts.SERVICE_NAMES[service], theme.AMBER, 5)
+            return None
+        if not ready:
             self.add_keys(ask=True)
             return None
-        pending = set(self.ctl.uploader.pending())
+        pending = set(self.ctl.uploader.pending(service=service))
         if not any(n in pending for n in names):
-            window.toast("Already on every site with a key", theme.GREEN)
+            window.toast("No pending upload for this destination" if service is not None else
+                         "Already on every site with a key", theme.GREEN)
             return None
         names = [n for n in names if n in pending]
-        ticket = self.ctl.upload_now(names)
+        ticket = self.ctl.upload_now(names, service=service)
         what = names[0] if len(names) == 1 else "%d logs" % len(names)
-        self._asks.append((ticket, names, what))
-        window.toast("Uploading %s…" % what)
+        self._asks.append((ticket, names, what, service))
+        window.toast("Uploading %s%s…" % (what, " to " + accounts.SERVICE_NAMES[service] if service else ""))
         self._sig = None
         self.refresh()
         return ticket
 
-    def upload_all(self):
+    def upload_all(self, *, service=None):
         """Every log that a site with a key still lacks, refused ones given another try."""
-        pending = self.ctl.uploader.pending()
+        pending = self.ctl.uploader.pending(service=service)
         if not pending:
-            self.window().toast("Every log is already uploaded", theme.GREEN)
+            self.window().toast("No pending uploads for this destination" if service else
+                                "Every log is already uploaded", theme.GREEN)
             return None
-        ticket = self.ctl.upload_now()
+        ticket = self.ctl.upload_now(service=service)
         what = "%d log%s" % (len(pending), "" if len(pending) == 1 else "s")
-        self._asks.append((ticket, pending, what))
-        self.window().toast("Uploading %s…" % what)
+        self._asks.append((ticket, pending, what, service))
+        self.window().toast("Uploading %s%s…" % (what, " to " + accounts.SERVICE_NAMES[service] if service else ""))
         self._sig = None
         self.refresh()
         return ticket
@@ -551,11 +614,11 @@ class LogsPage(Page):
         """Says how each upload asked for here went, once the pass that took it is over."""
         up = self.ctl.uploader
         left = []
-        for ticket, names, what in self._asks:
+        for ticket, names, what, service in self._asks:
             if not up.served(ticket):
-                left.append((ticket, names, what))
+                left.append((ticket, names, what, service))
                 continue
-            words, look = sendlogs.outcome_words(up, names)
+            words, look = sendlogs.outcome_words(up, names, service=service)
             if len(names) > 1:
                 words = "Upload of %s: %s" % (what, words)
             elif look == "ok":
@@ -604,13 +667,12 @@ class LogsPage(Page):
         """A narrow screen gets short button names, so the tools stay on one line."""
         super().set_shape(shape)
         narrow = shape == "narrow"
-        for b in (self.b_report, self.b_export, self.b_folder):
+        for b in (self.b_report, self.b_history, self.b_export, self.b_folder):
             b.setVisible(not narrow)
         self.b_more.setVisible(narrow)
         self.tools.setSpacing(6 if narrow else 8)
         self.b_delete.setText("Delete" if narrow else "Delete…")
         self.b_import.setVisible(not narrow)         # under More on a portrait screen
-        self.analyzer.set_narrow(narrow)
         self._fit_tools()
         self._selection_changed()
 
@@ -622,15 +684,34 @@ class LogsPage(Page):
         """On a landscape screen too small for every tool (800 x 480), which logs to show and the logs folder go
         under More."""
         narrow = self.shape == "narrow"
-        full = [self.b_open, self.b_upload, self.b_report, self.b_export, self.b_delete, self.show_pick,
+        analyzer_width = max(0, self.width() - 32)
+        if narrow:
+            # A hidden portrait page can still have its old landscape geometry.
+            # Release its header minimum for the supported 480px layout first.
+            analyzer_width = min(analyzer_width, 480 - 32)
+        self.analyzer.set_narrow(self.shape in ("narrow", "short"), width=analyzer_width)
+        full = [self.b_open, self.b_upload, self.b_report, self.b_history, self.b_export, self.b_delete, self.show_pick,
                 self.b_import, self.b_folder]
         need = sum(w.sizeHint().width() for w in full) + 8 * (len(full) - 1) + 32 + 24
-        roomy = not narrow and need <= self.width()
+        # A short page must release the full row's minimum before a resize.
+        # Otherwise Qt clamps the requested width before resizeEvent can hide it.
+        roomy = self.shape not in ("narrow", "short") and need <= self.width()
+        reduced = [self.b_open, self.b_upload, self.b_report, self.b_export, self.b_delete,
+                   self.b_import, self.b_more]
+        reduced_need = sum(w.sizeHint().width() for w in reduced) + 8 * (len(reduced) - 1) + 56
+        compact = self.shape in ("narrow", "short") or reduced_need > self.width()
         self.show_pick.setVisible(roomy)
+        self.b_history.setVisible(roomy)
         self.b_folder.setVisible(roomy)
+        self.b_report.setVisible(not compact)
+        self.b_export.setVisible(not compact)
         self.b_more.setVisible(not roomy)
-        self.b_more.setToolTip("Drive report, Export, Import, which logs to show, and the logs folder" if narrow
-                               else "Which logs to show, and the logs folder")
+        hidden = ["Device history"]
+        if compact:
+            hidden.extend(("Drive report", "Export"))
+        if narrow:
+            hidden.append("Import")
+        self.b_more.setToolTip(", ".join(hidden + ["which logs to show", "and the logs folder"]))
         # The list is hidden while a log is open: its layout would keep the width of the tools as they were, and that
         # stale width held the whole page wider than a 960 x 600 screen leaves it beside the side bar.
         self.tools.invalidate()
@@ -641,9 +722,12 @@ class LogsPage(Page):
 
     def _more(self):
         m = QMenu(self)
-        if self.shape == "narrow":
+        m.addAction("Device history", self.device_history).setEnabled(self.b_history.isEnabled())
+        if self.b_report.isHidden():
             m.addAction("Drive report", self.analyze).setEnabled(self.b_report.isEnabled())
+        if self.b_export.isHidden():
             m.addAction("Export…", self.export).setEnabled(self.b_export.isEnabled())
+        if self.b_import.isHidden():
             m.addSeparator()
             busy = self._importing is not None
             m.addAction("Import log files or archives…", self.import_files).setEnabled(not busy)
@@ -768,7 +852,9 @@ class LogsPage(Page):
         picked = self._selected()
         m = QMenu(self)
         m.addAction("Open merged" if len(picked) > 1 else "Open", self.open_logs)
-        up = m.addAction("Upload %d logs" % len(picked) if len(picked) > 1 else "Upload", lambda: self.upload(picked))
+        m.addAction("Device history", self.device_history).setEnabled(len(picked) == 1)
+        up = m.addMenu("Upload %d logs to" % len(picked) if len(picked) > 1 else "Upload to")
+        self._fill_upload_menu(up, picked)
         up.setEnabled(any(f["name"] in self._sendable for f in picked))
         if any(f["kind"] == "Wi-Fi + BT" for f in picked):
             m.addAction("Drive report", self.analyze).setEnabled(len(picked) == 1)
@@ -781,6 +867,67 @@ class LogsPage(Page):
         m.exec(self.table.viewport().mapToGlobal(pos))
 
     # Importing
+    @staticmethod
+    def _drop_paths(mime):
+        """Decode local file URLs only. All file I/O stays in the import worker."""
+        if not mime.hasUrls():
+            return []
+        urls = mime.urls()
+        if not urls or len(urls) > 2048:
+            return []
+        paths, seen = [], set()
+        for url in urls:
+            if not url.isLocalFile() or url.host():
+                return []           # never fetch web links or remote file shares
+            path = url.toLocalFile()
+            if not path or "\x00" in path or not Path(path).is_absolute():
+                return []
+            if path not in seen:
+                seen.add(path)
+                paths.append(path)
+        return paths
+
+    def _drop_look(self, active=False):
+        busy = self._importing is not None
+        state = (bool(active and not busy), busy)
+        if self._drop_state == state:
+            return
+        self._drop_state = state
+        if busy:
+            text = "Import in progress. Wait or press Stop before dropping more logs."
+        elif active:
+            text = "Drop to import into your local log library"
+        else:
+            text = "Drop log files, Biscuit backups, ZIP archives or folders here"
+        color = theme.GOLD if state[0] else theme.MUTED
+        self.drop_hint.setText(text)
+        self.drop_hint.setStyleSheet("border: 1px dashed %s; border-radius: 6px; padding: 6px 8px; color: %s;" %
+                                    (theme.GOLD if state[0] else theme.LINE, color))
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if kind == QEvent.Type.DragLeave:
+            self._drop_look()
+            event.accept()
+            return True
+        if kind in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop):
+            paths = self._drop_paths(event.mimeData())
+            allowed = (paths and self._importing is None and self.stack.currentIndex() == 0 and
+                       event.possibleActions() & Qt.DropAction.CopyAction)
+            if not allowed:
+                self._drop_look()
+                event.ignore()
+                return True
+            # Explorer must keep the original files even when Shift requested a
+            # move: this operation imports a copy, never relocates recordings.
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+            self._drop_look(kind != QEvent.Type.Drop)
+            if kind == QEvent.Type.Drop:
+                self.import_paths(paths)
+            return True
+        return super().eventFilter(watched, event)
+
     def _listed(self, files):
         show = self.show_pick.currentData()
         if show == "own":
@@ -828,6 +975,7 @@ class LogsPage(Page):
         self.import_bar.show_progress(*state["progress"])
         self.import_bar.show()
         self.b_import.setEnabled(False)
+        self._drop_look()
 
         def progress(text, fraction):
             state["progress"] = (text, fraction)
@@ -845,7 +993,12 @@ class LogsPage(Page):
             work()
             self._import_tick()
             return state
-        threading.Thread(target=work, daemon=True, name="import").start()
+        try:
+            threading.Thread(target=work, daemon=True, name="import").start()
+        except (RuntimeError, OSError) as exc:
+            state["error"] = "Could not start import worker: %s" % (str(exc) or exc.__class__.__name__)
+            state["done"] = True
+            self._import_tick()
         return state
 
     def stop_import(self):
@@ -864,6 +1017,7 @@ class LogsPage(Page):
         self._importing = None
         self.import_bar.hide()
         self.b_import.setEnabled(True)
+        self._drop_look()
         self._sig = None
         window = self.window()
         toast = getattr(window, "toast", None)
@@ -893,6 +1047,7 @@ class LogsPage(Page):
 
     def hideEvent(self, event):
         super().hideEvent(event)
+        self._drop_look()
         self._listing.discard = True
         self._idle.start(0 if tilecache.SHARED.pressure else tilecache.IDLE_MS)
 

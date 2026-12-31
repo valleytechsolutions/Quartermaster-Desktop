@@ -18,8 +18,8 @@ from .widgets import ConfirmButton, button, card, label
 
 STATUS_WORDS = {"sending": ("Sending…", "MUTED"), "sent": ("✓ Sent", "MUTED"),
                 "relayed": ("✓ Passed on by the mesh", "MUTED"), "heard": ("✓✓ Heard by the mesh", "GREEN"),
-                "delivered": ("✓✓ Delivered", "GREEN"), "unconfirmed": ("No reply yet", "AMBER"),
-                "failed": ("✗ Not sent", "RED"), "received": ("", "MUTED")}
+                "delivered": ("✓✓ Delivered", "GREEN"), "unconfirmed": ("Delivery unconfirmed", "AMBER"),
+                "failed": ("✗ Failed", "RED"), "received": ("", "MUTED")}
 MESHCORE_BANDWIDTHS = (7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125.0, 250.0, 500.0)
 
 
@@ -249,7 +249,7 @@ class RadioTab(QWidget):
 
         # Sticks meshtasticd runs
         self.sticks, kl = card(margins=(10, 8, 10, 10), spacing=6)
-        kl.addWidget(label("USB LORA STICKS (MESHTASTICD)", "section", 8.5, QFont.Weight.Bold, wrap=True))
+        kl.addWidget(label("USB LORA STICKS", "section", 8.5, QFont.Weight.Bold, wrap=True))
         self.stick_text = label("", None, 9, wrap=True)
         self.stick_text.setTextFormat(Qt.TextFormat.RichText)
         kl.addWidget(self.stick_text)
@@ -267,12 +267,17 @@ class RadioTab(QWidget):
         self.port_text.setTextFormat(Qt.TextFormat.RichText)
         self.port_text.linkActivated.connect(self._ask)
         pl.addWidget(self.port_text)
-        pl.addWidget(label("MESHTASTICD ELSEWHERE", "section", 8.5, QFont.Weight.Bold, wrap=True))
+        pl.addWidget(label("COMPANION HOSTS", "section", 8.5, QFont.Weight.Bold, wrap=True))
+        self.host_mode = QComboBox()
+        self.host_mode.addItem("Meshtastic", "meshtastic")
+        self.host_mode.addItem("MeshCore", "meshcore")
+        self.host_mode.addItem("MeshCore (receive only)", "meshcore-listen")
+        pl.addWidget(self.host_mode)
         hrow = QHBoxLayout()
         self.host = QLineEdit()
         self.host.setPlaceholderText("host or host:port")
-        self.host.setToolTip("Another computer running meshtasticd, such as a Pineapple Pager with its Mesh Mod "
-                             "(172.16.52.1)")
+        self.host.setToolTip("Meshtastic: host or host:port (default 4403). MeshCore: meshcore://host:port "
+                             "(default 5000), connected to a companion frame server, not a raw modem.")
         self.host.returnPressed.connect(self.add_host)
         hrow.addWidget(self.host, 1)
         hrow.addWidget(button("Add", None, self.add_host))
@@ -324,7 +329,7 @@ class RadioTab(QWidget):
             facts = []
             if r["name"]:
                 facts.append("Name: %s" % _html(r["name"]))
-            facts.append(("meshtasticd at %s" if r["networked"] else "Port: %s") % _html(r["port"]))
+            facts.append(("Companion at %s" if r["networked"] else "Port: %s") % _html(r["port"]))
             lines.append(" · ".join(facts))
             if r["settings"]:
                 lines.append("On: %s" % _html(r["settings"]))
@@ -335,7 +340,10 @@ class RadioTab(QWidget):
             if r["channels"]:
                 more.append("channels: %s" % _html(", ".join(c["name"] for c in r["channels"])))
             lines.append(" · ".join(more))
-            if r["transmit"] is False:
+            if r.get("receive_only"):
+                lines.append("<span style='color:%s'>This companion connection is receive only. Sending, adverts "
+                             "and changes to the companion are disabled.</span>" % theme.MUTED)
+            elif r["transmit"] is False:
                 lines.append("<span style='color:%s'>Transmit is off: the radio is fully silent. Turn it on "
                              "below to send messages.</span>" % theme.GREEN)
             elif r["kind"] == "meshtastic":
@@ -363,9 +371,14 @@ class RadioTab(QWidget):
             return
         info = radio.info()
         key = (radio.real, info["settings"], info["transmit"], getattr(radio, "version", 0))
-        self.notice.setText(info["notice"] or ("Changes go to the radio when you press Apply." if radio.kind ==
-                                               "meshtastic" else "Changes go to the radio when you press Apply. "
-                                               "Every radio in a MeshCore mesh must use the same values."))
+        remote_meshcore = radio.kind == lora.MESHCORE and radio.networked
+        if remote_meshcore:
+            self.notice.setText("Configure frequency and radio power on the companion host. A shared radio may "
+                                "acknowledge these settings without changing them.")
+        else:
+            self.notice.setText(info["notice"] or ("Changes go to the radio when you press Apply." if radio.kind ==
+                                                   "meshtastic" else "Changes go to the radio when you press Apply. "
+                                                   "Every radio in a MeshCore mesh must use the same values."))
         if key == self._loaded and not force:
             return
         self._loaded = key
@@ -373,7 +386,8 @@ class RadioTab(QWidget):
         settable = radio.kind in (lora.MESHTASTIC, lora.MESHCORE)
         self.mt_box.setVisible(meshtastic)
         self.mc_box.setVisible(radio.kind == lora.MESHCORE)
-        self.b_apply.setVisible(settable)
+        self.b_apply.setVisible(settable and not remote_meshcore)
+        self.mc_box.setEnabled(not remote_meshcore)
         if not settable:
             self.notice.setText("A LoRaPipe radio listens wherever the Capture tab says, and never transmits.")
             return
@@ -383,7 +397,12 @@ class RadioTab(QWidget):
             self.b_apply.setEnabled(ready)
             if ready:
                 self.region.setCurrentIndex(max(0, self.region.findData(cfg["region_code"])))
-                index = self.preset.findData(cfg["preset_code"]) if cfg["preset_code"] is not None else -1
+                custom = self.preset.findData(None)
+                if cfg["preset_code"] is None and custom < 0:
+                    self.preset.addItem("Custom (keep current)", None)
+                elif cfg["preset_code"] is not None and custom >= 0:
+                    self.preset.removeItem(custom)
+                index = self.preset.findData(cfg["preset_code"])
                 if index < 0 and cfg["preset_code"] is not None:
                     self.preset.addItem(lora.PRESETS.get(cfg["preset_code"], "Preset"), cfg["preset_code"])
                     index = self.preset.count() - 1
@@ -402,7 +421,7 @@ class RadioTab(QWidget):
 
     def _about(self, custom=False):
         about = self.preset.currentData(Qt.ItemDataRole.ToolTipRole) or ""
-        if custom:
+        if custom or self.preset.currentData() is None:
             about = "The radio uses custom LoRa settings now. Picking a preset replaces them."
         self.preset_about.setText(about + " Every node you want to talk to must be on the same preset.")
 
@@ -436,13 +455,28 @@ class RadioTab(QWidget):
         sticks = st["sticks"]
         daemon = st["daemon"]
         connected = any(r["networked"] and r["port"] == lora.DAEMON for r in st["radios"])
-        self.sticks.setVisible(bool(sticks) or connected)
-        if not sticks and not connected:
+        macos = daemon.get("platform") == "macos" or lora.MACOS
+        self.sticks.setVisible(bool(sticks) or connected or macos)
+        if not sticks and not connected and not macos:
             return
         names = ", ".join(_html(s["label"]) for s in sticks) or "meshtasticd"
         if connected:
             words = ("<span style='color:%s'>● %s runs through meshtasticd, connected.</span>" % (theme.GREEN, names))
             need = False
+        elif daemon.get("platform") == "windows" or lora.WINDOWS:
+            words = ("<b>%s</b> plugged in. This is a USB-to-SPI bridge, not a serial companion. Run meshtasticd "
+                     "in WSL 2 with USBIP passthrough or on a Linux host, then connect to its API. For MeshCore, "
+                     "add a compatible companion frame server with meshcore://host:port." % names)
+            if any(s.get("problem") == 28 for s in sticks):
+                words += ("<br>Windows reports Code 28 (no native driver). USBIP passthrough can still be used; "
+                          "installing a serial COM driver does not turn this stick into a companion.")
+            need = True
+        elif macos:
+            words = ("USB-to-SPI radios on macOS use Meshtastic's native Homebrew meshtasticd service. "
+                     "Configure the USB radio there, then connect to its companion API (normally 127.0.0.1:4403). "
+                     "The guide covers installation; this dialog does not run Linux setup commands. "
+                     "USB serial Meshtastic and MeshCore companions are listed under Ports.")
+            need = True
         elif daemon.get("installed") is False:
             words = ("<b>%s</b> plugged in. It is a USB-to-SPI bridge with no firmware of its own, so it needs "
                      "meshtasticd, Meshtastic's Linux service, to run its radio. Set up installs it from "
@@ -460,12 +494,13 @@ class RadioTab(QWidget):
                 words += "<br><span style='color:%s'>meshtasticd %s.</span>" % (theme.AMBER, _html(why))
             need = True
         unknown = [s for s in sticks if not s["known"]]
-        if unknown and need:
+        if unknown and need and not lora.WINDOWS and not macos:
             words += ("<br><span style='color:%s'>It names itself “%s”, not one meshtasticd knows by name, so it is "
                       "set up with the MeshToad settings, which suit most SX1262 sticks.</span>" % (
                           theme.MUTED, _html(unknown[0]["product"] or "nothing")))
         self.stick_text.setText(words)
-        self.b_setup.setVisible(need and bool(sticks))
+        self.b_setup.setText("Windows bridge guide" if lora.WINDOWS else "macOS host guide" if macos else "Set up meshtasticd")
+        self.b_setup.setVisible(need and (bool(sticks) or macos))
 
     def setup(self):
         hub = self.ctl.lora
@@ -495,10 +530,13 @@ class RadioTab(QWidget):
         for name in st["hosts"]:
             connected = any(r["networked"] and r["port"] == name for r in st["radios"])
             state = "connected" if connected else st["host_errors"].get(name, "trying")
+            display = name.replace("meshcore-listen://", "MeshCore (receive only) · ").replace(
+                "meshcore://", "MeshCore · ")
             hosts.append("%s · %s &nbsp;<a href='forget:%s' style='color:%s'>Remove</a>" % (
-                _html(name), _html(state), _html(name), theme.GOLD))
+                _html(display), _html(state), _html(name), theme.GOLD))
         self.host_text.setText("<br>".join(hosts) if hosts else
-                               "This computer's own meshtasticd (port 4403) is found by itself.")
+                               "Local meshtasticd (port 4403) is found by itself. Add MeshCore companion hosts "
+                               "explicitly with meshcore://host:port.")
 
     def _ask(self, link):
         hub = self.ctl.lora
@@ -509,7 +547,10 @@ class RadioTab(QWidget):
         hub = self.ctl.lora
         if hub is None:
             return
-        name = hub.add_host(self.host.text())
+        text = self.host.text().strip()
+        if "://" not in text and self.host_mode.currentData() != "meshtastic":
+            text = self.host_mode.currentData() + "://" + text
+        name = hub.add_host(text)
         if name is None:
             self.host_text.setText("<span style='color:%s'>That is not a host name or address.</span>" % theme.RED)
             return

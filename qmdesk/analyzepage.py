@@ -13,7 +13,7 @@ import time
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, QSize, QSortFilterProxyModel, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout,
-                               QHeaderView, QLabel, QLineEdit, QScrollArea, QSizePolicy, QSplitter, QStackedWidget,
+                               QHeaderView, QLabel, QLineEdit, QMenu, QScrollArea, QSizePolicy, QSplitter, QStackedWidget,
                                QTableView, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from . import analysis, importlogs, popups, theme
@@ -1000,9 +1000,38 @@ class AnalyzePage(Page):
         fit_columns(self.table, (1, 0, 2, 4, 7, 6, 3, 8, 5, 10, 9, 11), {**dict(enumerate(widths)), 1: 160})
         self.table.doubleClicked.connect(lambda index: self._show_device(
             self.model.rows[self.proxy.mapToSource(index).row()]))
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._device_menu)
         lay.addWidget(self.table, 1)
-        lay.addWidget(label("Double-click a row to see it on the map.", "muted", 8.5))
+        footer = QHBoxLayout()
+        footer.addWidget(label("Double-click for the map, or explore this identifier's history across all logs.",
+                               "muted", 8.5, wrap=True), 1)
+        self.b_device_history = button("Device history", None, self._device_history)
+        self.b_device_history.setEnabled(False)
+        self.table.selectionModel().currentRowChanged.connect(
+            lambda current, previous: self.b_device_history.setEnabled(current.isValid()))
+        footer.addWidget(self.b_device_history)
+        lay.addLayout(footer)
         return w
+
+    def _device_history(self, device=None):
+        if device is None or isinstance(device, bool):
+            index = self.table.currentIndex()
+            if not index.isValid():
+                return
+            device = self.model.rows[self.proxy.mapToSource(index).row()]
+        if hasattr(self.window(), "device_history"):
+            self.window().device_history(list(self.report.files) if self.report else (), device.kind, device.mac)
+
+    def _device_menu(self, pos):
+        index = self.table.indexAt(pos)
+        if not index.isValid():
+            return
+        device = self.model.rows[self.proxy.mapToSource(index).row()]
+        menu = QMenu(self)
+        menu.addAction("History across all logs", lambda: self._device_history(device))
+        menu.addAction("Show on map", lambda: self._show_device(device)).setEnabled(device.where is not None)
+        menu.exec(self.table.viewport().mapToGlobal(pos))
 
     # Loading
     def in_library(self, path):

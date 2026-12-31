@@ -11,12 +11,31 @@ from PySide6.QtWidgets import QDialog, QHBoxLayout, QPlainTextEdit, QVBoxLayout
 
 from . import theme
 from .widgets import button, label
+from . import lora
 
 SCRIPT = Path(__file__).resolve().parent / "assets" / "meshtasticd-setup.sh"
+WINDOWS_GUIDE = "https://meshtastic.org/docs/development/reference/md_wsl/"
+MACOS_GUIDE = "https://meshtastic.org/docs/meshtasticd/installation/macos/"
+WINDOWS_HELP = (
+    "This USB-to-SPI stick needs a host service. On Windows, run meshtasticd in WSL 2 with USBIP passthrough, "
+    "or on another Linux computer, then add its host address in the Radio tab. A missing native Windows driver "
+    "(Code 28) does not by itself prevent USBIP passthrough. Quartermaster does not replace drivers, install "
+    "WSL or restart Windows from this dialog. For MeshCore, use an explicitly configured companion frame server; "
+    "a raw modem TCP endpoint is a different protocol.")
+MACOS_HELP = (
+    "Meshtastic provides a native macOS meshtasticd package through Homebrew for USB radios. Follow its "
+    "macOS guide, configure the USB radio, and connect Quartermaster to the companion API (normally "
+    "127.0.0.1:4403). Direct GPIO/SPI radios and the MeshtasticD web interface are not supported by that "
+    "macOS package. Quartermaster does not run its Linux installer, install Homebrew, or change services "
+    "from this dialog. MeshCore needs a compatible serial companion or an explicit companion frame host.")
 
 
 def command(config=""):
     """The command to run by hand, for a system without pkexec."""
+    if lora.WINDOWS:
+        return WINDOWS_GUIDE
+    if lora.MACOS:
+        return MACOS_GUIDE
     return "sudo bash %s%s" % (shlex.quote(str(SCRIPT)), " " + shlex.quote(config) if config else "")
 
 
@@ -50,11 +69,27 @@ class SetupDialog(QDialog):
         row.addWidget(self.b_close)
         lay.addLayout(row)
         self.proc = None
-        self.pkexec = which("pkexec")
+        self.pkexec = None if lora.WINDOWS or lora.MACOS else which("pkexec")
+        if lora.WINDOWS:
+            self.setWindowTitle("Windows USB LoRa bridge")
+            self.intro.setText(WINDOWS_HELP)
+            self.b_copy.setText("Copy bridge guide")
+        elif lora.MACOS:
+            self.setWindowTitle("macOS USB LoRa host")
+            self.intro.setText(MACOS_HELP)
+            self.b_copy.setText("Copy host guide")
         if start:
             self.run()
 
     def run(self):
+        if lora.WINDOWS:
+            self.log.setPlainText(WINDOWS_GUIDE)
+            self.state.setText("Set up the host bridge first; Quartermaster connects through its companion API.")
+            return
+        if lora.MACOS:
+            self.log.setPlainText(MACOS_GUIDE)
+            self.state.setText("Configure the native host first; Quartermaster connects through its companion API.")
+            return
         if not SCRIPT.is_file():
             self._done(False, "The setup script is missing from this install. Run the installer again.")
             return
@@ -68,10 +103,17 @@ class SetupDialog(QDialog):
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.proc.readyReadStandardOutput.connect(self._read)
         self.proc.finished.connect(self._finished)
+        self.proc.errorOccurred.connect(self._process_error)
         args = ["bash", str(SCRIPT)] + ([self.config] if self.config else [])
         self.state.setText("Working. This can take a few minutes the first time.")
         self.b_close.setEnabled(False)
         self.proc.start(self.pkexec, args)
+
+    def _process_error(self, error):
+        if error == QProcess.ProcessError.FailedToStart:
+            self.b_close.setEnabled(True)
+            self.b_copy.show()
+            self._done(False, "Setup could not start: " + self.proc.errorString() + ". You can use Copy command to run it manually.")
 
     def _read(self):
         text = bytes(self.proc.readAllStandardOutput()).decode("utf-8", errors="replace")

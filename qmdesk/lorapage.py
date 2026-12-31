@@ -591,7 +591,7 @@ class LoraPage(Page):
         if not st["enabled"]:
             self.map.empty = "LoRa is off.\nPress Listen to use a LoRa radio."
         elif not radios and st["sticks"]:
-            self.map.empty = ("The %s is plugged in.\nIt runs through meshtasticd: the Radio tab sets it up."
+            self.map.empty = ("The %s is plugged in.\nOpen the Radio tab for its host bridge and connection status."
                               % st["sticks"][0]["label"])
         elif not radios and not st["nodes"]:
             self.map.empty = ("Plug in a Meshtastic or MeshCore radio over USB.\nIt is found by itself in a few "

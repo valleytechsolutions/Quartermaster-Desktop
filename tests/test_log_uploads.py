@@ -220,7 +220,8 @@ def test_logs_page_tap_upload_and_upload_all(app, tmp_path, keyfile):
         assert {n for n, _ in sites.sent} == {name}
         assert page.rows.index(row, 4).data() == "✓ sent"
         assert not page._asks
-        assert any("Uploaded to WiGLE, WDGWars and Wardrift" in lab.property("plain") for lab, _ in w.toasts)
+        assert sites.sent == [(name, "wigle")]
+        assert any("Uploaded to WiGLE" in lab.property("plain") for lab, _ in w.toasts)
         # Tapping a site that has it sends nothing more.
         page._clicked(row, 4)
         assert not ctl.uploader.asked()
@@ -245,7 +246,7 @@ def test_logs_page_tap_upload_and_upload_all(app, tmp_path, keyfile):
         ctl.close()
 
 
-@pytest.mark.parametrize("size", [(960, 600), (600, 960), (720, 720), (480, 800)])
+@pytest.mark.parametrize("size", [(960, 600), (600, 960), (720, 720), (480, 800), (800, 480)])
 def test_logs_page_tools_fit(app, tmp_path, keyfile, size):
     accounts.save(KEYS, keyfile)
     ctl, w, page = _window(tmp_path, size)
@@ -257,15 +258,46 @@ def test_logs_page_tools_fit(app, tmp_path, keyfile, size):
         assert page.b_upload.isVisible() and page.bar.b_all.isVisible()
         for b in (page.b_open, page.b_upload, page.b_delete, page.bar.b_all):
             assert b.fontMetrics().horizontalAdvance(b.text()) <= b.width()
-        # More holds the tools that do not fit: always some on a narrow screen, and on a wide one only when the
-        # whole row is wider than the page (Windows' wider fonts can tip 960 px over).
-        full = [page.b_open, page.b_upload, page.b_report, page.b_export, page.b_delete, page.show_pick,
+        # More holds secondary tools on short/portrait screens, and on a wide one when the whole row is wider
+        # than the page (Windows' wider fonts can tip 960 px over).
+        full = [page.b_open, page.b_upload, page.b_report, page.b_history, page.b_export, page.b_delete, page.show_pick,
                 page.b_import, page.b_folder]
         need = sum(b.sizeHint().width() for b in full) + 8 * (len(full) - 1) + 56
-        assert page.b_more.isVisible() == (page.shape == "narrow" or need > page.width())
+        assert page.b_more.isVisible() == (page.shape in ("narrow", "short") or need > page.width())
         assert page.show_pick.isVisible() == (not page.b_more.isVisible())
     finally:
         w.close()
+        ctl.close()
+
+
+@pytest.mark.parametrize("size", [(800, 480), (480, 800)])
+def test_compact_logs_keep_secondary_actions_in_more(app, tmp_path, keyfile, monkeypatch, size):
+    from PySide6.QtWidgets import QMenu
+    from qmdesk import pages
+
+    accounts.save(KEYS, keyfile)
+    ctl, window, page = _window(tmp_path, size)
+    actions = []
+
+    class InspectMenu(QMenu):
+        def exec(self, *_args):
+            actions.extend(action.text() for action in self.actions())
+
+    monkeypatch.setattr(pages, "QMenu", InspectMenu)
+    try:
+        page.refresh()
+        for _ in range(3):
+            app.processEvents()
+        assert page.b_more.isVisible()
+        assert page.b_report.isHidden() and page.b_export.isHidden()
+        page._more()
+        assert {"Device history", "Drive report", "Export…", "Open the logs folder"} <= set(actions)
+        if page.b_import.isHidden():
+            assert {"Import log files or archives…", "Import a whole folder…"} <= set(actions)
+        else:
+            assert page.b_import.isVisible()
+    finally:
+        window.close()
         ctl.close()
 
 

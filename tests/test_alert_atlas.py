@@ -364,3 +364,20 @@ def test_late_alert_read_after_window_closes(app, tmp_path, monkeypatch):
     threads[0].join(3)
     app.processEvents()
     assert not threads[0].is_alive()
+
+
+def test_pending_alert_fit_is_cancelled_when_map_is_deleted(app, monkeypatch):
+    from types import SimpleNamespace
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from qmdesk.alertatlas import AlertAtlas
+
+    view = AlertAtlas(SimpleNamespace(prefs={}))
+    view.atlas = object()
+    calls = []
+    monkeypatch.setattr(view, "load", lambda: None)
+    monkeypatch.setattr(view, "fit", lambda: calls.append(True))
+    view.shown()
+    view.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+    assert not calls

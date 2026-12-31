@@ -26,7 +26,7 @@ ROTATION = (("system", "Leave it to the system"), ("auto", "Automatic (sensor)")
 
 # CardputerZero only: the Cap LoRa-1262 and the power of the Cap and Grove port.
 DEVICE_ONLY = {"lora", "gps_power"}
-WINDOWS_UNAVAILABLE = {"wifi_adapters", "adsb", "check_updates", "power_guard"}
+WINDOWS_UNAVAILABLE = {"wifi_adapters", "check_updates", "power_guard"}
 LOCKED_WHILE_SCANNING = {key for section, entries in config.SECTIONS
                          if section in ("SCANNING", "DEEP SCAN", "LOGGING", "GPS")
                          for key, _, _, _ in entries} - {"ignore"}
@@ -93,7 +93,7 @@ SHARED_USB = {"wifi_adapters": "all", "wifi_bands": "all", "wifi_pause": 0.0,
               "deep_scan": False, "direct_scan": False}
 if WINDOWS:
     for profile in (MAXIMUM, DEFAULTS):
-        profile.update(deep_scan=False, direct_scan=False, radio_tuning=False, power_guard=False, adsb=False)
+        profile.update(deep_scan=False, direct_scan=False, radio_tuning=False, power_guard=False)
 # Every kind Recon knows, and every Drive Alert, each with its own tone.
 # Every detection, each with its sound: the desktop app's defaults, and what "Watch for everything" brings back.
 # Kinds that are never switched on for you, not by the defaults and not by "Watch for everything": only by ticking

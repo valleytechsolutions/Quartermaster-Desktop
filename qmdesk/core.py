@@ -178,7 +178,7 @@ class Controller:
             from quartermaster.nodes import NodeManager
             if WINDOWS:
                 self.cfg.update(wifi_adapters="all", deep_scan=False, direct_scan=False, radio_tuning=False,
-                                power_guard=False, adsb=False, adaptive_wardriving=False)
+                                power_guard=False, adaptive_wardriving=False)
             if not self.cfg.get("country_set"):
                 # The country decides the Wi-Fi channels: without one, 6 GHz stays off. The time zone names it.
                 from . import country
@@ -230,6 +230,7 @@ class Controller:
         from .stats import PATH as STATS_PATH, Stats
         self.stats = Stats(None if demo else STATS_PATH)
         self.drive = None
+        self.recording_revision = 0
         self._live_source = None
         self._live_rows = OrderedDict()
         self._hunt_rows = None
@@ -471,10 +472,20 @@ class Controller:
         drive = self.drive
         if drive is None or drive.state != "running":
             return None
+        made = [] if save else self._drive_files(drive)
+        if made:
+            # Persist the small intent before any destructive stop. Failure leaves
+            # the recording active; SQLite forgetting runs only on its worker.
+            from . import devicehistory
+            pending = [job for job in getattr(self, "_history_discards", ()) if not job.done.is_set()]
+            pending.append(devicehistory.queue_forget(self.root, made))
+            self._history_discards = pending
         if self.sky_by_drive is not None:
             self.sky_close()        # before the receiver it reads from goes
-        made = [] if save else self._drive_files(drive)
         drive.stop(save=save)
+        # History may remain hidden for an entire drive and see "stopped"
+        # both before and after it. Count completions independently of the UI.
+        self.recording_revision = getattr(self, "recording_revision", 0) + 1
         self._resume_sky()
         if made:
             # Thrown away: its alerts must not stay on the Sightings map either.
@@ -738,8 +749,6 @@ class Controller:
     def sky_open(self, for_drive=None):
         """Open the aircraft viewer. for_drive: opened by the wardrive so its map shows the planes; it rides on that
         wardrive's receiver only, and closes with it. Opened from the Aircraft page, it stays open after the drive."""
-        if WINDOWS and not self.demo:
-            return None
         if self.sky is None:
             if self.demo:
                 self.sky = DemoSky(self.gps)
@@ -1050,11 +1059,12 @@ class Controller:
                 sdrtools.note(self, "Stop Aircraft and the wardrive before changing the aircraft receiver.")
                 return False
             if key == "adsb_source":
-                if value not in ("auto", "hackrf") or value == "hackrf" and not hackrf_aircraft.LINUX:
+                if value not in ("auto", "hackrf", "adsbee") or value == "hackrf" and not hackrf_aircraft.LINUX:
                     return False
             elif value:
                 try:
-                    value = hackrf_aircraft.hackrf.serial_number(value)
+                    value = (hackrf_aircraft.adsbee_aircraft.adsbee.serial_number(value)
+                             if key == "adsb_adsbee_serial" else hackrf_aircraft.hackrf.serial_number(value))
                 except ValueError:
                     return False
         saved = self.prefs.set(key, value)
@@ -1106,6 +1116,9 @@ class Controller:
     def sensor_dongles(self):
         if self.demo:
             return [{"usb_id": "0bda:2838", "label": "RTL2838 (demo)", "port": "1-2"}] * 2
+        if WINDOWS:
+            from . import winrtl
+            return winrtl.inventory()
         from quartermaster import hardware
         return hardware.rtl_sdr_dongles()
 
@@ -1241,7 +1254,13 @@ class Controller:
     def import_logs(self, paths, progress=None, cancel=None):
         """Logs from other devices into this computer's library (see importlogs). Returns an importlogs.Result."""
         from . import importlogs
-        return importlogs.import_paths(paths, self.root, progress=progress, cancel=cancel)
+        try:
+            return importlogs.import_paths(paths, self.root, progress=progress, cancel=cancel)
+        finally:
+            # A multi-file attempt can have completed files before cancellation.
+            # Visible history pages can refresh without rescanning on every tick.
+            self.import_revision = getattr(self, "import_revision", 0) + 1
+            self._import_index = (None, None)
 
     def upload_status(self):
         return self.uploader.status()
@@ -1263,10 +1282,10 @@ class Controller:
             result[4]["recovery_files"] = False
         return tuple(result)
 
-    def upload_now(self, names=None):
+    def upload_now(self, names=None, *, service=None):
         """Send these logs now (every log a site lacks, when names is None), even with Automatic upload off.
         Returns a ticket: uploader.served(ticket) once the pass that took it is over."""
-        return self.uploader.send(names)
+        return self.uploader.send(names) if service is None else self.uploader.send(names, service=service)
 
     def accounts(self):
         return accounts.load()

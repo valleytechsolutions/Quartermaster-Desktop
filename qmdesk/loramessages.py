@@ -239,7 +239,8 @@ class MessagesTab(QWidget):
         self.counter.setMinimumWidth(self.counter.fontMetrics().horizontalAdvance("000/000") + 4)
         self.counter.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.counter)
-        self.b_send = button("Send", "primary", self.send)
+        # clicked(bool) is not the optional text argument used when resending a message.
+        self.b_send = button("Send", "primary", lambda: self.send())
         row.addWidget(self.b_send)
         pl.addLayout(row)
         self.note = label("", "muted", 8.5, wrap=True)

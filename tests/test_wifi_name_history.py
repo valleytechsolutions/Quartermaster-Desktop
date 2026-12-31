@@ -4,6 +4,7 @@ import json
 import os
 import stat
 import threading
+import weakref
 
 import pytest
 
@@ -198,3 +199,110 @@ def test_worker_start_failure_is_optional_and_names_still_work_in_memory(tmp_pat
     assert history.start() is False
     history.observe(AP, "Example")
     assert history.lookup(AP) == "Example" and history.close()
+
+
+@pytest.mark.parametrize("failed_save", (False, True))
+def test_sleeping_worker_releases_saved_snapshot_on_success_or_failure(tmp_path, monkeypatch, failed_save):
+    class Stamp(float):
+        pass
+
+    history = NameHistory(tmp_path, clock=lambda: 1000, limit=2, save_seconds=3600)
+    condition, cycles = threading.Condition(), []
+    wait = history._wake.wait
+
+    def sleeping(timeout):
+        with condition:
+            cycles.append(True)
+            condition.notify_all()
+        return wait(timeout)
+
+    def wait_for_cycle(count):
+        with condition:
+            assert condition.wait_for(lambda: len(cycles) >= count, timeout=2)
+
+    monkeypatch.setattr(history._wake, "wait", sleeping)
+    stamp = Stamp(1000)
+    old = weakref.ref(stamp)
+    history.start()
+    try:
+        assert history.loaded.wait(2)
+        wait_for_cycle(1)
+        history.observe(AP, "First", stamp)
+        del stamp
+        with monkeypatch.context() as failure:
+            if failed_save:
+                def fail(*_):
+                    raise OSError("temporary rename failure")
+                failure.setattr(os, "replace", fail)
+            history._wake.set()
+            wait_for_cycle(2)
+        history.observe(AP, "Second", 1001)
+        assert old() is None, "sleeping worker retained the prior cache snapshot"
+        assert history.lookup(AP, 1001) == "Second"
+    finally:
+        assert history.close()
+    assert json.loads(history.path.read_text())["networks"] == [[AP, "Second", 1001]]
+
+
+def test_save_snapshot_remains_coherent_across_updates_and_eviction(tmp_path, monkeypatch):
+    history = begin(tmp_path, clock=lambda: 1000, limit=2, save_seconds=3600)
+    entered, release = threading.Event(), threading.Event()
+    saved, snapshots = history._save, []
+    third = "02:11:22:33:44:57"
+
+    def held_save(entries):
+        if not snapshots:
+            entered.set()
+            assert release.wait(2)
+        snapshots.append(list(entries))
+        return saved(entries)
+
+    monkeypatch.setattr(history, "_save", held_save)
+    try:
+        history.observe(AP, "First", 1000)
+        history.observe(OTHER, "Other", 1000)
+        history._wake.set()
+        assert entered.wait(2)
+        history.observe(AP, "Newer", 1001)
+        history.observe(third, "Third", 1001)
+        assert not history.close(timeout=0)
+    finally:
+        release.set()
+        assert history.close()
+    assert snapshots[0] == [(AP, ("First", 1000)), (OTHER, ("Other", 1000))]
+    assert snapshots[-1] == [(AP, ("Newer", 1001)), (third, ("Third", 1001))]
+    assert json.loads(history.path.read_text())["networks"] == [[AP, "Newer", 1001], [third, "Third", 1001]]
+
+
+@pytest.mark.parametrize("fail_write", (3, 5))
+def test_partial_name_write_preserves_old_file_and_retry_exact_order(tmp_path, monkeypatch, fail_write):
+    history = NameHistory(tmp_path, clock=lambda: 1000)
+    history.path.write_text('{"version":1,"networks":[]}\n')
+    original = history.path.read_bytes()
+    entries = [(f"02:00:00:00:{n//256:02x}:{n%256:02x}", (f"Synthetic {n} é", 1000+n)) for n in range(600)]
+    fdopen = os.fdopen
+
+    class FailingStream:
+        def __init__(self, stream):
+            self.stream, self.writes = stream, 0
+        def __enter__(self):
+            self.stream.__enter__()
+            return self
+        def __exit__(self, *args):
+            return self.stream.__exit__(*args)
+        def __getattr__(self, name):
+            return getattr(self.stream, name)
+        def write(self, value):
+            self.writes += 1
+            if self.writes == fail_write:
+                raise OSError("temporary write failure after partial JSON")
+            return self.stream.write(value)
+
+    with monkeypatch.context() as failure:
+        failure.setattr(os, "fdopen", lambda *a, **k: FailingStream(fdopen(*a, **k)))
+        assert not history._save(entries)
+    assert history.path.read_bytes() == original
+    assert not list(tmp_path.glob(".wifi-names-*.tmp"))
+    assert history._save(entries)
+    expected = {"version": 1, "networks": [[key, *value] for key, value in entries]}
+    assert history.path.read_text(encoding="utf-8") == json.dumps(expected, ensure_ascii=False, separators=(",", ":")) + "\n"

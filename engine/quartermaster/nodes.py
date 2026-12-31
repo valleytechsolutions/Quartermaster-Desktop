@@ -578,10 +578,12 @@ class NodeManager:
     def _present(self):
         """{device path: path to open} of every USB serial port, from two directory listings."""
         if os.name == "nt" and self.sys_tty == hardware.SYS_TTY and self.dev == Path("/dev"):
-            return {p["real"]: (p["path"], p["usb_id"]) for p in hardware.windows_serial()}
+            return {p["real"]: (p["path"], p["usb_id"]) for p in hardware.windows_serial() if not p.get("adsbee")}
         links = hardware.by_id_links(self.by_id)
         present = {}
         for name in hardware.usb_serial_names(self.sys_tty):
+            if hardware.is_adsbee_serial(name, self.sys_tty):
+                continue
             real = os.path.realpath(str(self.dev / name))
             present[real] = (links.get(real, str(self.dev / name)), hardware.usb_id_of(name, self.sys_tty))
         return present

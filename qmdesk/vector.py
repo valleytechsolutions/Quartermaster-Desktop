@@ -1147,6 +1147,7 @@ class TileRenderer(QObject):
     def __init__(self, library):
         super().__init__()
         self.library = library
+        self._library_revision = getattr(library, "revision", None)
         self._cache = TileCache(CACHE_TILES, CACHE_BYTES)
         self._prepared = TileCache(PREPARED_TILES, PREPARED_BYTES)
         self._preparing = {}                # (file, z, x, y) -> an Event while one thread prepares it
@@ -1170,6 +1171,10 @@ class TileRenderer(QObject):
         return self._prepared.used
 
     def cached(self, key):
+        revision = getattr(self.library, "revision", None)
+        if revision != self._library_revision:
+            self.clear()
+            self._library_revision = revision
         with self._lock:
             return self._cache.get(key)
 

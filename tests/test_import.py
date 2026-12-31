@@ -134,7 +134,8 @@ def test_every_format_comes_in(library):
     _, rows = one(r, I.APPLE)
     assert rows[0][0] == "00:1a:2b:3c:4d:5e" and rows[0][10] == "30.0"
     _, rows = one(r, I.CSV_LOG)
-    assert len(rows) == 1 and rows[0][:3] == ["00:12:34:56:78:9a", "Marauder", "[WPA2-PSK-CCMP][ESS]"]
+    assert len(rows) == 2 and rows[0][:3] == ["00:12:34:56:78:9a", "Marauder", "[WPA2-PSK-CCMP][ESS]"]
+    assert rows[1][7:9] == ["", ""]                       # unlocated evidence stays local, without invented GPS
     _, rows = one(r, I.JSON_LOG)
     assert rows[0][1] == "JsonNet" and rows[0][7] == "40.1270000"
 
@@ -203,9 +204,9 @@ def test_files_that_are_not_logs_are_named_not_fatal(library):
     (src / "nopos.csv").write_text("BSSID,SSID\naa:bb:cc:dd:ee:ff,x\n")
     F.wigle_csv(src / "good.csv")
     r = I.import_paths([src], root)
-    assert len(r.logs) == 1
-    assert {re.split(r"[\\/]", n)[-1] for n, _ in r.skipped} == {"notes.txt", "picture.png", "nopos.csv"}
-    assert "1 log" in r.words() and "3 left out" in r.words()
+    assert len(r.logs) == 2
+    assert {re.split(r"[\\/]", n)[-1] for n, _ in r.skipped} == {"notes.txt", "picture.png"}
+    assert "2 logs" in r.words() and "2 left out" in r.words()
 
 
 def test_stopping_leaves_nothing_half_written(library):
@@ -236,13 +237,14 @@ def test_biscuit_backup_becomes_one_log_a_drive(library):
     first = r.logs[0]
     assert first["device"] == "TestBiscuit" and first["format"] == I.BISCUIT and first["session"] == ids[0]
     assert first["name"].startswith("biscuit_") and first["name"].endswith(".wigle.csv.gz")
-    assert (first["wifi"], first["bluetooth"], first["cells"]) == (38, 10, 3)   # two Wi-Fi kept out by the drive
+    assert (first["wifi"], first["bluetooth"], first["cells"]) == (39, 10, 3)   # privacy exclusions kept; no-fix retained
     rows = rows_of(first["path"])
     macs = {row[0] for row in rows}
     assert "02:00:5e:00:00:01" not in macs                    # the drive's own privacy list
     assert "02:00:5e:00:00:04" not in macs                    # and the backup's privacy facts
-    assert r.logs[1]["wifi"] == 39
-    assert "02:00:5e:99:99:99" not in macs                    # no position
+    assert r.logs[1]["wifi"] == 40
+    assert next(row for row in rows if row[0] == "02:00:5e:99:99:99")[7:9] == ["", ""]
+    assert first["unlocated"] == 1
     wifi = next(row for row in rows if row[0] == "02:00:5e:00:00:00")
     assert wifi[1:9] == ["Net-0-0", "[WPA2-PSK-CCMP][ESS]", wifi[3], "1", "2412", "-60", "40.1200000",
                          "-100.3400000"]
@@ -283,7 +285,7 @@ def test_biscuit_backup_without_a_session_index(library):
     src, root = library
     F.biscuit(src / "b.biscuitbackup", drives=3, per_drive=30, index=False)
     r = I.import_paths([src / "b.biscuitbackup"], root)
-    assert [l["wifi"] for l in r.logs] == [28, 29, 29]
+    assert [l["wifi"] for l in r.logs] == [29, 30, 30]
     assert I.biscuit_drives(src / "b.biscuitbackup")[0]["name"] == "All Oct 25, 17:59"
 
 

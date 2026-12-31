@@ -5,6 +5,7 @@ these hints out of uploads and detection rules.
 """
 
 from collections import OrderedDict
+from itertools import islice
 import json
 import math
 import os
@@ -22,6 +23,7 @@ MAX_AGE = 90 * 86400
 MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_NAME_BYTES = 128
 SAVE_SECONDS = 60.0
+SAVE_ROWS = 256
 _BSSID = re.compile(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\Z")
 
 
@@ -177,9 +179,16 @@ class NameHistory:
             fd, temporary = tempfile.mkstemp(prefix=".wifi-names-", suffix=".tmp", dir=self.path.parent)
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 os.chmod(temporary, 0o600)
-                json.dump({"version": 1, "networks": [[key, value[0], value[1]] for key, value in entries]},
-                          stream, ensure_ascii=False, separators=(",", ":"))
-                stream.write("\n")
+                # Stream bounded groups instead of duplicating the entire hint cache.
+                stream.write('{"version":1,"networks":[')
+                remaining, separator = iter(entries), ""
+                while batch := list(islice(remaining, SAVE_ROWS)):
+                    rows = [[key, value[0], value[1]] for key, value in batch]
+                    encoded = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
+                    stream.write(separator)
+                    stream.write(encoded[1:-1])
+                    separator = ","
+                stream.write("]}\n")
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(Path(temporary), self.path)
@@ -217,6 +226,7 @@ class NameHistory:
                 entries = list(self._entries.items()) if self._dirty else None
                 self._dirty = False
             failed = entries is not None and not self._save(entries)
+            entries = None  # Release the saved snapshot before the next idle wait.
             if failed:
                 with self._lock:
                     self._dirty = True

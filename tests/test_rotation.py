@@ -600,6 +600,8 @@ def test_side_bar_names_every_page_in_every_shape(app, tmp_path):
                 assert fm.elidedText(name, Qt.TextElideMode.ElideRight, int(room)) == name, (size, mode, name)
                 assert b.width() <= w.side.width()
             assert w.b_update.shown_name() == ("Update to 9.9.9" if mode == "wide" else "Update")
+            assert w.navs["Device History"].shown_name() == ("Device History" if mode == "wide" else "History")
+            assert w.navs["Device History"].toolTip() == "Device History"
             # The page's name is in its tool tip too, in every mode.
             assert w.navs["Wardrive"].toolTip() == "Wardrive"
         # Compact chosen on a big screen: names still there.

@@ -154,6 +154,8 @@ class ListenPage(Page):
 
         self.b_listen = button("Listen", "primary", self.toggle)
         self.b_record = button("Record", None, self.toggle_record)
+        self.b_mute = button("Mute speaker", None, self.toggle_mute)
+        self.b_mute.setToolTip("Mute playback while reception and recording continue")
         # The meter moves ten times a second while the page is on screen and the radio is on.
         self.meter_timer = QTimer(self)
         self.meter_timer.setInterval(100)
@@ -227,7 +229,13 @@ class ListenPage(Page):
 
     # Listening
     def actions(self):
-        return [self.b_record, self.b_listen]
+        return [self.b_mute, self.b_record, self.b_listen]
+
+    def toggle_mute(self):
+        if self.ctl.listener is not None:
+            listener = self.ctl.listener
+            listener.set_muted(not listener.muted)
+        self.refresh()
 
     def toggle(self):
         if self.ctl.listening():
@@ -300,6 +308,8 @@ class ListenPage(Page):
         ctl = self.ctl
         listener = ctl.listener
         on = ctl.listening()
+        self.b_mute.setEnabled(on)
+        self.b_mute.setText("Unmute speaker" if getattr(listener, "muted", False) else "Mute speaker")
         self.b_listen.setText("Stop" if on else "Listen")
         self.b_listen.setObjectName("danger" if on else "primary")
         self.b_listen.style().unpolish(self.b_listen)

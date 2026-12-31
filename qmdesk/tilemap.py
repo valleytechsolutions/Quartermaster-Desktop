@@ -59,6 +59,7 @@ def online_renderer():
         from .onlinemap import OnlineLibrary, source
         from .vector import TileRenderer
         online = source()
+        online.set_network_enabled(SOURCE["mode"] != "offline")
         _online_renderer = TileRenderer(OnlineLibrary(online))
         online.ready = _online_renderer.ready.emit
     return _online_renderer
@@ -66,6 +67,8 @@ def online_renderer():
 
 def set_source(mode):
     SOURCE["mode"] = mode if mode in ("auto", "offline", "online") else "auto"
+    from . import onlinemap
+    onlinemap.set_network_enabled(SOURCE["mode"] != "offline" and os.environ.get("QMDESK_OFFLINE") != "1")
 HEAT_CELL = 22          # pixels per heat map cell
 TAP_SLOP = 12           # a finger may wander this far (pixels) and still be a tap, not a drag
 ABSENT_S = 4.0          # how long a tile missing from the disk is taken to be still missing
@@ -491,7 +494,7 @@ class TileMap(QWidget):
             if drawn is not False:
                 return drawn
         # Online: OpenFreeMap's vector tiles, drawn here and kept on disk. Raster tiles only where those fail.
-        online = online_renderer() if self.online and mode != "offline" else None
+        online = online_renderer() if self.online else None
         if online is not None:
             drawn = online.get(z, x, y, self._scale())
             if drawn is None:

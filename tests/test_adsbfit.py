@@ -82,6 +82,7 @@ def test_dump1090_is_used_when_installed_and_rtl_adsb_otherwise():
 
 
 def test_dump1090s_command_line_carries_the_stick_settings_and_nothing_holds_it_back(monkeypatch):
+    monkeypatch.setattr(adsbfit, "WINDOWS", False)  # POSIX launch-helper contract
     adsbfit._help["/usr/bin/dump1090-mutability"] = HELP
     monkeypatch.setattr(adsbfit, "_line_buffered", lambda which=None: ["/usr/bin/stdbuf", "-oL"])
     sdrset.load({"adsb_gain": "max", "sdr_ppm": 38})

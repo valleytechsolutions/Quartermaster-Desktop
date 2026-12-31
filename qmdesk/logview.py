@@ -10,12 +10,12 @@ from pathlib import Path
 import threading
 import time
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, QTimer, Qt, Signal
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSize, QSortFilterProxyModel, QTimer, Qt, Signal
 from PySide6.QtGui import (QAction, QColor, QFont, QFontMetrics, QGuiApplication, QKeySequence, QPainter, QPen,
                            QShortcut)
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-                               QMenu, QPushButton, QScrollArea, QSplitter, QStackedWidget, QTableView,
-                               QVBoxLayout, QWidget)
+                               QMenu, QPushButton, QScrollArea, QSplitter, QStackedWidget, QStyle, QStyleOptionButton,
+                               QTableView, QVBoxLayout, QWidget)
 
 from . import logbook, theme
 from .analyzepage import Elide
@@ -698,6 +698,7 @@ class LogAnalyzer(QWidget):
     back = Signal()
     report = Signal(list)          # open these WiGLE logs on the Analyze page
     upload = Signal(list)          # send these logs (the ones open, with the rest of their drive) to the upload sites
+    history = Signal(list, str, str)  # exact protocol/address across the local history index
     loaded = Signal(int, object, object)
 
     def __init__(self, root=None, toast=None, parent=None):
@@ -711,6 +712,7 @@ class LogAnalyzer(QWidget):
         self.mapped_only = {}
         self.view = "both"
         self._generation = 0
+        self._history_pick = None
         self.loaded.connect(self._loaded)
 
         lay = QVBoxLayout(self)
@@ -728,6 +730,8 @@ class LogAnalyzer(QWidget):
         head.addWidget(self.title, 1)
         self.b_report = button("Drive report", None, self._report)
         self.b_report.setToolTip("Open one Wi-Fi log for its full drive report")
+        self.b_history = button("Device history", None, self._history)
+        self.b_history.setToolTip("Find this log's Wi-Fi and Bluetooth identifiers in other local wardrives")
         self.b_export = button("Export CSV", None, self.export)
         self.b_export.setToolTip("Save the rows on screen, with every field, as a CSV file")
         self.b_upload = button("Upload", None, self._upload)
@@ -735,8 +739,13 @@ class LogAnalyzer(QWidget):
                                  "not have them yet")
         head.addWidget(self.b_upload)
         head.addWidget(self.b_report)
+        head.addWidget(self.b_history)
         head.addWidget(self.b_export)
         lay.addLayout(head)
+        self.head = head
+        self.history_row = QHBoxLayout()
+        self.history_row.addStretch(1)
+        lay.addLayout(self.history_row)
 
         self.strip = Strip()
         self.buttons = {}
@@ -871,9 +880,10 @@ class LogAnalyzer(QWidget):
         self.map.set_trace([])
         self.map._release_hidden()
 
-    def open(self, paths, wait=False):
+    def open(self, paths, wait=False, identity=None):
         paths = [Path(p) for p in paths]
         self.release_book()
+        self._history_pick = identity
         generation = self._generation
         self.paths = paths
         self.title.setText(self._title())
@@ -922,6 +932,20 @@ class LogAnalyzer(QWidget):
         self.overview.show_book(book)
         self.map.set_trace(book.route)
         self.open_section(self.current if (self.current == "overview" or book.section(self.current)) else "overview")
+        if self._history_pick:
+            kind, address = self._history_pick
+            self._history_pick = None
+            section = "wifi" if kind == "WIFI" else "bluetooth"
+            if book.section(section) is not None:
+                self.open_section(section)
+                self.search.setText(address)
+                self.proxy.set_search(address)
+                self._filtered()
+                for row in self.model.rows:
+                    row_kind = "WIFI" if section == "wifi" else row.get("kind")
+                    if row_kind == kind and row.get("mac", "").upper() == address.upper():
+                        self._map_picked(row)
+                        break
 
     # Sections
     def open_section(self, key):
@@ -995,7 +1019,7 @@ class LogAnalyzer(QWidget):
 
     def _refit(self):
         """Bring everything that passed the filters into view, once the map has its size."""
-        QTimer.singleShot(0, lambda: self.map.fit_rows(self.book.route if self.book else ()))
+        QTimer.singleShot(0, self.map, lambda: self.map.fit_rows(self.book.route if self.book else ()))
 
     def _apply_search(self):
         self.proxy.set_search(self.search.text())
@@ -1117,6 +1141,8 @@ class LogAnalyzer(QWidget):
         row = self.model.rows[self.proxy.mapToSource(index).row()]
         s = self._section()
         m = QMenu(self)
+        if s.key in ("wifi", "bluetooth") and row.get("mac"):
+            m.addAction("History across all logs", lambda: self._history(row))
         if row.get("mac"):
             m.addAction("Copy address", lambda: QGuiApplication.clipboard().setText(row["mac"]))
         if row.get("name"):
@@ -1132,6 +1158,16 @@ class LogAnalyzer(QWidget):
                 m.addAction("Only %s: %s" % (title.lower(), value),
                             lambda f=field, x=value: self.toggle_facet(f, x, True))
         m.exec(self.table.viewport().mapToGlobal(pos))
+
+    def _history(self, row=None):
+        section = self._section()
+        if not isinstance(row, dict):
+            index = self.table.currentIndex()
+            row = self.model.rows[self.proxy.mapToSource(index).row()] if index.isValid() and section else None
+        kind = ("WIFI" if section and section.key == "wifi" else row.get("kind", "")) if row else ""
+        if kind not in ("WIFI", "BLE", "BT"):
+            kind, row = "", None
+        self.history.emit(list(self.paths), kind, row.get("mac", "") if row else "")
 
     # Layout
     def set_view(self, view):
@@ -1151,7 +1187,9 @@ class LogAnalyzer(QWidget):
 
     def portrait(self):
         w, h = self.width(), self.height()
-        return h > w * PORTRAIT_RATIO or w < NARROW
+        # A narrow landscape window can still be too short to stack the table
+        # above a usable map. Keep those panes alongside each other in that case.
+        return h > w * PORTRAIT_RATIO or (w < NARROW and h >= 480)
 
     def _arrange(self, force=False):
         tall = self.portrait()
@@ -1179,22 +1217,77 @@ class LogAnalyzer(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._arrange()
         self.set_narrow(self.width() < 640)
+        self._arrange()
 
-    def set_narrow(self, narrow):
+    def set_narrow(self, narrow, width=None):
         """Short labels when space is tight, so the bars always fit. The Logs page calls this on a turn too, as a
-        hidden analyzer is not resized until it is shown and would hold the page wide meanwhile."""
-        self.b_back.setText("‹" if narrow else "‹  All logs")
-        self.b_report.setText("Report" if narrow else "Drive report")
-        self.b_export.setText("CSV" if narrow else "Export CSV")
+        hidden analyzer is not resized until it is shown and would hold the page wide meanwhile. Width is the
+        space its parent will provide; measure the actual fonts before deciding which controls need another row."""
+        width = self.width() if width is None else max(0, width)
+        titles = ((self.b_back, "‹  All logs", "‹"), (self.b_report, "Drive report", "Report"),
+                  (self.b_history, "Device history", "History"), (self.b_export, "Export CSV", "CSV"))
+        actions = (self.b_back, self.b_upload, self.b_report, self.b_history, self.b_export)
+
+        def text_width(b, text):
+            b.ensurePolished()
+            option = QStyleOptionButton()
+            b.initStyleOption(option)
+            option.text = text
+            fm = b.fontMetrics()
+            return b.style().sizeFromContents(QStyle.ContentsType.CT_PushButton, option,
+                                             QSize(fm.horizontalAdvance(text), fm.height()), b).width()
+
+        full_need = (sum(text_width(b, full) for b, full, _ in titles) + self.b_upload.sizeHint().width()
+                     + self.title.minimumSizeHint().width() + self.head.spacing() * len(actions))
+        compact = narrow or full_need > width
+        changed = False
+        for b, full, short in titles:
+            text = short if compact else full
+            if b.text() != text:
+                b.setText(text)
+                changed = True
+
+        def header_width():
+            return (sum(b.sizeHint().width() for b in actions) + self.title.minimumSizeHint().width()
+                    + self.head.spacing() * len(actions))
+
+        separate_history = header_width() > width
+        if separate_history and self.head.indexOf(self.b_history) >= 0:
+            self.head.removeWidget(self.b_history)
+            self.history_row.addWidget(self.b_history)
+            changed = True
+        elif not separate_history and self.history_row.indexOf(self.b_history) >= 0:
+            self.history_row.removeWidget(self.b_history)
+            self.head.insertWidget(4, self.b_history)
+            changed = True
+        filters = (self.search, self.b_filter, *self.views.values(), self.count)
+        filter_width = (sum(max(w.minimumWidth(), w.minimumSizeHint().width()) for w in filters)
+                        + self.bar.spacing() * (len(filters) - 1))
+        separate_views = filter_width > width
         moved = self.bar2.indexOf(self.count) >= 0
-        if narrow != moved:
+        if separate_views != moved:
             for w in list(self.views.values()) + [self.count]:
-                (self.bar if narrow else self.bar2).removeWidget(w)
+                (self.bar if separate_views else self.bar2).removeWidget(w)
             for w in self.views.values():
-                (self.bar2 if narrow else self.bar).addWidget(w)
-            (self.bar2 if narrow else self.bar).addWidget(self.count, 1)
+                (self.bar2 if separate_views else self.bar).addWidget(w)
+            (self.bar2 if separate_views else self.bar).addWidget(self.count, 1)
+            changed = True
+        if changed:
+            # Hidden stacked pages do not receive the usual geometry update.
+            # Invalidate from the changed row outwards so the old wide minimum
+            # cannot keep the visible log list wider than its window.
+            for layout in (self.head, self.history_row, self.bar, self.bar2, self.section_page.layout(),
+                           self.stack.layout(), self.layout()):
+                layout.invalidate()
+            self.section_page.updateGeometry()
+            self.stack.updateGeometry()
+            self.layout().invalidate()
+            self.updateGeometry()
+            holder = self.parentWidget()
+            if holder is not None and holder.layout() is not None:
+                holder.layout().invalidate()
+                holder.updateGeometry()
 
     # Actions
     def _report(self):

@@ -16,6 +16,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="quartermaster-desktop",
                                      description="Quartermaster wardriving and counter-surveillance")
     parser.add_argument("--check", action="store_true", help="check that everything it needs loads, then exit")
+    parser.add_argument("--check-maplibre", action="store_true", help="check the optional map renderer without network or radios")
     parser.add_argument("--windowed", action="store_true", help="start in a window instead of full screen")
     parser.add_argument("--no-splash", action="store_true", help="skip the boot animation")
     parser.add_argument("--version", action="store_true", help="print the version, then exit")
@@ -26,7 +27,16 @@ def main(argv=None):
     # Used when the app reopens itself in a new theme: back on the same page, at the same size.
     parser.add_argument("--page", default="", help=argparse.SUPPRESS)
     parser.add_argument("--geometry", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--sdr-list", metavar="LIBRARY", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+
+    if args.check_maplibre:
+        from . import webenginecheck
+        return webenginecheck.run(args.out)
+
+    if args.sdr_list:
+        from . import rtl_inventory
+        return rtl_inventory.main(args.sdr_list, args.out)
 
     from . import WINDOWS, __version__
     if args.version:

@@ -109,7 +109,7 @@ def test_listener_says_what_to_install():
     missing = listen.Listener(0, ["121500000"], which=lambda name: None)
     assert not missing.start() and missing.state == "missing" and "rtl-sdr" in missing.error
     no_sound = listen.Listener(0, ["121500000"], which=lambda name: name if name == "rtl_fm" else None)
-    assert not no_sound.start() and "alsa-utils" in no_sound.error
+    assert not no_sound.start() and ("ffplay" if os.name == "nt" else "alsa-utils") in no_sound.error
 
 
 def test_the_listen_page_tunes_with_one_tap(app, tmp_path):

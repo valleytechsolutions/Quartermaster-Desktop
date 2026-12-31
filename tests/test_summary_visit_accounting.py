@@ -368,13 +368,13 @@ def test_final_batch_read_failure_preserves_previous_summary_and_error_artifacts
 
 @pytest.mark.parametrize("positioned", [True, False])
 def test_failed_spill_retains_visits_pauses_allocations_and_retries_without_duplicates(tmp_path, monkeypatch, positioned):
-    monkeypatch.setattr(engine, "MAX_TRACKED", 10)
     drive, clock = closest_and_furthest(tmp_path)
     if not positioned:
         drive.log_without_fix = "summary"
         drive.gps.snapshot = lambda: {"valid": False}
     heard = networks(40)
     drive._wifi_sink(heard, ADAPTERS[0])
+    monkeypatch.setattr(engine, "MAX_TRACKED", 10)
     clock[0] += 600
     real = csv.writer
 
@@ -401,6 +401,7 @@ def test_failed_spill_retains_visits_pauses_allocations_and_retries_without_dupl
             drive._tidy()
             assert len(drive.tracker.devices) == drive.tracker.made == 40
         assert "recording paused" in drive.error
+    drive._storage_retry_at = 0  # Retry deadline elapsed after storage was restored.
     drive._tidy()
     assert not drive._storage_paused and len(drive.tracker.devices) <= 10
     drive.stop()
@@ -446,9 +447,9 @@ def test_equal_signal_revisit_only_credits_the_visit_selected_by_compaction(tmp_
 
 
 def test_new_spill_directory_sync_must_succeed_before_eviction(tmp_path, monkeypatch):
-    monkeypatch.setattr(engine, "MAX_TRACKED", 10)
     drive, clock = closest_and_furthest(tmp_path)
     drive._wifi_sink(networks(40), ADAPTERS[0])
+    monkeypatch.setattr(engine, "MAX_TRACKED", 10)
     clock[0] += 600
 
     def refused(_):
@@ -459,6 +460,7 @@ def test_new_spill_directory_sync_must_succeed_before_eviction(tmp_path, monkeyp
         drive._tidy()
         assert drive._storage_paused and len(drive.tracker.devices) == 40
         assert drive._aside_bytes == 0 and not drive._aside_durable
+    drive._storage_retry_at = 0  # Retry deadline elapsed after storage was restored.
     drive._tidy()
     assert not drive._storage_paused and drive._aside_durable
     drive.stop()

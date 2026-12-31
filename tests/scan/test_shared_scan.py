@@ -165,6 +165,28 @@ def test_hotplug_expands_before_reducing_old_work_and_preserves_all_channels(mak
     assert all(m.current for m in test.subject.members.values())
 
 
+def test_repeated_mixed_band_hotplug_settles_to_exact_shares(make):
+    test = make([INTERNAL, radio(1)])
+    test.settle()
+    assert_partition(test.subject, FREQUENCIES)
+    capabilities = (FREQUENCIES[:3], FREQUENCIES[3:9], FREQUENCIES[9:], FREQUENCIES)
+    # Repeated expansion and retirement must not leave duplicate owners or
+    # drop scarce 6 GHz work. Internal internet scans remain independent.
+    for number in range(2, 10):
+        test.adapters.append(radio(number, capabilities[(number - 2) % len(capabilities)]))
+        test.cycle(accept=False)
+        test.settle()
+        assert_partition(test.subject, FREQUENCIES)
+        assert test.subject.status["internal_scan_independent_count"] == 1
+    for number in range(2, 10):
+        test.adapters = [a for a in test.adapters if a.get("interface") != "wlan%d" % number]
+        test.now += 5
+        test.settle()
+        assert_partition(test.subject, FREQUENCIES)
+        assert test.adapters[0] == INTERNAL
+    assert set(next(iter(test.subject.members.values())).current) == set(FREQUENCIES)
+
+
 @pytest.mark.parametrize("outcome", ["error", "aborted", "deadline", "polled", "unverified", "cancelled"])
 def test_unsuccessful_current_request_revokes_previous_receipt(make, outcome):
     test = make([radio(1), radio(2)])

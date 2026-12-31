@@ -29,17 +29,29 @@ jobs:
           python-version: '3.12'
           architecture: x64
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: |
+            requirements.txt
+            requirements-windows-build.txt
       - name: Install build dependencies
-        run: python -m pip install -r requirements.txt "pyinstaller>=6.15,<7" pytest pyflakes
+        run: python -m pip install -r requirements-windows-build.txt pytest pyflakes
       - name: Lint
         run: python -m pyflakes qmdesk tests engine/quartermaster bin/quartermaster-desktop.py
+      # Check the completed renderer early; the full suite below remains a release gate.
+      - name: Package
+        run: ./tools/build-windows.ps1
+      - name: Preserve packaged map diagnostics
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: maplibre-package-check-windows
+          path: |
+            build/maplibre-package-check.json
+            build/maplibre-package-check.log
+          if-no-files-found: warn
       # Fit-on-screen checks measured in Linux fonts, and Linux-only pieces (sysfs, offscreen touch), are skipped
       # here and run on the Linux and Fedora jobs: see the markers at the end of tests/conftest.py.
       - name: Test
         run: python -m pytest -q -p no:cacheprovider --durations=10 tests
-      - name: Package
-        run: ./tools/build-windows.ps1
       - name: GUI disposal soak
         run: python -X faulthandler tools/gui-soak.py --minutes 2 --report gui-soak-qt68.json
       - uses: actions/upload-artifact@v4

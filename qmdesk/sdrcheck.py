@@ -18,6 +18,9 @@ from . import distro, listen, sdrset
 BINARY = "rtl_test"
 INSTALL_LINE = distro.install("rtl-sdr", "rtl-433")
 INSTALL_HINT = "rtl_test is missing. Install it with: " + distro.install("rtl-sdr")
+if os.name == "nt":
+    from .windows_tools import SETUP, missing as missing_tool
+    INSTALL_LINE, INSTALL_HINT = SETUP, missing_tool("rtl_test")
 CHECK_SECONDS = 4.0         # long enough to see whether samples get lost
 MEASURE_SECONDS = 120.0     # the frequency error has settled by then
 STOP_WAIT = 2.0
@@ -59,7 +62,7 @@ def usage(binary, runner=subprocess.run):
     if binary not in _help:
         try:
             done = runner([binary, "-h"], capture_output=True, text=True, timeout=5, check=False,
-                          stdin=subprocess.DEVNULL)
+                          stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             _help[binary] = (getattr(done, "stdout", "") or "") + (getattr(done, "stderr", "") or "")
         except (OSError, subprocess.SubprocessError, ValueError):
             _help[binary] = ""
@@ -75,7 +78,7 @@ def has_bias_tee(binary, runner=subprocess.run):
     """Whether this program lists a bias tee option: -T for the rtl-sdr tools, the biastee setting for rtl_433.
     Older builds have neither, and are never given an option they would stop on."""
     text = usage(binary, runner)
-    if os.path.basename(str(binary)) == "rtl_433":
+    if os.path.basename(str(binary)).lower().removesuffix(".exe") == "rtl_433":
         return "biastee" in text.lower()
     return re.search(r"-T\b[^\n]*bias", text, re.I) is not None
 
@@ -94,6 +97,8 @@ def bias_tee_tools(which=shutil.which, runner=subprocess.run):
 def explain(text):
     """Why a stick could not be opened, in plain words, or "" when nothing in the text says so."""
     low = text.lower()
+    if os.name == "nt" and any(w in low for w in ("libusb_error_not_supported", "usb_open error -12")):
+        return "Windows cannot open this receiver with its current driver. Install WinUSB for this SDR with Zadig."
     if any(w in low for w in listen.DRIVER_WORDS):
         return "The TV driver holds the stick. Run ./install.sh again to keep it off, then replug the stick."
     if any(w in low for w in listen.BUSY_WORDS):
@@ -130,15 +135,21 @@ def parse_test(text):
             "device": device.group(1).strip() if device else "",
             "losses": len(losses), "lost": sum(losses),
             "late_losses": sum("lost at least" in line for line in lines[first + 1:]),
-            "sampling": "sampling at" in text.lower() or bool(readings),
+            "sampling": "reading samples" in text.lower() or "sampling at" in text.lower() or bool(readings),
+            "v4": "RTL-SDR Blog V4 Detected" in text,
+            "v4l": "RTL-SDR Blog V4 Lite Detected" in text,
             "ppm": readings[-1][2] if readings else None, "readings": len(readings),
             "problem": explain(text)}
 
 
-def verdict(result, seconds=CHECK_SECONDS):
+def verdict(result, seconds=CHECK_SECONDS, v4=False, v4l=False):
     """("ok", "warn" or "bad", one line of plain words) for what parse_test found."""
     if result["problem"]:
         return "bad", result["problem"]
+    if v4l and not result.get("v4l"):
+        return "bad", "Blog V4 Lite driver not confirmed. Update the RTL-SDR tools for this model."
+    if v4 and not result.get("v4"):
+        return "bad", "Blog V4 driver not confirmed. Update the RTL-SDR tools for this model."
     if not result["tuner"] and not result["sampling"]:
         return "bad", "rtl_test did not find a tuner on this stick. Unplug it, plug it in again and check once more."
     words = "%s tuner" % result["tuner"] if result["tuner"] else "The stick answers"
@@ -162,7 +173,8 @@ class Job:
     error (measure=True) runs for up to two minutes, or until it is stopped.
     state: idle, running, done, stopped (by you), failed or missing."""
 
-    def __init__(self, index, measure=False, launcher=subprocess.Popen, which=shutil.which, seconds=None):
+    def __init__(self, index, measure=False, launcher=subprocess.Popen, which=shutil.which, seconds=None, device=None):
+        self.device = device or {}
         self.index, self.measure = index, measure
         self.kind = "measure" if measure else "check"
         self.launcher, self.which = launcher, which
@@ -175,6 +187,8 @@ class Job:
         self._stop = threading.Event()
         self._by_user = False
         self._threads = []
+        self._end_lock = threading.Lock()
+        self._startup_failed = False
 
     def start(self):
         binary = self.which(BINARY)
@@ -182,7 +196,7 @@ class Job:
             self.state, self.error = "missing", INSTALL_HINT
             return False
         args = [binary, "-d", str(self.index)] + (["-p"] if self.measure else [])
-        stdbuf = self.which("stdbuf")
+        stdbuf = None if os.name == "nt" and str(binary).lower().endswith(".exe") else self.which("stdbuf")
         if stdbuf:
             args = [stdbuf, "-oL"] + args      # a line at a time: rtl_test keeps its lines back when piped
         try:
@@ -192,10 +206,18 @@ class Job:
             self.state, self.error = "failed", "Could not start rtl_test: %s" % (exc.strerror or exc)
             return False
         self.state, self.started = "running", time.monotonic()
-        for target, name in ((self._read, "stick-check"), (self._timer, "stick-check-end")):
-            thread = threading.Thread(target=target, args=(self.process,), daemon=True, name=name)
-            thread.start()
-            self._threads.append(thread)
+        try:
+            for target, name in ((self._read, "stick-check"), (self._timer, "stick-check-end")):
+                thread = threading.Thread(target=target, args=(self.process,), daemon=True, name=name)
+                self._threads.append(thread)
+                thread.start()
+        except (RuntimeError, OSError):
+            self._startup_failed = True
+            self.error = "Could not start the RTL-SDR check workers. Try again shortly."
+            self._stop.set()
+            self._end(self.process)
+            self._join_threads()
+            return False
         return True
 
     def _read(self, process):
@@ -206,13 +228,13 @@ class Job:
                     with self._lock:
                         self._lines.append(line)
                         del self._lines[:-400]
-        except (OSError, ValueError):
+        except (OSError, ValueError, UnicodeError):
             pass
         self.ended = time.monotonic()
-        if self.state == "running":
-            # Its output has ended: it is gone, and so is its hold on the stick. By itself (no stick, a busy stick,
-            # the fake of a test that had no more to say), or because it was told to.
-            self.state = "stopped" if self._by_user else "done"
+        # EOF is not proof that the process released the receiver. Reap it
+        # before making the stick available to another tool.
+        self._end(process)
+        self._close_output()
 
     def _timer(self, process):
         if not self._stop.wait(self.seconds):
@@ -221,19 +243,44 @@ class Job:
     def _end(self, process):
         """rtl_test is told to stop: it prints what it still held and goes. The job is "running" until it has gone:
         until then the stick is not free, and whatever wants it next waits for this."""
-        try:
-            process.terminate()
-            process.wait(timeout=STOP_WAIT)
-        except subprocess.TimeoutExpired:
+        with self._end_lock:
             try:
-                process.kill()
+                if process.poll() is None:
+                    process.terminate()
                 process.wait(timeout=STOP_WAIT)
-            except (OSError, subprocess.TimeoutExpired):
+            except subprocess.TimeoutExpired:
+                try:
+                    process.kill()
+                    process.wait(timeout=STOP_WAIT)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            except OSError:
                 pass
-        except OSError:
-            pass
-        if self.state == "running":
-            self.state = "stopped" if self._by_user else "done"
+            if process.poll() is None:
+                self.error = "The RTL-SDR check process is still stopping; its receiver remains in use."
+                return False
+            if self._startup_failed:
+                self.state = "failed"
+                self.error = "Could not start the RTL-SDR check workers. Try again shortly."
+            elif self.state == "running":
+                self.state = "stopped" if self._by_user else "done"
+            return True
+
+    def _close_output(self):
+        stream = getattr(self.process, "stdout", None)
+        if stream is not None and hasattr(stream, "close"):
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
+
+    def _join_threads(self):
+        for thread in self._threads:
+            if thread.ident is not None and thread is not threading.current_thread():
+                thread.join(timeout=STOP_WAIT)
+        self._threads = [thread for thread in self._threads if thread.is_alive()]
+        if not self._threads:
+            self._close_output()
 
     def stop(self):
         """Ended by you, or because something else needs the stick: here and now."""
@@ -242,10 +289,7 @@ class Job:
         process = self.process
         if process is not None:
             self._end(process)
-        for thread in self._threads:
-            if thread is not threading.current_thread():
-                thread.join(timeout=STOP_WAIT)
-        self._threads = []
+        self._join_threads()
 
     def text(self):
         with self._lock:
@@ -258,12 +302,17 @@ class Job:
         running = self.state == "running"
         if self.state in ("missing", "failed"):
             level, words = "bad", self.error
+        elif running and self.error:
+            level, words = "warn", self.error
         elif self.measure:
             level, words = self._measured(result, running)
         elif running:
             level, words = "", "Checking stick %d: listening for %d seconds." % (self.index + 1, round(self.seconds))
         else:
-            level, words = verdict(result, max(1.0, min(took, self.seconds)))
+            model = self.device.get("label", "").lower()
+            v4l = "v4l" in model or "v4 lite" in model
+            level, words = verdict(result, max(1.0, min(took, self.seconds)),
+                                   v4="rtl" in model and "v4" in model and not v4l, v4l=v4l)
         result.update(state=self.state, kind=self.kind, index=self.index, seconds=took, level=level, words=words,
                       left=max(0.0, self.seconds - took) if running else 0.0)
         return result

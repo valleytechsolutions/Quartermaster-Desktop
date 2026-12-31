@@ -12,7 +12,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QScrollArea, QSplitter, QVBoxLayout
 
-from . import WINDOWS, distro, sdrtools, theme, units
+from . import distro, sdrtools, theme, units
 from .pages import cell, filling, fit_columns, table
 from .tilemap import TileMap
 from .widgets import EmptyHint, Chip, ElideLabel, Page, button, card, label
@@ -548,6 +548,9 @@ def empty_map_words(status, quiet, heard, placed, shown, here, program=""):
         if here is None:
             words += " The map centres on you once the GPS has a fix."
         return words
+    if quiet and status.get("source") == "adsbee":
+        return "No aircraft report heard yet. Check the ADSBee 1090 MHz antenna, USB connection and receiver status. " \
+               "Host GPS stays separate; only freshly reported aircraft positions appear on the map."
     if quiet and status.get("raw", True):
         if status.get("source") == "hackrf":
             return "No aircraft message heard yet. Check the 1090 MHz antenna, a clear view of the sky and " \
@@ -897,8 +900,6 @@ class AircraftPage(Page):
         self.detail_box.setMinimumHeight(44 if tight else 70)
 
     def actions(self):
-        if WINDOWS and not self.ctl.demo:
-            return []
         self.b_listen = button("Listen", "primary", self.toggle)
         return [self.b_listen]
 
@@ -1098,8 +1099,7 @@ class AircraftPage(Page):
             self.map.set_position(here[0], here[1], ctl.heading(), center=self.map.selected is None)
         if sky is None:
             self.state.set("Not listening")
-            self.count.setText("Live RTL-SDR aircraft reception is available on Linux."
-                               if WINDOWS and not ctl.demo else "Plug in an RTL-SDR stick and press Listen.")
+            self.count.setText("Plug in a receiver, select its source on Stick, and press Listen.")
             self.table.setRowCount(0)
             if self.map.planes:
                 # It stopped without Stop being pressed here (another tool took the stick): no planes left behind.

@@ -1,0 +1,17 @@
+{
+  "hardware_reviewed": false,
+  "board_profile": "",
+  "usb_device": "",
+  "usb_serial": "",
+  "region": "UNSET",
+  "tx_enabled": false,
+  "meshcore": {
+    "frequency": null,
+    "bandwidth": null,
+    "spreading_factor": null,
+    "coding_rate": null,
+    "preamble_length": 17,
+    "tx_power": null,
+    "channels": []
+  }
+}

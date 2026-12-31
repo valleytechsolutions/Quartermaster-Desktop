@@ -60,7 +60,7 @@ def radio(tmp_path, monkeypatch):
     monkeypatch.setattr(native, "_help", {})
     probes, made, found = [], [], [dict(DEVICE)]
 
-    def probe(transfer, decoder):
+    def probe(transfer, decoder, **kwargs):
         probes.append((transfer, decoder))
         return hackrf.Tools(transfer, decoder)
 
@@ -177,7 +177,7 @@ def test_unavailable_sources_explain_the_failure_without_starting(radio, monkeyp
     elif problem == "tools":
         options["which"] = lambda _: None
     else:
-        def fail(*_):
+        def fail(*_, **kwargs):
             raise hackrf.Unavailable("The decoder is incompatible")
         monkeypatch.setattr(hackrf, "probe", fail)
     instance = radio.make(kind, **options)
@@ -201,7 +201,7 @@ def test_permission_failure_and_stop_during_probe_are_bounded(radio, monkeypatch
     assert not hasattr(proc, "pid")
     other = radio.make(kind)
 
-    def cancelled(transfer, decoder):
+    def cancelled(transfer, decoder, **kwargs):
         other._stop.set()
         return hackrf.Tools(transfer, decoder)
 
@@ -211,6 +211,7 @@ def test_permission_failure_and_stop_during_probe_are_bounded(radio, monkeypatch
 
 
 def test_defaults_and_unsupported_platform_never_enable_native_usb(monkeypatch):
+    monkeypatch.setattr(native, "WINDOWS", False)  # A platform without either native receiver backend.
     assert native.source({}) == "auto" and native.drive_options({}) == {}
     monkeypatch.setattr(native, "LINUX", False)
     assert not native.enabled({"adsb_source": "hackrf"})

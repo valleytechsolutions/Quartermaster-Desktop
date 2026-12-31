@@ -490,7 +490,7 @@ def test_wardrive_forwards_changed_metadata_to_alerts_at_unchanged_rssi():
     subject._storage_paused = True
     paused = dict(item, manufacturer={1: b"after storage resumed"})
     engine.Wardrive._ble_seen(subject, paused, previous, 0, None, True, -100, True)
-    assert len(offered) == 2
+    assert len(offered) == 3  # Alert classification continues while observation storage is paused.
     subject._storage_paused = False
     engine.Wardrive._ble_seen(subject, paused, previous, 0, None, True, -100, True)
     assert len(offered) == 3

@@ -15,6 +15,9 @@ jobs:
   windows:
     uses: ./.github/workflows/windows.yml
 
+  mesh-bridge:
+    uses: ./.github/workflows/mesh-bridge.yml
+
   test:
     runs-on: ubuntu-24.04
     steps:
@@ -31,7 +34,7 @@ jobs:
           QT_QPA_PLATFORM=offscreen python -m pytest -q tests
 
   release:
-    needs: [test, windows]
+    needs: [test, windows, mesh-bridge]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

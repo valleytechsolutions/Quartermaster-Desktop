@@ -1,8 +1,8 @@
 """Drive Alerts: warns about surveillance devices a wardrive already hears, without slowing the wardrive.
 
 Each sighting gets a quick look-up on the scan thread. The few that may matter are handed to one low-priority
-thread, which grades them with Recon's classifier, decides whether they are worth an alert, writes them to a log of
-their own and plays the tone. The WiGLE logs are never touched.
+thread, which grades them with Recon's classifier and decides whether they merit an alert. A separate bounded
+writer persists their log so slow storage does not hold up later alerts. The WiGLE logs are never touched.
 
 The alert rules follow Dragon Detector's alert policy and SquachWatch's alert controls. The kinds of device are
 SquachWatch's detection types, in its order.
@@ -10,6 +10,7 @@ SquachWatch's detection types, in its order.
 
 from collections import OrderedDict, deque
 from fnmatch import fnmatchcase
+from itertools import islice
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ import weakref
 import zlib
 
 from . import faults, recon, tones, wigle
+from .alert_storage import RecordWriter
 from .config import is_mac
 from .recon_vendors import VENDOR_PREFIXES
 
@@ -71,6 +73,9 @@ HEARD_BY = {"wifi": "Wi-Fi", "ble": "BLE", "dragon": "Dragon Detector", "lora": 
 BURST_WINDOW, BURST_TRACKERS, BURST_PAIRING = 5.0, 12, 24
 LOG_INTERVAL = 30.0
 QUEUE_LIMIT = 256
+SWEEP_OBSERVATION_LIMIT = 8192
+STORAGE_RECORD_LIMIT = 1024
+STORAGE_BYTE_LIMIT = 1024 * 1024
 WRITE_BATCH = 32
 CLASSIFICATION_CACHE_LIMIT = 8000
 MAX_DEVICES = 4096
@@ -309,12 +314,18 @@ class DriveWatch:
         self.urgent, self.rest = deque(), deque()
         self._queue_lock = threading.Lock()
         self.dropped = 0
+        self._sweep_pending = 0
+        self._sweep_weights = {}
+        self._queue_generation = 0
+        self._sweep_dropped = self._sweep_observations_dropped = self._sweep_unknown_dropped = 0
         self.alerts = deque(maxlen=100)
         self.devices = OrderedDict()
         self.counts = {}
         self.log_path = None
         self.log_start = None
         self.errors = 0
+        self.storage_errors = self.storage_dropped = 0
+        self.storage_error = ""
         self.no_speaker = self.speaker_said = False
         self._cache = OrderedDict()
         self._incidents = {}
@@ -329,6 +340,10 @@ class DriveWatch:
         self._clashes = OrderedDict()
         self._paused = {}
         self._log = None
+        self._log_dirty = False
+        self._storage = None
+        self._storage_state_lock = threading.Lock()
+        self._storage_finishing = threading.Event()
         self._log_batches = threading.local()
         self._log_lock = threading.Lock()
         self._discarded = threading.Event()
@@ -363,22 +378,39 @@ class DriveWatch:
             "ignore": ignoring(cfg.get("ignore", ()))}
 
     def start(self, epoch):
-        if self._thread is not None and self._stop.is_set():
+        if self._storage_finishing.is_set() or (self._thread is not None and self._stop.is_set()):
             raise RuntimeError("Drive alerts are still finishing their recording")
+        if self._thread is None and self._log is None:
+            # A reused watcher must not discard a new path using the previous session's offset.
+            self.log_start = None
+            self._synced = 0.0
         stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(epoch))
         self.log_path = self.root / "recon" / ("drive_%s.jsonl" % stamp)
         self.started = self.monotonic()
-        self._stop.clear()
+        with self._queue_lock:
+            self._queue_generation += 1
+            self._stop.clear()
         self._discarded.clear()
-        start_player = getattr(self.player, "start", None)
-        if self.threads and start_player is not None:
-            start_player()
         if self.threads and self._thread is None:
-            self._thread = threading.Thread(target=self._run, daemon=True, name="drive-alerts")
+            # Linux threads and their children inherit the creating thread's nice value. Start playback here,
+            # before the detector becomes a background worker, so busy scans cannot demote the first sound.
+            start_player = getattr(self.player, "start", None)
+            if start_player is not None:
+                start_player()
             try:
-                self._thread.start()
+                self._storage = RecordWriter(self._write_record, self._storage_failed,
+                                             records=STORAGE_RECORD_LIMIT, bytes_limit=STORAGE_BYTE_LIMIT)
+                self._storage.start()
+                thread = threading.Thread(target=self._run, daemon=True, name="drive-alerts")
+                self._thread = thread
+                thread.start()
             except (RuntimeError, OSError):
                 self._thread = None
+                if self._storage is not None and self._storage._thread.ident is not None:
+                    self._storage.finish()
+                self._storage = None
+                if self._owns_player:
+                    self.player.stop()
                 raise
         self.prepare()
 
@@ -392,12 +424,13 @@ class DriveWatch:
         return prepare(wanted)
 
     def stop(self):
-        self._stop.set()
+        with self._queue_lock:
+            self._queue_generation += 1
+            self._stop.set()
         self._ready.set()
         thread = self._thread
         if thread is not None:
-            if thread is not threading.current_thread():
-                thread.join(timeout=5)
+            thread.join(timeout=5)
             # A worker still blocked in storage owns its file until its accepted records finish.
             return
         self._finish_stop()
@@ -420,7 +453,7 @@ class DriveWatch:
                     self._thread = None
 
     def drain(self):
-        """Grade a bounded group before its disk writes, so queued alerts can sound during a slow sync."""
+        """Grade bounded groups before offering their records to persistence."""
         owns_batch = getattr(self._log_batches, "records", None) is None
         if owns_batch:
             self._log_batches.records = deque()
@@ -437,6 +470,17 @@ class DriveWatch:
                     self._process(item)
                 except Exception:
                     faults.note("Drive alerts")
+                finally:
+                    # Include the active sweep until grading completes, even
+                    # when it raises or stop is requested concurrently.
+                    with self._queue_lock:
+                        weight = self._sweep_weights.pop(id(item), 0)
+                    # A later storage flush may block. Release its snapshot
+                    # before making capacity available, and remove the identity
+                    # from the ledger before the tuple can be reused.
+                    item = None
+                    with self._queue_lock:
+                        self._sweep_pending -= weight
                 processed += 1
                 if processed >= WRITE_BATCH:
                     self._flush_records()
@@ -452,28 +496,45 @@ class DriveWatch:
                 self._busy = False
 
     def _finish_stop(self):
+        self._storage_finishing.set()
         try:
             self.drain()
         finally:
             try:
+                if self._storage is not None:
+                    self._storage.finish()
                 # The app's shared player must keep warnings alive after a drive ends.
                 if self._owns_player:
                     self.player.stop()
             finally:
-                self._close_recording()
+                try:
+                    self._close_recording()
+                finally:
+                    self._storage_finishing.clear()
 
     def _close_recording(self):
         with self._log_lock:
             self._close_log()
 
-    def _close_log(self):
+    def _close_log(self, durable=True):
         """Close the log while holding _log_lock, without blocking display state."""
         if self._log is not None:
             try:
-                self._log.close()
-            except OSError:
-                pass
-            self._log = None
+                if durable and self._log_dirty:
+                    self._log.flush()
+                    wigle.fsync(self._log.fileno())
+                if durable and self.log_path is not None:
+                    wigle.sync_folder(self.log_path.parent)
+                    wigle.sync_folder(self.log_path.parent.parent)
+            except (OSError, ValueError):
+                self._storage_failed("Final alert log synchronization failed")
+            finally:
+                try:
+                    self._log.close()
+                except (OSError, ValueError):
+                    self._storage_failed("Closing the alert log failed")
+                self._log = None
+                self._log_dirty = False
 
     def discard(self):
         """Fence delayed writes, then remove only this recording's contribution.
@@ -482,8 +543,10 @@ class DriveWatch:
         retains its bounded worker join and does not use this path.
         """
         self._discarded.set()
+        if self._storage is not None:
+            self._storage.discard()
         with self._log_lock:
-            self._close_log()
+            self._close_log(durable=False)
             try:
                 if self.log_path is not None and self.log_start:
                     return wigle.cut(self.log_path, self.log_start)
@@ -499,6 +562,7 @@ class DriveWatch:
         # Publish a scan batch together. This lock never covers grading, audio, or storage.
         with self._queue_lock:
             if self._stop.is_set() or self._discarded.is_set():
+                self.dropped += omitted + sum(1 for _ in entries)
                 return
             self.dropped += omitted
             for item, hint in entries:
@@ -530,9 +594,9 @@ class DriveWatch:
         while records:
             record = records.popleft()
             try:
-                self._write_record(record)
+                self._store_record(record)
             except Exception:
-                self.errors += 1
+                self._storage_failed("Writing drive alerts")
                 faults.note("Writing drive alerts")
 
     def _write_record(self, record):
@@ -545,28 +609,38 @@ class DriveWatch:
             try:
                 if self._log is None:
                     if self.log_path is None:
-                        return
+                        self._storage_failed("The alert log has no recording path", dropped=True)
+                        return False
                     self.log_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                     if shutil.disk_usage(self.log_path.parent).free < MIN_FREE_BYTES:
-                        return
+                        self._storage_failed("Not enough free space for the alert log", dropped=True)
+                        return False
                     fd = os.open(str(self.log_path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
                     self._log = os.fdopen(fd, "a", encoding="utf-8")
                     self.log_start = os.fstat(fd).st_size
-                self._log.write(json.dumps(record, ensure_ascii=True, allow_nan=False, default=_plain) + "\n")
+                line = record if isinstance(record, str) else json.dumps(
+                    record, ensure_ascii=True, allow_nan=False, default=_plain) + "\n"
+                self._log_dirty = True
+                self._log.write(line)
                 self._log.flush()
                 if time.monotonic() - self._synced >= wigle.SYNC_SECONDS:
                     wigle.fsync(self._log.fileno())
                     self._synced = time.monotonic()
-            except (OSError, ValueError):
-                self.errors += 1
+                    self._log_dirty = False
+                return None if self._discarded.is_set() else True
+            except (OSError, ValueError, TypeError):
+                self._storage_failed("Writing or synchronizing the alert log failed")
+                return False
 
     def idle(self, timeout=2.0):
         deadline = time.monotonic() + timeout
-        while (self.urgent or self.rest or self._busy) and time.monotonic() < deadline:
+        while not self._idle() and time.monotonic() < deadline:
             time.sleep(0.005)
-        return not (self.urgent or self.rest or self._busy)
+        return self._idle()
 
     def _put(self, item, hint):
+        if item[0] == "sweep":
+            return self._put_sweep(item[1])
         self._put_many(((item, hint),))
 
     def offer_wifi(self, networks):
@@ -579,7 +653,7 @@ class DriveWatch:
                     hint = "mine"
                 if hint is not None:
                     self._put(("wifi", net), hint)
-            self._put(("sweep", list(networks)), "sweep")
+            self._put_sweep(networks)
         except Exception:
             faults.note("Drive alerts, Wi-Fi")
 
@@ -1133,10 +1207,10 @@ class DriveWatch:
         return True
 
     def _write(self, record):
-        # Only the draining thread batches records. Direct observations keep their synchronous writes.
+        # Tests without workers retain synchronous persistence; either path uses bounded batches.
         records = getattr(self._log_batches, "records", None)
         if records is None:
-            return self._write_record(record)
+            return self._store_record(record)
         if len(records) >= WRITE_BATCH:
             self._flush_records()
         records.append(record)
@@ -1162,9 +1236,118 @@ class DriveWatch:
         with self._lock:
             alerts = sum(self.counts.values())
             urgent = any(c in ("flock", "axon", "alpr", "mine") for c, n in self.counts.items() if n)
-        return {"alerts": alerts, "urgent": urgent, "dropped": self.dropped, "errors": self.errors,
+        storage = self._storage.status() if self._storage is not None else {
+            "storage_pending": 0, "storage_bytes": 0, "storage_accepted": 0, "storage_written": 0,
+            "storage_failed": 0, "storage_discarded": 0}
+        with self._storage_state_lock:
+            storage.update(storage_errors=self.storage_errors, storage_dropped=self.storage_dropped,
+                           storage_error=self.storage_error, storage_finishing=self._finishing())
+        with self._queue_lock:
+            sweeps = {"sweep_pending_observations": self._sweep_pending,
+                      "sweep_dropped": self._sweep_dropped,
+                      "sweep_observations_dropped": self._sweep_observations_dropped,
+                      "sweep_unknown_dropped": self._sweep_unknown_dropped}
+        return {"alerts": alerts, "urgent": urgent, "dropped": self.dropped, "errors": self.errors, **storage,
+                **sweeps,
                 "log": str(self.log_path) if self.log_path else "",
-                "speaker": not (self.no_speaker or self.player.failed)}
+                "speaker": not (self.no_speaker or self.player.failed or getattr(self.player, "unheard", False))}
+
+    def _idle(self):
+        return not (self.urgent or self.rest or self._busy or self._finishing() or
+                    (self._storage is not None and self._storage.status()["storage_pending"]))
+
+    def _finishing(self):
+        return self._storage_finishing.is_set() or (self._stop.is_set() and self._thread is not None)
+
+    def _reject_sweep(self, observations, unknown=False):
+        """Count a rejected compound check; caller holds _queue_lock.
+
+        Individual detections have separate priority admission. These counters
+        never describe a loss from the separate network recording pipeline.
+        """
+        self.dropped += 1
+        self._sweep_dropped += 1
+        self._sweep_observations_dropped += observations
+        self._sweep_unknown_dropped += int(unknown)
+
+    def _put_sweep(self, networks):
+        """Reserve a bounded whole snapshot without copying under the queue lock.
+
+        Normal producers provide sized sequences. An unsized iterable gets
+        only remaining capacity plus one overflow probe; an uncounted tail is
+        explicitly identified in diagnostics. Accepted metadata is unchanged.
+        """
+        try:
+            size = len(networks)
+        except TypeError:
+            size = None
+        if size == 0:
+            return
+        with self._queue_lock:
+            if self._stop.is_set() or self._discarded.is_set():
+                self.dropped += 1
+                return
+            available = SWEEP_OBSERVATION_LIMIT - self._sweep_pending
+            if len(self.rest) >= QUEUE_LIMIT or available == 0 or size is not None and size > available:
+                self._reject_sweep(size or 0, unknown=size is None)
+                return
+            reserved = available if size is None else size
+            self._sweep_pending += reserved
+            generation = self._queue_generation
+        accepted, item, snapshot = False, None, None
+        try:
+            # Detect a growing/misreported sequence with only one extra
+            # reference, rather than constructing an unlimited copy.
+            snapshot = list(islice(networks, reserved + 1))
+            with self._queue_lock:
+                if len(snapshot) > reserved:
+                    self._reject_sweep(len(snapshot), unknown=True)
+                elif self._stop.is_set() or self._discarded.is_set() or generation != self._queue_generation:
+                    self.dropped += 1
+                elif len(self.rest) >= QUEUE_LIMIT:
+                    self._reject_sweep(len(snapshot))
+                elif snapshot:
+                    item = ("sweep", snapshot)
+                    self._sweep_weights[id(item)] = len(snapshot)
+                    self.rest.append(item)
+                    self._sweep_pending -= reserved - len(snapshot)
+                    accepted = True
+                    item = snapshot = None  # The queue now owns the only snapshot reference.
+        except Exception:
+            with self._queue_lock:
+                self._reject_sweep(size or 0, unknown=size is None)
+            raise
+        finally:
+            if not accepted:
+                with self._queue_lock:
+                    if item is not None:
+                        self._sweep_weights.pop(id(item), None)
+                item = snapshot = None
+                with self._queue_lock:
+                    self._sweep_pending -= reserved
+        if accepted:
+            self._ready.set()
+
+    def _storage_failed(self, reason, dropped=False):
+        with self._storage_state_lock:
+            self.errors += 1
+            self.storage_errors += 1
+            self.storage_dropped += int(dropped)
+            self.storage_error = reason
+
+    def _store_record(self, record):
+        if self._discarded.is_set():
+            return
+        if self._storage is None:
+            return self._write_record(record)
+        try:
+            line = json.dumps(record, ensure_ascii=True, allow_nan=False, default=_plain) + "\n"
+        except (TypeError, ValueError, OverflowError):
+            self._storage_failed("An alert record could not be encoded", dropped=True)
+            return
+        rejected = self._storage.offer(line)
+        if rejected and not self._discarded.is_set():
+            self._storage_failed(rejected, dropped=True)
 
 
 def _rank(category):

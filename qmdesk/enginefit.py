@@ -52,7 +52,11 @@ def rtl_command(binary, prefix=(), _original=adsb.rtl_command):
     from . import adsbfit, sdrset
     if adsbfit.is_dump1090(binary):
         return adsbfit.dump1090_command(binary, prefix)      # dump1090 when installed: adsbfit.py
-    return _original(binary, prefix) + sdrset.adsb_args(binary)
+    args = _original(binary, prefix) + sdrset.adsb_args(binary)
+    if WINDOWS and str(binary).lower().endswith(".exe"):
+        from . import winrtl
+        return winrtl.aircraft_command(args, "-d")
+    return args
 
 
 def apply():

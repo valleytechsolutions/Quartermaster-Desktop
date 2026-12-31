@@ -143,10 +143,10 @@ def test_the_header_has_the_open_tabs_buttons_only(app, ctl):
     w = window_with(ctl, app)
     try:
         hub = w.pages[NAME]
-        wanted = {"Aircraft": ["Stop listening"], "Radio": ["Record", "Listen"], "Spectrum": ["Scan"],
+        wanted = {"Aircraft": ["Stop listening"], "Radio": ["Mute speaker", "Record", "Listen"], "Spectrum": ["Scan"],
                   "Sensors": ["Listen", "Mine", "My car"], "Stick": ["Check"]}
         every = hub.actions()
-        assert hub.actions() == every and len(every) == 8   # asked twice, the same buttons
+        assert hub.actions() == every and len(every) == 9   # asked twice, the same buttons
         for tab, texts in wanted.items():
             w.open_page(tab)
             w.refresh()
@@ -154,7 +154,7 @@ def test_the_header_has_the_open_tabs_buttons_only(app, ctl):
             assert [b.text() for b in shown] == texts, tab
             assert shown == hub._actions[tab] and w._current_actions() == every
         hub.buttons["Radio"].click()                        # by the tab itself, too
-        assert [b.text() for b in every if not b.isHidden()] == ["Record", "Listen"]
+        assert [b.text() for b in every if not b.isHidden()] == ["Mute speaker", "Record", "Listen"]
         w.open_page("Logs")
         assert all(b.isHidden() for b in every)
     finally:
@@ -517,7 +517,8 @@ def test_a_scan_through_a_stand_in_for_rtl_power(tmp_path):
 
 def test_a_scan_says_why_it_could_not_run():
     gone = spectrum.Scan(0, *FM, which=lambda name: None)
-    assert not gone.start() and gone.state == "missing" and distro.install("rtl-sdr") in gone.error
+    hint = "Windows RTL-SDR tools" if os.name == "nt" else distro.install("rtl-sdr")
+    assert not gone.start() and gone.state == "missing" and hint in gone.error
 
     def refused(args, **kwargs):
         raise OSError(13, "Permission denied")
@@ -717,7 +718,8 @@ def test_a_check_runs_four_seconds_and_is_then_ended():
     assert status["level"] == "ok" and status["tuner"] == "Rafael Micro R820T" and len(status["gains"]) == 29
     assert status["left"] == 0.0 and status["index"] == 1
     missing = sdrcheck.Job(0, which=lambda name: None)
-    assert not missing.start() and missing.status()["level"] == "bad" and distro.install("rtl-sdr") in missing.status()["words"]
+    hint = "Windows RTL-SDR tools" if os.name == "nt" else distro.install("rtl-sdr")
+    assert not missing.start() and missing.status()["level"] == "bad" and hint in missing.status()["words"]
     lossy = sdrcheck.Job(0, launcher=sdrcheck.demo_launcher(finite=True, lost=(148,)),
                          which=lambda name: None if name == "stdbuf" else name)
     assert lossy.start() and until(lambda: lossy.state == "done")
@@ -805,7 +807,8 @@ def test_the_programs_installed_are_told():
     assert sdrcheck.missing(rows) == ["rtl_adsb", "rtl_power", "rtl_433"]
     assert sdrcheck.missing(sdrcheck.programs(lambda name: None)) == ["rtl_adsb", "rtl_fm", "rtl_power", "rtl_433",
                                                                      "rtl_test"]       # the optional one never
-    assert sdrcheck.INSTALL_LINE == distro.install("rtl-sdr", "rtl-433")
+    assert ("Windows RTL-SDR tools" in sdrcheck.INSTALL_LINE if os.name == "nt" else
+            sdrcheck.INSTALL_LINE == distro.install("rtl-sdr", "rtl-433"))
 
 
 def runner_for(texts, asked=None):
@@ -1036,6 +1039,58 @@ def test_the_bias_tee_is_hidden_when_no_program_has_it(app, ctl):
         assert StickPage.which is None and StickPage.runner is None
     finally:
         w.close()
+
+
+@pytest.mark.parametrize("dispose", [False, True])
+def test_slow_capability_probe_keeps_ui_responsive_and_survives_disposal(app, ctl, monkeypatch, dispose):
+    from PySide6.QtCore import QCoreApplication, QEvent, QTimer
+    import shiboken6
+    from qmdesk import stickpage
+
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    calls, delivered, ticks = [], [], []
+
+    def slow_capabilities():
+        calls.append(threading.get_ident())
+        entered.set()
+        release.wait(3)
+        finished.set()
+        return {"rtl_fm": True}, "", "rtl_adsb"
+
+    monkeypatch.setattr(stickpage, "_capabilities", slow_capabilities)
+    monkeypatch.setattr(sdrcheck, "programs", lambda: [])
+    page = stickpage.StickPage(ctl)
+    ctl.demo = False
+    page._capability_reader.ready.connect(delivered.append)
+    try:
+        page.probe()
+        assert entered.wait(1)
+        assert len(calls) == 1 and calls[0] != threading.get_ident()
+        page.probe()  # Repeated refreshes do not queue more blocked workers.
+        QTimer.singleShot(0, lambda: ticks.append(True))
+        assert until(lambda: ticks, app=app)
+        assert not finished.is_set() and not delivered
+        if dispose:
+            page.deleteLater()
+            QCoreApplication.sendPostedEvents(page, QEvent.Type.DeferredDelete)
+            assert not shiboken6.isValid(page)
+        release.set()
+        assert finished.wait(1)
+        if dispose:
+            until(lambda: False, seconds=0.1, app=app)
+            assert not delivered
+        else:
+            assert until(lambda: delivered, app=app)
+            assert page._decoder_info == ("", "rtl_adsb")
+            assert page._bias == {"rtl_fm": True}
+        assert len(calls) == 1
+    finally:
+        release.set()
+        finished.wait(1)
+        ctl.demo = True
+        if shiboken6.isValid(page):
+            page.deleteLater()
+            QCoreApplication.sendPostedEvents(page, QEvent.Type.DeferredDelete)
 
 
 # One stick does one thing

@@ -399,3 +399,121 @@ def test_monitor_and_direct_modes_never_acquire_or_recover(make, cfg):
     test.subject = shared_scan.Shared(cfg, proxy=RecoveringProxy)
     assert test.sources() == test.adapters
     assert not RecoveringProxy.instances and not test.subject.stalls
+
+
+@pytest.mark.parametrize("reply", ["recovered", "unsupported", "error"])
+@pytest.mark.parametrize("change", ["missing", "replug", "replace", "connected", "default_route", "stop", "close", "retire"])
+def test_inflight_recovery_cannot_publish_after_owner_changes(make, monkeypatch, change, reply):
+    stopping = [False]
+    test = make(stopping=lambda: stopping[0])
+    queue(test)
+    source = test.sources()[0]
+    plan = source["scan_plan"]
+    record = test.subject.stalls[radio(1)["radio_id"]]
+    entered, release = threading.Event(), threading.Event()
+    outcomes = []
+
+    def delayed(proxy):
+        proxy.calls.append("recover")
+        entered.set()
+        assert release.wait(3), "test did not release the recovery reply"
+        if reply == "error":
+            raise helper_client.HelperError("controlled delayed recovery failure")
+        return {"state": reply}
+
+    def prepare():
+        try:
+            outcomes.append(plan.prepare(source, test.halt))
+        except Exception as exc:
+            outcomes.append(exc)
+
+    monkeypatch.setattr(RecoveringProxy, "recover_link", delayed)
+    worker = threading.Thread(target=prepare)
+    worker.start()
+    try:
+        assert entered.wait(3)
+        assert record.state == "recovering" and record.attempts == 1
+        attempt_time = record.last_attempt
+        if change == "missing":
+            test.adapters.clear()
+        elif change == "replug":
+            test.adapters[0]["ifindex"] += 100
+        elif change == "replace":
+            test.adapters[0] = dict(radio(2), interface="wlan1", phy="phy1")
+        elif change == "stop":
+            stopping[0] = True
+            test.halt.set()
+        elif change == "close":
+            test.subject.close()
+        elif change == "retire":
+            with test.subject.lock:
+                test.subject._retire_locked("Controlled channel sharing stop")
+        else:
+            test.adapters[0][change] = True
+        test.sources()
+        release.set()
+        worker.join(3)
+        assert not worker.is_alive()
+        assert record.state == "interrupted"
+        assert record.attempts == 1 and record.last_attempt == attempt_time and record.failures == 2
+        assert len(outcomes) == 1 and isinstance(outcomes[0], shared_scan._Transition)
+        plan.failed(source, outcomes[0])
+        assert record.failures == 2
+        assert [p for p in RecoveringProxy.instances if "recover" in p.calls] == [plan.proxy]
+    finally:
+        release.set()
+        worker.join(3)
+        test.finish()
+    assert "close" in plan.proxy.calls
+
+
+@pytest.mark.parametrize("reply", ["recovered", "unsupported", "error"])
+def test_delayed_recovery_keeps_current_owner_and_full_sweep_verification(make, monkeypatch, reply):
+    test = make()
+    queue(test)
+    source = test.sources()[0]
+    plan = source["scan_plan"]
+    entered, release = threading.Event(), threading.Event()
+    outcomes = []
+
+    def delayed(proxy):
+        proxy.calls.append("recover")
+        entered.set()
+        assert release.wait(3)
+        if reply == "error":
+            raise helper_client.HelperError("controlled delayed recovery failure")
+        return {"state": reply}
+
+    def prepare():
+        try:
+            outcomes.append(plan.prepare(source, test.halt))
+        except Exception as exc:
+            outcomes.append(exc)
+
+    monkeypatch.setattr(RecoveringProxy, "recover_link", delayed)
+    worker = threading.Thread(target=prepare)
+    worker.start()
+    try:
+        assert entered.wait(3)
+        # Inventory refresh is allowed while the same owner waits for its reply.
+        assert test.sources()[0]["scan_plan"] is plan
+        release.set()
+        worker.join(3)
+        assert not worker.is_alive() and len(outcomes) == 1
+        record = test.subject.stalls[radio(1)["radio_id"]]
+        assert record.attempts == 1 and record.failures == 2
+        assert record.state == {"recovered": "verifying", "unsupported": "unsupported", "error": "failed"}[reply]
+        if reply == "error":
+            assert isinstance(outcomes[0], helper_client.HelperError)
+            assert not isinstance(outcomes[0], shared_scan._Transition)
+        else:
+            assert outcomes[0]["scan_freqs"] == FREQUENCIES
+            assert not plan.member.ready
+            source["scan_observer"](outcomes[0], "completed", 1.)
+            assert plan.member.ready and record.failures == 0
+            assert record.state == ("verified" if reply == "recovered" else "unsupported")
+        assert plan.proxy.calls == ["open", "recover"]
+    finally:
+        release.set()
+        worker.join(3)
+        test.finish()

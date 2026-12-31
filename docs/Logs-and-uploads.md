@@ -22,6 +22,9 @@ each taken them.
   node heard on several drives is one row, with every log it was in.
 - **Upload** sends the picked logs now (see [Upload from the Logs page](#upload-from-the-logs-page)).
 - **Drive report** opens one Wi-Fi log on the [Analyze](Analyze.md) page. Select a single log for this action.
+- **Device history** lists all recorded Wi-Fi/Bluetooth identifiers in one log, then expands a selected
+  identifier across the local archive. It is also available from rows inside Logs and Analyze. See
+  [Device History](Device-History.md) for time/place filters, source verification and evidence limits.
 - **Delete…** (or the Delete key) removes the picked logs, after asking. It says when a log has not been uploaded
   everywhere yet. The log being recorded can't be deleted. Alerts found in a deleted log stay on the
   [Sightings](Sightings.md#past-alerts-stay) map.
@@ -58,6 +61,23 @@ library: your phone, an ESP32 wardriver, a Biscuit, Kismet on another laptop, or
 files or archives, or **a whole folder** (an SD card, a backup folder): every log in it is found, archives inside
 archives too. A bar over the list shows how far it is; **Stop** stops it, and nothing half-read is kept.
 
+You can also **drag and drop** files or folders onto the drop area below **Import…**,
+or anywhere over the Logs list. This accepts the same formats as the picker,
+including Biscuit Manager `.biscuitbackup` files and shared ZIP backups. Dropping
+copies recordings into the local library; the originals stay in place. Import
+progress, **Stop**, duplicate detection and local Device History work the same
+way as they do with the Import menu. Wait for an import to finish before dropping
+another batch. For a large collection, drop its folder. Website links and remote
+file-share URLs are not accepted.
+
+Imported Wi-Fi and Bluetooth observations remain available when their source
+omits GPS coordinates or timestamps. Missing fields stay blank: those records
+can appear in Logs and Device History, but a record without coordinates cannot
+appear on a map, and one without a timestamp cannot match a date filter. Large
+Biscuit backups stage one finished drive at a time and use disk-backed unique
+device counts when needed. Stopping before the backup finishes leaves none of
+that partially imported backup in the library.
+
 What it reads, plain or inside `.zip`, `.gz`, `.bz2`, `.xz`, `.tar` and `.tar.gz`:
 
 | From | Files |
@@ -68,7 +88,11 @@ What it reads, plain or inside `.zip`, `.gz`, `.bz2`, `.xz`, `.tar` and `.tar.gz
 | inSSIDer, WiFiFoFum, G-Mon and other mapping apps | GPX and KML waypoints that carry a MAC address |
 | Apple | `consolidated.db` (WifiLocation) |
 | Biscuit (the Biscuit Manager phone app) | the `.biscuitbackup` backup file, or the `.zip` the app shares: **every drive becomes one log**, named after when it started, with its name, its Biscuit and its counts |
-| Anything else | CSV, TSV or JSON logs with a MAC address and a position, matched by their column names (BSSID, SSID, RSSI, Lat, Lon …) |
+| Anything else | CSV, TSV, JSON or JSONL logs with a MAC address, matched by their column names (BSSID, SSID, RSSI, Lat, Lon …); available timestamps and coordinates are retained |
+
+JSONL imports stream one record at a time and accept UTF-8 or UTF-16 text. Each
+line is limited to 1,048,576 characters. Nested JSON documents require a complete
+parse and are limited to 64 MiB of input; use JSONL or CSV for larger collections.
 
 Each one is saved as a WigleWifi-1.6 log in `~/quartermaster/logs/imported/`, your local database of everything
 you ever wardrove: the log analyzer, **Drive report**, **Export**, [Analyze](Analyze.md) (one drive at a time),
@@ -165,15 +189,21 @@ Keys are kept on this computer only, in a file only your user can read.
 The bar above the logs says how the uploads stand: what is being sent and where, how many logs a site still lacks,
 and why the last try failed (no internet, a key refused…) with when the next try is.
 
-- **Tap a log's WiGLE, WDGWars or Wardrift cell** to send that log now. A cell says *✓ sent*, *waiting*,
+- **Tap a log's WiGLE, WDGWars or Wardrift cell** to send that log to that site only. A cell says *✓ sent*, *waiting*,
   *refused* (tap to try again), *no key* (tap to add one), *queued*, *sending…*, *recording* (the drive is still
   going) or *—* (that site doesn't take this kind of log). Point at a cell to see what the site said.
-- **Upload** sends the picked logs (Ctrl or Shift picks several). Inside an opened log, **Upload** sends it with the
-  rest of its drive.
-- **Upload all** sends every log a site with a key doesn't have yet. Logs a site refused before get another try.
+- **Upload** opens a destination menu for the picked logs (Ctrl or Shift picks several). Choose **All eligible
+  destinations** or a specific site. Aircraft and mesh selections offer only WDGWars and Wardrift; a site without
+  a saved key is disabled. The right-click **Upload to** menu offers the same choices. Inside an opened log,
+  **Upload** continues to send it with the rest of its drive to every eligible configured site.
+- **Upload all** offers the same destination choices for all finished eligible logs. Logs the chosen site refused
+  before get another try, except those held for review.
 
-These work with Automatic uploads off too: then only the logs you ask for go. A note says how it went once they are
-sent. A saved confirmed receipt prevents an unchanged log from being sent to the same site again.
+These work with Automatic uploads off too: then only explicitly admitted work is sent. Choosing a destination
+does not change Automatic uploads, cancel earlier queued work, or stop status checks for an accepted server job.
+With Automatic uploads on, its existing uploads to other configured sites continue. A note reports the outcome
+for the destination you chose. A saved confirmed receipt prevents an unchanged log from being sent to the same
+site again.
 
 The same keys show your own numbers on each site on the [Stats](Stats.md) page.
 
@@ -192,7 +222,8 @@ finish within its timeout. The UI can continue reading status while the worker p
 A damaged upload ledger is preserved and files with uncertain history are held for review. An interrupted
 submission without a saved receipt is also held: the server may have accepted it before the app stopped.
 Automatic uploads and **Upload all** do not clear review holds. Check the service or restore a trusted backup
-first, then select the individual recording for an explicit retry if necessary. Retrying an accepted submission
+first, then select the individual recording and destination for an explicit retry if necessary. Choosing one
+destination leaves other sites' review holds and receipts unchanged. Retrying an accepted submission
 or deleting history can cause duplicates. A saved queued job remains pollable without resubmitting its file.
 Receipts use the source file's size, timestamps and filesystem identity, so an atomic replacement does not
 inherit a previous success merely because its name and timestamp match. Imported logs, other-device recordings

@@ -7,6 +7,7 @@ row, and remembers which extremes still have to be written to the log.
 
 import bisect
 import heapq
+from itertools import islice
 import math
 import re
 import threading
@@ -150,13 +151,14 @@ class Tracker:
         self._last_summary = {"wifi": 0, "ble": 0, "total": 0, "bands": dict(self.bands),
                               "security": {}, "sightings": 0}
 
-    def observe(self, kind, mac, rssi, now, fix=None, *, time_span=False, **fields):
+    def observe(self, kind, mac, rssi, now, fix=None, *, time_span=False, defer_log=False, **fields):
         """Record one sighting and return (device, is_new, reason).
 
         reason says why the sighting earns a log row: "new", "stronger", "weaker" or "moved".
         It is None when the sighting adds nothing, or when there is no usable fix. With extremes, there is no
         "moved", and "weaker" means weaker than any logged sighting that may stand for the far edge.
-        With time_span, retain the earliest/latest timestamps when local reports arrive out of order."""
+        With time_span, retain the earliest/latest timestamps when local reports arrive out of order.
+        With defer_log, the writer must acknowledge the row through record_saved only after accepting it."""
         key = (kind, mac)
         with self.lock:
             self._recent_cache.clear()
@@ -212,8 +214,7 @@ class Tracker:
                 device.ignored = True
             if device.ignored or not fix or not fix.get("valid") or rssi is None:
                 return device, new, None
-            point = (rssi, fix["latitude"], fix["longitude"], now, fix.get("altMSL", fix.get("altHAE")),
-                     self.accuracy(fix))
+            point = self.point(rssi, now, fix)
             reason = None
             if device.best is None:
                 device.best = device.worst = point
@@ -228,6 +229,10 @@ class Tracker:
                     device.worst = point
                 if self.extremes:
                     reason = self._edge(device, point)
+                    if device.logged_best is None:
+                        reason = "new"
+                elif device.logged_best is None:
+                    reason = "new"
                 elif rssi - device.logged_best >= self.rssi_step:
                     reason = "stronger"
                 elif device.logged_worst - rssi >= self.rssi_step:
@@ -235,12 +240,16 @@ class Tracker:
                 elif (now - device.logged_at >= self.relog_seconds
                       and distance_m(device.logged_pos, point[1:3]) >= self.relog_meters):
                     reason = "moved"
-            if reason:
+            if reason and not defer_log:
                 if not self.extremes:
                     # Only track rows use movement to decide when to log again.
                     device.logged_at, device.logged_pos = now, point[1:3]
                 self._logged(device, point)
             return device, new, reason
+
+    def point(self, rssi, now, fix):
+        return (rssi, fix["latitude"], fix["longitude"], now, fix.get("altMSL", fix.get("altHAE")),
+                self.accuracy(fix))
 
     def _edge(self, device, point):
         """With extremes: take a sighting into the device's ends, and say whether it moves one by rssi_step."""
@@ -280,7 +289,8 @@ class Tracker:
     def _done(self, device):
         if self.extremes:
             return not device.fresh or all(point in device.sent for point in device.ends.chosen())
-        return device.best[0] <= device.logged_best and device.worst[0] >= device.logged_worst
+        return (device.logged_best is not None and device.logged_worst is not None and
+                device.best[0] <= device.logged_best and device.worst[0] >= device.logged_worst)
 
     def find(self, kind, mac):
         """The device a log row names, whose address may be written in another case."""
@@ -338,10 +348,10 @@ class Tracker:
                     device.fresh = False
                     del self._fresh[(device.kind, device.mac)]
                     continue
-                if device.best[0] > device.logged_best:
+                if device.logged_best is None or device.best[0] > device.logged_best:
                     out.append((device, device.best))
                     self._logged(device, device.best)
-                if device.worst[0] < device.logged_worst:
+                if device.logged_worst is None or device.worst[0] < device.logged_worst:
                     out.append((device, device.worst))
                     self._logged(device, device.worst)
             if self.extremes and not self._fresh:
@@ -459,6 +469,73 @@ class Tracker:
             self.lock.release()
         return sorted(devices, key=lambda d: d.order)
 
+    def pending_extremes(self, devices=None, *, idle_before=None):
+        """A bounded batch's endpoints, without marking failed writes as accepted.
+
+        Pressure retirement uses this with extreme_saved while its owner keeps
+        observations and journal rotation serialized.
+        """
+        out = []
+        with self.lock:
+            if devices is None:
+                devices = list(self._fresh.values()) if self.extremes else self.devices.values()
+            for device in devices:
+                key = (device.kind, device.mac)
+                if self.devices.get(key) is not device or device.best is None or device.ignored:
+                    if self.extremes and device.ignored:
+                        self._fresh.pop(key, None)
+                    continue
+                if idle_before is not None and device.last_seen > idle_before:
+                    continue
+                if self.extremes:
+                    points = [point for point in device.ends.chosen() if point not in device.sent]
+                    out.extend((device, point) for point in points)
+                    if not points:
+                        device.fresh = False
+                        self._fresh.pop(key, None)
+                else:
+                    if device.logged_best is None or device.best[0] > device.logged_best:
+                        out.append((device, device.best))
+                    if (device.logged_worst is None or device.worst[0] < device.logged_worst) and \
+                            device.worst != device.best:
+                        out.append((device, device.worst))
+            if self.extremes and not self._fresh:
+                self._fresh.clear()
+        out.sort(key=lambda item: item[1][3])
+        return out
+
+    def extreme_saved(self, device, point):
+        """A pressure-drained endpoint was accepted by its writer, so it may be retired."""
+        self.record_saved(device, point)
+
+    def record_saved(self, device, point, *, observation=False):
+        """A writer accepted this sample; this does not promise a successful later fsync."""
+        with self.lock:
+            if self.devices.get((device.kind, device.mac)) is not device:
+                return
+            if self.extremes and device.ends is not None:
+                # The writer may reconstruct the equal tuple from its captured
+                # fix. Ends/sent retain the actual candidate identities.
+                point = next((candidate for candidate in (device.ends.best, device.ends.edge, device.ends.blind)
+                              if candidate == point), point)
+            if not self.extremes and (observation or device.logged_at is None):
+                device.logged_at, device.logged_pos = point[3], point[1:3]
+            self._logged(device, point)
+            if self.extremes and self._done(device):
+                device.fresh = False
+                self._fresh.pop((device.kind, device.mac), None)
+                if not self._fresh:
+                    self._fresh.clear()
+
+    def oldest(self, count):
+        """A bounded batch in last-observation order, without copying or sorting drive history.
+
+        The caller must serialize observation, summary persistence and retirement.
+        A selected device remains live until forget_selected is called.
+        """
+        with self.lock:
+            return list(islice(self.devices.values(), max(0, count)))
+
     def forget(self, limit, idle_before, *, before_remove=None, batch=None):
         """On a very long drive, free memory: past `limit` devices, drop the ones unheard for longest.
 
@@ -481,30 +558,46 @@ class Tracker:
                     gone.append(key)
             if gone and before_remove is not None and not before_remove([self.devices[key] for key in gone]):
                 return []
-            keys, gone = gone, [self.devices.pop(key) for key in gone]
-            if gone:
-                self._recent_cache.clear()
-                self._recent_generation += 1
-            for device in gone:
-                self._held[device.kind] -= 1
-                if device.part_index is not None:
-                    # Keep rotation's reset behavior for callers still holding a
-                    # summary record, without retaining its full data ourselves.
-                    # Reappearing addresses receive a distinct Device and index.
-                    self._parted[device.part_index] = weakref.ref(device)
-            for kind in {device.kind for device in gone} & self._recent_rows.keys():
-                rows = self._recent_rows[kind]
-                kept = [row for row in rows if (kind, row[2].mac) in self.devices]
-                if len(kept) != len(rows):
-                    for row in rows:
-                        self._recent_members.pop(row[1], None)
-                    self._recent_rows[kind] = kept
-                    self._recent_members.update((row[1], row) for row in kept)
-                    if self._held[kind] > len(kept):
-                        self._invalidate_recent(kind)
-            self._gone.update((key, device.part) for key, device in zip(keys, gone) if device.part is not None)
-            for key in [key for key in self._fresh if key not in self.devices]:
-                del self._fresh[key]
+            return self._remove(gone)
+
+    def forget_selected(self, devices, *, before_remove=None):
+        """Retire current, fully persisted visits in one bounded transaction."""
+        with self.lock:
+            keys = [(d.kind, d.mac) for d in devices if self.devices.get((d.kind, d.mac)) is d
+                    and (d.best is None or d.ignored or self._done(d))]
+            if keys and before_remove is not None and not before_remove([self.devices[key] for key in keys]):
+                return []
+            return self._remove(keys)
+
+    def _remove(self, keys):
+        """Caller holds the tracker lock and has completed any persistence handoff."""
+        keys, gone = keys, [self.devices.pop(key) for key in keys]
+        if gone:
+            self._recent_cache.clear()
+            self._recent_generation += 1
+        for device in gone:
+            self._held[device.kind] -= 1
+            if device.part_index is not None:
+                # Keep rotation's reset behavior for callers still holding a
+                # summary record, without retaining its full data ourselves.
+                # Reappearing addresses receive a distinct Device and index.
+                self._parted[device.part_index] = weakref.ref(device)
+        for kind in {device.kind for device in gone} & self._recent_rows.keys():
+            rows = self._recent_rows[kind]
+            kept = [row for row in rows if (kind, row[2].mac) in self.devices]
+            if len(kept) != len(rows):
+                for row in rows:
+                    self._recent_members.pop(row[1], None)
+                self._recent_rows[kind] = kept
+                self._recent_members.update((row[1], row) for row in kept)
+                if self._held[kind] > len(kept):
+                    self._invalidate_recent(kind)
+        for key, device in zip(keys, gone):
+            if device.part is not None:
+                self._gone[key] = device.part
+            self._fresh.pop(key, None)
+        if not self._fresh:
+            self._fresh.clear()
         return gone
 
     def summary(self, *, wait=True):

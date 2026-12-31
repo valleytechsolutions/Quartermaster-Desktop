@@ -38,7 +38,11 @@ def _good(lat, lon):
 
 
 def _fixes_of_wigle(path):
-    f = analysis._open_text(path)
+    with analysis._open_text(path) as source:
+        return _read_wigle_fixes(source, path)
+
+
+def _read_wigle_fixes(f, path):
     reader = csv.reader(f)
     first = next(reader, None)
     if first is None:

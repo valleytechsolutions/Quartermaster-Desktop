@@ -23,6 +23,7 @@ import shutil
 import signal
 import subprocess
 import threading
+import tempfile
 import time
 
 from . import faults, hardware, modes, wigle
@@ -71,6 +72,7 @@ _help = {}
 _no_rtlsdr = set()
 _children = set()
 _children_lock = threading.Lock()
+_windows_run_dir = None
 
 
 def is_aircraft(path):
@@ -540,6 +542,12 @@ def command(binary, out, here=None, extra=(), prefix=()):
 
 
 def run_dir():
+    global _windows_run_dir
+    if os.name == "nt":
+        with _children_lock:
+            if _windows_run_dir is None:
+                _windows_run_dir = Path(tempfile.mkdtemp(prefix="quartermaster-adsb-"))
+            return _windows_run_dir
     base = os.environ.get("XDG_RUNTIME_DIR")
     if base and os.path.isdir(base):
         return Path(base) / "quartermaster-adsb"
@@ -554,9 +562,11 @@ def _own_dir(path):
     except FileExistsError:
         pass
     info = os.lstat(path)
-    if not os.path.isdir(path) or os.path.islink(path) or info.st_uid != os.getuid():
+    reparse = getattr(info, "st_file_attributes", 0) & 0x400
+    if not os.path.isdir(path) or os.path.islink(path) or reparse or (os.name != "nt" and info.st_uid != os.getuid()):
         raise OSError("The folder %s cannot be used" % path)
-    os.chmod(path, 0o700)
+    if os.name != "nt":
+        os.chmod(path, 0o700)
     return path
 
 
@@ -575,11 +585,36 @@ def calm(cpu, which=shutil.which):
 
 def end(proc, kill=None, wait=STOP_WAIT):
     """Stop the decoder and everything it started: SIGTERM, then SIGKILL after `wait` seconds."""
-    kill = kill or os.killpg
+    if proc.poll() is not None:
+        with _children_lock:
+            _children.discard(proc)
+        return True
+    if os.name == "nt" and kill is None:
+        # Keep ownership until Windows confirms exit, including failed stop calls.
+        for stop, seconds in ((proc.terminate, wait), (proc.kill, 1.0)):
+            try:
+                stop()
+            except OSError:
+                if proc.poll() is not None:
+                    with _children_lock:
+                        _children.discard(proc)
+                    return True
+                continue
+            try:
+                proc.wait(timeout=seconds)
+                with _children_lock:
+                    _children.discard(proc)
+                return True
+            except (subprocess.TimeoutExpired, OSError):
+                continue
+        if proc.poll() is None:
+            return False
+        with _children_lock:
+            _children.discard(proc)
+        return True
     with _children_lock:
         _children.discard(proc)
-    if proc.poll() is not None:
-        return
+    kill = kill or os.killpg
     for sig, seconds in ((signal.SIGTERM, wait), (signal.SIGKILL, 1.0)):
         try:
             kill(proc.pid, sig)
@@ -702,17 +737,29 @@ class Receiver:
         self._journaled = time.monotonic()
 
     def start(self, epoch):
+        if self._thread is not None and self._thread.is_alive():
+            if self._stop.is_set():
+                raise RuntimeError("The previous aircraft receiver is still stopping")
+            return
+        if self.proc is not None and self.proc.poll() is None:
+            raise RuntimeError("The previous aircraft decoder is still stopping")
         self.prepare(epoch)
         fix = self.gps.snapshot()
         if fix.get("utc"):
             self._offset = self.epoch(fix) - self.clock()
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, daemon=True, name="aircraft")
-        self._thread.start()
+        try:
+            self._thread.start()
+        except (RuntimeError, OSError):
+            self._stop.set()
+            if self._thread.ident is None:
+                self._thread = None
+            raise
 
     def stop(self):
         self._stop.set()
-        if self._thread is not None:
+        if self._thread is not None and self._thread.ident is not None:
             self._thread.join(self.poll + STOP_WAIT + 5)
         self._end()
 
@@ -879,21 +926,36 @@ class Receiver:
         return calm(count - 1 if count >= 4 else None, self.tools)
 
     def _listen(self, binary):
+        if self._stop.is_set():
+            return
         out = _own_dir(self.out or run_dir())
         said = out / "rtl_adsb.log"
+        argv = rtl_command(binary, self._prefix())
+        if self._stop.is_set():
+            return
         with open(said, "wb") as log:
-            proc = self.launcher(rtl_command(binary, self._prefix()), stdin=subprocess.DEVNULL,
+            proc = self.launcher(argv, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=log, cwd=str(out), close_fds=True,
-                                 start_new_session=True)
+                                 start_new_session=True,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         with _children_lock:
             _children.add(proc)
+        self.proc = proc
+        if self._stop.is_set():
+            self._end()
+            return
         decoder = modes.Decoder()
         fix = self.gps.snapshot()
         decoder.receiver = self._here(fix, self._time(fix))
-        listener = threading.Thread(target=self._hear, args=(proc.stdout, decoder), daemon=True, name="rtl_adsb")
-        self.proc, self.decoder, self._listener, self._said, self._binary = proc, decoder, listener, said, binary
+        self.proc, self.decoder, self._said, self._binary = proc, decoder, said, binary
         self.feed, self.state, self._blind = None, RUNNING, False
-        listener.start()
+        try:
+            listener = threading.Thread(target=self._hear, args=(proc.stdout, decoder), daemon=True, name="rtl_adsb")
+            self._listener = listener
+            listener.start()
+        except (RuntimeError, OSError) as exc:
+            self._end()
+            raise OSError("The aircraft reader could not start") from exc
 
     def _hear(self, stream, decoder):
         try:
@@ -914,6 +976,8 @@ class Receiver:
                 faults.note("Aircraft viewer")
 
     def _launch(self, binary):
+        if self._stop.is_set():
+            return
         out = _own_dir(self.out or run_dir())
         feed = out / "aircraft.json"
         try:
@@ -924,31 +988,39 @@ class Receiver:
         here = self._here(fix, self._time(fix))
         argv = command(binary, out, here, options(binary, self.runner), self._prefix())
         said = out / "readsb.log"
+        if self._stop.is_set():
+            return
         with open(said, "wb") as log:
             proc = self.launcher(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd=str(out),
-                                 close_fds=True, start_new_session=True)
+                                 close_fds=True, start_new_session=True,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         with _children_lock:
             _children.add(proc)
         self.proc, self.feed, self.state, self._blind = proc, feed, RUNNING, here is None
         self.decoder, self._said, self._binary = None, said, binary
+        if self._stop.is_set():
+            self._end()
 
     def _end(self):
-        proc, self.proc = self.proc, None
+        proc = self.proc
+        if proc is not None and end(proc, self.kill) is False:
+            self.state = FAILED
+            return False  # Retain the owner; no replacement may open this receiver yet.
+        self.proc = None
         listener, self._listener = self._listener, None
         if listener is not None:
             self.decoder = None
-        if proc is not None:
-            end(proc, self.kill)
-            if self.state in (RUNNING, SYSTEM):
-                self.feed = None
-        if listener is not None:
+        if proc is not None and self.state in (RUNNING, SYSTEM):
+            self.feed = None
+        if listener is not None and getattr(listener, "ident", True) is not None:
             listener.join(STOP_WAIT)
-            stream = getattr(proc, "stdout", None)
-            if stream is not None and not listener.is_alive():
-                try:
-                    stream.close()
-                except OSError:
-                    pass
+        stream = getattr(proc, "stdout", None)
+        if stream is not None and (listener is None or not listener.is_alive()):
+            try:
+                stream.close()
+            except OSError:
+                pass
+        return True
 
     def _read(self):
         if self.decoder is not None:

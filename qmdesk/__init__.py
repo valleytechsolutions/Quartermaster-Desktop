@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-__version__ = "0.2.66"
+__version__ = "0.2.67"
 WINDOWS = sys.platform == "win32"
 
 # The Quartermaster engine ships in engine/ beside this package (see tools/sync-engine.sh). An engine installed
@@ -20,4 +20,16 @@ if not WINDOWS:
     for _folder in ("/usr/local/sbin", "/usr/sbin", "/sbin"):
         if _folder not in _PATH:
             _PATH.append(_folder)
+    os.environ["PATH"] = os.pathsep.join(p for p in _PATH if p)
+else:
+    # Optional receive tools are installed per user or beside a portable app.
+    # Never search the process working directory for executables or DLLs.
+    _PATH = os.environ.get("PATH", "").split(os.pathsep)
+    _tool_roots = [Path(sys.executable).resolve().parent / "tools"]
+    if os.environ.get("LOCALAPPDATA"):
+        _tool_roots.append(Path(os.environ["LOCALAPPDATA"]) / "Quartermaster Desktop" / "tools")
+    for _root in _tool_roots:
+        for _folder in (_root, _root / "rtl-sdr", _root / "rtl_433", _root / "ffmpeg" / "bin"):
+            if _folder.is_dir() and str(_folder) not in _PATH:
+                _PATH.append(str(_folder))
     os.environ["PATH"] = os.pathsep.join(p for p in _PATH if p)

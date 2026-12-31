@@ -669,15 +669,29 @@ class Shared:
             record.attempts += 1
             record.last_attempt, record.state = self.clock(), "recovering"
             member.recovery_required = False
+            incarnation, attempt = record.incarnation, record.attempts
+        error = None
         try:
             result = proxy.recover_link()
             if not isinstance(result, dict) or result.get("state") not in ("recovered", "unsupported"):
                 raise managed_scan.Pending("USB scan recovery confirmation unavailable")
-        except Exception:
-            with self.lock:
-                record.state = "failed"
-            raise
+        except Exception as exc:
+            error = exc
         with self.lock:
+            # The RPC releases this lock. Hotplug, a user connection or stop
+            # may retire its owner before the reply arrives; that reply must
+            # not revive the old attempt or overwrite a newer one's state.
+            same_attempt = self.stalls.get(member.identity) is record and record.incarnation == incarnation and \
+                record.attempts == attempt and record.state == "recovering"
+            if not same_attempt or self.closed or self.retired or self._activity_stopped() or halt.is_set() or \
+                    member.plan.closed or member.plan.proxy is not proxy or \
+                    self.members.get(member.identity) is not member:
+                if same_attempt:
+                    record.state = "interrupted"
+                raise _Transition("USB scan recovery ownership changed")
+            if error is not None:
+                record.state = "failed"
+                raise error
             # This says only that the link operation completed. The normal
             # receipt path must verify every enabled frequency before rejoin.
             record.state = "verifying" if result["state"] == "recovered" else "unsupported"

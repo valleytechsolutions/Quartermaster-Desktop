@@ -403,6 +403,38 @@ def usb_id_of(name, sys_tty=SYS_TTY):
     return "%s:%s" % (_read(usb / "idVendor").lower(), _read(usb / "idProduct").lower())
 
 
+def adsbee_descriptor(manufacturer, product):
+    """Positive application identity; the shared RP2040 USB ID alone is insufficient."""
+    return manufacturer == "Pants for Birds" and product == "ADSBee 1090"
+
+
+def _adsbee_usb(usb):
+    return usb is not None and adsbee_descriptor(_read(usb / "manufacturer"), _read(usb / "product"))
+
+
+def is_adsbee_serial(name, sys_tty=SYS_TTY):
+    """Recognize an ADSBee without opening it or sending serial probes."""
+    if os.name == "nt" and COM_PORT.fullmatch(str(name)):
+        return any(port.get("adsbee") and port["real"] == serial_key(name) for port in windows_serial())
+    return _adsbee_usb(_usb_parent(Path(sys_tty) / name / "device"))
+
+
+def adsbee_receivers(sys_tty=SYS_TTY, dev=Path("/dev"), by_id=BY_ID):
+    """Descriptor-qualified USB console inventory; never open a port during discovery."""
+    if os.name == "nt" and sys_tty == SYS_TTY and Path(dev) == Path("/dev"):
+        return [dict(port, label="ADSBee 1090") for port in windows_serial() if port.get("adsbee")]
+    links, found = by_id_links(by_id), []
+    for name in usb_serial_names(sys_tty):
+        usb = _usb_parent(Path(sys_tty) / name / "device")
+        if not _adsbee_usb(usb):
+            continue
+        real = serial_key(Path(dev) / name)
+        found.append({"path": links.get(real, str(Path(dev) / name)), "real": real,
+                      "serial": _read(usb / "serial"), "label": "ADSBee 1090",
+                      "usb_id": "%s:%s" % (_read(usb / "idVendor").lower(), _read(usb / "idProduct").lower())})
+    return found
+
+
 def by_id_links(by_id=BY_ID):
     """{device path: its stable name in /dev/serial/by-id}."""
     try:
@@ -418,7 +450,11 @@ def windows_serial():
         from serial.tools import list_ports
         return [{"path": port.device, "name": port.device, "real": serial_key(port.device),
                  "usb_id": "%04x:%04x" % (port.vid, port.pid) if port.vid is not None and port.pid is not None else "",
-                 "label": port.product or port.description or "Serial port"}
+                 "label": port.product or port.description or "Serial port",
+                 "serial": getattr(port, "serial_number", None) or "",
+                 "manufacturer": getattr(port, "manufacturer", None) or "",
+                 "product": port.product or "",
+                 "adsbee": adsbee_descriptor(getattr(port, "manufacturer", None), port.product)}
                 for port in sorted(list_ports.comports()) if COM_PORT.fullmatch(port.device)]
     except (ImportError, OSError):
         return []
@@ -436,10 +472,12 @@ def gps_candidates(sys_tty=SYS_TTY, dev=Path("/dev"), extra=(), *, cardputer=Tru
         if usb is not None:
             usb_id = "%s:%s" % (_read(usb / "idVendor").lower(), _read(usb / "idProduct").lower())
             product = " ".join(x for x in (_read(usb / "manufacturer"), _read(usb / "product")) if x)
-        ports.append({"path": str(Path(dev) / name), "usb_id": usb_id, "label": product})
+        ports.append({"path": str(Path(dev) / name), "usb_id": usb_id, "label": product,
+                      "adsbee": _adsbee_usb(usb)})
+    aircraft_ports = {serial_key(port["path"]) for port in ports if port.get("adsbee")}
     for port in ports:
         path, usb_id, product = port["path"], port["usb_id"], port["label"]
-        if usb_id == NODE_NATIVE or "node" in (port_holder(path), port_mark(path)):
+        if port.get("adsbee") or usb_id == NODE_NATIVE or "node" in (port_holder(path), port_mark(path)):
             continue
         known = USB_GPS.get(usb_id) or USB_GPS.get(usb_id.split(":")[0])
         looks_gps = bool(known) or bool(re.search(r"gps|gnss|u-blox|quectel|lc29|nmea", product, re.I))
@@ -456,6 +494,8 @@ def gps_candidates(sys_tty=SYS_TTY, dev=Path("/dev"), extra=(), *, cardputer=Tru
                               "label": "Cap / Grove UART", "likely": True})
                 break
     for path in extra:
+        if path and serial_key(path) in aircraft_ports:
+            continue
         if path and all(c["path"] != path for c in found):
             found.insert(0, {"path": path, "kind": "custom", "usb_id": "", "label": "Custom port", "likely": True})
     return found
@@ -677,6 +717,9 @@ def stall_words(item):
 
 def rtl_sdr_dongles(sys_usb=Path("/sys/bus/usb/devices")):
     """RTL2832U sticks on USB, the radio aircraft are heard with."""
+    if os.name == "nt" and sys_usb == Path("/sys/bus/usb/devices"):
+        from .winsdr import usb_devices
+        return [row for row in usb_devices() if row["usb_id"] in RTL_SDR]
     found = []
     try:
         nodes = sorted(Path(sys_usb).iterdir())

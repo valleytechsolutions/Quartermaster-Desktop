@@ -1,0 +1,14 @@
+Lora:
+  Module: sim
+General:
+  MaxNodes: 200
+  MaxMessageQueue: 100
+  APIPort: 4403
+  ConfigDirectory: /app/empty
+  AvailableDirectory: /app/empty
+Logging:
+  LogLevel: warn
+Webserver:
+  Port: -1
+HostMetrics:
+  ReportInterval: 0

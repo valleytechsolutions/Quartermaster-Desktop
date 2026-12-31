@@ -30,7 +30,7 @@ def test_wardrive_history_is_display_only_and_never_exported(tmp_path):
     cfg["log_rows"] = "track"
     drive = engine.Wardrive(cfg, GPS(), root=tmp_path, adapters=[], wifi_names=history)
     written = []
-    drive._log = lambda kind, row, *args: written.append(row)
+    drive._log = lambda kind, row, *args, **kwargs: written.append(row)
     drive._wifi_seen(network(), 1001, FIX, -100)
     device = drive.tracker.find("WIFI", AP)
     row = device_row(device, 1001)

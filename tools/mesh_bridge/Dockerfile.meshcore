@@ -1,0 +1,7 @@
+FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+RUN apt-get update && apt-get install -y --no-install-recommends libusb-1.0-0 build-essential ca-certificates \
+    && pip install --no-cache-dir "openhop-core[hardware] @ https://github.com/openhop-dev/openhop_core/archive/7a38fb59ef4aea75b8d8532e21550a1e0ecb9a33.tar.gz" \
+    && apt-get purge -y --auto-remove build-essential \
+    && rm -rf /var/lib/apt/lists/*
+COPY meshcore_host.py /app/
+ENTRYPOINT ["python", "/app/meshcore_host.py"]

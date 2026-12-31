@@ -138,11 +138,14 @@ def serial_ports(sys_tty=hardware.SYS_TTY, dev=Path("/dev"), by_id=hardware.BY_I
     """USB serial ports an ESP32 board may be on: its own USB port first, then the bridges such boards use."""
     if os.name == "nt" and sys_tty == hardware.SYS_TTY and Path(dev) == Path("/dev"):
         found = [dict(port, native=port["usb_id"] == hardware.NODE_NATIVE) for port in hardware.windows_serial()
-                 if port["usb_id"] == hardware.NODE_NATIVE or port["usb_id"] in hardware.NODE_BRIDGES]
+                 if not port.get("adsbee") and (port["usb_id"] == hardware.NODE_NATIVE or
+                                                port["usb_id"] in hardware.NODE_BRIDGES)]
         return sorted(found, key=lambda port: not port["native"])
     links = hardware.by_id_links(by_id)
     found = []
     for name in hardware.usb_serial_names(sys_tty):
+        if hardware.is_adsbee_serial(name, sys_tty):
+            continue
         usb_id = hardware.usb_id_of(name, sys_tty)
         if usb_id != hardware.NODE_NATIVE and usb_id not in hardware.NODE_BRIDGES:
             continue
@@ -159,7 +162,7 @@ class HardwareWatch:
         self.interval = interval
         self.reader = reader or read_hardware
         self.adapters, self.bluetooth, self.gps_ports, self.stalled = [], [], [], []
-        self.serial_ports, self.sdr, self.decoder = [], [], ""
+        self.serial_ports, self.sdr, self.decoder, self.adsbees = [], [], "", []
         self.changes = []
         self.checked = 0.0
         self._since, self._why = {}, {}
@@ -193,6 +196,7 @@ class HardwareWatch:
         names |= {"Bluetooth %s (%s)" % (b.get("label") or "adapter", b.get("name", "")) for b in self.bluetooth}
         names |= {"SDR %s" % (s.get("label") or "RTL-SDR") for s in self.sdr}
         names |= {"ESP32 board on %s" % p["name"] for p in self.serial_ports}
+        names |= {"ADSBee on %s" % p["path"] for p in self.adsbees}
         names |= {"GPS %s" % g["label"] for g in self.gps_ports if g.get("likely")}
         return names
 
@@ -227,7 +231,8 @@ class HardwareWatch:
 def read_hardware():
     out = {"sdr": [], "decoder": "", "stalled": []}
     readers = [("adapters", hardware.wifi_adapters), ("bluetooth", hardware.bluetooth_adapters),
-               ("gps_ports", lambda: hardware.gps_candidates(cardputer=False)), ("serial_ports", serial_ports)]
+               ("gps_ports", lambda: hardware.gps_candidates(cardputer=False)), ("serial_ports", serial_ports),
+               ("adsbees", hardware.adsbee_receivers)]
     if not WINDOWS:
         readers.extend((("sdr", hardware.rtl_sdr_dongles), ("decoder", adsb.find_decoder),
                         ("stalled", hardware.stalled_usb_adapters)))

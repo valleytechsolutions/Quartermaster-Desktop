@@ -796,10 +796,10 @@ def alerted_section(alerts):
 
 
 # Reading it all
-def read_local(path):
+def read_local(path, unlocated_only=False):
     """Read bounded local summary/row CSVs without manufacturing coordinates."""
     path = Path(path)
-    if path.stat().st_size > READ_LIMIT:
+    if not unlocated_only and path.stat().st_size > READ_LIMIT:
         raise ValueError("Local recording exceeds the 64 MiB report limit")
     summary = path.name.endswith(".summary.csv")
     found = {}
@@ -808,8 +808,11 @@ def read_local(path):
         parsed = _num(value)
         return parsed if parsed is not None and math.isfinite(parsed) else None
 
-    with path.open(encoding="utf-8", errors="replace", newline="") as source:
-        reader = csv.DictReader(source)
+    with analysis._open_text(path) as source:
+        header = next(csv.reader(source), [])
+        if header and header[0].startswith("WigleWifi"):
+            header = next(csv.reader(source), [])
+        reader = csv.DictReader(source, fieldnames=header)
         required = {"MAC", "Type", "Sightings", "Name"} if summary else set(unlocated.COLUMNS)
         if not required <= set(reader.fieldnames or ()):
             raise ValueError("Not a Quartermaster local recording")
@@ -817,6 +820,11 @@ def read_local(path):
             kind, mac = item.get("Type"), item.get("MAC", "").upper()
             if kind not in ("WIFI", "BLE", "BT") or not is_mac(mac):
                 continue
+            if unlocated_only:
+                lat, lon = (number(item.get(k)) for k in ("CurrentLatitude", "CurrentLongitude"))
+                if lat is not None and lon is not None and -90 <= lat <= 90 and -180 <= lon <= 180 and \
+                        not (abs(lat) < 1e-6 and abs(lon) < 1e-6):
+                    continue  # The normal report already accounts for this positioned observation.
             first = number(_utc(item.get("FirstSeen", "")))
             last = number(_utc(item.get("LastSeen", ""))) if summary else first
             count = max(0, int(number(item.get("Sightings")) or 0)) if summary else 1
@@ -875,6 +883,11 @@ def _add_local(book, rows):
                     old.get("count", 0) + row["count"]
                 old["flags"] = sorted(set(old.get("flags", ())) | {"Local observations"})
                 old["logs"] = ", ".join(sorted(set(old["logs"].split(", ")) | {row["logs"]}))
+                for field, choose in (("first", min), ("last", max), ("best", max)):
+                    values = [value for value in (old.get(field), row.get(field)) if value is not None]
+                    old[field] = choose(values) if values else None
+                first, last = old.get("first"), old.get("last")
+                old["heard_for"] = _span_text(last - first) if first is not None and last is not None else ""
             book._span(row["first"], row["last"])
         if any((row["kind"] == "WIFI") == (key == "wifi") for row in rows):
             section.facts = [("Devices", "{:,}".format(len(section.rows))), ("With a position", "{:,}".format(section.mapped))]
@@ -925,6 +938,11 @@ def open_logs(paths, root=None, with_companions=True, progress=None):
                 head = f.read(4096)
             if "MAC" not in head:
                 raise ValueError("%s is not a WiGLE CSV log" % p.name)
+            if p.parent.name == "imported":
+                from . import importlogs
+                imported = importlogs.about(root or p.parent.parent.parent, p.name)
+                if imported.get("unlocated", 1):
+                    local_rows.extend(read_local(p, unlocated_only=True))
             good.append(p)
         except (OSError, ValueError, EOFError, gzip.BadGzipFile) as exc:
             book.missing.append((p, str(exc) or exc.__class__.__name__))

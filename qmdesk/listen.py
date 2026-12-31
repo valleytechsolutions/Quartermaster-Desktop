@@ -19,6 +19,9 @@ from . import distro
 BINARY = "rtl_fm"
 INSTALL_HINT = "rtl_fm is missing. Install it with: " + distro.install("rtl-sdr")
 NO_SPEAKER = "No sound player found. Install one with: " + distro.install("alsa-utils")
+if os.name == "nt":
+    from .windows_tools import PLAYER, missing as missing_tool
+    INSTALL_HINT, NO_SPEAKER = missing_tool("rtl_fm"), PLAYER
 CHUNK = 4096
 STOP_WAIT = 2.0
 LEVEL_FLOOR_DB = -60.0
@@ -175,6 +178,9 @@ def find_player(which=shutil.which):
                              "1", "-"]
     if which("aplay"):
         return lambda rate: [which("aplay"), "-q", "-t", "raw", "-f", "S16_LE", "-r", str(rate), "-c", "1"]
+    if which("ffplay"):
+        return lambda rate: [which("ffplay"), "-nodisp", "-autoexit", "-loglevel", "error", "-f", "s16le",
+                             "-ar", str(rate), "-ch_layout", "mono", "-i", "pipe:0"]
     return None
 
 
@@ -239,6 +245,7 @@ class Listener:
         self.bias = bias
         self.launcher, self.which = launcher, which
         self.volume = volume
+        self.muted = False
         self.state, self.error = "idle", ""
         self.level = 0.0            # how loud the last block was, 0 to 1
         self.heard_at = None        # monotonic time sound last came through the squelch
@@ -285,6 +292,10 @@ class Listener:
 
     def set_volume(self, volume):
         self.volume = max(0, min(100, int(volume)))
+
+    def set_muted(self, muted):
+        """Mute only speaker playback; tuning, metering and WAV recording continue."""
+        self.muted = bool(muted)
 
     def record(self, folder):
         """Start writing what is heard to a WAV file in folder. Returns its path."""
@@ -340,7 +351,7 @@ class Listener:
                         except (OSError, wave.Error):
                             self._close_wav()
                 if player is not None and player.stdin is not None:
-                    gain = volume_gain(self.volume)
+                    gain = 0.0 if self.muted else volume_gain(self.volume)
                     out = chunk if abs(gain - 1.0) < 0.01 else \
                         np.clip(samples.astype(np.float32) * gain, -32767, 32767).astype("<i2").tobytes()
                     try:
@@ -384,7 +395,7 @@ class Listener:
         return {"state": self.state, "error": self.error, "label": self.label, "level": self.level,
                 "open": self.heard_at is not None and now - self.heard_at < 1.0, "index": self.index,
                 "recording": str(self.recording) if self.recording else "", "scanning": scanning(self.freqs),
-                "seconds": now - self.started if self.started else 0}
+                "seconds": now - self.started if self.started else 0, "muted": self.muted}
 
     def stop(self):
         self._stop.set()

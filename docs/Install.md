@@ -20,11 +20,16 @@ to a separate folder and open its executable after closing the old app.
 - **Bluetooth** listens for Bluetooth LE advertisements. Turn on Bluetooth in Windows Settings.
 - **GPS and nodes** use Windows COM ports. Connect a USB NMEA receiver and leave **GPS source** on **Auto**, or choose
   its COM port in Quartermaster Settings. Use **Nodes** for supported ESP32 boards that appear as a COM port.
+- **LoRa messaging** uses Meshtastic or MeshCore serial companions on COM ports, or companion TCP hosts.
+  A USB-to-SPI MeshStick needs a host service such as MeshtasticD in WSL 2; see
+  [USB LoRa sticks and platform connection routes](meshstick.md).
 - **Maps, Analyze, logs and uploads** use the same file formats and workflows as the Linux app. Logs and drive plans
   are under `%USERPROFILE%\quartermaster`. Upload settings are under `%APPDATA%\quartermaster`. Desktop preferences
   are under `%APPDATA%\Quartermaster Desktop`, and offline maps and the tile cache are under
   `%LOCALAPPDATA%\Quartermaster Desktop`.
-- **Deep Scan**, radio tuning, live **RTL-SDR tabs** and USB LoRa discovery use Linux backends. Windows controls
+- **RTL-SDR** reception, Spectrum, Radio, Sensors and Aircraft use separately installed Windows tools
+  and the receiver's compatible USB driver; see [Windows RTL-SDR setup](Windows-SDR.md).
+  **Deep Scan** and the native HackRF transport still require Linux backends. Windows controls
   screen orientation through Display Settings.
 
 To remove the Windows app, delete the extracted folder. Your logs, maps and settings are stored separately.
@@ -43,9 +48,15 @@ py -3.12 -m venv .venv
 To produce the portable x64 ZIP in `dist`:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install "pyinstaller>=6.15,<7"
+.\.venv\Scripts\python.exe -m pip install -r requirements-windows-build.txt
 .\tools\build-windows.ps1 -Python .\.venv\Scripts\python.exe
 ```
+
+The portable build includes matching QtWebEngine libraries for optional MapLibre
+maps and their [upstream notices](../packaging/notices/README.md). The built-in
+map renderer remains the default. Packaging checks both ordinary startup and
+actual MapLibre rendering using an isolated synthetic map, with no radio or
+network access.
 
 ## The short way
 

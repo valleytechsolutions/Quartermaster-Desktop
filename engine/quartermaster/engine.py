@@ -31,10 +31,12 @@ UPKEEP_SECONDS = 4.0
 # A save that takes long is made less often, so that saving takes no more than 1/LOW_BATTERY_SHARE of the time.
 LOW_BATTERY_SECONDS = 20.0
 LOW_BATTERY_SHARE = 20
-# Devices kept in memory: about 1 KB each with full tracks and 1.3 KB with closest + furthest. The CardputerZero
-# leaves about 350 MB to programs.
+# Desktop live-record budgets; scans also check within dense batches. Compact
+# per-part ownership remains until rotation, so these are not process memory caps.
 MAX_TRACKED = 100_000
 MAX_TRACKED_EXTREMES = 60_000
+MEMORY_BATCH = 256
+STORAGE_RETRY_SECONDS = 4.0
 DEFAULT_ROOT = Path(os.environ.get("QUARTERMASTER_HOME", str(Path.home() / "quartermaster")))
 BANDS = {"2.4": {"2.4"}, "5": {"5"}, "6": {"6"}, "5+6": {"5", "6"}}
 SUMMARY_COLUMNS = ("MAC", "Type", "Name", "Security", "Channel", "FrequencyMHz", "Band", "FirstSeen", "LastSeen",
@@ -261,6 +263,12 @@ class Wardrive:
         self._aside_bytes = None
         self._aside_durable = False
         self._storage_paused = False
+        self._storage_pressure = dict(paused=False, reason="", skipped_wifi=0, skipped_ble=0, skipped_bt=0,
+                                      skipped=0, pauses=0, resumes=0)
+        self._storage_retry_at = 0.0
+        self._write_failures = 0
+        # Serialize observation/retirement without changing the non-reentrant writer lock.
+        self._recording = threading.Lock()
         self._summary_rows = RowOwners()
         self._unfinished_journals = set()
         self.rows = 0
@@ -691,6 +699,7 @@ class Wardrive:
 
     def _write_failed(self, exc, what="log"):
         """Keep a storage warning after later writes resume; main log failures take precedence."""
+        self._write_failures += 1
         message = "Cannot write the %s: %s" % (what, getattr(exc, "strerror", None) or exc)
         if what == "log":
             self.error = self.failed = message
@@ -814,14 +823,89 @@ class Wardrive:
         self.log_paths = [kept for kept in self.log_paths if kept != path]
 
     def _tidy(self):
-        """Write the extremes of devices left behind and, on a very long drive, make room in memory."""
-        idle = gps_epoch(self.gps.snapshot(), self.clock()) - EXTREME_IDLE_SECONDS
-        self._flush_extremes(idle)
+        """Flush idle endpoints, then retire rich records under dense-scan memory pressure."""
+        if not self._storage_paused:
+            idle = gps_epoch(self.gps.snapshot(), self.clock()) - EXTREME_IDLE_SECONDS
+            self._flush_extremes(idle)
+        self._trim_tracked()
+
+    def _trim_tracked(self):
+        """Retire bounded groups regardless of age; failed handoffs keep every accepted visit."""
         limit = min(MAX_TRACKED, MAX_TRACKED_EXTREMES) if self.extremes else MAX_TRACKED
-        # Persist before removal, with short lock holds between bounded batches. Storage failure retains the
-        # original visits and pauses new Wi-Fi/Bluetooth observations until a later retry succeeds.
-        while self.tracker.forget(limit, idle, before_remove=self._set_aside, batch=summary_rows.BATCH_ROWS):
-            pass
+        if self._storage_paused and time.monotonic() < self._storage_retry_at:
+            return
+        if (len(self.tracker.devices) <= limit and not self._storage_paused) or not self._saving.acquire(False):
+            return
+        try:
+            target = max(0, limit - limit // 5)
+            while len(self.tracker.devices) > target:
+                # Checkpoints own _saving first. A new observation cannot change
+                # a selected visit until its endpoint and summary handoff finish.
+                with self._recording:
+                    if self.state != "running" or self._stop.is_set() or self._holding:
+                        return
+                    if self._summary_rows.error is not None:
+                        self._pause_storage("restart")
+                        return
+                    selected = self.tracker.oldest(min(MEMORY_BATCH, len(self.tracker.devices) - target))
+                    if not selected:
+                        return
+                    failures = self._write_failures
+                    with self._lock:
+                        self._holding = True
+                    try:
+                        for device, point in self.tracker.pending_extremes(selected):
+                            if not self._log(device.kind, _record(device), point[0], wigle.point_fix(point), point[3],
+                                             device=device, point=point):
+                                self._pause_storage()
+                                return
+                        if self._write_failures != failures:
+                            self._pause_storage()
+                            return
+                        removed = self.tracker.forget_selected(selected, before_remove=self._set_aside)
+                        if len(removed) != len(selected):
+                            self._pause_storage()
+                            return
+                    finally:
+                        with self._lock:
+                            self._holding = False
+                    if self.extremes:
+                        with self._lock:
+                            try:
+                                self._end_if_full()
+                            except OSError as exc:
+                                self._refused(exc)
+                                if len(self.tracker.devices) > target:
+                                    self._pause_storage()
+                                    return
+            if self._summary_rows.error is None:
+                self._resume_summary_storage()
+        finally:
+            self._saving.release()
+
+    def _pause_storage(self, reason="failed"):
+        if self._summary_rows.error is not None:
+            reason = "restart"
+        previous = self._storage_pressure
+        self._storage_pressure = dict(previous, paused=True, reason=reason,
+                                      pauses=previous["pauses"] + int(not previous["paused"]))
+        self._storage_paused = True
+        self._storage_retry_at = time.monotonic() + STORAGE_RETRY_SECONDS
+        self.error = ("Wi-Fi/Bluetooth recording paused: summary recovery requires a restart." if reason == "restart"
+                      else "Wi-Fi/Bluetooth recording paused: storage is unavailable; retrying automatically.")
+
+    def _recording_admitted(self, kind, *, ignored=False):
+        if not self._storage_paused:
+            return True
+        if not ignored:
+            previous = self._storage_pressure
+            key = {WIFI: "skipped_wifi", BLE: "skipped_ble", BT: "skipped_bt"}[kind]
+            self._storage_pressure = dict(previous, **{key: previous[key] + 1, "skipped": previous["skipped"] + 1})
+        return False
+
+    def storage_pressure_status(self):
+        """An immutable-at-publication display snapshot; never waits behind disk I/O."""
+        return dict(self._storage_pressure)
 
     def _follow_adapters(self):
         if self._hotplug and hasattr(self.fleet, "refresh"):
@@ -993,7 +1077,7 @@ class Wardrive:
         except (OSError, ValueError) as exc:
             self.failed = self.failed or "Cannot write the mesh log: %s" % (getattr(exc, "strerror", None) or exc)
 
-    def _append(self, row, epoch, visit=None):
+    def _append(self, row, epoch, visit=None, accepted=None):
         with self._lock:
             if self.state != "running":
                 return False
@@ -1021,6 +1105,8 @@ class Wardrive:
                     if self._summary_rows.error is not None:
                         self._write_failed(self._summary_rows.error, "summary")
                 self.writer.write_row(row)
+                if accepted is not None:
+                    accepted()  # Under the writer lock, before rotation resets per-part ownership.
                 if not self.extremes:
                     self.rows += 1
                 elif not self._holding:
@@ -1103,31 +1189,41 @@ class Wardrive:
 
     def _ends_to(self, writer):
         """Before a part is finished, give it the exact strongest and weakest sightings it does not hold yet."""
-        for device, point in self.tracker.take_extremes():
+        for device, point in self.tracker.pending_extremes():
             row = wigle.WigleWriter.row(device.kind, _record(device), point[0], wigle.point_fix(point), point[3])
             if row is not None:
                 self._summary_rows.append(writer.path, writer.size, device.order)
                 writer.write_row(row)
+                self.tracker.record_saved(device, point)
 
-    def _log(self, kind, record, rssi, fix, epoch):
+    def _log(self, kind, record, rssi, fix, epoch, *, device=None, point=None, observation=False):
         row = wigle.WigleWriter.row(kind, record, rssi, fix, epoch)
-        return row is not None and self._append(row, epoch, record.get("visit"))
+        if row is None:
+            return False
+        accepted = None
+        if device is not None:
+            point = point if point is not None else self.tracker.point(rssi, epoch, fix)
+            accepted = lambda: self.tracker.record_saved(device, point, observation=observation)
+        return self._append(row, epoch, record.get("visit"), accepted=accepted)
 
     def _flush_extremes(self, idle_before=None):
-        """Give every exact extreme a row in the part where it is counted."""
-        with self._lock:
-            self._holding = True
-        try:
-            for device, point in self.tracker.take_extremes(idle_before):
-                self._log(device.kind, _record(device), point[0], wigle.point_fix(point), point[3])
-        finally:
+        """Give every accepted exact extreme a row in the part where it is counted."""
+        with self._recording:
             with self._lock:
-                self._holding = False
-                if self.extremes and self.state == "running":
-                    try:
-                        self._end_if_full()
-                    except OSError as exc:
-                        self._refused(exc)
+                self._holding = True
+            try:
+                for device, point in self.tracker.pending_extremes(idle_before=idle_before):
+                    if not self._log(device.kind, _record(device), point[0], wigle.point_fix(point), point[3],
+                                     device=device, point=point):
+                        break
+            finally:
+                with self._lock:
+                    self._holding = False
+                    if self.extremes and self.state == "running":
+                        try:
+                            self._end_if_full()
+                        except OSError as exc:
+                            self._refused(exc)
 
     def _position(self):
         """The fix, the time to stamp rows with, and the fix again only if it may be logged."""
@@ -1197,12 +1293,15 @@ class Wardrive:
         return when, found
 
     def _wifi_sink(self, networks, adapter):
+        watch = self.watch
+        if watch is not None:
+            watch.offer_wifi(networks)
         if self._storage_paused:
-            return
+            self._trim_tracked()
         _, now, fix = self._position()
         arrived = self.node_clock()
         min_rssi = self.cfg.get("min_rssi", -100)
-        for net in () if self.waiting and self.log_without_fix == "off" else networks:
+        for index, net in enumerate(() if self.waiting and self.log_without_fix == "off" else networks):
             try:
                 when, place = self._placed(net, now, fix)
                 early = self._before_fix(net, arrived)
@@ -1210,18 +1309,22 @@ class Wardrive:
                     self._wifi_seen(net, when, None if early else place, min_rssi)
             except Exception:
                 faults.note("Logging a Wi-Fi network")
-        watch = self.watch
-        if watch is not None:
-            watch.offer_wifi(networks)
+            if (index + 1) % MEMORY_BATCH == 0:
+                self._trim_tracked()
+        self._trim_tracked()
 
     def _wifi_seen(self, net, now, fix, min_rssi):
-        if self._storage_paused:
-            return
+        with self._recording:
+            return self._wifi_record(net, now, fix, min_rssi)
+
+    def _wifi_record(self, net, now, fix, min_rssi):
         if net["rssi"] < min_rssi or (self._bands and net["band"] not in self._bands):
             return
         if not net["ssid"] and not self.cfg.get("log_hidden", True):
             return
         ignored = str(net["bssid"]).upper() in self.ignore_macs or net["ssid"] in self.ignore_names
+        if not self._recording_admitted(WIFI, ignored=ignored):
+            return
         previous_name = ""
         if self.wifi_names is not None and not ignored:
             self.wifi_names.observe(net["bssid"], net["ssid"], now)
@@ -1230,10 +1333,11 @@ class Wardrive:
         device, _, reason = self.tracker.observe(
             WIFI, net["bssid"], net["rssi"], now, fix, name=net["ssid"], security=net["security"],
             capabilities=net["capabilities"], channel=net["channel"], frequency=net["frequency"],
-            band=net["band"], ignored=ignored, previous_name=previous_name, time_span=self.log_without_fix != "off")
+            band=net["band"], ignored=ignored, previous_name=previous_name, time_span=self.log_without_fix != "off",
+            defer_log=True)
         self._local_seen(device, net["rssi"], now, fix)
         if reason:
-            self._log(WIFI, _record(device), net["rssi"], fix, now)
+            self._log(WIFI, _record(device), net["rssi"], fix, now, device=device, observation=True)
         elif fix is None:
             self.skipped_no_fix += 1
 
@@ -1286,7 +1390,9 @@ class Wardrive:
         arrived = self.node_clock()
         include_random = self.cfg.get("ble_random", True)
         min_rssi = self.cfg.get("min_rssi", -100)
-        for item in seen:
+        if self._storage_paused:
+            self._trim_tracked()
+        for index, item in enumerate(seen):
             try:
                 when, place = self._placed(item, now, fix)
                 early = self._before_fix(item, arrived)
@@ -1294,9 +1400,11 @@ class Wardrive:
             except Exception:
                 faults.note("Logging a Bluetooth device")
 
+            if (index + 1) % MEMORY_BATCH == 0:
+                self._trim_tracked()
+        self._trim_tracked()
+
     def _ble_seen(self, item, last_rssi, now, fix, include_random, min_rssi, early):
-        if getattr(self, "_storage_paused", False):
-            return
         mac = item["address"]
         # Unchanged BlueZ cache entries are not receptions. Metadata may arrive
         # later without a signal-strength change and must still reach alerts.
@@ -1310,17 +1418,53 @@ class Wardrive:
             return
         if early:
             fix = None
+        with self._recording:
+            self._ble_record(item, mac, now, fix)
+
+    def _ble_record(self, item, mac, now, fix):
         kind = BT if item.get("classic") else BLE
         manufacturer = item.get("manufacturer") or {}
         name = (item.get("name") or "")[:248]
+        ignored = mac.upper() in self.ignore_macs or (name and name in self.ignore_names)
+        if not self._recording_admitted(kind, ignored=ignored):
+            return
         device, _, reason = self.tracker.observe(
             kind, mac, item["rssi"], now, fix, name=name, extra=min(manufacturer) if manufacturer else None,
             capabilities="Misc [BT]" if kind == BT else "Misc [LE]",
-            ignored=mac in self.ignore_macs or (name and name in self.ignore_names),
-            time_span=self.log_without_fix != "off")
+            ignored=ignored,
+            time_span=self.log_without_fix != "off", defer_log=True)
         self._local_seen(device, item["rssi"], now, fix)
         if reason:
-            self._log(kind, _record(device), item["rssi"], fix, now)
+            self._log(kind, _record(device), item["rssi"], fix, now, device=device, observation=True)
+
+    def _alert_counts(self, keys, *, finishing=False):
+        """Aggregate numeric facts once per session, including a disabled detector's pending writer."""
+        found, seen, waiting = {}, set(), False
+        for watch in [*self._watches, self.watch]:
+            if watch is None or id(watch) in seen:
+                continue
+            seen.add(id(watch))
+            getter = getattr(watch, "status", None)
+            status = getter() if callable(getter) else None
+            if not isinstance(status, dict):
+                continue
+            for key in keys:
+                value = status.get(key)
+                if type(value) is int and 0 <= value < 2 ** 63:
+                    found[key] = min(2 ** 63 - 1, found.get(key, 0) + value)
+            waiting = waiting or status.get("storage_finishing") is True
+        if finishing and (found or waiting):
+            found["storage_finishing"] = waiting
+        return found
+
+    def alert_storage_status(self):
+        return self._alert_counts(("storage_pending", "storage_bytes", "storage_accepted", "storage_written",
+                                   "storage_failed", "storage_discarded", "storage_errors", "storage_dropped"),
+                                  finishing=True)
+
+    def alert_detection_status(self):
+        return self._alert_counts(("sweep_pending_observations", "sweep_dropped", "sweep_observations_dropped",
+                                   "sweep_unknown_dropped"))
 
     def status(self, *, wait=True):
         fix = self.gps.snapshot() if self.state != "running" else self._position()[0]
@@ -1330,7 +1474,7 @@ class Wardrive:
         kept = self.tracker.kept if self.extremes and self.writer is not None else 0
         summary.update(state=self.state, rows=self.rows + self._finishing + kept, files=len(paths),
                        log_without_fix=self.log_without_fix, local_rows=self.local_rows,
-                       storage_paused=self._storage_paused,
+                       storage_paused=self._storage_paused, storage_pressure=self.storage_pressure_status(),
                        local_log=str(_summary_path(self._local_log)) if self._local_log and self._local_saved else "",
                        log=str(paths[0]) if paths else "", skipped_no_fix=self.skipped_no_fix,
                        elapsed=self.elapsed(), waiting_for_fix=self.waiting,
@@ -1341,6 +1485,7 @@ class Wardrive:
                        lora=self.mesh.status() if self.mesh is not None else None,
                        mesh_log=str(self.mesh_path) if self.mesh_path else "",
                        watch=self.watch.status() if self.watch is not None else None,
+                       alert_storage=self.alert_storage_status(), alert_detection=self.alert_detection_status(),
                        deep=self.deep.status() if self.deep is not None else None,
                        power=self._power_status(), channel_sharing=self.channel_sharing_status(),
                        adapters=self.radio_status(), ble_error=self.ble_error,
@@ -1371,7 +1516,11 @@ class Wardrive:
         return found + (self.nodes.adapters() if self.nodes is not None and self.fleet else [])
 
     def _resume_summary_storage(self):
+        previous = self._storage_pressure
+        self._storage_pressure = dict(previous, paused=False, reason="",
+                                      resumes=previous["resumes"] + int(previous["paused"]))
         self._storage_paused = False
+        self._storage_retry_at = 0.0
         if self.error.startswith("Wi-Fi/Bluetooth recording paused:"):
             self.error = ""
 
@@ -1379,7 +1528,6 @@ class Wardrive:
         """Summary lines of devices dropped from memory wait in a file until the wardrive ends."""
         devices, log = [d for d in devices if not d.ignored], self._local_log or self.log_path
         if not devices or log is None and self._aside is None:
-            self._resume_summary_storage()
             return True
         if self._aside is None:
             path = _summary_path(log)
@@ -1404,12 +1552,10 @@ class Wardrive:
                 _settle(self._aside.parent)
                 self._aside_durable = True
             self._aside_bytes = saved
-            self._resume_summary_storage()
             return True
         except OSError as exc:
             self._write_failed(exc, "summary")
-            self._storage_paused = True
-            self.error = "Wi-Fi/Bluetooth recording paused: summary storage is unavailable; retrying automatically."
+            self._pause_storage()
             return False
 
     def _write_summary(self, final=True):

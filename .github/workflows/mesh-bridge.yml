@@ -1,0 +1,49 @@
+name: Mesh bridge
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  bridge:
+    name: Simulated bridge and saved radio state
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned bridge test dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libusb-1.0-0 build-essential
+          python -m pip install --disable-pip-version-check \
+            'meshtastic==2.7.11' \
+            'openhop-core[hardware] @ https://github.com/openhop-dev/openhop_core/archive/7a38fb59ef4aea75b8d8532e21550a1e0ecb9a33.tar.gz'
+      - name: Require both upstream APIs before running optional suites
+        run: |
+          python - <<'PY'
+          from importlib.metadata import version
+          import meshtastic
+          from meshtastic.protobuf import config_pb2, deviceonly_pb2, localonly_pb2
+          from meshtastic.tcp_interface import TCPInterface
+          import openhop_core
+          from openhop_core.companion import CompanionBridge, CompanionFrameServer
+          from openhop_core.companion import constants
+
+          assert version('meshtastic') == '2.7.11'
+          assert version('openhop-core') == '1.1.4'
+          print('Pinned Meshtastic and OpenHop APIs loaded; bridge suites must run.')
+          PY
+      # The tests use simulated transports and loopback sockets. They never
+      # start Docker, launch meshtasticd, or open an attached USB radio.
+      - name: Test bridge protocols and persisted transmit settings
+        run: python -m unittest discover -s tools/mesh_bridge -p 'test_*.py' -v

@@ -76,3 +76,38 @@ current bounded scheduler. Its GPS-gap interpolation is superseded by optional
 local recording without coordinates. No guessed position is admitted to a
 WiGLE row by that workflow. See [PARITY.md](PARITY.md) for the complete reviewed
 feature inventory and remaining migration work.
+
+## 1.5.16 allocation review
+
+Official `main` was checked again at
+[`bafacc1bc3c89de818dbea4690d41476aff6fd69`](https://github.com/valleytechsolutions/Quartermaster/commit/bafacc1bc3c89de818dbea4690d41476aff6fd69).
+After normalizing line endings, Desktop's `work_plan.py`, `shared_scan.py`,
+`selected_scan.py`, `allocation.py`, `managed_scan.py`, `channel_priority.py`,
+`helper_client.py`, `nm_scan.py` and `scan_roles.py` match that official snapshot.
+The Desktop wrapper retains its four-scan execution budget, asynchronous cleanup,
+hotplug refresh and Power guard coordination.
+
+For eligible Linux managed USB adapters, each enabled frequency has one assigned
+owner after a handoff settles. Assignments respect each adapter's available bands;
+an empty share is idle, and unsupported channels remain visibly uncovered.
+Adding or removing adapters replans these shares. The regression suite also
+exercises repeated mixed-band hotplug from one to nine managed USB radios and
+back, checking exact coverage and disjoint settled shares after each change.
+
+This guarantee has specific boundaries:
+
+- Startup and handoffs deliberately expand replacement coverage before reducing
+  the previous owner's work. Temporary overlap during that transition preserves
+  coverage until fresh, matching completion receipts arrive.
+- Built-in NetworkManager radios keep their independent application scans and
+  internet connection. They are not included in the disjoint USB ownership claim.
+- Windows WLAN controls its scan channels; Desktop reports that backend as
+  independent and cannot promise the Linux frequency partition on Windows.
+- Deep scan and Direct scans retain their existing separate paths. Enable the
+  **Shared USB coverage** profile on Linux for the managed USB partition.
+- Generic ESP nodes are still independent in this Desktop integration. Their
+  presence does not silently remove channels from managed USB coverage.
+
+Simulated allocation and helper tests establish scheduling behavior, not physical
+RF coverage. Physical Linux multi-adapter hotplug and sustained reception still
+need hardware acceptance.

@@ -25,6 +25,9 @@ BINARY = "rtl_433"
 INSTALL_HINT = ("rtl_433 is not installed. Install it with: " + distro.install("rtl-433") if distro.package("rtl-433")
                 else "rtl_433 is not installed. This system has no package for it: build it from " + distro.RTL433_SOURCE)
 LIMIT = 2000                 # sensors remembered at once
+if os.name == "nt":
+    from .windows_tools import missing as missing_tool
+    INSTALL_HINT = missing_tool("rtl_433")
 PLACE_STEP_M = 150.0         # a new place for a sensor once you have moved this far
 PLACES = 64                  # places kept per sensor
 LOG_EVERY = 20.0             # seconds between log lines of one sensor whose readings do not change
@@ -404,7 +407,7 @@ class Listener:
             self.state, self.error = "missing", INSTALL_HINT
             return False
         args = command(self.index, self.plan, binary, self.ppm, self.bias)
-        stdbuf = self.which("stdbuf")
+        stdbuf = None if os.name == "nt" and str(binary).lower().endswith(".exe") else self.which("stdbuf")
         if stdbuf:
             args = [stdbuf, "-oL"] + args      # a line at a time, so each sensor shows as it is heard
         try:

@@ -23,6 +23,7 @@ import re
 import select
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -712,25 +713,50 @@ class System:
         return NodeSocket(vif, pager_address(bytes.fromhex(self.mac(vif).replace(":", ""))))
 
     def usb_device(self, port):
-        """(vendor:product, bus number, device number, has a network interface) of a USB device, or None."""
+        """A coherent USB attachment snapshot, including its sysfs identity, or None."""
         node = os.path.join(self.sys_usb, port)
-        usb_id = "%s:%s" % (_read(os.path.join(node, "idVendor")).lower(),
-                            _read(os.path.join(node, "idProduct")).lower())
-        bus, dev = _read(os.path.join(node, "busnum")), _read(os.path.join(node, "devnum"))
-        if not bus.isdigit() or not dev.isdigit():
-            return None
         try:
+            before = os.stat(node)
+            usb_id = "%s:%s" % (_read(os.path.join(node, "idVendor")).lower(),
+                                _read(os.path.join(node, "idProduct")).lower())
+            bus, dev = _read(os.path.join(node, "busnum")), _read(os.path.join(node, "devnum"))
+            if not bus.isdigit() or not dev.isdigit():
+                return None
             parts = [p for p in os.listdir(node) if p.startswith(port + ":")]
+            working = any(os.path.isdir(os.path.join(node, p, sub)) and os.listdir(os.path.join(node, p, sub))
+                          for p in parts for sub in ("net", "ieee80211"))
+            after = os.stat(node)
         except OSError:
             return None
-        working = any(os.path.isdir(os.path.join(node, p, sub)) and os.listdir(os.path.join(node, p, sub))
-                      for p in parts for sub in ("net", "ieee80211"))
-        return usb_id, int(bus), int(dev), working
+        identity = (before.st_dev, before.st_ino)
+        if identity != (after.st_dev, after.st_ino):
+            return None
+        return usb_id, int(bus), int(dev), working, identity
 
-    def usb_reset(self, bus, dev):
-        """USBDEVFS_RESET on the device's own node, which the udev rule lets this helper's group write."""
-        fd = os.open(os.path.join(self.dev_usb, "%03d" % bus, "%03d" % dev), os.O_WRONLY | os.O_CLOEXEC)
+    def usb_reset(self, port, expected):
+        """Recheck the attachment and idle state on the opened USB node before reset.
+
+        The descriptor check pins the operation to the opened device; a replug,
+        newly created network interface or unavailable identity refuses recovery.
+        Kernel state can still change after this last userspace check.
+        """
+        if self.usb_device(port) != expected or expected[3]:
+            raise Refused("USB reset target changed or is working")
+        usb_id, bus, dev, _, _ = expected
+        fd = os.open(os.path.join(self.dev_usb, "%03d" % bus, "%03d" % dev),
+                     os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW)
         try:
+            if not stat.S_ISCHR(os.fstat(fd).st_mode):
+                raise Refused("USB reset device node unavailable")
+            descriptor = os.read(fd, 18)
+            if len(descriptor) != 18 or descriptor[:2] != b"\x12\x01":
+                raise Refused("USB reset device descriptor unavailable")
+            # usbfs read(), unlike a raw USB transfer, exposes these fields in
+            # native CPU order (usbdev_read converts them with le16_to_cpus).
+            actual = "%04x:%04x" % (int.from_bytes(descriptor[8:10], sys.byteorder),
+                                      int.from_bytes(descriptor[10:12], sys.byteorder))
+            if actual != usb_id or self.usb_device(port) != expected:
+                raise Refused("USB reset target changed or is working")
             fcntl.ioctl(fd, USBDEVFS_RESET, 0)
         finally:
             os.close(fd)
@@ -1529,7 +1555,7 @@ class Session:
         found = self.system.usb_device(port)
         if found is None:
             raise Refused("no USB device there")
-        usb_id, bus, dev, working = found
+        usb_id, _, _, working, _ = found
         if usb_id not in RESET_IDS:
             raise Refused("not a known Wi-Fi adapter")
         if working:
@@ -1540,7 +1566,7 @@ class Session:
             if done and now - done[-1] < RESET_GAP or len(done) >= RESET_MAX:
                 raise Refused("reset again later")
             self.helper.resets[port] = done + [now]
-        self.system.usb_reset(bus, dev)
+        self.system.usb_reset(port, found)
         return {}
 
     def do_monitor_stop(self, vif):

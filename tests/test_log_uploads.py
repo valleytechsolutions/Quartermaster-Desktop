@@ -220,7 +220,8 @@ def test_logs_page_tap_upload_and_upload_all(app, tmp_path, keyfile):
         assert {n for n, _ in sites.sent} == {name}
         assert page.rows.index(row, 4).data() == "✓ sent"
         assert not page._asks
-        assert any("Uploaded to WiGLE, WDGWars and Wardrift" in lab.property("plain") for lab, _ in w.toasts)
+        assert sites.sent == [(name, "wigle")]
+        assert any("Uploaded to WiGLE" in lab.property("plain") for lab, _ in w.toasts)
         # Tapping a site that has it sends nothing more.
         page._clicked(row, 4)
         assert not ctl.uploader.asked()

@@ -10,6 +10,26 @@ permissions:
   contents: read
 
 jobs:
+  macos-mesh-client:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      QT_QPA_PLATFORM: offscreen
+      QMDESK_OFFLINE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install client test dependencies
+        run: python -m pip install -r requirements.txt pytest
+      # Synthetic serial transports and loopback TCP only; no RF or attached USB radios.
+      - name: Check mesh client controls and platform discovery
+        run: >-
+          python -m pytest -q tests/test_lora_messaging.py tests/test_mesh_hosts.py
+          tests/test_lora_platform_support.py tests/test_lora_send_controls.py
+          tests/test_lora_delivery_controls_qa.py
+
   gui-stability:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04

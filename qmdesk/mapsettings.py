@@ -13,12 +13,12 @@ from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLineEdit, Q
 from . import maplibre, offline, theme, tilemap
 from .widgets import button, card, fmt_size, label, stack
 
-SOURCES = (("auto", "Offline files first, then online"), ("offline", "Offline files only"),
+SOURCES = (("auto", "Offline files first, then online"), ("offline", "Offline files and cache only"),
            ("online", "Online only"))
 AREAS = ((5, "Around me, 5 km"), (10, "Around me, 10 km"), (25, "Around me, 25 km"), (50, "Around me, 50 km"),
          ("view", "What the Wardrive map shows"))
 ENGINES = (("builtin", "Built in: lightest, best on small computers"),
-           ("maplibre", "MapLibre: the engine the WDGWars site uses"))
+           ("maplibre", "MapLibre + OpenFreeMap"))
 DETAIL = ((15, "Streets and buildings"), (14, "Streets only, smaller file"))
 BYTES_PER_TILE = 9000    # a rough average for a mix of town and country
 MAX_TILES = 90000
@@ -55,9 +55,9 @@ class MapsCard(QWidget):
         g.addWidget(label("OFFLINE MAPS", "section", 9.5), 0, 0, 1, 3)
 
         g.addWidget(label("Map source", None, 10.5, QFont.Weight.DemiBold), 1, 0)
-        g.addWidget(label("Online, the map comes from OpenFreeMap (the same OpenStreetMap data the WDGWars map "
-                          "shows), drawn here in the theme's colours, and every place shown is kept on this "
-                          "computer for use with no signal. Offline files only never uses the network.",
+        g.addWidget(label("OpenFreeMap supplies the online OpenStreetMap map. Viewed vector tiles are cached "
+                          "on this computer, up to 600 MB; older cached tiles can be removed. Download an "
+                          "area below to keep a saved region. Offline files and cache only makes no new map requests.",
                           "help", 9, wrap=True), 1, 1)
         self.source = combo(SOURCES)
         mode = ctl.prefs.get("map_source") or "auto"
@@ -67,7 +67,8 @@ class MapsCard(QWidget):
 
         g.addWidget(label("Download maps", None, 10.5, QFont.Weight.DemiBold), 2, 0)
         g.addWidget(label("Saves the streets of an area from OpenStreetMap so the maps work with no connection. "
-                          "Only that area is fetched, from the free Protomaps builds, and kept as one file.",
+                          "Only that area is fetched, from the free Protomaps builds, and kept as one file "
+                          "across restarts, separate from the browsing cache.",
                           "help", 9, wrap=True), 2, 1)
         form = QHBoxLayout()
         self.form = form
@@ -102,7 +103,7 @@ class MapsCard(QWidget):
         holder.setLayout(row)
         g.addWidget(holder, 4, 1, 1, 2)
 
-        g.addWidget(label("On this computer", None, 10.5, QFont.Weight.DemiBold), 5, 0)
+        g.addWidget(label("Saved regions", None, 10.5, QFont.Weight.DemiBold), 5, 0)
         self.files = QListWidget()
         self.files.setMaximumHeight(130)
         g.addWidget(self.files, 5, 1)
@@ -115,9 +116,9 @@ class MapsCard(QWidget):
         g.addWidget(holder, 6, 1, 1, 2)
 
         g.addWidget(label("Map engine", None, 10.5, QFont.Weight.DemiBold), 7, 0)
-        g.addWidget(label("What draws the streets. The built-in engine needs nothing more. MapLibre is the engine "
-                          "of the WDGWars website: smooth on a laptop with a graphics chip, and an extra download "
-                          "of about 150 MB the first time. Both use the same offline maps, the same cached "
+        g.addWidget(label("What draws the streets. The built-in engine needs nothing more. MapLibre with "
+                          "OpenFreeMap uses WebGL and Qt's web engine, included in supported Windows packages "
+                          "or installed separately when running from source. Both use the same offline maps, the same cached "
                           "WDGWars territory and the same pins.", "help", 9, wrap=True), 7, 1)
         self.engine = combo(ENGINES)
         chosen = ctl.prefs.get("map_engine") or "builtin"
@@ -140,7 +141,6 @@ class MapsCard(QWidget):
         self._installer = None
         self._engine_state()
         self._listed = None
-        tilemap.set_source(mode)
 
     def fit(self, narrow):
         """A narrow screen puts the name, area, detail and Download under each other."""
@@ -230,7 +230,7 @@ class MapsCard(QWidget):
             item.setForeground(QColor(theme.RED))
             self.files.addItem(item)
         if not files and not lib.errors:
-            self.files.addItem("No map files yet. Download an area above, or add a .mbtiles or .pmtiles file.")
+            self.files.addItem("No saved regions yet. Download an area above, or add a .mbtiles or .pmtiles file. Browsed tiles use a separate cache.")
 
     def _changed_files(self):
         lib = self._library()

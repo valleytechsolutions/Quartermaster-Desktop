@@ -18,6 +18,12 @@ without an embedded browser engine. The optional MapLibre map backend uses QtWeb
 ```
 
 See [Windows setup and packaging](Install.md#run-or-build-from-source-on-windows) for the PowerShell commands.
+The supported Windows packaging environment is Python 3.12 with
+`python -m pip install -r requirements-windows-build.txt`. It pins matching
+QtWebEngine dependencies and packages their notices. The ordinary source install
+keeps QtWebEngine optional. The Windows build runs `--check-maplibre` against the
+finished executable: an isolated local map verifies rendered pixels without
+network, accounts or radios. `--out FILE` writes its JSON result.
 
 ## Tests
 
@@ -33,6 +39,30 @@ For longer checks, run `python tools/scan-soak.py --minutes 60 --report scan-soa
 USB allocation and worker cleanup. The second repeatedly disposes popups, summaries and rotation helpers
 while a background worker allocates objects and a map repaints. Both record memory samples; neither uses
 physical radios or proves an overnight drive.
+
+`python tools/device-history-soak.py --devices 10000 --logs 6 --cycles 20 --report history-soak.json`
+builds a temporary synthetic archive and exercises indexing, queries and page
+lifetimes. `--backend-only` skips the UI portion. The report is measurement
+evidence for that environment, not a performance guarantee for every archive.
+
+The optional Linux MeshStick bridge has a separate CPU-only test suite:
+
+```sh
+python3 -m unittest discover -s tools/mesh_bridge -p 'test_*.py' -v
+```
+
+Core tests use fake radio and Docker responses. To include the real upstream
+loopback companion/protobuf APIs, install `libusb-1.0-0` and `build-essential`
+on a Debian-family test host, then use a disposable virtual environment:
+
+```sh
+python -m pip install 'meshtastic==2.7.11' 'openhop-core[hardware] @ https://github.com/openhop-dev/openhop_core/archive/7a38fb59ef4aea75b8d8532e21550a1e0ecb9a33.tar.gz'
+python -m unittest discover -s tools/mesh_bridge -p 'test_*.py' -v
+```
+
+Without those optional packages some bridge cases skip. The dedicated bridge CI
+job verifies the installed packages before discovery so those skips cannot stand
+in for full bridge regression coverage. These tests never establish over-the-air delivery.
 
 `qtgc.install()` belongs immediately after QApplication creation, before workers start. Python cyclic
 collection then runs from a GUI timer, preventing allocating background workers from disposing unreachable
@@ -70,6 +100,8 @@ anything itself. Initialize the wiki Home page in GitHub before its first clone 
 ## A newer engine
 
 Recording, Bluetooth, upload receipts and worker lifetimes include selective 1.5.15 ports.
+Desktop 0.2.67 adds selected 1.5.16 receiver and stability changes;
+see [the integration inventory](Local-Preview.md) for its scope and validation limits.
 Read [the Desktop integration inventory](../engine/PARITY.md) for owning modules, regression coverage and
 platform boundaries. Managed scanning also includes the earlier 1.5.14 integration. Read
 [the scanning provenance and integration notes](../engine/SCANNING_UPSTREAM.md) before

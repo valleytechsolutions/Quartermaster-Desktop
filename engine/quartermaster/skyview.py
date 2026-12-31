@@ -466,26 +466,43 @@ class Viewer:
         self._recovered = False
 
     def start(self):
+        if self.proc is not None and self.proc.poll() is None and self._stop.is_set():
+            raise RuntimeError("The previous aircraft decoder is still stopping")
+        if self._thread is not None and self._thread.is_alive() and self._stop.is_set():
+            raise RuntimeError("The previous aircraft viewer is still stopping")
+        if self._thread is not None and self._thread.ident is not None and not self._thread.is_alive():
+            self._thread = None
         self._stop.clear()
         if self.threads and self._thread is None:
             self._thread = threading.Thread(target=self._run, daemon=True, name="aircraft-viewer")
-            self._thread.start()
+            try:
+                self._thread.start()
+            except (RuntimeError, OSError):
+                self._stop.set()
+                if self._thread.ident is None:
+                    self._thread = None
+                raise
 
     def _run(self):
-        while not self._stop.is_set():
-            try:
-                self.step()
-            except Exception:
-                faults.note("Aircraft viewer")
-            self._stop.wait(STEP_SECONDS)
+        try:
+            while not self._stop.is_set():
+                try:
+                    self.step()
+                except Exception:
+                    faults.note("Aircraft viewer")
+                self._stop.wait(STEP_SECONDS)
+        finally:
+            self._end()
 
     def stop(self):
         """Close the session: the capture is finished, the wardrive's receiver let go, our own rtl_adsb ended.
         Returns the name of the capture saved, or ""."""
         self._stop.set()
-        thread, self._thread = self._thread, None
-        if thread is not None:
+        thread = self._thread
+        if thread is not None and thread.ident is not None:
             thread.join(STEP_SECONDS + adsb.STOP_WAIT + 5)
+        if thread is None or not thread.is_alive():
+            self._thread = None
         self._detach()
         self._end()
         try:
@@ -569,19 +586,33 @@ class Viewer:
             self.state, self._failed_at = adsb.FAILED, self.mono()
 
     def _listen(self, binary):
+        if self._stop.is_set():
+            return
         out = adsb._own_dir(self.out or adsb.run_dir())
         said = out / "rtl_adsb-viewer.log"
         count = self.cpus() or 1
         prefix = adsb.calm(count - 1 if count >= 4 else None, self.tools)
+        argv = adsb.rtl_command(binary, prefix)
+        if self._stop.is_set():
+            return
         with open(said, "wb") as log:
-            proc = self.launcher(adsb.rtl_command(binary, prefix), stdin=subprocess.DEVNULL,
+            proc = self.launcher(argv, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=log, cwd=str(out), close_fds=True,
-                                 start_new_session=True)
+                                 start_new_session=True,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         with adsb._children_lock:
             adsb._children.add(proc)
-        listener = threading.Thread(target=self._hear, args=(proc.stdout,), daemon=True, name="rtl_adsb-viewer")
-        self.proc, self._listener, self._said, self.state = proc, listener, said, adsb.RUNNING
-        listener.start()
+        self.proc, self._said, self.state = proc, said, adsb.RUNNING
+        if self._stop.is_set():
+            self._end()
+            return
+        try:
+            listener = threading.Thread(target=self._hear, args=(proc.stdout,), daemon=True, name="rtl_adsb-viewer")
+            self._listener = listener
+            listener.start()
+        except (RuntimeError, OSError) as exc:
+            self._end()
+            raise OSError("The aircraft viewer reader could not start") from exc
 
     def _hear(self, stream):
         try:
@@ -592,18 +623,21 @@ class Viewer:
             faults.note("Aircraft viewer")
 
     def _end(self):
-        proc, self.proc = self.proc, None
+        proc = self.proc
+        if proc is not None and adsb.end(proc, self.kill) is False:
+            self.state = adsb.FAILED
+            return False
+        self.proc = None
         listener, self._listener = self._listener, None
-        if proc is not None:
-            adsb.end(proc, self.kill)
-        if listener is not None:
+        if listener is not None and getattr(listener, "ident", True) is not None:
             listener.join(adsb.STOP_WAIT)
-            stream = getattr(proc, "stdout", None)
-            if stream is not None and not listener.is_alive():
-                try:
-                    stream.close()
-                except OSError:
-                    pass
+        stream = getattr(proc, "stdout", None)
+        if stream is not None and (listener is None or not listener.is_alive()):
+            try:
+                stream.close()
+            except OSError:
+                pass
+        return True
 
     def _drain(self):
         """Decode what was heard since the last look, and write it to the capture when one runs."""
@@ -700,6 +734,10 @@ class Viewer:
             return
         self._feed_now = data["now"]
         written = mono - max(0.0, clock - data["now"])
+        self._consume_feed(data, written)
+
+    def _consume_feed(self, data, written):
+        """Consume a decoded feed, including a shared USB receiver snapshot."""
         for report in data["aircraft"]:
             code = report.get("hex") if isinstance(report, dict) else None
             if not isinstance(code, str) or not _HEX.fullmatch(code.lower()):

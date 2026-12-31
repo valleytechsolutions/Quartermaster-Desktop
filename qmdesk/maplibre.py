@@ -31,6 +31,9 @@ ASSETS = Path(__file__).resolve().parent / "assets" / "maplibre"
 FONTS_URL = "https://tiles.openfreemap.org/fonts/%s/%s.pbf"
 FONTS = ("Noto Sans Regular", "Noto Sans Bold")
 FIRST_RANGES = ("0-255", "256-511", "512-767", "768-1023", "8192-8447")   # Latin, Greek, Cyrillic, punctuation
+FONT_CACHE_BYTES = 64 * 1024 * 1024
+FONT_RANGE_BYTES = 4 * 1024 * 1024
+_font_cache_lock = threading.Lock()
 CREDIT = "OpenMapTiles · OpenFreeMap · MapLibre"
 READY_S = 20                  # a page that has not drawn by then falls back to the built-in engine
 RETRY_EVERY_MS = 30000        # tiles that could not be fetched are asked for again once the internet is back
@@ -52,8 +55,8 @@ def available():
 
 
 def install_unavailable():
-    if getattr(sys, "frozen", False):
-        return "The portable build uses the built-in map engine. MapLibre can be added when running from source."
+    if getattr(sys, "frozen", False) and not available():
+        return "This package does not include MapLibre's Qt web engine. Use a package with MapLibre support or the built-in engine."
     return ""
 
 
@@ -257,9 +260,12 @@ class Server:
 
     def online_tile(self, z, x, y):
         """The tile's bytes; b"" for none here (offline only); None when it could not be fetched."""
-        if self.mode() == "offline" or self.online is None:
+        if self.online is None:
             return b""
-        data = self.online.fetch_now(z, x, y)
+        offline_only = self.mode() == "offline"
+        data = self.online.fetch_now(z, x, y, network=not offline_only)
+        if data is None and offline_only:
+            return b""
         if data is None:
             self.failed += 1
         return data
@@ -269,7 +275,10 @@ class Server:
             return None
         path = self.fonts / stack / ("%s.pbf" % rng)
         try:
-            return path.read_bytes()
+            with path.open("rb") as stream:
+                cached = stream.read(FONT_RANGE_BYTES + 1)
+            if cached and len(cached) <= FONT_RANGE_BYTES:
+                return cached
         except OSError:
             pass
         if self.mode() == "offline" or (self.online is None and self._fetch is None):
@@ -279,19 +288,51 @@ class Server:
             if fetch is None:
                 from .onlinemap import _get as fetch
             data = fetch(FONTS_URL % (quote(stack), rng))
+            if not data or len(data) > FONT_RANGE_BYTES:
+                return None
         except Exception:
             return None
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            part = path.with_suffix(".part%d" % threading.get_ident())
-            part.write_bytes(data)
-            os.replace(part, path)
+            with _font_cache_lock:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                part = path.with_suffix(".part%d" % threading.get_ident())
+                try:
+                    part.write_bytes(data)
+                    os.replace(part, path)
+                finally:
+                    part.unlink(missing_ok=True)
+                self._trim_fonts()
         except OSError:
             pass
         return data
 
+    def _trim_fonts(self):
+        """Called under the font-cache lock, only on background/server threads."""
+        files = []
+        for directory, _dirs, names in os.walk(self.fonts):
+            for name in names:
+                if not name.endswith(".pbf"):
+                    continue
+                path = Path(directory) / name
+                try:
+                    stat = path.stat()
+                    files.append((stat.st_mtime_ns, stat.st_size, path))
+                except OSError:
+                    pass
+        total = sum(size for _stamp, size, _path in files)
+        for _stamp, size, path in sorted(files):
+            if total <= FONT_CACHE_BYTES:
+                break
+            try:
+                path.unlink()
+                total -= size
+            except OSError:
+                pass
+
     def prefetch_fonts(self):
         """The fonts most labels need, so labels show offline from the first drive."""
+        with _font_cache_lock:
+            self._trim_fonts()
         for stack in FONTS:
             for rng in FIRST_RANGES:
                 self.font(stack, rng)

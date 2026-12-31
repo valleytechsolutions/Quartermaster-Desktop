@@ -768,7 +768,15 @@ class WardrivePage(Page):
             popups.run(box)
             if box.clickedButton() is not delete:
                 return
-        self.ctl.stop_wardrive(save=False)
+        from .devicehistory import DiscardError
+        try:
+            self.ctl.stop_wardrive(save=False)
+        except DiscardError as exc:
+            win = self.window()
+            if hasattr(win, "toast"):
+                win.toast(str(exc), theme.RED, 8)
+            self.refresh()
+            return
         win = self.window()
         if hasattr(win, "toast"):
             win.toast("Drive stopped. Nothing was saved.", theme.AMBER)
@@ -1112,15 +1120,33 @@ class WardrivePage(Page):
         self.radio_line.show()
 
     def _recording_state(self, st, running):
+        pressure = st.get("storage_pressure") or {}
+        storage = st.get("alert_storage") or {}
+        detection = st.get("alert_detection") or {}
+        notices = []
         if running and st.get("storage_paused"):
-            text = "Recording paused: storage could not save earlier observations. Free space or restore access; recording retries automatically."
+            if pressure.get("reason") == "restart":
+                notices.append("Recording paused: summary recovery requires a restart. Stop recording and review recovery files in Logs.")
+            else:
+                notices.append("Recording paused: storage could not save earlier observations. Free space or restore access; recording retries automatically.")
         elif st.get("failed"):
-            text = "Recording warning: some data could not be saved. Review the recording and recovery files in Logs."
-        else:
-            text = ""
-        self.recording_notice.setText(text)
-        self.recording_notice.setToolTip(st.get("failed") or st.get("error") or "")
-        self.recording_notice.setVisible(bool(text))
+            notices.append("Recording warning: some data could not be saved. Review the recording and recovery files in Logs.")
+        if pressure.get("skipped", 0):
+            notices.append("%s Wi-Fi/Bluetooth observations omitted during storage pauses." % format(pressure["skipped"], ","))
+        if detection.get("sweep_dropped", 0):
+            notices.append("%s grouped Wi-Fi alert checks skipped under load." % format(detection["sweep_dropped"], ","))
+        if storage.get("storage_errors", 0):
+            notices.append("Alert log warning: review saved alerts for dropped records or synchronization errors.")
+        if storage.get("storage_finishing"):
+            pending = storage.get("storage_pending", 0)
+            notices.append("Saving %s alert records." % format(pending, ",") if pending else "Finishing alert log synchronization.")
+        self.recording_notice.setText(" ".join(notices))
+        detail = st.get("failed") or st.get("error") or ""
+        if storage.get("storage_dropped", 0) or storage.get("storage_failed", 0):
+            detail += ("\n" if detail else "") + "Alert records dropped: %d; write failures: %d." % (
+                storage.get("storage_dropped", 0), storage.get("storage_failed", 0))
+        self.recording_notice.setToolTip(detail)
+        self.recording_notice.setVisible(bool(notices))
 
     # The other radios on the map
     def _feed_menu(self, kind):

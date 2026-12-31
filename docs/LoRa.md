@@ -22,6 +22,8 @@ the Wardrive map too, with a LoRa bar of what is heard (see [Wardrive](Wardrive.
   MeshStick**, the **MeshToad**, the **Glytch Mesh Mod**, the RAK19714, FrameTastic and PiggyStick. See below.
 - **meshtasticd** anywhere on your network (a Raspberry Pi with a LoRa hat, a Pineapple Pager with its Mesh Mod at
   `172.16.52.1`): add it on the **Radio** tab.
+- **MeshCore companion TCP** hosts: add `meshcore://host:port` on the **Radio** tab. This requires a companion
+  frame server, such as openHop's companion service; raw modem and web API endpoints use different protocols.
 
 A new USB serial port is left to the GPS and to Quartermaster Nodes for a few seconds first. After that, if it is
 free, Quartermaster asks whether a Meshtastic node or a MeshCore radio is there. A port where a GPS, a Quartermaster
@@ -30,10 +32,26 @@ The radio shows on **Hardware** too, and a note pops up when it is plugged in or
 
 ### USB LoRa sticks (MeshStick, MeshToad, Glytch Mesh Mod)
 
+USB serial companions use COM ports on Windows, USB tty devices on Linux and
+callout (`/dev/cu.*`) devices on macOS. The same message controls work through
+serial or an explicitly configured companion TCP host. See the
+[platform connection routes](meshstick.md#desktop-connection-routes) for host
+requirements and the separate macOS validation boundary.
+
+On Windows, the Radio tab detects the USB-SPI bridge and explains its host requirement, including Code 28 when
+there is no native driver. It provides a bridge guide instead of running the Linux installer. Use meshtasticd
+in WSL 2 with USBIP passthrough or on another host. See [USB LoRa sticks and companion setup](meshstick.md)
+for the connection formats, MeshCore boundary and validation limits.
+
 These sticks have no firmware of their own: the stick is a radio chip (an SX1262) behind a USB-to-SPI bridge.
-Meshtastic's Linux service, **meshtasticd**, runs the radio, and Quartermaster talks to meshtasticd on its API port
+Meshtastic's host service, **meshtasticd**, runs the radio, and Quartermaster talks to meshtasticd on its API port
 (TCP 4403), just as it talks to a Meshtastic node over USB. Everything else (the map, the logs, messages, presets)
 works the same.
+
+On macOS, use the Radio tab's **macOS host guide** for MeshtasticD's native
+Homebrew USB-radio package. This is an information-only guide; it does not run
+the Linux setup helper. Configure the host, then connect to its companion API.
+The installation steps below apply to Linux.
 
 When such a stick is plugged in, a note pops up and the **Radio** tab shows it. If meshtasticd is not running,
 press **Set up meshtasticd**. It asks for your password, then:
@@ -129,8 +147,8 @@ MeshCore (less your name on a channel). Each message you send says what became o
 | ✓ Passed on by the mesh | a node passed your direct message on; waiting for it to arrive |
 | ✓✓ Heard by the mesh | another node repeated your channel message |
 | ✓✓ Delivered | the node you messaged acknowledged it |
-| No reply yet | no acknowledgement in time; it may be out of reach |
-| ✗ Not sent | with why: no route, duty cycle limit, the radio's queue was full, and so on |
+| Delivery unconfirmed | no acknowledgement in time, or the serial/TCP connection closed before confirmation; the message may have arrived |
+| ✗ Failed | the operation failed, with its reported reason; an error can arrive after transmission |
 
 Messages that arrive while you are on another page pop up as a note, and the tab shows how many are new. Your
 conversations are kept in `~/.config/quartermaster-desktop/lora-messages.json`, readable by you only, and are

@@ -1,0 +1,6 @@
+-r requirements.txt
+# The portable build includes the optional MapLibre renderer. Addons pins its
+# own Essentials/shiboken dependencies to the same version. Update the bundled
+# source notices when changing the supported packaging Qt baseline.
+PySide6-Addons==6.8.3
+pyinstaller>=6.15,<7

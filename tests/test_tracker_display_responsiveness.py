@@ -32,7 +32,6 @@ def test_real_spill_keeps_controller_reads_and_visible_rows_responsive(controlle
     app = QApplication.instance() or QApplication([])
     ctl = controller
     monkeypatch.setattr(engine.Wardrive, "_housekeeping", lambda self: None)
-    monkeypatch.setattr(engine, "MAX_TRACKED", 10)
     clock = [float(NOW)]
     ctl.gps = SimpleNamespace(snapshot=lambda: {"valid": True, "latitude": 35.0, "longitude": -110.0,
                                               "accuracy": 5.0, "age_seconds": 0})
@@ -49,6 +48,7 @@ def test_real_spill_keeps_controller_reads_and_visible_rows_responsive(controlle
     ctl.tick()
     heat, points = list(ctl.heat), list(ctl.points)
     assert before["total"] == model.rowCount() == 40 and heat and hunted
+    monkeypatch.setattr(engine, "MAX_TRACKED", 10)
     clock[0] += 600
 
     entered, release, exact_done = threading.Event(), threading.Event(), threading.Event()

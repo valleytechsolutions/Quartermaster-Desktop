@@ -2,7 +2,9 @@
 
 ![Offline maps in Settings](screenshots/settings.png)
 
-Download the streets of an area once, and every map in the app works with no connection.
+Download an area to keep its streets as a saved map region across restarts. Browsing
+a map also caches recently viewed tiles, but that cache is limited and does not
+guarantee coverage of a whole area or every zoom level.
 
 ## Download an area
 
@@ -12,31 +14,52 @@ Download the streets of an area once, and every map in the app works with no con
    start.
 3. Press **Download**. A progress bar shows how far it is; **Cancel** stops it.
 
-A 10 km area of a town is usually a few tens of megabytes. The file appears under **On this computer**.
+A completed download appears under **Saved regions**. Wait for **Saved …** before
+closing the app. A failed, incomplete or canceled download is not listed as a saved
+region and does not replace an existing saved file. Restart the app and select
+**Offline files and cache only** to check coverage without fetching missing tiles.
+The selected area controls coverage; detail beyond its maximum zoom is enlarged
+from saved tiles rather than fetched again.
+Refreshing a region with the same name waits for active local tile reads before
+replacing the file. Both renderers reload the new region's coverage and detail;
+the previous region remains usable if publication fails.
 
 ## Where the maps come from
 
-The app cuts your area out of the free OpenStreetMap builds that [Protomaps](https://protomaps.com) publishes. Only
-the tiles of your area are fetched, and the result is one `.mbtiles` file in
-`~/.local/share/quartermaster-desktop/maps`. The map is then drawn by the app itself, in a dark style made for it,
-with street and place names, and stays sharp at every zoom.
+The app extracts your area from the OpenStreetMap basemap builds published by
+[Protomaps](https://docs.protomaps.com/basemaps/downloads), using the archive's byte
+ranges. This is separate from the public OpenStreetMap raster tile server. The
+result is one `.mbtiles` file. **Open folder** opens the actual maps directory:
+
+- Windows: `%LOCALAPPDATA%\Quartermaster Desktop\maps`
+- Linux: `$XDG_DATA_HOME/quartermaster-desktop/maps`, or
+  `~/.local/share/quartermaster-desktop/maps` when that variable is unset.
+
+Saved region files are not removed by browsing-cache trimming. They remain until
+you delete or replace them. Back up these files separately when moving computers.
 
 ## Map source
 
 | Choice | |
 | --- | --- |
 | Offline files first, then online | The default. Uses your files where they cover, and the online map elsewhere. |
-| Offline files only | Never uses the network for maps. Places with no file use the online map tiles seen before. |
-| Online only | Always the online map. |
+| Offline files and cache only | Reads saved region files and previously cached tiles. Does not request missing or stale map tiles. |
+| Online only | Uses the online source and its disk cache; skips saved region files. |
 
 ## The online map
 
-Online, the map comes from [OpenFreeMap](https://openfreemap.org): OpenStreetMap data in the OpenMapTiles layout, the
-same data the WDGWars website shows. It is free, needs no key and sets no limit. The app fetches only the tiles on
-screen, in the background (the map shows a coarser tile until the sharp one arrives), draws them in the theme's
-colours like your offline files, and keeps every one in `~/.cache/quartermaster-desktop/vector` (up to 600 MB, the
-oldest go first). So any place the map has shown once works with no signal. Where a vector tile cannot be fetched,
-OpenStreetMap picture tiles seen before stand in.
+Online vector maps come from [OpenFreeMap](https://openfreemap.org/), which serves
+OpenStreetMap data in the OpenMapTiles layout without requiring an API key. The
+app requests visible tiles in the background and keeps them on disk for reuse by
+both renderers. Its vector browsing cache is limited to 600 MiB; older tiles can
+be trimmed. A cached place is available offline only while its required tiles
+remain cached. Use **Download** for a saved region instead of relying on browsing
+history to cover a trip.
+
+Windows stores this cache in `%LOCALAPPDATA%\Quartermaster Desktop\cache\vector`.
+Linux uses `$XDG_CACHE_HOME/quartermaster-desktop/vector`, normally
+`~/.cache/quartermaster-desktop/vector`. Cached OpenStreetMap raster tiles remain
+available as a fallback in the built-in renderer.
 
 ## Map engine
 
@@ -46,16 +69,28 @@ line, the dots, planes, LoRa nodes, the WDGWars territory, pins, the key and the
 | Engine | |
 | --- | --- |
 | Built in | The default. Drawn by the app itself, with nothing more to install. The lightest on small computers. |
-| MapLibre | MapLibre GL, the engine the WDGWars website uses. Smooth on a laptop with a graphics chip (it draws with WebGL). |
+| MapLibre + OpenFreeMap | MapLibre GL draws OpenFreeMap and saved vector maps with WebGL. Device markers and local history remain in the desktop app. |
 
-MapLibre needs Qt's web engine, which the base install leaves out to stay small. Choose MapLibre, press
-**Install MapLibre** (about 150 MB, once), then **Restart now**. On a system that uses the distribution's own Qt for
-Python, the card shows the `apt` line (or `dnf` on Fedora) to run instead.
+Supported Windows ZIP builds include Qt's web engine: choose **MapLibre +
+OpenFreeMap**, then **Restart now**. The built-in renderer remains the default.
+When running from source without the optional web engine, choose MapLibre and
+press **Install MapLibre**, then restart. The PySide6-Addons version must match
+the installed Qt/PySide6 version. A distribution-managed install instead shows
+the appropriate package-manager instructions. A package that lacks the optional
+engine says so and continues using the built-in renderer.
+
+MapLibre is the renderer; OpenFreeMap is the online tile provider; OpenStreetMap
+is the underlying map data. These are complementary parts, not competing local
+wardrive databases. See the provider's
+[MapLibre integration guide](https://openfreemap.org/quick_start/).
 
 MapLibre reads the same maps as the built-in engine, through a small server of the app's own on `127.0.0.1`: your
 offline map files first, then the online map from the same disk cache (so a place seen with either engine works offline
-with both). Label fonts are fetched once and kept in `~/.cache/quartermaster-desktop/fonts`; until then MapLibre
-draws labels with a font of the computer's own. If MapLibre cannot start (no WebGL, for example) the map switches to
+with both). Label fonts are fetched and cached separately in the `fonts` cache
+folder, with a 64 MiB total budget and a 4 MiB limit per font range. Older ranges
+can be removed when the budget is exceeded. View the map online before relying on MapLibre labels offline; missing
+font ranges are not downloaded in offline mode. The built-in renderer uses local
+system fonts. If MapLibre cannot start (no WebGL, for example) the map switches to
 the built-in engine by itself and says so. If the map stays blank with MapLibre on, choose Built in again.
 
 ## Your own map files
@@ -70,5 +105,18 @@ pmtiles extract https://build.protomaps.com/<date>.pmtiles home.pmtiles --bbox=-
 
 ## Online tiles
 
-Online maps come from `tile.openstreetmap.org`, which asks heavy users to run their own server. To use another
-server, start the app with `QMDESK_TILES=https://your.server/{z}/{x}/{y}.png`.
+The built-in renderer retains the OpenStreetMap raster fallback. To use another
+compatible raster server, start the app with
+`QMDESK_TILES=https://your.server/{z}/{x}/{y}.png`.
+The public OpenStreetMap raster service does not permit bulk or offline-prefetch
+downloads; Quartermaster's region-download action uses Protomaps archives instead.
+See the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/).
+
+## Device History remains local
+
+Map-source and renderer choices do not change Device History's Bluetooth or Wi-Fi
+database. Search an address or recorded name to find matches across all indexed
+local wardrives, including imported Biscuit logs. Choosing a log or trail point
+narrows the discovery list; selecting a signal still opens its complete archive
+history. Map tiles provide background geography and do not upload those logs or
+device identifiers.

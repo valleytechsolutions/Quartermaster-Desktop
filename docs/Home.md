@@ -33,6 +33,7 @@ For new Hackberry, uConsole and TypixDeck handheld work, use
 | [Plan a drive](Plan-a-drive.md) | Draw the streets you mean to cover and see how much you have done. |
 | [Analyze](Analyze.md) | After a drive: the route, security, most seen networks, vendors and every alert on the map, and a report to share. |
 | [Sightings](Sightings.md) | Every alert from every drive on one map: where the Flock and Ring cameras, ALPR, skimmers and trackers are, and how often you pass them. |
+| [Device History](Device-History.md) | Find recorded Wi-Fi/Bluetooth identifiers by log, time and place, then explore their prior local encounters and source records. |
 | [Offline maps](Offline-maps.md) | Download the streets of an area so the maps work with no connection. |
 | [Logs and uploads](Logs-and-uploads.md) | Recording library, local observations, uploads and exports to KML, GPX and GeoJSON. |
 | [Stats](Stats.md) | Your own numbers, ranks and growth on WiGLE, WDGWars and Wardrift. |

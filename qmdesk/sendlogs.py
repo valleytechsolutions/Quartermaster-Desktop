@@ -53,6 +53,7 @@ class Uploader(uploads.Uploader):
         super().__init__(*args, **kwargs)
         self._ask = threading.Lock()
         self._asked = []            # names, in the order they were asked for
+        self._asked_services = {}   # only destinations captured by pending clicks
         self._requests = []         # file/destination snapshots waiting for durable admission
         self._dispatch = threading.Lock()
         self._tickets = 0
@@ -89,10 +90,14 @@ class Uploader(uploads.Uploader):
         return got is not None and not got[1]
 
     # Asking
-    def send(self, names=None):
+    def send(self, names=None, *, service=None):
         """Send these logs now (every log a site lacks, when names is None). Returns a ticket for served()."""
+        if service is not None and service not in uploads.SERVICES:
+            raise ValueError("Unknown upload service")
         wanted = None if names is None else set(names)
         services = keys.ready(keys.load(self.accounts_path))
+        if service is not None:
+            services = [site for site in services if site == service]
         pairs, selected = [], []
         for path in self.own(super().logs(wanted)):
             if wanted is not None and path.name not in wanted:
@@ -100,13 +105,17 @@ class Uploader(uploads.Uploader):
             source = self._file_source(path)
             if source is None:
                 continue
-            selected.append(path.name)
-            pairs.extend((path.name, service, source)
-                         for service in services if service in uploads.sites(path.name))
+            destinations = [site for site in services if site in uploads.sites(path.name)]
+            if destinations:
+                selected.append(path.name)
+                pairs.extend((path.name, site, source) for site in destinations)
         with self._ask:
             self._tickets += 1
             ticket = self._tickets
-            self._requests.append((wanted is None, selected, pairs))
+            if pairs:
+                self._requests.append((wanted is None, selected, pairs, service))
+            for name, site, _source in pairs:
+                self._asked_services.setdefault(name, set()).add(site)
             for name in selected:
                 if name not in self._asked:
                     self._asked.append(name)
@@ -123,6 +132,10 @@ class Uploader(uploads.Uploader):
         with self._ask:
             return list(self._asked)
 
+    def asked_services(self, name):
+        with self._ask:
+            return set(self._asked_services.get(name, ()))
+
     # The pass
     def run_pass(self, pending_only=None):
         with self._dispatch:
@@ -133,27 +146,33 @@ class Uploader(uploads.Uploader):
             ticket = self._tickets
             asked, requests = self._asked, self._requests
             self._asked, self._requests = [], []
+            requested_services, self._asked_services = self._asked_services, {}
         self._taking = (None, asked)
         self._pass_thread = threading.get_ident()
         try:
-            for everything, selected, pairs in requests:
+            for everything, selected, pairs, service in requests:
                 if not self.ledger.save():
                     self.queue_error = "Upload queue could not be saved. Uploads are paused until storage recovers"
                     with self._ask:
                         self._requests[:0] = requests
                         self._asked[:0] = [name for name in asked if name not in self._asked]
+                        for name, sites in requested_services.items():
+                            self._asked_services.setdefault(name, set()).update(sites)
                     return True
                 if everything:
-                    self.ledger.reopen()
+                    self.ledger.reopen(service=service)
                 else:
                     for name in selected:
-                        self.ledger.reopen(name)
+                        self.ledger.reopen(name, service=service)
                 admitted = self.ledger.authorize(pairs, self.clock())
                 if self.ledger.unsaved:
                     self.queue_error = "Upload queue could not be saved. Uploads are paused until storage recovers"
                 else:
                     self.queue_error = ""
-                self.blocked.clear()
+                if service is None:
+                    self.blocked.clear()
+                else:
+                    self.blocked.pop(service, None)
                 reset = set(admitted)
                 self._job_polls = {job: count for job, count in self._job_polls.items()
                                    if (job[0], "wdgwars") not in reset}
@@ -182,13 +201,17 @@ class Uploader(uploads.Uploader):
         """The names of the logs that can go somewhere: finished, with rows, and of a kind some site takes."""
         return {path.name for path in self.own(super().logs())}
 
-    def pending(self, accounts=None):
+    def pending(self, accounts=None, *, service=None):
         """The sendable logs that a site with a key still lacks (refused ones included: Upload all tries again)."""
         accounts = accounts if accounts is not None else keys.load(self.accounts_path)
-        return self.pending_for([path.name for path in self.own(super().logs())], accounts)
+        return self.pending_for([path.name for path in self.own(super().logs())], accounts, service=service)
 
-    def pending_for(self, names, accounts):
+    def pending_for(self, names, accounts, *, service=None):
+        if service is not None and service not in uploads.SERVICES:
+            raise ValueError("Unknown upload service")
         ready = keys.ready(accounts)
+        if service is not None:
+            ready = [site for site in ready if site == service]
         records, _unsaved = self._snapshot(names)
         return [name for name in names
                 if any(s in ready and records.get((name, s), {}).get("state") not in
@@ -252,7 +275,7 @@ class Uploader(uploads.Uploader):
         accounts = accounts if accounts is not None else keys.load(self.accounts_path)
         current = self.current
         records, _unsaved = self._snapshot([name])
-        queued = name in self.asked()
+        queued = self.asked_services(name)
         out = {}
         if elsewhere is None:
             elsewhere = self.from_elsewhere(name)
@@ -271,7 +294,7 @@ class Uploader(uploads.Uploader):
                 out[service] = (SENT, entry.get("detail", ""))
             elif not keys.configured(accounts, service):
                 out[service] = (NO_KEY, "")
-            elif queued:
+            elif service in queued:
                 out[service] = (QUEUED, "")
             elif state == uploads.REJECTED:
                 out[service] = (REFUSED, entry.get("detail", ""))
@@ -280,15 +303,17 @@ class Uploader(uploads.Uploader):
         return out
 
 
-def outcome_words(uploader, names, accounts=None):
+def outcome_words(uploader, names, accounts=None, *, service=None):
     """After an ask is served: one line on how it went, and a colour key ("ok", "warn", "bad")."""
     accounts = accounts if accounts is not None else keys.load(uploader.accounts_path)
     if uploader.queue_error and uploader.ledger.unsaved:
         return uploader.queue_error, "bad"
     sent, refused, waiting, why = 0, 0, 0, []
-    to = []
+    to, destination = [], service
     for name in names:
         cells = uploader.cells(name, accounts)
+        if destination is not None:
+            cells = {site: cell for site, cell in cells.items() if site == destination}
         words = [w for w, _d in cells.values() if w not in (NOT_FOR, NO_KEY)]
         if not words:
             continue

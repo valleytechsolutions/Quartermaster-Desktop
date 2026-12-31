@@ -53,17 +53,28 @@ def test_source_controls_are_opt_in_remember_disconnected_serial_and_lock_when_a
     assert ctl.prefs["adsb_source"] == "hackrf"
 
 
-def test_settings_round_trip_and_windows_choice_remains_disabled(app, ctl, tmp_path, monkeypatch):
+@pytest.mark.parametrize("windows", [False, True])
+def test_settings_round_trip_and_windows_choice_remains_disabled(app, ctl, tmp_path, monkeypatch, windows):
     path = tmp_path / "desktop.json"
     prefs = Prefs(path)
     prefs.set("adsb_source", "hackrf")
     prefs.set("adsb_hackrf_serial", SERIAL)
     assert Prefs(path)["adsb_hackrf_serial"] == SERIAL
     monkeypatch.setattr(hackrf_aircraft, "LINUX", False)
+    monkeypatch.setattr(hackrf_aircraft, "WINDOWS", windows)
     page = StickPage(ctl)
-    assert not page.aircraft_source.isEnabled()
+    assert page.aircraft_source.isEnabled()
+    assert not page.aircraft_source.model().item(page.aircraft_source.findData("hackrf")).isEnabled()
     assert not ctl.set_sdr("adsb_source", "hackrf")
-    assert hackrf_aircraft.drive_options(prefs) == {}
+    options = hackrf_aircraft.drive_options(prefs)
+    if windows:
+        from quartermaster import adsb
+        from qmdesk import winrtl
+        assert set(options) == {"receiver"}
+        assert options["receiver"].func is adsb.Receiver
+        assert options["receiver"].keywords == {"launcher": winrtl.aircraft_launcher}
+    else:
+        assert options == {}
 
 
 def test_hackrf_viewer_and_drive_leave_rtl_radio_ownership_untouched(ctl, monkeypatch):

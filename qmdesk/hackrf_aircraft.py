@@ -13,16 +13,17 @@ import threading
 
 from quartermaster import adsb, faults, modes, skyview
 
-from . import hackrf
+from . import WINDOWS, adsbee_aircraft, hackrf
 
 LINUX = sys.platform.startswith("linux")
-SETTINGS = ("adsb_source", "adsb_hackrf_serial")
+SETTINGS = ("adsb_source", "adsb_hackrf_serial", "adsb_adsbee_serial")
 _help = {}
 _help_lock = threading.Lock()
 
 
 def source(settings):
-    return "hackrf" if settings.get("adsb_source") == "hackrf" else "auto"
+    chosen = settings.get("adsb_source")
+    return chosen if chosen in ("hackrf", "adsbee") else "auto"
 
 
 def serial(settings):
@@ -33,7 +34,13 @@ def serial(settings):
 
 
 def enabled(settings):
-    return LINUX and source(settings) == "hackrf"
+    return source(settings) == "adsbee" or LINUX and source(settings) == "hackrf"
+
+
+def available(settings):
+    if source(settings) == "adsbee":
+        return adsbee_aircraft.present(adsbee_aircraft.adsbee.devices(), adsbee_aircraft.serial(settings))
+    return enabled(settings) and present(hackrf.devices(), serial(settings))
 
 
 def present(found, chosen=""):
@@ -46,7 +53,12 @@ def present(found, chosen=""):
 
 def drive_options(settings):
     """Snapshot one drive's source, leaving the original factory defaults alone."""
+    if source(settings) == "adsbee":
+        return adsbee_aircraft.drive_options(settings)
     if not enabled(settings):
+        if WINDOWS:
+            from . import winrtl
+            return {"receiver": partial(adsb.Receiver, launcher=winrtl.aircraft_launcher)}
         return {}
     chosen = serial(settings)
     return {"receiver": partial(Receiver, serial=chosen),
@@ -54,8 +66,13 @@ def drive_options(settings):
 
 
 def viewer(root, gps, settings, **kwargs):
+    if source(settings) == "adsbee":
+        return adsbee_aircraft.Viewer(root, gps, adsbee_serial=adsbee_aircraft.serial(settings), **kwargs)
     if enabled(settings):
         return Viewer(root, gps, serial=serial(settings), **kwargs)
+    if WINDOWS:
+        from . import winrtl
+        kwargs.setdefault("launcher", winrtl.aircraft_launcher)
     return skyview.Viewer(root, gps, **kwargs)
 
 
@@ -65,7 +82,7 @@ def find_tools(which=shutil.which):
     return hackrf.Tools(transfer, decoder) if transfer and decoder else None
 
 
-def tools(which=shutil.which):
+def tools(which=shutil.which, cancelled=None):
     """Probe only when listening starts; cache each installed revision."""
     found = find_tools(which)
     if found is None:
@@ -79,10 +96,14 @@ def tools(which=shutil.which):
             key.append((path, None, None))
     key = tuple(key)
     with _help_lock:
+        if cancelled is not None and cancelled():
+            raise hackrf.Unavailable("Check cancelled")
         if key not in _help:
             try:
-                result = (hackrf.probe(found.transfer, found.decoder), "")
+                result = (hackrf.probe(found.transfer, found.decoder, cancelled=cancelled), "")
             except hackrf.Unavailable as exc:
+                if cancelled is not None and cancelled():
+                    raise
                 result = (None, str(exc))
             if len(_help) >= 8:
                 _help.pop(next(iter(_help)))
@@ -114,11 +135,14 @@ class Native:
         self.hackrfs = devices or hackrf.devices
         self._hackrf_serial, self._source_detail, self._unplugged = "", "", False
         self._native_guard = threading.RLock()
+        self._ending = False
 
     def _plugged(self):
         return present(self.hackrfs(), self._hackrf_serial or self.serial)
 
     def _open_native(self):
+        if self.proc is not None or self._ending:
+            return None
         if not LINUX:
             self.state, self._source_detail = adsb.NO_TOOLS, "Native HackRF reception requires Linux"
             return None
@@ -133,7 +157,7 @@ class Native:
             return None
         self._unplugged = False
         try:
-            found_tools = tools(self.which)
+            found_tools = tools(self.which, cancelled=self._stop.is_set)
         except hackrf.Unavailable as exc:
             self.state, self._source_detail = adsb.NO_TOOLS, str(exc)
             self._failed_at = self.mono()
@@ -143,7 +167,7 @@ class Native:
         try:
             proc = hackrf.Transport(found_tools, device["serial"], prefix=adsb.calm(None, self.tools),
                                     launcher=self.launcher)
-        except (hackrf.Unavailable, OSError, subprocess.SubprocessError) as exc:
+        except (hackrf.Unavailable, OSError, subprocess.SubprocessError, RuntimeError) as exc:
             self.state = adsb.BUSY if isinstance(exc, hackrf.Busy) else adsb.FAILED
             self._source_detail = str(exc) if isinstance(exc, hackrf.Unavailable) else "Could not start HackRF reception"
             self._failed_at = self.mono()
@@ -151,6 +175,33 @@ class Native:
         self._hackrf_serial = device["serial"]
         self._source_detail = "Listening with HackRF (experimental)"
         return proc
+
+    def _start_listener(self, target, args, name):
+        self._listener = None
+        try:
+            self._listener = threading.Thread(target=target, args=args, daemon=True, name=name)
+            self._listener.start()
+        except (RuntimeError, OSError):
+            self._end()
+            self.state = adsb.FAILED
+            if not self._ending:
+                self._source_detail = "Could not start the HackRF aircraft reader. Trying again soon"
+            self._failed_at = self.mono()
+            return False
+        return True
+
+    def _stop_native(self):
+        """Keep references and ownership until both transport and reader stop."""
+        self._ending = True
+        proc, listener = self.proc, self._listener
+        if proc is not None:
+            proc.stop()
+        if listener is not None and listener.ident is not None and listener is not threading.current_thread():
+            listener.join(adsb.STOP_WAIT)
+        if (proc is not None and proc.poll() is None) or (listener is not None and listener.is_alive()):
+            self.state, self._source_detail = adsb.FAILED, "The HackRF receiver is still stopping"
+            return False
+        return True
 
     def status(self):
         state = super().status()
@@ -172,14 +223,16 @@ class Receiver(Native, adsb.Receiver):
             decoder = modes.Decoder()
             fix = self.gps.snapshot()
             decoder.receiver = self._here(fix, self._time(fix))
-            listener = threading.Thread(target=self._hear, args=(proc.stdout, decoder), daemon=True,
-                                        name="hackrf-aircraft")
-            self.proc, self.decoder, self._listener = proc, decoder, listener
+            self.proc, self.decoder = proc, decoder
             self.feed, self.state, self._blind = None, adsb.RUNNING, False
             self._said = None
-            listener.start()
+            self._start_listener(self._hear, (proc.stdout, decoder), "hackrf-aircraft")
 
     def _watch(self):
+        if self._ending:
+            self._end()
+            self._failed_at = self.mono()
+            return
         proc = self.proc
         if proc is None:
             return
@@ -194,12 +247,9 @@ class Receiver(Native, adsb.Receiver):
 
     def _end(self):
         with self._native_guard:
-            proc, self.proc = self.proc, None
-            listener, self._listener = self._listener, None
-            if proc is not None:
-                proc.stop()
-            if listener is not None:
-                listener.join(adsb.STOP_WAIT)
+            if not self._stop_native():
+                return
+            proc = self.proc
             # Preserve the accepted final batch before stop/finish writes the log.
             if self.decoder is not None:
                 try:
@@ -208,9 +258,11 @@ class Receiver(Native, adsb.Receiver):
                     faults.note("Finishing the aircraft receiver")
                 finally:
                     self.decoder = None
-            if proc is not None and (listener is None or not listener.is_alive()):
+            if proc is not None:
                 proc.close()
+            self.proc = self._listener = None
             self.feed = None
+            self._ending = False
 
 
 class Viewer(Native, skyview.Viewer):
@@ -219,10 +271,17 @@ class Viewer(Native, skyview.Viewer):
         self._native_init(serial, hackrfs)
 
     def _connect(self):
+        if self._ending:
+            self._end()
+            self._failed_at = self.mono()
+            if self._ending:
+                return
         drive = self.drive()
         if drive is not None:
             if self.proc is not None:
                 self._end()
+                if self.proc is not None:
+                    return
             receiver = getattr(drive, "aircraft", None)
             self.shared = True
             if receiver is None:
@@ -254,18 +313,15 @@ class Viewer(Native, skyview.Viewer):
             proc = self._open_native()
             if proc is None:
                 return
-            listener = threading.Thread(target=self._hear, args=(proc.stdout,), daemon=True,
-                                        name="hackrf-viewer")
-            self.proc, self._listener, self._said, self.state = proc, listener, None, adsb.RUNNING
-            listener.start()
+            self.proc, self._said, self.state = proc, None, adsb.RUNNING
+            self._start_listener(self._hear, (proc.stdout,), "hackrf-viewer")
 
     def _end(self):
         with self._native_guard:
-            proc, self.proc = self.proc, None
-            listener, self._listener = self._listener, None
+            if not self._stop_native():
+                return
+            proc = self.proc
             if proc is not None:
-                proc.stop()
-            if listener is not None:
-                listener.join(adsb.STOP_WAIT)
-            if proc is not None and (listener is None or not listener.is_alive()):
                 proc.close()
+            self.proc = self._listener = None
+            self._ending = False

@@ -51,6 +51,11 @@ ROW_SECONDS = 5.0                # Kismet logs every packet: keep one row a devi
 ROW_METRES = 15.0                # ... or when it has moved this far
 MAX_DEPTH = 4                    # archives inside archives
 MAX_MEMBERS = 20000
+MIN_UNPACK_FREE = 256 * 1024 * 1024
+UNPACK_SPACE_INTERVAL = 16 * 1024 * 1024
+IDENTITY_CACHE = 32768           # larger individual drives count unique identities on disk
+MAX_JSON_LINE = 1024 * 1024       # JSONL streams one bounded record at a time
+MAX_JSON_DOCUMENT = 64 * 1024 * 1024  # nested JSON documents require a complete parse
 CELL_TYPES = ("GSM", "LTE", "WCDMA", "NR", "CDMA", "UMTS")
 
 # What each format is called on screen.
@@ -373,8 +378,11 @@ def _fmt(v, digits=None):
 
 
 class Writer:
-    """One imported log, written as a gzipped WigleWifi-1.6 CSV. Rows with no time or no place are left out,
-    as WiGLE itself does."""
+    """One local imported log. Wi-Fi/Bluetooth rows retain unknown time/position.
+
+    Imported logs are not submitted to online platforms. Keeping missing fields
+    blank lets Device History reference observations without inventing evidence.
+    """
 
     def __init__(self, directory, source, meta):
         self.directory = Path(directory)
@@ -390,6 +398,10 @@ class Writer:
         self.lat = [90.0, -90.0]
         self.lon = [180.0, -180.0]
         self.macs = set()
+        self._identities = None
+        self._counts = None
+        self._identity_path = self.part.with_suffix(".ids")
+        self.unlocated = self.untimed = 0
         self.last_row = None
 
     def _open(self):
@@ -406,15 +418,18 @@ class Writer:
         self.out.writerow(COLUMNS)
 
     def add(self, r):
-        lat, lon, t = r.get("lat"), r.get("lon"), r.get("t")
-        if not good_place(lat, lon) or t is None or t < MIN_EPOCH or not r.get("mac"):
+        lat, lon, t = r.get("lat"), r.get("lon"), num(r.get("t"))
+        kind = r.get("type") or "WIFI"
+        located = good_place(lat, lon)
+        timed = t is not None and MIN_EPOCH <= t <= 253402300799
+        if not r.get("mac") or kind not in ("WIFI", "BLE", "BT") and (not located or not timed):
             return False
         rssi = r.get("rssi")
         rssi = int(round(max(-127.0, min(0.0, float(rssi))))) if isinstance(rssi, (int, float)) else ""
-        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(t))
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(t)) if timed else ""
         row = [r["mac"], one_line(r.get("ssid")), r.get("auth") or "", stamp, r.get("channel") or 0,
-               r.get("freq") or "", rssi, "%.7f" % lat, "%.7f" % lon, _fmt(r.get("alt"), 1),
-               _fmt(r.get("acc"), 1), "", r.get("mfgr", ""), r.get("type") or "WIFI"]
+               r.get("freq") or "", rssi, "%.7f" % lat if located else "", "%.7f" % lon if located else "",
+               _fmt(r.get("alt"), 1), _fmt(r.get("acc"), 1), "", r.get("mfgr", ""), kind]
         if row == self.last_row:
             return False
         self.last_row = row
@@ -429,12 +444,53 @@ class Writer:
             self.bluetooth += 1
         else:
             self.cells += 1
-        self.macs.add((kind, row[0]))
-        self.first = t if self.first is None else min(self.first, t)
-        self.last = t if self.last is None else max(self.last, t)
-        self.lat = [min(self.lat[0], lat), max(self.lat[1], lat)]
-        self.lon = [min(self.lon[0], lon), max(self.lon[1], lon)]
+        self._remember(kind, row[0])
+        self.unlocated += not located
+        self.untimed += not timed
+        if timed:
+            self.first = t if self.first is None else min(self.first, t)
+            self.last = t if self.last is None else max(self.last, t)
+        if located:
+            self.lat = [min(self.lat[0], lat), max(self.lat[1], lat)]
+            self.lon = [min(self.lon[0], lon), max(self.lon[1], lon)]
         return True
+
+    def _remember(self, kind, mac):
+        if self._identities is None:
+            self.macs.add((kind, mac))
+            if len(self.macs) <= IDENTITY_CACHE:
+                return
+            self._identities = sqlite3.connect(self._identity_path)
+            self._identities.execute("PRAGMA journal_mode=OFF")
+            self._identities.execute("PRAGMA synchronous=OFF")
+            self._identities.execute("PRAGMA cache_size=-1024")
+            self._identities.execute("PRAGMA temp_store=FILE")
+            self._identities.execute("CREATE TABLE ids(kind TEXT,mac TEXT,PRIMARY KEY(kind,mac)) WITHOUT ROWID")
+            self._identities.executemany("INSERT INTO ids VALUES(?,?)", self.macs)
+            self.macs.clear()
+        else:
+            self._identities.execute("INSERT OR IGNORE INTO ids VALUES(?,?)", (kind, mac))
+
+    def _identity_counts(self):
+        if self._counts is not None:
+            return self._counts
+        groups = {"wifi": ("WIFI",), "bluetooth": ("BLE", "BT")}
+        if self._identities is None:
+            return {"wifi": len({m for k, m in self.macs if k == "WIFI"}),
+                    "bluetooth": len({m for k, m in self.macs if k in ("BLE", "BT")}),
+                    "cells": len({m for k, m in self.macs if k not in ("WIFI", "BLE", "BT")})}
+        counts = {name: self._identities.execute("SELECT COUNT(DISTINCT mac) FROM ids WHERE kind IN (%s)" %
+                      ",".join("?" for _ in kinds), kinds).fetchone()[0] for name, kinds in groups.items()}
+        counts["cells"] = self._identities.execute(
+            "SELECT COUNT(DISTINCT mac) FROM ids WHERE kind NOT IN ('WIFI','BLE','BT')").fetchone()[0]
+        return counts
+
+    def _close_identities(self):
+        if self._identities is not None:
+            self._identities.close()
+            self._identities = None
+        self.macs.clear()
+        self._identity_path.unlink(missing_ok=True)
 
     def discard(self):
         for f in (self.text, self.raw):
@@ -444,6 +500,7 @@ class Writer:
             except (OSError, ValueError):
                 pass
         self.text = self.raw = self.out = None
+        self._close_identities()
         try:
             self.part.unlink()
         except OSError:
@@ -456,7 +513,10 @@ class Writer:
             return None
         self.text.close()
         self.raw.close()
-        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(self.first))
+        self.text = self.raw = self.out = None
+        self._counts = self._identity_counts()
+        self._close_identities()
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(self.first)) if self.first is not None else "undated"
         n = 0
         while True:
             name = "%s_%s%s%s" % (self.source, stamp, "" if not n else "-%d" % n, SUFFIX)
@@ -468,11 +528,9 @@ class Writer:
         return target
 
     def facts(self):
-        return {"rows": self.rows, "wifi": len({m for k, m in self.macs if k == "WIFI"}),
-                "bluetooth": len({m for k, m in self.macs if k in ("BLE", "BT")}),
-                "cells": len({m for k, m in self.macs if k not in ("WIFI", "BLE", "BT")}),
+        return {"rows": self.rows, **self._identity_counts(), "unlocated": self.unlocated, "untimed": self.untimed,
                 "start": self.first, "end": self.last,
-                "bounds": [self.lat[0], self.lon[0], self.lat[1], self.lon[1]] if self.rows else None}
+                "bounds": [self.lat[0], self.lon[0], self.lat[1], self.lon[1]] if self.rows > self.unlocated else None}
 
 
 class Thinner:
@@ -590,9 +648,8 @@ def _decode(raw):
 def _text_lines(path):
     with open(path, "rb") as f:
         head = f.read(4)
-    if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        return io.StringIO(_decode(Path(path).read_bytes()), newline="")
-    return open(path, "r", encoding="utf-8-sig", errors="replace", newline="")
+    encoding = "utf-16" if head[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+    return open(path, "r", encoding=encoding, errors="replace", newline="")
 
 
 def read_table(path, emit, meta, check):
@@ -609,8 +666,8 @@ def read_table(path, emit, meta, check):
         delim = max((";", "\t", ",", "|"), key=lambda d: header_line.count(d))
         header = next(csv.reader([header_line], delimiter=delim))
         cols = column_map(header)
-        if "mac" not in cols or "lat" not in cols or "lon" not in cols:
-            raise NotALog("no MAC, latitude and longitude columns")
+        if "mac" not in cols:
+            raise NotALog("no MAC address column")
         if pre:
             items = dict(p.split("=", 1) for p in next(csv.reader([pre])) if "=" in p)
             meta.update({"app": items.get("appRelease", ""), "model": items.get("model", ""),
@@ -628,7 +685,13 @@ def read_table(path, emit, meta, check):
 
 def read_json(path, emit, meta, check):
     """A JSON array of records, an object holding one, or JSON lines."""
-    raw = Path(path).read_bytes()
+    if Path(path).suffix.lower() == ".jsonl" or _looks_like_json_lines(path, check):
+        return _read_json_lines(path, emit, check)
+    check()
+    with open(path, "rb") as stream:
+        raw = stream.read(MAX_JSON_DOCUMENT + 1)
+    if len(raw) > MAX_JSON_DOCUMENT:
+        raise NotALog("JSON documents are limited to 64 MiB; use JSONL or CSV for larger logs")
     text = _decode(raw).strip()
     records = []
     try:
@@ -643,25 +706,77 @@ def read_json(path, emit, meta, check):
         if not records and isinstance(data, dict):
             records = [data]
     except ValueError:
-        for line in text.splitlines():
-            line = line.strip()
-            if line.startswith("{"):
-                try:
-                    records.append(json.loads(line))
-                except ValueError:
-                    continue
+        # Some exporters use .json for newline-separated records. The fallback
+        # is also streaming and cannot retain a second copy of the document.
+        del raw, text
+        return _read_json_lines(path, emit, check)
     keys = set()
     for r in records[:200]:
         keys.update(_flat(r).keys())
     cols = column_map(keys)
-    if "mac" not in cols or "lat" not in cols or "lon" not in cols:
-        raise NotALog("no MAC address and position in it")
+    if "mac" not in cols:
+        raise NotALog("no MAC address in it")
     for i, rec in enumerate(records):
         if i % 4096 == 0:
             check()
         r = row_from_record(_flat(rec), cols)
         if r is not None:
             emit(r)
+
+
+def _looks_like_json_lines(path, check):
+    """Recognize line records in .json without reading a whole nested document."""
+    with _text_lines(path) as stream:
+        first = None
+        while True:
+            check()
+            line = stream.readline(MAX_JSON_LINE + 1)
+            if not line or len(line) > MAX_JSON_LINE:
+                return False
+            if not line.strip():
+                continue
+            if first is not None:
+                return True
+            try:
+                first = json.loads(line)
+            except ValueError:
+                return False
+            if not isinstance(first, dict):
+                return False
+
+
+def _read_json_lines(path, emit, check):
+    # Mapping per row supports exporters whose later records use different
+    # fields, without retaining hundreds of potentially large sample records.
+    @functools.lru_cache(maxsize=32)
+    def columns(keys):
+        return column_map(keys)
+
+    identified = False
+    with _text_lines(path) as stream:
+        while True:
+            check()
+            line = stream.readline(MAX_JSON_LINE + 1)
+            if not line:
+                break
+            if len(line) > MAX_JSON_LINE:
+                raise NotALog("a JSONL record exceeds the 1 MiB character limit")
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(item, dict):
+                continue
+            flat = _flat(item)
+            cols = columns(tuple(flat))
+            if "mac" not in cols:
+                continue
+            identified = True
+            record = row_from_record(flat, cols)
+            if record is not None:
+                emit(record)
+    if not identified:
+        raise NotALog("no MAC address in it")
 
 
 def _flat(rec, prefix=""):
@@ -1159,8 +1274,6 @@ def read_xml_points(path, emit, meta, check, kind=GPX):
                 r["__auth"] = m.group(1)
                 cols["auth"] = "__auth"
         row = row_from_record(r, cols)
-        if row is not None and row["t"] is None:
-            row["t"] = meta.get("_file_time")
         if row is not None:
             emit(row)
             count += 1
@@ -1312,13 +1425,28 @@ def _biscuit_cell(r):
                     num(r.get("altitude")), num(r.get("accuracy")))
 
 
-def import_biscuit(path, root, index, progress, check, original=None):
+def import_biscuit(path, root, index, progress, check, original=None, checkpoint=None):
     """Each drive of a Biscuit backup not imported before becomes one log. Returns (logs, skipped, already)."""
     con = _sqlite(path)
     out_dir = folder(root)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stage = tempfile.TemporaryDirectory(prefix=".biscuit-", dir=out_dir)
     logs, skipped, already = [], [], []
     already_paths = []
+    committed = []
+    original_files, original_sessions = dict(index["files"]), dict(index["biscuit"])
     try:
+        con.execute("PRAGMA cache_size=-4096")
+        con.execute("PRAGMA temp_store=FILE")
+
+        def interrupted():
+            try:
+                check()
+                return 0
+            except Cancelled:
+                return 1
+
+        con.set_progress_handler(interrupted, 10000)
         if not is_biscuit(con):
             raise NotALog("not a Biscuit backup")
         tables = _tables(con)
@@ -1343,81 +1471,103 @@ def import_biscuit(path, root, index, progress, check, original=None):
             # What the person kept out of each drive (their own phone, car, home …) stays out here too.
             for sid, key in con.execute("SELECT session_id, identity_key FROM privacy_facts"):
                 private.setdefault(str(sid), set()).add(str(key).upper())
-        writers = {}
-        for d in todo:
+        def session_reader(table, columns):
+            fields = ", ".join(columns)
+            if _session_indexed(con, table):
+                return lambda sid: con.execute("SELECT %s FROM %s WHERE session_id=?" % (fields, table), (sid,))
+            # Old backups can lack a session index. Sort once on disk instead
+            # of retaining every drive's open compressor and identity set.
+            cursor = con.execute("SELECT session_id,%s FROM %s ORDER BY session_id" % (fields, table))
+            pending = [cursor.fetchone()]
+
+            def read(sid):
+                skipped_rows = 0
+                while pending[0] is not None and str(pending[0][0]) < sid:
+                    if skipped_rows % 8192 == 0:
+                        check()
+                    skipped_rows += 1
+                    pending[0] = cursor.fetchone()
+                while pending[0] is not None and str(pending[0][0]) == sid:
+                    value = pending[0][1:]
+                    pending[0] = cursor.fetchone()
+                    yield value
+
+            return read
+
+        read_observations = session_reader("observations", obs_cols)
+        read_cells = session_reader("cell_observations", cell_cols) if cell_cols else None
+        total = sum(max(1, (d["wifi"] or 0) + (d["bluetooth"] or 0)) for d in todo)
+        done = 0
+        for n, d in enumerate(sorted(todo, key=lambda drive: drive["id"])):
+            check()
+            sid = d["id"]
+            progress("Biscuit drive %d of %d: %s" % (n + 1, len(todo), d["name"] or sid[:8]), done / total)
             h = d["header"]
             excluded = {str(m).upper() for m in (h.get("preflightExcludedWifiBSSIDs") or []) +
                         (h.get("preflightExcludedBluetoothMACs") or [])} | private.get(d["id"], set())
             meta = {"app": "Biscuit Manager", "format": BISCUIT, "model": "Biscuit",
                     "device": devices.get(d["id"], "Biscuit"), "brand": "Biscuit", "drive": d["name"],
                     "from": original or Path(path).name, "session": d["id"]}
-            w = Writer(out_dir, "biscuit", meta)
+            w = Writer(stage.name, "biscuit", meta)
             w.excluded = excluded
-            writers[d["id"]] = w
-        ids = list(writers)
-        total = sum(max(1, (d["wifi"] or 0) + (d["bluetooth"] or 0)) for d in todo)
-        done = [0]
-
-        def feed(sid, r):
-            w = writers.get(sid)
-            if w is None:
-                return
-            row = _biscuit_rows(r, w.excluded)
-            if row is not None:
-                w.add(row)
-
-        try:
-            if _session_indexed(con, "observations"):
-                for n, d in enumerate(todo):
-                    sid = d["id"]
-                    progress("Biscuit drive %d of %d: %s" % (n + 1, len(todo), d["name"] or sid[:8]),
-                             done[0] / total)
-                    for i, row in enumerate(con.execute("SELECT %s FROM observations WHERE session_id = ?" %
-                                                        ", ".join(obs_cols), (sid,))):
+            target = None
+            try:
+                for i, row in enumerate(read_observations(sid)):
+                    if i % 8192 == 0:
+                        check()
+                    r = _biscuit_rows(dict(zip(obs_cols, row)), excluded)
+                    if r is not None:
+                        w.add(r)
+                if read_cells is not None:
+                    for i, row in enumerate(read_cells(sid)):
                         if i % 8192 == 0:
                             check()
-                        feed(sid, dict(zip(obs_cols, row)))
-                    done[0] += max(1, (d["wifi"] or 0) + (d["bluetooth"] or 0))
-            else:
-                wanted = set(ids)
-                count = con.execute("SELECT COUNT(*) FROM observations").fetchone()[0] or 1
-                for i, row in enumerate(con.execute("SELECT session_id, %s FROM observations" %
-                                                    ", ".join(obs_cols))):
-                    if i % 8192 == 0:
-                        check()
-                        progress("Reading Biscuit sightings: {:,} of {:,}".format(i, count), i / count)
-                    sid = str(row[0])
-                    if sid in wanted:
-                        feed(sid, dict(zip(obs_cols, row[1:])))
-            if cell_cols:
-                progress("Reading cell towers", 0.97)
-                for i, row in enumerate(con.execute("SELECT session_id, %s FROM cell_observations" %
-                                                    ", ".join(cell_cols))):
-                    if i % 8192 == 0:
-                        check()
-                    w = writers.get(str(row[0]))
-                    if w is not None:
-                        r = _biscuit_cell(dict(zip(cell_cols, row[1:])))
+                        r = _biscuit_cell(dict(zip(cell_cols, row)))
                         if r is not None:
                             w.add(r)
-        except BaseException:
-            for w in writers.values():
+                check()
+                target = w.finish()
+                if target is None:
+                    skipped.append((d["name"] or sid, "no supported observations"))
+                else:
+                    entry = dict(w.meta, format=BISCUIT, imported=time.time(), **w.facts())
+                    logs.append(dict(entry, path=target, name=target.name))
+            except BaseException:
                 w.discard()
-            raise
-        taken = set()
-        for d in todo:
-            w = writers[d["id"]]
-            target = w.finish(taken)
-            if target is None:
-                skipped.append((d["name"] or d["id"], "no sightings with a position"))
-                continue
-            taken.add(target.name)
-            entry = dict(w.meta, format=BISCUIT, imported=time.time(), **w.facts())
-            logs.append(dict(entry, path=target, name=target.name))
+                raise
+            done += max(1, (d["wifi"] or 0) + (d["bluetooth"] or 0))
+        order = {d["id"]: i for i, d in enumerate(drives)}
+        logs.sort(key=lambda item: order[item["session"]])
+        check()
+        # Until every session is complete, even finished compressed logs stay
+        # hidden from library discovery. Cancel leaves no half-imported backup.
+        for item in logs:
+            staged = item["path"]
+            stem = staged.name[:-len(SUFFIX)]
+            target, suffix = out_dir / staged.name, 0
+            while target.exists():
+                suffix += 1
+                target = out_dir / ("%s-%d%s" % (stem, suffix, SUFFIX))
+            os.replace(staged, target)
+            committed.append(target)
+            item.update(path=target, name=target.name)
+            entry = {key: value for key, value in item.items() if key not in ("path", "name")}
             index["files"][target.name] = entry
-            index["biscuit"][d["id"]] = target.name
+            index["biscuit"][item["session"]] = target.name
+        if checkpoint and logs:
+            checkpoint()
+    except sqlite3.OperationalError:
+        check()  # Translate a canceled SQLite sort/query back to Cancelled.
+        raise
+    except BaseException:
+        for target in committed:
+            target.unlink(missing_ok=True)
+        index["files"], index["biscuit"] = original_files, original_sessions
+        raise
     finally:
+        con.set_progress_handler(None, 0)
         con.close()
+        stage.cleanup()
     return logs, skipped, already, already_paths
 
 
@@ -1520,7 +1670,7 @@ def _unpack(path, into, depth, check):
 
     def room(need):
         free = shutil.disk_usage(into).free
-        if need > free - 256 * 1024 * 1024:
+        if need > free - MIN_UNPACK_FREE:
             raise OSError("not enough free disk space to unpack %s (needs %s)" % (p.name, _size_words(need)))
 
     if head[:2] == b"PK":
@@ -1541,9 +1691,13 @@ def _unpack(path, into, depth, check):
         return out
     if len(head) > 262 and head[257:262] == b"ustar" or _is_compressed_tar(p, head):
         with tarfile.open(p, "r:*") as t:
-            members = [m for m in t.getmembers() if m.isfile()]
-            if len(members) > MAX_MEMBERS:
-                raise NotALog("an archive with too many files")
+            members = []
+            for number, member in enumerate(t):
+                check()
+                if number >= MAX_MEMBERS:
+                    raise NotALog("an archive with too many entries")
+                if member.isfile():
+                    members.append(member)
             room(sum(m.size for m in members))
             for i, m in enumerate(members):
                 check()
@@ -1593,12 +1747,21 @@ def _is_compressed_tar(p, head):
 
 
 def _copy(src, dst, check):
+    remaining = 0
     while True:
+        check()
         block = src.read(1 << 20)
         if not block:
             break
+        if remaining <= 0:
+            # Compressed streams may expand far beyond their preflight estimate,
+            # and another process may consume space during a large extraction.
+            free = shutil.disk_usage(Path(dst.name).parent).free
+            if free < MIN_UNPACK_FREE + UNPACK_SPACE_INTERVAL:
+                raise OSError("not enough free disk space to continue unpacking")
+            remaining = UNPACK_SPACE_INTERVAL
         dst.write(block)
-        check()
+        remaining -= len(block)
 
 
 def _size_words(n):
@@ -1725,18 +1888,22 @@ def import_paths(paths, root, progress=None, cancel=None):
             try:
                 if kind == BISCUIT:
                     span = lambda text, f: progress(text, None if f is None else frac + f / max(1, len(files)))
+
+                    def checkpoint():
+                        with _index_lock:
+                            merged = load_index(root)
+                            merged["files"].update(index["files"])
+                            merged["biscuit"].update(index["biscuit"])
+                            save_index(root, merged)
+
                     logs, skip, already, there = import_biscuit(path, root, index, span, check,
-                                                                original=Path(shown).name)
+                                                                original=Path(shown).name, checkpoint=checkpoint)
                     result.logs.extend(logs)
                     result.skipped.extend(skip)
                     result.already.extend(already)
                     result.already_paths.extend(there)
                     with _index_lock:
-                        merged = load_index(root)
-                        merged["files"].update(index["files"])
-                        merged["biscuit"].update(index["biscuit"])
-                        save_index(root, merged)
-                        index = merged
+                        index = load_index(root)
                     continue
                 key = _fingerprint(path)
                 known = index["sources"].get(key)
@@ -1745,10 +1912,6 @@ def import_paths(paths, root, progress=None, cancel=None):
                     result.already_paths.extend(out_dir / f for f in known["files"] if (out_dir / f).exists())
                     continue
                 meta = {"format": kind, "from": Path(shown).name}
-                try:
-                    meta["_file_time"] = Path(path).stat().st_mtime
-                except OSError:
-                    pass
                 w = Writer(out_dir, SOURCE_WORDS.get(kind, "import"), meta)
                 try:
                     if kind == NETXML:
@@ -1756,22 +1919,26 @@ def import_paths(paths, root, progress=None, cancel=None):
                         read_netxml(path, w.add, w.meta, check, siblings=by_stem.get(stem, []))
                     else:
                         READERS[kind](path, w.add, w.meta, check)
+                    check()
+                    target = w.finish()
                 except BaseException:
                     w.discard()
                     raise
-                w.meta.pop("_file_time", None)
-                target = w.finish()
                 if target is None:
-                    result.skipped.append((shown, "no sightings with a time and a position"))
+                    result.skipped.append((shown, "no supported observations"))
                     continue
                 entry = dict(w.meta, format=kind, imported=time.time(), **w.facts())
+                try:
+                    with _index_lock:
+                        merged = load_index(root)
+                        merged["files"][target.name] = entry
+                        merged["sources"][key] = {"name": Path(shown).name, "files": [target.name]}
+                        save_index(root, merged)
+                        index = merged
+                except BaseException:
+                    target.unlink(missing_ok=True)
+                    raise
                 result.logs.append(dict(entry, path=target, name=target.name))
-                with _index_lock:
-                    merged = load_index(root)
-                    merged["files"][target.name] = entry
-                    merged["sources"][key] = {"name": Path(shown).name, "files": [target.name]}
-                    save_index(root, merged)
-                    index = merged
             except Cancelled:
                 raise
             except NotALog as exc:

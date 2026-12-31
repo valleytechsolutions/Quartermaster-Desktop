@@ -1,4 +1,5 @@
-# The window. PySide6-Essentials holds QtWidgets, QtGui and QtNetwork, which is all the app needs.
+# The base window and built-in maps. Optional MapLibre uses matching PySide6-Addons;
+# requirements-windows-build.txt includes it for the portable Windows package.
 PySide6-Essentials>=6.7,<6.9; python_version < "3.14"   # 6.9 and later crash at start on Python 3.11 and older
 PySide6-Essentials>=6.9; python_version >= "3.14"       # 6.8 has no build for Python 3.14 (Arch, Omarchy)
 # The Quartermaster engine, in engine/.

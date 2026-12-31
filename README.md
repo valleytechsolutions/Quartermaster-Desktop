@@ -40,9 +40,11 @@ For a first drive, connect your adapters and GPS, check **Hardware**, select the
 | **[Wardrive](docs/Wardrive.md)** | Follow the live map, route and device list; record Wi-Fi and Bluetooth observations with available location data. |
 | **[Plan](docs/Plan-a-drive.md)** | Choose destinations or coverage squares, compare routes, organize saved plans, recover drafts, name stops and export an itinerary PDF. |
 | **[Analyze](docs/Analyze.md)** | Open one wardrive at a time for route, security, vendor and alert reports, including imported logs. |
+| **[Device History](docs/Device-History.md)** | Search Bluetooth and Wi-Fi identifiers across local recordings. Select a log and trail point, inspect nearby signals, then jump to an earlier drive with the same recorded identifier. |
 | **[Alerts and Sightings](docs/Sightings.md)** | Keep a shared reference map across drives, with filters for alert category, drive and time. |
 | **[Recon and Foxhunt](docs/Recon-and-Foxhunt.md)** | Review nearby observations and follow signal changes for a selected device. Detection labels are indicators to investigate, not proof of identity. |
-| **[Logs and uploads](docs/Logs-and-uploads.md)** | Manage recordings and send supported data to WiGLE, WDGWars and Wardrift with your own accounts. Export KML, GPX or GeoJSON. |
+| **[Logs and uploads](docs/Logs-and-uploads.md)** | Drag in saved logs, folders, ZIPs or Biscuit backups; manage recordings and send supported data to WiGLE, WDGWars and Wardrift with your own accounts. Export KML, GPX or GeoJSON. |
+| **[LoRa](docs/LoRa.md)** | Read and send Meshtastic or MeshCore messages using supported serial companions or an explicitly configured local host. |
 | **[Hardware and nodes](docs/Hardware-and-nodes.md)** | Inspect discovered radios, select sources and manage compatible Quartermaster nodes. |
 | **[Offline maps](docs/Offline-maps.md)** | Download an area ahead of time and use local maps while travelling. |
 
@@ -53,6 +55,18 @@ For a first drive, connect your adapters and GPS, check **Hardware**, select the
 *Synthetic map and destinations. [Static view](docs/media/plan-tour.png).*
 
 Use **Direct** to travel to your destinations, **Detour** to add quick coverage along the way, or **Max** to cover streets in the route's selected squares. Area plans offer **Quick**, **Thorough** and **Complete** coverage. Coverage estimates describe the route geometry; they do not guarantee RF reception. Review the route and current road conditions before driving. [Plan guide →](docs/Plan-a-drive.md)
+
+### Follow an identifier through your local logs
+
+![Bluetooth history across synthetic wardrive recordings](docs/screenshots/device-history-bluetooth.png)
+
+Start with a Bluetooth or Wi-Fi search, or open a recording from Logs and select
+a point on its trail. Device History shows the signals recorded nearby in time
+and place, then expands a chosen identifier across your local archive. **Previous
+drive** jumps to earlier evidence in another log. Imported Biscuit backups and
+your own recordings share the same index. Matching an address does not establish
+a device owner's identity. *Screenshot uses synthetic observations.*
+[Device History guide →](docs/Device-History.md)
 
 ### GPS, RTK and interrupted reception
 
@@ -93,13 +107,19 @@ Desktop preserves its existing [handheld compatibility](docs/Handheld.md). Engin
 | Serial NMEA / LG290P GPS | COM ports | Serial devices / gpsd |
 | Optional LG290P NTRIP corrections | Supported client | Supported client |
 | Shared USB channel allocation and adaptive scanning | Unavailable through native WLAN API | Supported managed USB path |
-| Deep Scan, radio tuning, live RTL-SDR tools and USB LoRa discovery | Linux backends required | Requires compatible hardware and permissions |
+| RTL-SDR reception, Spectrum, Radio, Sensors and Aircraft | Compatible USB driver and separate Windows receive tools | Compatible hardware, tools and permissions |
+| Meshtastic / MeshCore serial companions and TCP hosts | COM ports or explicit host connection | Serial devices or explicit host connection |
+| USB-to-SPI MeshStick | Separate Linux host, including WSL 2 | Separate compatible host service |
+| ADSBee USB aircraft input | Explicit serial selection | Explicit serial selection |
+| Deep Scan, Wi-Fi radio tuning and native HackRF aircraft transport | Linux backends required | Compatible hardware and permissions; HackRF aircraft reception is experimental |
 
-Linux radio pages include **[Aircraft](docs/Aircraft.md)**, **[Radio](docs/Listen.md)**, **[Spectrum and stick diagnostics](docs/RTL-SDR.md)**, **[Sensors](docs/Sensors.md)** and **[LoRa](docs/LoRa.md)**. Available bands and features depend on the adapter, driver, firmware and local regulations. Normal Wi-Fi discovery can send probe requests; monitor capture listens where supported. Optional mesh messaging and user-selected service requests transmit data.
+Radio pages include **[Aircraft](docs/Aircraft.md)**, **[Radio](docs/Listen.md)**, **[Spectrum and stick diagnostics](docs/RTL-SDR.md)**, **[Sensors](docs/Sensors.md)** and **[LoRa](docs/LoRa.md)**. [Windows SDR setup](docs/Windows-SDR.md) covers the separate tools and driver. Available bands and features depend on the adapter, driver, firmware and local regulations. Normal Wi-Fi discovery can send probe requests; monitor capture listens where supported. Optional mesh messaging and user-selected service requests transmit data.
+
+The macOS mesh client supports serial and TCP connections; a MeshStick can use a compatible native MeshtasticD host. This is a documented source workflow, not a packaged macOS release or a claim of full desktop hardware acceptance. See [platform connection routes](docs/meshstick.md).
 
 ## Built for longer sessions
 
-The application uses native Qt drawing without an embedded browser engine for its standard maps. Bounded caches, virtualized tables, inactive-page reclamation, indexed device lookups and background report reads reduce repeated work and memory pressure. Recording journals and summaries preserve recoverable data after interruptions.
+The application uses native Qt drawing for its standard maps. The Windows package also includes the optional MapLibre renderer; select it explicitly in Settings. [Offline maps](docs/Offline-maps.md) describes OpenFreeMap tiles, saved regions and renderer choices. Bounded caches, virtualized tables, inactive-page reclamation, indexed device lookups and background report reads reduce repeated work and memory pressure. Recording journals and summaries preserve recoverable data after interruptions.
 
 Automated tests cover parsing, recording, uploads, route planning, cleanup and simulated radio coordination. Windows has separate supported and current Qt test jobs; Linux workflows exercise installer and platform behavior. These checks complement physical radio, driving and RTK acceptance tests. [Development and stability testing →](docs/Development.md)
 
@@ -117,3 +137,5 @@ Automated tests cover parsing, recording, uploads, route planning, cleanup and s
 Quartermaster Desktop is maintained by Valleytech Solutions and licensed under **GPL-3.0**. See [LICENSE](LICENSE). The Quartermaster engine retains its original authors and licenses. Recon and Drive Alerts build on SquachWatch-CYD, Dragon Detector, flock-you and the projects acknowledged in [Quartermaster's credits](https://github.com/valleytechsolutions/Quartermaster#credits).
 
 Sensors use [rtl_433](https://github.com/merbanan/rtl_433) as a separate program. Maps © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright); offline region downloads use [Protomaps](https://protomaps.com) builds. For sustained online map use, configure your own compatible tile service with `QMDESK_TILES` and follow its usage policy.
+
+MapLibre, QtWebEngine and its Chromium dependencies retain their upstream licenses and notices. The Windows package includes the matching [QtWebEngine notice collection](packaging/notices/README.md).

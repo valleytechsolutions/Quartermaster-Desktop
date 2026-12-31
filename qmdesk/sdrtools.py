@@ -53,7 +53,7 @@ def wardrive_listens(ctl):
 def viewer_listens(ctl):
     """Whether the Aircraft tab listens with the first stick by itself (it only reads along with a wardrive's)."""
     sky = ctl.sky
-    if getattr(sky, "source", "auto") == "hackrf":
+    if getattr(sky, "source", "auto") in ("hackrf", "adsbee"):
         return False
     if sky is None or ctl.demo:
         return False
@@ -136,30 +136,46 @@ def ready(tool, found):
     return lambda: tool.lacks(found.get("which") or shutil.which)
 
 
-def claim(ctl, tool, want=None, ready=None):
+def claim(ctl, tool, want=None, ready=None, *, sticks=None):
     """A stick for a tool the user just started: (index, "") or (None, why not). want: only this stick will do.
     When every stick is busy, the one that gives way first is stopped, and a note says which. ready: asked just
     before that, so nothing is stopped for a tool that cannot start; it answers "" or why not."""
-    count = stick_count(ctl)
+    try:
+        sticks = list(ctl.sensor_dongles()) if sticks is None else list(sticks)
+    except OSError:
+        sticks = []
+    count = len(sticks)
     if count <= 0:
         return None, NO_STICK
     if want is not None and want >= count:
         return None, "Stick %d is not plugged in." % (want + 1)
+    def available(index):
+        error = sticks[index].get("selection_error", "")
+        if sticks[index].get("ready") is False and not error:
+            from quartermaster.winsdr import problem_words
+            error = problem_words(sticks[index])
+        return error
     held = [h for h in holders(ctl, count) if h.name != tool]
     if want is not None:
         held = [h for h in held if h.index == want]
     used = {h.index for h in held}
     free = [i for i in range(count) if i not in used and want in (None, i)]
     if free:
-        return free[-1], ""
+        usable = [index for index in free if not available(index)]
+        return (usable[-1], "") if usable else (None, available(free[-1]))
     movable = sorted((h for h in held if not h.fixed), key=lambda h: (GIVE_WAY.index(h.name), -h.index))
     if not movable:
         return None, _kept_by_drive(held, count, tool, want)
     loser = movable[0]
+    why = available(loser.index)
+    if why:
+        return None, why
     why = ready() if ready is not None else ""
     if why:
         return None, why
     loser.stop()
+    if any(h.name == loser.name and h.index == loser.index for h in holders(ctl, count)):
+        return None, "%s is still stopping. Wait before using that RTL-SDR stick." % loser.name
     if tool == CHECK:
         note(ctl, "%s stopped while the stick is checked." % loser.name)
     elif loser.name == CHECK:
@@ -186,7 +202,7 @@ def first_stick_free(ctl):
     if ctl.demo:
         return True             # the demo's sky is made up: it needs no stick
     if hackrf_aircraft.enabled(getattr(ctl, "prefs", {})):
-        return hackrf_aircraft.present(hackrf_aircraft.hackrf.devices(), hackrf_aircraft.serial(ctl.prefs))
+        return hackrf_aircraft.available(ctl.prefs)
     return stick_count(ctl) > 0 and not any(h.index == 0 for h in holders(ctl) if h.name != AIRCRAFT)
 
 
@@ -260,10 +276,14 @@ def summary(ctl):
 
 # The tools' own settings, as the tool's command line takes them
 
-def hooks(ctl, launcher=None, which=None, demo_launcher=None):
+def hooks(ctl, launcher=None, which=None, demo_launcher=None, *, sticks=None):
     """How a tool starts its program and finds it: the demo's stand-ins, with a test's own in place of either, or
     nothing at all for the real ones."""
     found = {}
+    from . import WINDOWS
+    if WINDOWS and not ctl.demo and launcher is None:
+        from . import winrtl
+        found["launcher"] = winrtl.launcher(ctl.sensor_dongles() if sticks is None else sticks)
     if ctl.demo and demo_launcher is not None:
         found = {"launcher": demo_launcher, "which": lambda name: name}
     if launcher is not None:
@@ -376,11 +396,28 @@ def start_job(ctl, index=0, measure=False, launcher=None, which=None, seconds=No
     old = ctl.stick_job
     if old is not None and old.state == "running":
         old.stop()
-    found = hooks(ctl, launcher, which, sdrcheck.demo_launcher())
-    index, why = claim(ctl, CHECK, want=index, ready=ready(sdrcheck, found))
+        if old.state == "running":
+            return "The previous RTL-SDR check is still stopping. Try again shortly."
+    try:
+        sticks = [dict(row) for row in ctl.sensor_dongles()]
+    except OSError:
+        return NO_STICK
+    found = hooks(ctl, launcher, which, sdrcheck.demo_launcher(), sticks=sticks)
+    index, why = claim(ctl, CHECK, want=index, ready=ready(sdrcheck, found), sticks=sticks)
     if index is None:
         return why
-    job = sdrcheck.Job(index, measure, seconds=seconds, **found)
+    # Metadata, reservation and the Windows serial selector use one snapshot.
+    # Re-enumeration at launch must not silently check a replacement receiver.
+    def identity(rows):
+        return tuple(tuple(row.get(key) for key in ("port", "serial", "usb_id", "driver", "problem")) for row in rows)
+    expected = identity(sticks)
+    start = found.get("launcher", subprocess.Popen)
+    def launch(args, **kwargs):
+        if identity(ctl.sensor_dongles()) != expected:
+            raise OSError("The RTL-SDR connections changed. Select the receiver again.")
+        return start(args, **kwargs)
+    found["launcher"] = launch
+    job = sdrcheck.Job(index, measure, seconds=seconds, device=sticks[index], **found)
     ctl.stick_job = job
     if not job.start():
         return job.error

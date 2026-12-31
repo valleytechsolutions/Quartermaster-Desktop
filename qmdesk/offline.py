@@ -13,9 +13,11 @@ import math
 import os
 from pathlib import Path
 import sqlite3
+import tempfile
 import threading
 import time
 import urllib.request
+import weakref
 
 from .paths import DATA
 
@@ -27,6 +29,46 @@ TILE_TYPES = {1: "pbf", 2: "png", 3: "jpg", 4: "webp", 5: "avif"}
 LOW_ZOOM = 9            # up to this zoom, a wider area is kept, so zooming out still shows where you are
 MERGE_GAP = 64 * 1024   # tiles closer than this in the build are fetched in one request
 MAX_REQUEST = 8 * 1024 * 1024
+_reader_guard = threading.Lock()
+_reader_locks = weakref.WeakValueDictionary()
+_readers = weakref.WeakSet()
+_map_revision = 0
+
+
+def _map_key(path):
+    return os.path.normcase(str(Path(path).absolute()))
+
+
+def _map_lock(path):
+    key = _map_key(path)
+    with _reader_guard:
+        lock = _reader_locks.get(key)
+        if lock is None:
+            lock = _reader_locks[key] = threading.RLock()
+        return lock
+
+
+def _publish(part, final):
+    global _map_revision
+    # Windows cannot replace a SQLite file with open readers. Every MapFile
+    # reading this path shares this lock, including separate renderer libraries.
+    # No handle is closed during a read, and later reads reopen the final file.
+    with _map_lock(final):
+        key = _map_key(final)
+        with _reader_guard:
+            readers = [reader for reader in _readers if reader._key == key]
+        for reader in readers:
+            reader.close()
+        os.replace(part, final)
+        for reader in readers:
+            try:
+                reader._open()  # Bounds, zoom and schema may differ in the replacement.
+            except (OSError, ValueError, sqlite3.Error):
+                # Publication already succeeded. A transient reopen failure
+                # must not report a failed save; the next tile retries lazily.
+                reader.close()
+        with _reader_guard:
+            _map_revision += 1
 
 
 # Tile numbers in PMTiles: a Hilbert curve per zoom level.
@@ -194,9 +236,12 @@ class HttpSource:
         for attempt in range(4):
             try:
                 with urllib.request.urlopen(request, timeout=self.timeout) as reply:
-                    data = reply.read()
-                    if reply.status == 200 and len(data) > length:  # the server ignored the range
-                        data = data[offset:offset + length]
+                    # Never read a whole planet archive when a server ignores
+                    # Range. A short initial read at EOF is valid; tile batches
+                    # are checked for their exact length before being saved.
+                    data = reply.read(length + 1)
+                    if reply.status not in (200, 206) or len(data) > length or reply.status == 200 and offset:
+                        raise ValueError("The map server did not honor the requested byte range")
                 self.fetched += len(data)
                 return data
             except OSError:
@@ -340,13 +385,18 @@ class Download:
         if cur:
             batches.append(cur)
         st["total"] = len(found)
+        if not found:
+            raise ValueError("This map build has no tiles in the selected area")
         st["stage"] = "Downloading"
         self.folder.mkdir(parents=True, exist_ok=True)
         final = self.folder / (safe_file(self.name) + ".mbtiles")
-        part = final.with_suffix(".mbtiles.part")
-        part.unlink(missing_ok=True)
-        db = sqlite3.connect(str(part))
+        descriptor, temporary = tempfile.mkstemp(prefix="." + final.stem + "-", suffix=".mbtiles.part", dir=self.folder)
+        os.close(descriptor)
+        part = Path(temporary)
+        db = None
+        published = False
         try:
+            db = sqlite3.connect(str(part))
             db.executescript("CREATE TABLE metadata (name TEXT, value TEXT);"
                              "CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER,"
                              " tile_data BLOB);")
@@ -359,6 +409,8 @@ class Download:
                 start = batch[0][0]
                 end = batch[-1][0] + batch[-1][1]
                 blob = src.read(h["data_offset"] + start, end - start)
+                if len(blob) != end - start:
+                    raise OSError("Incomplete map tile download; the saved region was not replaced")
                 rows = []
                 for off, length in batch:
                     data = blob[off - start:off - start + length]
@@ -378,10 +430,20 @@ class Download:
                 info["json"] = json.dumps({"vector_layers": meta["vector_layers"]})
             db.executemany("INSERT INTO metadata VALUES (?, ?)", list(info.items()))
             db.execute("CREATE UNIQUE INDEX tile_index ON tiles (zoom_level, tile_column, tile_row)")
+            if self.cancel.is_set():
+                raise OSError("Cancelled")
             db.commit()
-        finally:
             db.close()
-        os.replace(part, final)
+            db = None
+            if self.cancel.is_set():
+                raise OSError("Cancelled")
+            _publish(part, final)
+            published = True
+        finally:
+            if db is not None:
+                db.close()
+            if not published:
+                part.unlink(missing_ok=True)
         st["stage"] = "Done"
         return final
 
@@ -395,7 +457,19 @@ def safe_file(name):
 class MapFile:
     def __init__(self, path):
         self.path = Path(path)
-        self.lock = threading.Lock()
+        self._key = _map_key(path)
+        self.lock = _map_lock(path)
+        self.db = None
+        with self.lock:
+            try:
+                self._open()
+            except BaseException:
+                self.close()
+                raise
+            with _reader_guard:
+                _readers.add(self)
+
+    def _open(self):
         if self.path.suffix == ".pmtiles":
             self.archive = PMTiles(FileSource(self.path))
             h = self.archive.header
@@ -447,14 +521,19 @@ class MapFile:
             if self.archive is not None:
                 data = self.archive.tile(z, x, y)
             else:
+                if self.db is None:
+                    self._open()
                 row = self.db.execute("SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND "
                                       "tile_row=?", (z, x, (1 << z) - 1 - y)).fetchone()
                 data = row[0] if row else None
-        return unzip(data) if data is not None and self.vector else data
+            vector = self.vector
+        return unzip(data) if data is not None and vector else data
 
     def close(self):
-        if self.db is not None:
-            self.db.close()
+        with self.lock:
+            if self.db is not None:
+                self.db.close()
+                self.db = None
 
 
 class Library:
@@ -466,6 +545,10 @@ class Library:
         self._seen = None
         self._checked = 0.0
         self.errors = {}
+
+    @property
+    def revision(self):
+        return _map_revision
 
     def scan(self, force=False):
         now = time.monotonic()

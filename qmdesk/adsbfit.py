@@ -22,6 +22,8 @@ import re
 import shutil
 import subprocess
 
+from . import WINDOWS
+
 from quartermaster import adsb, modes
 
 NAMES = ("dump1090-fa", "dump1090-mutability", "dump1090", "readsb")
@@ -37,7 +39,8 @@ def usage(binary, runner=None):
     if binary not in _help:
         try:
             done = runner([binary, "--help"], capture_output=True, text=True, timeout=5, check=False,
-                          stdin=subprocess.DEVNULL, errors="replace")
+                          stdin=subprocess.DEVNULL, errors="replace",
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             _help[binary] = (getattr(done, "stdout", "") or "") + (getattr(done, "stderr", "") or "")
         except (OSError, subprocess.SubprocessError, ValueError):
             _help[binary] = ""
@@ -61,13 +64,23 @@ def device_option(text):
     return next((flag for flag in ("--device-index", "--device") if has_option(text, flag)), "")
 
 
+def serial_device_option(text):
+    """A Windows decoder must explicitly document serial selection for its device option."""
+    for flag in ("--device-index", "--device"):
+        pattern = r"(?mi)^.*(?<![\w-])" + re.escape(flag) + r"(?=[\s=,<])[^\r\n]*\b(?:serial|SN)\b"
+        if re.search(pattern, text):
+            return flag
+    return ""
+
+
 def find_dump1090(which=shutil.which, runner=None):
     """An installed dump1090 that can print raw frames and pick a stick, or ""."""
     for name in NAMES:
         found = which(name)     # the app puts /usr/sbin and /usr/local/bin on its PATH (qmdesk/__init__.py)
         if found:
             text = usage(found, runner)
-            if has_option(text, "--raw") and device_option(text):
+            native_windows = WINDOWS and str(found).lower().endswith(".exe")
+            if has_option(text, "--raw") and (serial_device_option(text) if native_windows else device_option(text)):
                 return found
     return ""
 
@@ -95,24 +108,31 @@ def dump1090_command(binary, prefix=()):
     argv = list(prefix) + _line_buffered() + [binary]
     if readsb:
         argv += ["--device-type", "rtlsdr"]
-    argv += [device_option(text) or "--device-index", "0", "--raw"]
+    native_windows = WINDOWS and str(binary).lower().endswith(".exe")
+    option = serial_device_option(text) if native_windows else device_option(text) or "--device-index"
+    if not option:
+        raise OSError("This Windows aircraft decoder does not document serial receiver selection.")
+    argv += [option, "0", "--raw"]
     if has_option(text, "--fix"):
         argv.append("--fix")
     argv += ["--gain", ("auto" if readsb else "-10") if gain == "auto" else gain]
     if sdrset.current["ppm"]:
         argv += ["--ppm", str(sdrset.current["ppm"])]
+    if native_windows:
+        from . import winrtl
+        return winrtl.aircraft_command(argv, option)
     return argv
 
 
 def _line_buffered(which=shutil.which):
     """Each frame is passed on as it is heard, not when a 4 KB buffer fills: with few planes that can take minutes."""
-    found = which("stdbuf")
+    found = None if WINDOWS else which("stdbuf")
     return [found, "-oL"] if found else []
 
 
 def calm(cpu, which=shutil.which):
     """The decoder ends with the app (setpriv), but is not held back: see the module's words."""
-    found = which("setpriv")
+    found = None if WINDOWS else which("setpriv")
     return [found, "--pdeathsig", "TERM"] if found else []
 
 

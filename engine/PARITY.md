@@ -6,13 +6,16 @@ The flat engine `VERSION` remains the 1.3.1 API baseline. These selective ports
 preserve Desktop's Qt interface, Windows backends, detection extensions and GPL-3.0
 attribution; they do not claim identical hardware capabilities across editions.
 
+The subsequent local 1.5.16 stability review is documented in
+[stability provenance and parity inventory](STABILITY_UPSTREAM.md).
+
 ## Recording and recovery
 
 | Area | Integrated behavior | Validation coverage |
 | --- | --- | --- |
 | Per-visit row accounting | Private binary ownership sidecars and a disk-backed count index associate each retained public row with its original device visit. Counts commit only after successful compaction and replacement. | Eviction, returning addresses, rotation, equal signals, corrupt ownership, failed SQLite writes/commits and failed compaction. |
-| Durable memory reclamation | Summary batches of at most 512 devices are saved and synced before those devices leave memory. Partial writes roll back to a committed offset before retry. | Refused writes, partial append/retry, repeated storage refusal and bounded tracker growth. |
-| Storage pause | Failed spills pause new Wi-Fi/Bluetooth recording allocations. Housekeeping retries; Wardrive explains the pause and resumes after durable persistence succeeds. | Engine failure injection and visible pause/final-save notices. |
+| Durable memory reclamation | Dense-pressure summary batches of at most 256 devices are saved and synced before those devices leave memory. Partial writes roll back to a committed offset before retry. | Refused writes, partial append/retry, repeated storage refusal and bounded tracker growth. |
+| Storage pause | Failed spills pause eligible Wi-Fi/Bluetooth observation recording. Detection continues; bounded retries resume recording only after the retirement target is reached. Wardrive retains omission counters and explains permanent recovery errors. | Engine failure injection and visible pause/final-save notices. |
 | Responsive display during saves | Live rows and counters use bounded detached snapshots when a recording transaction owns the tracker. Map and locator refreshes can wait for a later tick. Exact engine queries retain their normal blocking behavior. | A real spill blocked inside sync while Controller status/live/tick/hunt return promptly, followed by exact final visit reconciliation. |
 | Device identity | Valid MAC addresses use a common canonical identity, so changing letter case cannot create a second visit. | Mixed-case observations and lookups; arbitrary non-MAC IDs remain unchanged. |
 | Coordinated recovery | Complete temporary aircraft/mesh journals can finish interrupted saves. Damaged or ambiguous evidence and journals with existing outputs are preserved privately in `.recovery`. Logs offers a recovery-folder action. | Missing, damaged, partial and temporary journals; existing outputs; storage refusal; recovery files excluded from uploads. |

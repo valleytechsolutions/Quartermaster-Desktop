@@ -91,7 +91,7 @@ def test_settings_follow_the_engine_list_and_lock_while_driving(app, tmp_path):
     every = {key for _, entries in config.SECTIONS for key, _, _, _ in entries}
     hidden = {"lora", "gps_power"}
     if WINDOWS:
-        hidden.update({"wifi_adapters", "adsb", "check_updates", "power_guard"})
+        hidden.update({"wifi_adapters", "check_updates", "power_guard"})
         hidden.update(key for name, entries in config.SECTIONS if name == "DEEP SCAN" for key, _, _, _ in entries)
     assert shown == every - hidden
     assert page.combos["adaptive_wardriving"].isEnabled() is not WINDOWS
@@ -807,13 +807,23 @@ def test_side_bar_scrolls_on_a_short_screen(app, tmp_path):
     window.resize(1280, 800)
     run(app, 0.3)
     assert not window.nav_area.verticalScrollBar().isVisible()
-    # 960x600 folds the side bar to icons, and every page button fits with no scrolling.
+    # Idle status must not reserve an empty row: at 960x600 the compact sidebar
+    # includes Device History and every page still fits without shrinking buttons.
     window.resize(960, 600)
     run(app, 0.3)
     viewport = window.nav_area.viewport()
+    assert window.rec.isHidden()
+    assert "Device History" in window.navs
     for b in window.navs.values():
         bottom = b.mapTo(viewport, b.rect().bottomLeft()).y()
         assert bottom <= viewport.height()
+    idle_height = viewport.height()
+    window._rec_text("● REC logging", theme.RED)
+    app.processEvents()
+    assert window.rec.isVisible() and viewport.height() < idle_height
+    window._rec_text("")
+    app.processEvents()
+    assert window.rec.isHidden() and viewport.height() == idle_height
     # With the big names of the wide bar, the page buttons scroll instead (where the font lets the wide bar name
     # them: a font too big for it, as on Windows CI, gives icons only, which fit).
     ctl.prefs["sidebar"] = "wide"

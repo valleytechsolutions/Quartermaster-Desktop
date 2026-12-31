@@ -1,0 +1,2 @@
+# Shell helpers also run from Windows checkouts through WSL and from packaged assets.
+*.sh text eol=lf

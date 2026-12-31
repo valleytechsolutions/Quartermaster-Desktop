@@ -21,6 +21,9 @@ from . import distro, listen
 
 BINARY = "rtl_power"
 INSTALL_HINT = "rtl_power is missing. Install it with: " + distro.install("rtl-sdr")
+if os.name == "nt":
+    from .windows_tools import missing as missing_tool
+    INSTALL_HINT = missing_tool("rtl_power")
 LOW_HZ, HIGH_HZ = int(listen.LOW_MHZ * 1e6), int(listen.HIGH_MHZ * 1e6)
 MAX_SPAN_HZ = 500_000_000    # wider than this, one sweep takes too long to be of use
 MIN_SPAN_HZ = 20_000

@@ -47,3 +47,40 @@ def test_recovery_notice_refreshes_without_admitting_private_files(app, tmp_path
     finally:
         window.close()
         ctl.close()
+
+
+
+def test_retained_omissions_and_finishing_alert_storage_are_visible(app):
+    notice = QLabel()
+    page = SimpleNamespace(recording_notice=notice)
+    status = {"storage_pressure": {"skipped": 27}, "alert_detection": {"sweep_dropped": 4},
+              "alert_storage": {"storage_errors": 1, "storage_dropped": 2, "storage_failed": 0,
+                                "storage_finishing": True, "storage_pending": 3}}
+    WardrivePage._recording_state(page, status, False)
+    assert not notice.isHidden()
+    assert "27 Wi-Fi/Bluetooth" in notice.text() and "4 grouped Wi-Fi" in notice.text()
+    assert "Saving 3 alert records" in notice.text() and "Alert records dropped: 2" in notice.toolTip()
+    status["alert_storage"]["storage_pending"] = 0
+    WardrivePage._recording_state(page, status, False)
+    assert "Finishing alert log synchronization" in notice.text()
+
+
+def test_permanent_ownership_error_does_not_promise_automatic_retry(app):
+    notice = QLabel()
+    page = SimpleNamespace(recording_notice=notice)
+    WardrivePage._recording_state(page, {"storage_paused": True, "storage_pressure": {"reason": "restart"}}, True)
+    assert "restart" in notice.text() and "automatically" not in notice.text()
+
+
+def test_alert_status_aggregation_retains_only_bounded_numeric_facts():
+    from quartermaster.engine import Wardrive
+    first = SimpleNamespace(status=lambda: {"storage_pending": 2, "storage_errors": 1,
+        "storage_finishing": True, "sweep_dropped": 3, "log": "private", "storage_bytes": -1})
+    other = SimpleNamespace(status=lambda: {"storage_pending": 1, "storage_errors": True,
+        "storage_dropped": 2 ** 64, "sweep_dropped": 2, "storage_error": "private"})
+    drive = Wardrive.__new__(Wardrive)
+    drive._watches, drive.watch = [first, other, first], first
+    assert drive.alert_storage_status() == {"storage_pending": 3, "storage_errors": 1, "storage_finishing": True}
+    assert drive.alert_detection_status() == {"sweep_dropped": 5}
+    drive.watch = None
+    assert drive.alert_storage_status()["storage_finishing"]

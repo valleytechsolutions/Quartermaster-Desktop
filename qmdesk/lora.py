@@ -44,6 +44,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
 
@@ -754,10 +755,39 @@ DAEMON_IDLE_SECONDS = 30.0      # and otherwise
 DROP_RESET_SECONDS = 120.0      # a meshtasticd connection that lasted this long was not fought over
 DROP_MAX_SECONDS = 120.0        # the longest wait before connecting to meshtasticd again
 SYS_USB = Path("/sys/bus/usb/devices")
+WINDOWS = os.name == "nt"
+MACOS = sys.platform == "darwin"
+
+
+def host_platform():
+    return "windows" if WINDOWS else "macos" if MACOS else "linux"
+
+
+def _stick_label(product, maker=""):
+    words = (product + " " + maker).upper().replace(" ", "")
+    for key, label, config in SPI_STICKS:
+        if key in words:
+            return label, config
+    return "", ""
 
 
 def spi_sticks(sys_usb=SYS_USB):
     """The USB-to-SPI LoRa sticks plugged in: [{"usb_id", "product", "label", "config", "serial"}]."""
+    if WINDOWS and Path(sys_usb) == SYS_USB:
+        from quartermaster import winsdr
+        out = []
+        for device in winsdr.usb_devices():
+            if device.get("usb_id", "").lower() not in SPI_STICK_IDS:
+                continue
+            product = device.get("label") or ""
+            label, config = _stick_label(product)
+            out.append({"usb_id": device["usb_id"].lower(), "product": product,
+                        "label": label or product or "USB LoRa stick (CH341)", "config": config,
+                        "serial": device.get("serial", ""), "known": bool(label),
+                        "port": device.get("port", ""), "driver": device.get("driver", ""),
+                        "problem": device.get("problem", -1), "ready": bool(device.get("ready")),
+                        "location": device.get("location", ""), "platform": "windows"})
+        return out
     read = getattr(hardware, "_read", lambda path: "")
     out = []
     try:
@@ -771,24 +801,24 @@ def spi_sticks(sys_usb=SYS_USB):
             continue
         product = read(node / "product")
         maker = read(node / "manufacturer")
-        label, config = "", ""
-        words = (product + " " + maker).upper().replace(" ", "")
-        for key, known, yaml in SPI_STICKS:
-            if key in words:
-                label, config = known, yaml
-                break
+        label, config = _stick_label(product, maker)
         out.append({"usb_id": usb_id, "product": product, "label": label or product or "USB LoRa stick (CH341)",
                     "config": config, "serial": read(node / "serial"), "known": bool(label)})
     return out
 
 
 def meshtasticd_installed(which=shutil.which):
-    return bool(which("meshtasticd") or any(os.path.exists(p) for p in ("/usr/bin/meshtasticd",
-                                                                          "/usr/sbin/meshtasticd")))
+    if WINDOWS:
+        return None  # A WSL service is not a native Windows executable.
+    paths = ("/opt/homebrew/bin/meshtasticd", "/usr/local/bin/meshtasticd") if MACOS else (
+        "/usr/bin/meshtasticd", "/usr/sbin/meshtasticd")
+    return bool(which("meshtasticd") or any(os.path.isfile(p) for p in paths))
 
 
 def meshtasticd_running(runner=subprocess.run):
     """True or False from systemd, None when it cannot say."""
+    if WINDOWS or MACOS:
+        return None
     try:
         done = runner(["systemctl", "is-active", "meshtasticd"], capture_output=True, text=True, timeout=3)
     except (OSError, subprocess.SubprocessError):
@@ -796,8 +826,30 @@ def meshtasticd_running(runner=subprocess.run):
     return done.stdout.strip() == "active"
 
 
+def mac_serial_ports():
+    """Descriptor-only IOKit enumeration through pySerial; never open a port."""
+    try:
+        from serial.tools import list_ports
+        result = []
+        for port in sorted(list_ports.comports()):
+            path = str(port.device)
+            # pySerial normally returns callout devices. Avoid probing both the
+            # callout and tty aliases, or Bluetooth's virtual serial endpoint.
+            if not path.startswith("/dev/cu.") or "bluetooth" in path.lower():
+                continue
+            maker, product = getattr(port, "manufacturer", None) or "", getattr(port, "product", None) or ""
+            result.append({"path": path, "name": path.rsplit("/", 1)[-1], "real": hardware.serial_key(path),
+                           "usb_id": "%04x:%04x" % (port.vid, port.pid)
+                           if port.vid is not None and port.pid is not None else "",
+                           "label": " ".join(x for x in (maker, product) if x) or port.description or "Serial port",
+                           "adsbee": hardware.adsbee_descriptor(maker, product)})
+        return result
+    except (ImportError, OSError):
+        return []
+
+
 class TcpPort:
-    """meshtasticd's API port, read and written like a serial port: the same frames as over USB."""
+    """A companion API port, read and written like a serial port: the same frames as over USB."""
 
     in_waiting = 4096
 
@@ -811,7 +863,7 @@ class TcpPort:
         except socket.timeout:
             return b""
         if not data:
-            raise OSError("meshtasticd closed the connection")
+            raise OSError("The companion host closed the connection")
         return data
 
     def write(self, data):
@@ -828,21 +880,49 @@ class TcpPort:
             pass
 
 
-def _host_port(text):
+def _endpoint(text):
+    """Explicit companion protocol and address; an unqualified host remains Meshtastic."""
+    if not isinstance(text, str):
+        return None
     text = (text or "").strip()
-    if text.startswith("tcp:"):
+    kind = MESHTASTIC
+    receive_only = text.startswith("meshcore-listen://")
+    if receive_only:
+        kind, text = MESHCORE, text[len("meshcore-listen://"):]
+    elif text.startswith("meshcore://"):
+        kind, text = MESHCORE, text[len("meshcore://"):]
+    elif text.startswith("meshtastic://"):
+        text = text[len("meshtastic://"):]
+    elif text.startswith("tcp:"):
         text = text[4:]
-    host, _, port = text.rpartition(":")
-    if not host:
-        host, port = text, "4403"
-    host = host.strip("[]")
+    if "://" in text or any(c in text for c in "/?#@"):
+        return None
+    default = "5000" if kind == MESHCORE else "4403"
+    if text.startswith("["):
+        end = text.find("]")
+        if end < 0 or (text[end + 1:] and not text[end + 1:].startswith(":")):
+            return None
+        host, port = text[1:end], text[end + 2:] if text[end + 1:] else default
+    else:
+        if text.count(":") > 1:
+            return None  # IPv6 must use brackets so an explicit port is unambiguous.
+        host, separator, port = text.partition(":")
+        if not separator:
+            port = default
     try:
         port = int(port)
     except ValueError:
         return None
     if not host or not 0 < port < 65536 or any(c.isspace() for c in host):
         return None
-    return host, port
+    address = ("[%s]" if ":" in host else "%s") % host + ":%d" % port
+    name = ("meshcore-listen://" if receive_only else "meshcore://") + address if kind == MESHCORE else address
+    return kind, host, port, name
+
+
+def _host_port(text):
+    endpoint = _endpoint(text)
+    return endpoint[1:3] if endpoint else None
 
 
 class Radio:
@@ -858,6 +938,7 @@ class Radio:
         self.firmware = ""
         self.settings = ""
         self.transmit = None       # what the radio's own settings say, when it said
+        self.receive_only = False  # an explicitly selected companion connection policy
         self.own = None            # the radio's own node id
         self.state, self.error = STARTING, ""
         self.packets = 0
@@ -883,7 +964,7 @@ class Radio:
                 "real": self.real, "state": self.state, "error": self.error, "settings": self.settings,
                 "firmware": self.firmware, "transmit": self.transmit, "packets": self.packets, "own": self.own,
                 "networked": self.networked, "channels": self.channel_list(), "can_send": ok, "why_not": why,
-                "notice": self.notice}
+                "notice": self.notice, "receive_only": self.receive_only}
 
     def channel_list(self):
         """The radio's channels without their keys: what the page, the logs and the header may hold."""
@@ -901,12 +982,19 @@ class Radio:
     def start(self, threads=True):
         self.state = LISTENING
         if threads:
-            self._thread = threading.Thread(target=self._run, daemon=True, name="lora-%s" % self.kind)
-            self._thread.start()
+            try:
+                self._thread = threading.Thread(target=self._run, daemon=True, name="lora-%s" % self.kind)
+                self._thread.start()
+            except (RuntimeError, OSError):
+                self.state, self.error = FAILED, "Could not start the LoRa receiver worker. Try again shortly."
+                self._stop.set()
+                self._close()
+                return False
+        return True
 
     def stop(self):
         self._stop.set()
-        if self._thread is not None and self._thread is not threading.current_thread():
+        if self._thread is not None and self._thread.ident is not None and self._thread is not threading.current_thread():
             self._thread.join(2)
         self._close()
 
@@ -1262,6 +1350,10 @@ class MeshCoreRadio(Radio):
         return None
 
     def _cmd(self, payload, tag, yours=False):
+        if self._stop.is_set():
+            raise ValueError("The MeshCore companion connection is closed.")
+        if yours and self.receive_only:
+            raise ValueError("This MeshCore companion connection is receive only.")
         frame_meshcore(payload, yours)      # refuses a command that is not on the lists, before it is queued
         self._queue.append((bytes(payload), tag, yours))
 
@@ -1287,16 +1379,25 @@ class MeshCoreRadio(Radio):
     def _pump(self, now):
         if self._waiting is not None:
             tag, sent = self._waiting
-            if now - sent < (20.0 if tag[0] == "contacts" else 8.0):
+            deadline = 35.0 if self.networked and tag[0] in ("send_channel", "send_direct", "advert") else \
+                20.0 if tag[0] == "contacts" else 8.0
+            if now - sent < deadline:
                 return
-            self._finish(None, b"")          # no answer: go on with the next command
+            # Companion replies have no command ID. Once a command times out,
+            # its late OK must never be consumed as a newer command's reply.
+            self.state, self.error = GONE, "MeshCore command timed out; resetting the companion connection"
+            self.notice = "The companion did not confirm the request. Reconnect and check its state."
+            self._stop.set()
+            self._close()
+            self.hub.lost(self)
+            return
         if self._queue:
             payload, tag, yours = self._queue.popleft()
             self._waiting = (tag, now)
             self.write(frame_meshcore(payload, yours))
 
     def handle(self, payload):
-        if not payload:
+        if not payload or self._stop.is_set():
             return
         code = payload[0]
         if code == MC_SELF_INFO:
@@ -1364,6 +1465,24 @@ class MeshCoreRadio(Radio):
         if code < 0x80 and self._waiting is not None and code in self.TERMINAL.get(self._waiting[0][0], ()):
             self._finish(code, payload)
 
+    def _disconnect_commands(self):
+        """Resolve abandoned commands without guessing whether an in-flight send arrived."""
+        detail = ("the companion command timed out before delivery was confirmed" if self.error.startswith(
+            "MeshCore command timed out") else "the companion connection closed before delivery was confirmed")
+        if self._waiting:
+            tag, _ = self._waiting
+            if tag[0] in ("send_channel", "send_direct"):
+                self.hub.delivery(tag[1], "unconfirmed", detail)
+        for _, tag, _ in list(self._queue):
+            if tag[0] in ("send_channel", "send_direct"):
+                self.hub.delivery(tag[1], "failed", "not sent: the companion connection closed before this queued command was written")
+        for token, _ in self._acks.values():
+            self.hub.delivery(token, "unconfirmed", detail)
+        self._waiting = None
+        self._queue.clear()
+        self._acks.clear()
+        self._syncing = False
+
     def _finish(self, code, payload):
         """The command waited on was answered (code), or not in time (None)."""
         tag, _ = self._waiting
@@ -1417,6 +1536,8 @@ class MeshCoreRadio(Radio):
     def can_send(self, kind="channel", ident=None):
         if self.state != LISTENING or self.port is None:
             return False, "The radio is not connected."
+        if self.receive_only:
+            return False, "This MeshCore companion connection is receive only."
         if not self.own:
             return False, "Still reading the radio's settings."
         if kind == "direct" and ident is not None and str(ident)[:12] not in self.contacts and \
@@ -1511,6 +1632,8 @@ class MeshCoreRadio(Radio):
 
     def apply(self, freq=None, bw=None, sf=None, cr=None):
         """New frequency (MHz), bandwidth (kHz), spreading factor and coding rate (5 to 8, for 4/5 to 4/8)."""
+        if self.networked:
+            raise ValueError("Configure the shared radio on the MeshCore companion host.")
         if self.state != LISTENING or self.port is None:
             raise ValueError("The radio is not connected.")
         now = self.radio or {}
@@ -2001,9 +2124,9 @@ class Hub:
         # Sticks that meshtasticd runs, and meshtasticd itself
         self.sys_usb = sys_usb
         self.tcp_factory = tcp_factory
-        self.hosts = [h for h in (hosts or ()) if _host_port(h)]   # other meshtasticd, "host:port"
+        self.hosts = list({e[:3]: e[3] for h in (hosts or ()) if (e := _endpoint(h))}.values())
         self.sticks = []
-        self.daemon = {"installed": None, "running": None}
+        self.daemon = {"installed": None, "running": None, "platform": host_platform()}
         self._daemon_checked = 0.0
         self._host_tries = {}         # "tcp:host:port": next try (monotonic)
         self.host_errors = {}         # "host:port": why it did not answer
@@ -2037,14 +2160,24 @@ class Hub:
             faults.note("Finishing an earlier LoRa log")
         if self.threads and self._thread is None:
             self._stop.clear()
-            self._thread = threading.Thread(target=self._loop, daemon=True, name="lora")
-            self._thread.start()
+            try:
+                self._thread = threading.Thread(target=self._loop, daemon=True, name="lora")
+                self._thread.start()
+            except (RuntimeError, OSError):
+                self._stop.set()
+                if self._thread is None or self._thread.ident is None:
+                    self._thread = None
+                self.error = "Could not start LoRa discovery. Restart the app to try again."
+                return False
+        return True
 
     def stop(self):
         self._stop.set()
         if self._thread is not None:
-            self._thread.join(5)
-            self._thread = None
+            if self._thread.ident is not None and self._thread is not threading.current_thread():
+                self._thread.join(5)
+            if not self._thread.is_alive():
+                self._thread = None
         self._let_go_all()
         self.close_segment()
         self.save_messages(force=True)
@@ -2105,6 +2238,20 @@ class Hub:
     def candidates(self, everything=False):
         """USB serial ports a LoRa radio may be on: [(name, path to open, real path, usb id, product)]. Every USB
         serial port when everything."""
+        native = self.sys_tty == hardware.SYS_TTY and self.dev == Path("/dev")
+        if native and (WINDOWS or MACOS):
+            ports = hardware.windows_serial() if WINDOWS else mac_serial_ports()
+            found, seen = [], set()
+            for port in ports:
+                real, usb_id = port["real"], port["usb_id"].lower()
+                key = real.casefold() if WINDOWS else real
+                if key in seen or port.get("adsbee") or usb_id in SPI_STICK_IDS:
+                    continue
+                if not everything and usb_id.split(":")[0] not in LORA_VIDS:
+                    continue
+                seen.add(key)
+                found.append((port["name"], port["path"], real, usb_id, port["label"]))
+            return found
         links = hardware.by_id_links(self.by_id)
         out = []
         for name in hardware.usb_serial_names(self.sys_tty):
@@ -2252,20 +2399,23 @@ class Hub:
             hardware.let_go_port(real, "lora")
             return False
         hardware.mark_port(real, "lora")
-        self._add(radio)
-        return True
+        return self._add(radio)
 
     def _add(self, radio):
         with self._lock:
             self.radios[radio.real] = radio
             if self.segment is not None:
                 self.segment.note_radio(radio.info())
-        radio.start(self.threads)
+        if radio.start(self.threads) is False:
+            self.lost(radio)
+            self.on_change("error", radio.error)
+            return False
         self.on_change("added", "LoRa %s on %s" % (radio.label, radio.info()["port"]))
+        return True
 
     # meshtasticd, for the sticks it runs
     def scan_daemons(self, force=False):
-        """Look for USB-to-SPI sticks and for meshtasticd's API on this computer, and on the hosts you added."""
+        """Look for USB-to-SPI sticks, local meshtasticd and explicitly configured companion hosts."""
         now = time.monotonic()
         sticks = spi_sticks(self.sys_usb)
         for stick in sticks:
@@ -2273,14 +2423,15 @@ class Hub:
                 self.on_change("stick", stick["label"])
                 self._host_tries.pop("tcp:" + DAEMON, None)
         self.sticks = sticks
-        if sticks and (force or now - self._daemon_checked >= 10.0):
+        if (sticks or MACOS) and (force or now - self._daemon_checked >= 10.0):
             self._daemon_checked = now
-            self.daemon = {"installed": meshtasticd_installed(), "running": meshtasticd_running()}
+            self.daemon = {"installed": meshtasticd_installed(), "running": meshtasticd_running(),
+                           "platform": host_platform()}
         for text in [DAEMON] + list(self.hosts):
-            hp = _host_port(text)
-            if hp is None:
+            endpoint = _endpoint(text)
+            if endpoint is None:
                 continue
-            real = "tcp:%s:%d" % hp
+            real = "tcp:" + endpoint[3]
             if real in self.radios or self._stop.is_set() or not self.enabled:
                 continue
             if not force and now < self._host_tries.get(real, 0.0):
@@ -2298,43 +2449,58 @@ class Hub:
         self._scanned = 0.0
 
     def probe_host(self, text):
-        """Connect to a meshtasticd API port ("host:port"). True when a Meshtastic node answers there."""
-        hp = _host_port(text)
-        if hp is None:
+        """Ask only the selected companion protocol; raw modem TCP endpoints are not probed."""
+        endpoint = _endpoint(text)
+        if endpoint is None or self._stop.is_set() or not self.enabled:
             return False
-        name = "%s:%d" % hp
+        kind, host, port_number, name = endpoint
         real = "tcp:" + name
+        configured = name in self.hosts
+        if real in self.radios:
+            return True
         try:
-            port = self.tcp_factory(hp[0], hp[1])
+            port = self.tcp_factory(host, port_number)
         except (OSError, ValueError) as exc:
             self.host_errors[name] = "not answering (%s)" % (getattr(exc, "strerror", None) or exc)
             return False
         try:
-            answer = MeshtasticRadio.probe(port, wait=4.0)
+            answer = (MeshCoreRadio if kind == MESHCORE else MeshtasticRadio).probe(port, wait=4.0)
         except (OSError, ValueError) as exc:
             answer = None
             self.host_errors[name] = "closed the connection (%s)" % (getattr(exc, "strerror", None) or exc)
-        if answer is None:
+        if (answer is None or self._stop.is_set() or not self.enabled or real in self.radios or
+                (configured and name not in self.hosts)):
             port.close()
-            self.host_errors.setdefault(name, "answered, but not as Meshtastic")
+            if answer is None:
+                self.host_errors.setdefault(name, "answered, but not as a %s companion" % NETWORK_NAMES[kind])
             return False
         self.host_errors.pop(name, None)
-        nonce, frames, deframer = answer
-        product = "meshtasticd"
-        if text == DAEMON and self.sticks:
-            product = "%s (meshtasticd)" % self.sticks[0]["label"]
-        radio = MeshtasticRadio("tcp://" + name, real, port, self, product, frames, deframer, nonce)
-        if radio.model in ("Linux (meshtasticd)", "") and self.sticks and text == DAEMON:
-            radio.model = self.sticks[0]["label"]
-        self._add(radio)
+        if kind == MESHCORE:
+            frames, deframer = answer
+            radio = MeshCoreRadio(name, real, port, self, "MeshCore TCP companion", frames, deframer)
+            radio.receive_only = name.startswith("meshcore-listen://")
+        else:
+            nonce, frames, deframer = answer
+            product = "meshtasticd"
+            if name == DAEMON and self.sticks:
+                product = "%s (meshtasticd)" % self.sticks[0]["label"]
+            radio = MeshtasticRadio("tcp://" + name, real, port, self, product, frames, deframer, nonce)
+            if radio.model in ("Linux (meshtasticd)", "") and self.sticks and name == DAEMON:
+                radio.model = self.sticks[0]["label"]
+        if not self._add(radio):
+            self.host_errors[name] = radio.error
+            return False
         return True
 
     def add_host(self, text):
-        """Another meshtasticd to listen to, on your network ("host" or "host:port"). The normalised name, or None."""
-        hp = _host_port(text)
-        if hp is None:
+        """A Meshtastic host, or an explicit meshcore:// companion. The normalised name, or None."""
+        endpoint = _endpoint(text)
+        if endpoint is None:
             return None
-        name = "%s:%d" % hp
+        name = endpoint[3]
+        for previous in list(self.hosts):
+            if previous != name and _endpoint(previous)[:3] == endpoint[:3]:
+                self.remove_host(previous)  # One policy/connection per companion, avoiding client eviction loops.
         if name != DAEMON and name not in self.hosts:
             self.hosts.append(name)
         self._host_tries.pop("tcp:" + name, None)
@@ -2352,8 +2518,11 @@ class Hub:
     def lost(self, radio):
         """From a radio's thread, as it ends: unplugged, or stopped."""
         with self._lock:
-            if self.radios.get(radio.real) is radio:
-                del self.radios[radio.real]
+            if self.radios.get(radio.real) is not radio:
+                return  # A stopped or replaced worker cannot evict or back off the current connection.
+            del self.radios[radio.real]
+        if isinstance(radio, MeshCoreRadio):
+            radio._disconnect_commands()
         if not radio.networked:
             hardware.mark_port(radio.real, None)
             hardware.let_go_port(radio.real, "lora")
@@ -2365,14 +2534,21 @@ class Hub:
                 self._host_drops.pop(radio.real, None)
             self._host_drops[radio.real] += 1
             drops = self._host_drops[radio.real]
-            wait = min(DROP_MAX_SECONDS, DAEMON_SECONDS * 2 ** (drops - 1))
+            # Bound the exponent too: a long-running companion conflict must
+            # not overflow before min() can apply the reconnect ceiling.
+            max_exponent = max(0, math.ceil(math.log2(DROP_MAX_SECONDS / DAEMON_SECONDS)))
+            wait = min(DROP_MAX_SECONDS, DAEMON_SECONDS * 2 ** min(drops - 1, max_exponent))
             self._host_tries[radio.real] = time.monotonic() + wait
             if drops >= 3 and not self._stop.is_set():
                 self.host_errors[radio.real[4:]] = (
-                    "keeps closing the connection. meshtasticd talks to one app at a time, so another app may be "
+                    "keeps closing the connection. Companion hosts may serve one app at a time, so another app may be "
                     "connected to it; trying again in %s" % _span(wait))
         for token, _ in list(getattr(radio, "pending", {}).values()):
-            self.delivery(token, "failed", "the radio was unplugged")
+            # Serial and TCP can both disconnect after the packet was written.
+            # Pending Meshtastic IDs do not prove whether RF transmission took
+            # place, so a missing delivery confirmation is not "not sent".
+            self.delivery(token, "unconfirmed", "the companion connection closed before delivery was confirmed"
+                          if radio.networked else "the radio disconnected before delivery was confirmed")
         if radio.state == GONE:
             self.on_change("removed", "LoRa %s on %s" % (radio.label, radio.info()["port"]))
 

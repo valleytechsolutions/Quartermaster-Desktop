@@ -36,10 +36,7 @@ jobs:
         run: python -m pip install -r requirements-windows-build.txt pytest pyflakes
       - name: Lint
         run: python -m pyflakes qmdesk tests engine/quartermaster bin/quartermaster-desktop.py
-      # Fit-on-screen checks measured in Linux fonts, and Linux-only pieces (sysfs, offscreen touch), are skipped
-      # here and run on the Linux and Fedora jobs: see the markers at the end of tests/conftest.py.
-      - name: Test
-        run: python -m pytest -q -p no:cacheprovider --durations=10 tests
+      # Check the completed renderer early; the full suite below remains a release gate.
       - name: Package
         run: ./tools/build-windows.ps1
       - name: Preserve packaged map diagnostics
@@ -51,6 +48,10 @@ jobs:
             build/maplibre-package-check.json
             build/maplibre-package-check.log
           if-no-files-found: warn
+      # Fit-on-screen checks measured in Linux fonts, and Linux-only pieces (sysfs, offscreen touch), are skipped
+      # here and run on the Linux and Fedora jobs: see the markers at the end of tests/conftest.py.
+      - name: Test
+        run: python -m pytest -q -p no:cacheprovider --durations=10 tests
       - name: GUI disposal soak
         run: python -X faulthandler tools/gui-soak.py --minutes 2 --report gui-soak-qt68.json
       - uses: actions/upload-artifact@v4

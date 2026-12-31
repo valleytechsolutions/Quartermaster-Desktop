@@ -90,8 +90,9 @@ with both). Label fonts are fetched and cached separately in the `fonts` cache
 folder, with a 64 MiB total budget and a 4 MiB limit per font range. Older ranges
 can be removed when the budget is exceeded. View the map online before relying on MapLibre labels offline; missing
 font ranges are not downloaded in offline mode. The built-in renderer uses local
-system fonts. If MapLibre cannot start (no WebGL, for example) the map switches to
-the built-in engine by itself and says so. If the map stays blank with MapLibre on, choose Built in again.
+system fonts. If MapLibre cannot start (no WebGL, for example), loses its graphics
+context, or its rendering process stops, the map switches to the built-in engine
+and says so. If the map stays blank with MapLibre on, choose Built in again.
 
 ## Your own map files
 

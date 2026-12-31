@@ -26,8 +26,10 @@ def run(report=None):
             # enters this path or changes its selected renderer/driver policy.
             os.environ["QSG_RHI_BACKEND"] = "d3d11"
             os.environ["QSG_RHI_PREFER_SOFTWARE_RENDERER"] = "1"
-            os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--ignore-gpu-blocklist"
-        details = {}
+            # Keep WebGL on WARP but composite this offscreen page in software.
+            # D3D shared-image composition can lose its context on hosted VMs.
+            os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--ignore-gpu-blocklist --disable-gpu-compositing"
+        details = {"compositor": "software" if sys.platform == "win32" else "default"}
         code = _render(details)
         if report:
             from PySide6 import __version__
@@ -133,7 +135,10 @@ def _render(details):
 <link href="maplibre-gl.css" rel="stylesheet"></head><body style="margin:0">
 <div id="map" style="width:400px;height:300px"></div><script src="maplibre-gl.js"></script>
 <script>window.qmRendererStatus = 'constructing';
-window.addEventListener('error', e => { window.qmRendererError = e.message; });
+window.addEventListener('error', e => {
+  window.qmRendererError = e.message;
+  window.qmRendererStatus = 'failed';
+});
 try {
   const map = new maplibregl.Map({container:'map', interactive:false, attributionControl:false,
     preserveDrawingBuffer:true,

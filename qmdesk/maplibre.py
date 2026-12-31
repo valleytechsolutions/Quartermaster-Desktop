@@ -195,25 +195,48 @@ PAGE = """<!doctype html>
 <body><div id="map"></div><script src="maplibre-gl.js"></script><script>
 var map = null;
 var qmErrors = [];
+var qmFailed = false;
 function say(words) { document.title = "qm:" + words; }
-window.addEventListener("error", function (e) { qmErrors.push(String(e.message)); });
+function remember(error) {
+  var words = String(error || "Unknown map error").slice(0, 300);
+  qmErrors.push(words);
+  if (qmErrors.length > 8) qmErrors.shift();
+  return words;
+}
+function fatal(error) {
+  if (qmFailed) return;
+  qmFailed = true;
+  say("error:" + remember(error));
+}
+function graphicsError(words) { return /webgl|shader|context.?lost|graphics context/i.test(words); }
+window.addEventListener("error", function (e) {
+  var words = remember(e.message);
+  if (graphicsError(words)) fatal(words);
+});
+window.addEventListener("unhandledrejection", function (e) {
+  var words = remember(e.reason && e.reason.message || e.reason);
+  if (graphicsError(words)) fatal(words);
+});
 try {
   map = new maplibregl.Map({container: "map", style: "style.json", interactive: false, attributionControl: false,
     fadeDuration: 0, center: [%(lon)f, %(lat)f], zoom: %(zoom)f, maxPitch: 0, renderWorldCopies: true});
-  map.on("load", function () { say("ready"); });
+  map.on("load", function () { if (!qmFailed) say("ready"); });
+  map.on("webglcontextlost", function () { fatal("WebGL context lost"); });
   map.on("error", function (e) {
-    qmErrors.push(String(e && e.error && e.error.message || e));
-    if (!map.loaded() && e && e.error && !e.tile && !e.sourceId) say("error:" + (e.error.message || e.error));
+    var words = remember(e && e.error && e.error.message || e);
+    var requestError = e && e.error && (e.error.status || e.error.url);
+    if (e && e.error && !e.tile && !e.sourceId && !requestError &&
+        (graphicsError(words) || !map.loaded())) fatal(words);
   });
-} catch (e) { say("error:" + (e && e.message ? e.message : e)); }
-function qmView(lon, lat, zoom) { if (map) map.jumpTo({center: [lon, lat], zoom: zoom}); }
+} catch (e) { fatal(e && e.message ? e.message : e); }
+function qmView(lon, lat, zoom) { if (map && !qmFailed) map.jumpTo({center: [lon, lat], zoom: zoom}); }
 function qmShot() {    // a picture of the map, for checks: kept in qmShotData
   map.once("render", function () { window.qmShotData = map.getCanvas().toDataURL("image/png"); });
   map.triggerRepaint();
 }
-function qmRestyle() { if (map) map.setStyle("style.json?" + Date.now()); }
+function qmRestyle() { if (map && !qmFailed) map.setStyle("style.json?" + Date.now()); }
 function qmRetry() {
-  if (!map) return;
+  if (!map || qmFailed) return;
   var src = map.getSource("online");
   if (src && src.setTiles) src.setTiles(src.tiles.slice());
 }
@@ -470,8 +493,8 @@ class Engine(QObject):
         self.map = tilemap
         self.ready = False
         self.failed = False
+        self._closed = False
         self.credit = CREDIT
-        _engines.append(self)
         self._shown = None
         self._seen_fetched = 0
         self.server = server()
@@ -483,13 +506,8 @@ class Engine(QObject):
         view.page().setBackgroundColor(QColor(theme.MAP_BG))
         view.titleChanged.connect(self._title)
         view.loadFinished.connect(self._loaded)
+        view.page().renderProcessTerminated.connect(self._terminated)
         self.view = view
-        self._place()
-        tilemap.installEventFilter(self)
-        lat, lon = tilemap.center
-        url = QUrl(self.server.base() + "page.html")
-        # The first place goes in the page itself, so it opens where the map is.
-        view.setHtml(self.server.page(lat, lon, max(0.0, tilemap.zoom - 1)), url)
         self._deadline = QTimer(self)
         self._deadline.setSingleShot(True)
         self._deadline.timeout.connect(lambda: self._fail("it did not draw within %d seconds" % READY_S))
@@ -498,6 +516,15 @@ class Engine(QObject):
         self._retry.setInterval(RETRY_EVERY_MS)
         self._retry.timeout.connect(self._retry_failed)
         self._retry.start()
+        _engines.append(self)
+        tilemap.destroyed.connect(self.close)
+        view.destroyed.connect(self.close)
+        self._place()
+        tilemap.installEventFilter(self)
+        lat, lon = tilemap.center
+        url = QUrl(self.server.base() + "page.html")
+        # The first place goes in the page itself, so it opens where the map is.
+        view.setHtml(self.server.page(lat, lon, max(0.0, tilemap.zoom - 1)), url)
 
     # Keeping it under the map
     def eventFilter(self, obj, event):
@@ -508,7 +535,7 @@ class Engine(QObject):
         return False
 
     def _place(self):
-        if self.failed:
+        if self._closed:
             return
         view, m = self.view, self.map
         if view.parentWidget() is not m.parentWidget():
@@ -519,12 +546,16 @@ class Engine(QObject):
 
     # The page
     def _loaded(self, ok):
+        if self._closed:
+            return
         if os.environ.get("QMDESK_MAPLIBRE_DEBUG"):
             print("maplibre: page loaded %s" % ok, file=sys.stderr)
         if not ok:
             self._fail("the page did not load")
 
     def _title(self, title):
+        if self._closed:
+            return
         if title == "qm:ready":
             self.ready = True
             self._deadline.stop()
@@ -533,27 +564,23 @@ class Engine(QObject):
         elif title.startswith("qm:error"):
             self._fail(title[len("qm:error:"):] or "unknown error")
 
+    def _terminated(self, status, code):
+        self._fail("the map renderer stopped (%s, code %s)" % (getattr(status, "name", str(status)), code))
+
     def _fail(self, why):
-        if self.failed:
+        if self._closed:
             return
-        self.failed, self.ready = True, False
-        if self in _engines:
-            _engines.remove(self)
+        why = str(why)[:300]
+        self.failed = True
         ENGINE["failed"] = why
-        self._deadline.stop()
-        self._retry.stop()
-        self.map.removeEventFilter(self)
-        self.view.hide()
-        self.view.deleteLater()
-        if getattr(self.map, "base", None) is self:
-            self.map.base = None
-        self.map.update()
-        window = self.map.window()
+        from shiboken6 import isValid
+        window = self.map.window() if isValid(self.map) else None
+        self.close()
         if hasattr(window, "toast"):
-            window.toast("MapLibre could not start (%s), so the built-in map engine is used" % why, theme.AMBER)
+            window.toast("MapLibre is unavailable (%s), so the built-in map engine is used" % why, theme.AMBER)
 
     def _retry_failed(self):
-        if not self.ready:
+        if self._closed or not self.ready:
             return
         if self.server.style_zoom is not None and self.server.local_maxzoom() != self.server.style_zoom:
             # Map files came or went: the offline source's top zoom is part of the style.
@@ -568,12 +595,14 @@ class Engine(QObject):
             self.view.page().runJavaScript("qmRetry()")
 
     def refresh(self):
-        if self.ready:
+        if not self._closed and self.ready:
             self.view.page().runJavaScript("qmRestyle()")
 
     # Each frame
     def sync(self):
         """Called by the map as it paints: the web view goes where the map is, if it moved."""
+        if self._closed:
+            return
         lat, lon = self.map.center
         at = (round(lat, 7), round(lon, 7), round(self.map.zoom - 1, 4))
         if at != self._shown:
@@ -581,4 +610,21 @@ class Engine(QObject):
             self.view.page().runJavaScript("qmView(%.7f,%.7f,%.4f)" % (at[1], at[0], at[2]))
 
     def close(self):
-        self._fail("closed")
+        """Release this view without turning normal page disposal into a global engine failure."""
+        if self._closed:
+            return
+        from shiboken6 import isValid
+        self._closed, self.ready = True, False
+        if self in _engines:
+            _engines.remove(self)
+        for timer in (self._deadline, self._retry):
+            if isValid(timer):
+                timer.stop()
+        if isValid(self.map):
+            self.map.removeEventFilter(self)
+            if getattr(self.map, "base", None) is self:
+                self.map.base = None
+            self.map.update()
+        if isValid(self.view):
+            self.view.hide()
+            self.view.deleteLater()

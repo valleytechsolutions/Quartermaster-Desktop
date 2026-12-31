@@ -45,7 +45,36 @@ def test_local_renderer_checks_real_pixels_and_keeps_config_isolated(tmp_path):
     assert data["pixels"] == [24, 64, 47, 255]
     assert "WebGL" in data["version"]
     if sys.platform == "win32":
+        assert data["compositor"] == "software"
         assert "Microsoft Basic Render Driver" in data["renderer"], data
         assert "D3D11" in data["renderer"]
+        assert "SharedImageStub: context already lost" not in result.stderr
         assert env["QTWEBENGINE_CHROMIUM_FLAGS"] == "--disable-webgl"
     assert sentinel.read_text() == '{"marker":"unchanged"}'
+
+
+@pytest.mark.skipif(importlib.util.find_spec("PySide6.QtWebEngineWidgets") is None,
+                    reason="Optional QtWebEngine is not installed in this source environment")
+def test_uncaught_local_page_error_fails_before_renderer_deadline(tmp_path):
+    if sys.platform != "win32" and not os.environ.get("DISPLAY"):
+        pytest.skip("Renderer smoke runs in the Windows package job or with an X display")
+    report = tmp_path / "failed-renderer.json"
+    script = """
+import sys
+from PySide6.QtCore import QCoreApplication, Qt
+QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+from PySide6.QtWebEngineCore import QWebEnginePage
+set_html = QWebEnginePage.setHtml
+def fail_page(page, html, base):
+    html = html.replace('try {', "throw new Error('Synthetic uncaught renderer failure');\\ntry {", 1)
+    set_html(page, html, base)
+QWebEnginePage.setHtml = fail_page
+from qmdesk import webenginecheck
+raise SystemExit(webenginecheck.run(sys.argv[1]))
+"""
+    result = subprocess.run([sys.executable, "-c", script, str(report)],
+                            cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 1, result.stdout + result.stderr
+    data = json.loads(report.read_text())
+    assert data["passed"] is False and data["javascript_state"] == "failed"
+    assert "Synthetic uncaught renderer failure" in data["error"]

@@ -1170,6 +1170,10 @@ class TileRenderer(QObject):
     def _prepared_bytes(self):
         return self._prepared.used
 
+    @property
+    def generation(self):
+        return self._generation
+
     def cached(self, key):
         revision = getattr(self.library, "revision", None)
         if revision != self._library_revision:
@@ -1215,15 +1219,23 @@ class TileRenderer(QObject):
                 key, f, generation = self._queue.pop()   # newest first: what is on screen now
             try:
                 image = self._draw(f, generation, *key)
-            except Exception:  # a broken tile is left blank, the rest of the map still draws
+            except Exception:  # a broken tile is left to the next source, the rest of the map still draws
                 image = QImage()
+                self._pass_over(f, *key[:3])
             with self._lock:
                 if generation == self._generation:
                     self._queued.discard(key)
                     if not image.isNull():
                         self._cache.keep(key, image)
-            if not image.isNull():
-                self.ready.emit()
+            if not image.isNull() or getattr(f, "absent", None) and not f.covers(*key[:3]):
+                self.ready.emit()       # drawn; or not in this file after all, so the maps ask the next source
+
+    @staticmethod
+    def _pass_over(f, z, x, y):
+        absent = getattr(f, "absent", None)
+        if absent is not None:
+            d = max(0, z - f.maxzoom)
+            absent.add((z - d, x >> d, y >> d))
 
     def _source(self, f, generation, z, x, y):
         """The prepared source tile, made once by one thread and shared by every view tile drawn from it; None when

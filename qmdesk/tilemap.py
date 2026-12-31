@@ -72,6 +72,7 @@ def set_source(mode):
 HEAT_CELL = 22          # pixels per heat map cell
 TAP_SLOP = 12           # a finger may wander this far (pixels) and still be a tap, not a drag
 ABSENT_S = 4.0          # how long a tile missing from the disk is taken to be still missing
+FAILED_S = 60.0         # a tile that could not be fetched is asked for again after this
 SNAP_MS = 170           # after a pinch, the glide to the nearest whole zoom level, where tiles are sharp
 DRAG_SLOP = 6           # pixels a mouse press may move and still be a click (touch screens seen as a mouse jitter)
 GLIDE_FAR = 400.0       # metres: a fix further than this from the last one jumps there instead of gliding
@@ -111,6 +112,11 @@ def world_px(lat, lon, zoom):
     s = math.sin(math.radians(lat))
     y = (0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * n
     return x, y
+
+
+def metres_per_world_px(lat, zoom):
+    """Metres on the ground in one world pixel at a latitude and zoom."""
+    return 2 * math.pi * 6378137 * math.cos(math.radians(max(-85.0, min(85.0, lat)))) / (TILE * 2 ** zoom)
 
 
 def metres_between(a, b):
@@ -181,7 +187,7 @@ class TileMap(QWidget):
         self.show_route = True
         self._tiles = TileCache(MEMORY_TILES, MEMORY_BYTES)
         self._pending = set()
-        self._failed = set()
+        self._failed = {}         # tile: when it could not be fetched
         self._absent = {}           # tile: when it was last found missing on disk
         self._drag = None
         self._wheel = 0             # wheel turn not yet worth a zoom step (touchpads send it in small pieces)
@@ -329,7 +335,7 @@ class TileMap(QWidget):
 
     def _now_shown(self):
         """Where the arrow is right now: on its way from the last place to the latest fix while gliding."""
-        if self._glide is None:
+        if self._glide is None or self.position is None:
             return self.shown if self.shown is not None else self.position
         start, started, seconds = self._glide
         k = min(1.0, (time.monotonic() - started) / seconds)
@@ -339,6 +345,9 @@ class TileMap(QWidget):
             turn = (heading - h0 + 540.0) % 360.0 - 180.0      # the short way round
             heading = (h0 + turn * k) % 360.0
         return (start[0] + (lat - start[0]) * k, start[1] + (lon - start[1]) * k, heading)
+
+    def now_shown(self):
+        return self._now_shown()
 
     def _frame(self):
         if self._glide is None:
@@ -507,7 +516,8 @@ class TileMap(QWidget):
         image = self._disk_tile(key)
         if image is not None:
             return image
-        if self._net is not None and mode != "offline" and key not in self._pending and key not in self._failed:
+        if self._net is not None and mode != "offline" and key not in self._pending and \
+                time.monotonic() - self._failed.get(key, -FAILED_S) >= FAILED_S:
             self._pending.add(key)
             url = self.server.format(z=z, x=x, y=y, s="abc"[(x + y) % 3])
             request = QNetworkRequest(QUrl(url))
@@ -552,14 +562,14 @@ class TileMap(QWidget):
         key = reply.request().attribute(QNetworkRequest.Attribute.User)
         self._pending.discard(key)
         if reply.error() != QNetworkReply.NetworkError.NoError:
-            self._failed.add(key)
+            self._failed[key] = time.monotonic()
             reply.deleteLater()
             return
         data = bytes(reply.readAll())
         reply.deleteLater()
         image = QImage.fromData(data)
         if image.isNull():
-            self._failed.add(key)
+            self._failed[key] = time.monotonic()
             return
         try:
             path = self._tile_path(*key)
@@ -737,16 +747,20 @@ class TileMap(QWidget):
         left, top = self._origin()
         return mx * n - left, my * n - top
 
-    def _draw_tiles(self, p):
+    def _draw_tiles(self, p, center=None, zoom=None, width=None, height=None):
+        """The streets of what the map shows, or of any other place and size. True when every tile was there."""
         # Tiles of the nearest whole level, drawn a little bigger or smaller while a pinch is between levels.
-        z = int(max(0, min(MAX_ZOOM, round(self.zoom))))
-        k = 2 ** (self.zoom - z)
+        center, zoom = center or self.center, self.zoom if zoom is None else zoom
+        width, height = width or self.width(), height or self.height()
+        z = int(max(0, min(MAX_ZOOM, round(zoom))))
+        k = 2 ** (zoom - z)
         size = TILE * k
-        cx, cy = world_px(*self.center, self.zoom)
-        left, top = cx - self.width() / 2, cy - self.height() / 2
+        cx, cy = world_px(*center, zoom)
+        left, top = cx - width / 2, cy - height / 2
+        full = True
         n = 2 ** z
         x0, y0 = math.floor(left / size), math.floor(top / size)
-        x1, y1 = math.floor((left + self.width()) / size), math.floor((top + self.height()) / size)
+        x1, y1 = math.floor((left + width) / size), math.floor((top + height) / size)
         whole = abs(k - 1.0) < 1e-9
         for ty in range(y0, y1 + 1):
             if ty < 0 or ty >= n:
@@ -762,7 +776,9 @@ class TileMap(QWidget):
                 if image is not None:
                     self._put(p, target, image)
                 else:
+                    full = False
                     self._draw_parent(p, z, tx % n, ty, target)
+        return full
 
     def _put(self, p, target, image, source=None):
         if source is None:
@@ -781,28 +797,34 @@ class TileMap(QWidget):
                 p.fillRect(target, theme.qcolor(theme.MAP_BG, theme.TILE_SHADE))
 
     def _draw_parent(self, p, zoom, x, y, target):
-        """While a tile loads, a stretched piece of a coarser one it is part of; else a plain grid."""
-        for up in range(1, 5):
+        """While a tile loads, a stretched piece of a coarser one it is part of, or the four finer ones it is made of
+        (zooming out); else a plain grid."""
+        for up in range(1, 8):
             z = zoom - up
             if z < 0:
                 break
-            key = (z, x >> up, y >> up)
-            image = renderer().cached(key + (self._scale(),)) if SOURCE["mode"] != "online" else None
-            online = online_renderer() if self.online else None
-            if image is None and online is not None:
-                image = online.cached(key + (self._scale(),))
-            if image is None:
-                image = self._tiles.get(key)
-            if image is None:
-                image = self._disk_tile(key)
+            image = self._in_memory((z, x >> up, y >> up)) or self._disk_tile((z, x >> up, y >> up))
             if image is not None:
-                size = TILE >> up
+                size = TILE / (1 << up)
                 sx, sy = (x - ((x >> up) << up)) * size, (y - ((y >> up) << up)) * size
                 self._put(p, target, image, QRectF(sx, sy, size, size))
                 return
         p.fillRect(target, QColor(theme.MAP_EMPTY))
         p.setPen(QPen(QColor(theme.MAP_GRID), 1))
         p.drawRect(target)
+        w, h = target.width() / 2, target.height() / 2
+        for i in range(4):
+            image = self._in_memory((zoom + 1, 2 * x + i % 2, 2 * y + i // 2))
+            if image is not None:
+                self._put(p, QRectF(target.x() + w * (i % 2), target.y() + h * (i // 2), w, h), image)
+
+    def _in_memory(self, key):
+        """A tile drawn or fetched lately, from whichever source has it."""
+        image = renderer().cached(key + (self._scale(),)) if SOURCE["mode"] != "online" else None
+        online = online_renderer() if self.online else None
+        if image is None and online is not None:
+            image = online.cached(key + (self._scale(),))
+        return image if image is not None else self._tiles.get(key)
 
     def _draw_heat(self, p):
         if not self.heat:
@@ -1531,10 +1553,13 @@ class TileMap(QWidget):
             p.setBrush(QColor(theme.GOLD))
             p.drawEllipse(pt, 8, 8)
 
+    def credit_words(self):
+        return ATTRIBUTION + ((" · " + self._credit if self._credit else " · Protomaps")
+                              if self._vector_shown else "")
+
     def _draw_overlay(self, p):
         p.setFont(theme.ui_font(8))
-        text = ATTRIBUTION + ((" · " + self._credit if self._credit else " · Protomaps")
-                              if self._vector_shown else "")
+        text = self.credit_words()
         rect = p.fontMetrics().boundingRect(text)
         box = QRectF(self.width() - rect.width() - 14, self.height() - rect.height() - 8, rect.width() + 10,
                      rect.height() + 4)

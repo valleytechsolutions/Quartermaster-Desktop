@@ -27,6 +27,7 @@ CREDIT = "© OpenMapTiles · OpenFreeMap"
 CACHE = CACHE_ROOT / "vector"
 KEEP_BYTES = 600 * 1024 * 1024     # the disk cache is trimmed, oldest first, past this
 STALE_DAYS = 45                    # a tile older than this is used and fetched again when there is internet
+ADDRESS_S = 300                    # the map's address is asked for again after this when it was not to be had
 RETRY_S = 90                       # a tile that failed is not asked for again before this
 WORKERS = 4
 AGENT = "QuartermasterDesktop/%s (+https://github.com/valleytechsolutions/Quartermaster-Desktop)" % __version__
@@ -55,6 +56,7 @@ class OnlineVector:
         self._fetch = fetch or _get
         self.clock = clock
         self.template = None
+        self._template_until = 0.0         # an address that may be out of date is used only until then
         self.ready = None                  # called (no arguments) when a tile arrives
         self.enabled = True
         self.network_enabled = True
@@ -65,16 +67,18 @@ class OnlineVector:
         self._failed = {}                  # (z, x, y) -> when it failed
         self._threads = []
         self.fetched = self.failures = 0
+        self._asked_again = float("-inf")
 
     # Where tiles come from
     def _template(self):
-        if self.template is not None:
+        if self.template is not None and (not self._template_until or self.clock() < self._template_until):
             return self.template
         saved = self.path / "tilejson.json"
         try:
             data = json.loads(saved.read_text())
             if self.clock() - float(data.get("when", 0)) < 86400 and "{z}" in data.get("url", ""):
                 self.template = data["url"]
+                self._template_until = float(data["when"]) + 86400
                 return self.template
         except (OSError, ValueError, AttributeError):
             data = {}
@@ -85,11 +89,26 @@ class OnlineVector:
                 raise ValueError(url)
             self.path.mkdir(parents=True, exist_ok=True)
             saved.write_text(json.dumps({"url": url, "when": self.clock()}))
-            self.template = url
+            self.template, self._template_until = url, self.clock() + 86400
         except Exception:
             # No internet: the address used last time (whatever its age), else the one this version knows.
+            # It names a build of the map that is taken down after a while, so today's is asked for again soon.
             self.template = data.get("url") if isinstance(data, dict) and data.get("url") else FALLBACK
+            self._template_until = self.clock() + ADDRESS_S
         return self.template
+
+    def _outdated(self):
+        """The server no longer has the build this address names: ask for the current one, not a day later. At most
+        once every ADDRESS_S, as a tile may just not exist."""
+        now = self.clock()
+        if now - self._asked_again < ADDRESS_S:
+            return
+        self._asked_again = now
+        self.template = None
+        try:
+            (self.path / "tilejson.json").unlink()
+        except OSError:
+            pass
 
     def _file(self, z, x, y):
         return self.path / str(z) / str(x) / ("%d.pbf" % y)
@@ -171,8 +190,10 @@ class OnlineVector:
             part = path.with_suffix(".part%d" % threading.get_ident())
             part.write_bytes(data)
             os.replace(part, path)
-        except Exception:
+        except Exception as exc:
             data = None
+            if getattr(exc, "code", None) in (404, 410):
+                self._outdated()
         with self._lock:
             self._pending.discard(key)
             if data is not None:

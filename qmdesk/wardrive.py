@@ -616,7 +616,10 @@ class WardrivePage(Page):
         bottom.addStretch(1)
         self.b_center = button("◎", None, self._recenter)
         self.b_center.setToolTip("Back to where you are")
-        for b in (self.b_center, button("−", None, lambda: self.map.zoom_by(-1)),
+        self.b_save = button("⤓", None, self.save_map)
+        self.b_save.setToolTip("Save this map, for when there is no internet")
+        self.b_save.setAccessibleName("Save this map")
+        for b in (self.b_save, self.b_center, button("−", None, lambda: self.map.zoom_by(-1)),
                   button("+", None, lambda: self.map.zoom_by(1))):
             b.setFixedSize(34, 30)
             b.setStyleSheet("padding: 0;")
@@ -735,6 +738,11 @@ class WardrivePage(Page):
             self.search.setMaximumWidth(240)
             self.live_bar.addWidget(self.count)
             self.live_bar.addWidget(self.search, 1)
+
+    def save_map(self, *_):
+        """Keep what the map shows on this computer."""
+        from . import mapsave
+        return mapsave.open_for(self, mapsave.shown_on(self.map), "Wardrive map")
 
     def _map_button(self, text, tip, call):
         b = button(text, "mapTool", call, checkable=True)
@@ -1649,6 +1657,7 @@ class WardrivePage(Page):
         buttons = (self.b_follow, self.b_heat, self.b_route, self.b_points) + moved
         need = sum(b.sizeHint().width() for b in buttons) + 5 * len(buttons) + self.b_focus.sizeHint().width() + 30
         down = need > self.map.width()
+        self.b_save.setVisible(self.map.width() >= 420)     # narrower, the bottom row is full: Settings has it too
         if down == (self.tools_more.indexOf(self.b_wars) >= 0):
             return
         for i, b in enumerate(moved):

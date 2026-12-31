@@ -65,10 +65,9 @@ def row(code, **said):
     return base
 
 
-def test_the_map_rests_until_a_plane_nears_its_edge(app):
+def test_with_no_gps_the_map_rests_until_a_plane_nears_its_edge(app):
     m = SkyMap()
     m.resize(700, 500)
-    m.set_position(*HERE)
     spots = [HERE, (40.3, -105.4), (39.7, -104.6)]
     m.show_all(spots)
     view = m.center, m.zoom
@@ -76,7 +75,6 @@ def test_the_map_rests_until_a_plane_nears_its_edge(app):
         pt = m.to_screen(lat, lon)
         assert 40 < pt.x() < 660 and 50 < pt.y() < 460
     m.show_all([HERE, (40.302, -105.402), (39.7, -104.598)])            # they flew a little: the map does not move
-    m.set_position(HERE[0] + 0.001, HERE[1])                            # nor when you do
     assert (m.center, m.zoom) == view
     far = [HERE, (41.6, -107.0), (39.7, -104.6)]
     m.show_all(far)                                                     # one left the view
@@ -86,6 +84,27 @@ def test_the_map_rests_until_a_plane_nears_its_edge(app):
     assert m.zoom == view[1]
     m.user_moved()
     assert m._fitted is None and not m.following
+    m.deleteLater()
+
+
+def test_with_a_gps_fix_you_stay_in_the_middle_with_every_plane_in_view(app):
+    m = SkyMap()
+    m.resize(700, 500)
+    m.set_position(*HERE)
+    spots = [(40.5, -105.9), (40.1, -105.2)]                            # all to one side
+    m.show_all(spots, here=HERE)
+    zoom = m.zoom
+    assert m.center == HERE
+    assert all(m.rect().contains(m.to_screen(*spot).toPoint()) for spot in spots)
+    moved = (HERE[0] + 0.01, HERE[1] + 0.01)
+    m.set_position(*moved)                                              # you drive: the map goes with you
+    m.show_all(spots, here=moved)
+    assert m.center == moved and m.zoom == zoom
+    m.user_moved()                                                      # looking around: it stays put
+    m.set_position(HERE[0] + 0.05, HERE[1])
+    assert m.center == moved
+    m.follow(True)
+    assert m.center == (HERE[0] + 0.05, HERE[1])
     m.deleteLater()
 
 

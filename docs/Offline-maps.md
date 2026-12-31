@@ -9,8 +9,8 @@ guarantee coverage of a whole area or every zoom level.
 ## Download an area
 
 1. Open **Settings**, find **Offline maps**.
-2. Type a name (like *Home*), pick the area (**Around me** at 5, 10, 25 or 50 km, or **What the Wardrive map shows**)
-   and the detail (**Streets and buildings**, or **Streets only** for a smaller file). The size is shown before you
+2. Type a name (like *Home*), pick the area (**Around me** at 5 to 250 km, or **What the Wardrive map shows**)
+   and the detail (**Streets and buildings**, **Streets only** for a smaller file, or **Main roads and towns** for a wide area). The size is shown before you
    start.
 3. Press **Download**. A progress bar shows how far it is; **Cancel** stops it.
 
@@ -23,6 +23,13 @@ from saved tiles rather than fetched again.
 Refreshing a region with the same name waits for active local tile reads before
 replacing the file. Both renderers reload the new region's coverage and detail;
 the previous region remains usable if publication fails.
+
+## Save the map you are looking at
+
+Press **⤓** on the Wardrive or Aircraft map. It offers to keep the area the map shows (on the Radar and 3D views, all
+they reach), with the size of each detail. A wide area can be saved as **Main roads and towns, for aircraft**, which
+covers hundreds of kilometres in a small file. You can close the sheet: the download goes on, and the map appears
+under **Saved regions** in Settings. On a very narrow Wardrive map the button makes way: use Settings there.
 
 ## Where the maps come from
 
@@ -45,6 +52,10 @@ you delete or replace them. Back up these files separately when moving computers
 | Offline files first, then online | The default. Uses your files where they cover, and the online map elsewhere. |
 | Offline files and cache only | Reads saved region files and previously cached tiles. Does not request missing or stale map tiles. |
 | Online only | Uses the online source and its disk cache; skips saved region files. |
+
+A tile that a saved file does not have is taken from another saved file or, unless you chose offline only, from the
+online map. A tile that could not be fetched is asked for again after a minute or two, so the map fills in by itself
+when the connection comes back.
 
 ## The online map
 

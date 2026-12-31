@@ -54,7 +54,7 @@ class SkyScope(QWidget):
     def centre(self):
         """The place in the middle: you, or with no GPS fix the middle of the planes."""
         if self.sky.position:
-            return self.sky.position[0], self.sky.position[1]
+            return self.sky.now_shown()[:2]
         spots = [(p[1], p[2]) for p in self.sky.planes]
         if not spots:
             return None
@@ -86,6 +86,10 @@ class SkyScope(QWidget):
     def ring(self):
         return self.step or self._auto
 
+    def reach(self):
+        """Metres from the middle to the last ring."""
+        return self.ring() * RINGS * unit_metres(self.miles)
+
     def zoom_by(self, by):
         """By hand: closer (1) or further (-1)."""
         now = self.ring()
@@ -108,7 +112,7 @@ class SkyScope(QWidget):
 
     def place(self, c, r, bearing, metres):
         """(point, whether it is past the last ring: then it waits on the rim)."""
-        k = metres / (self.ring() * RINGS * unit_metres(self.miles))
+        k = metres / self.reach()
         a = math.radians(bearing)
         d = r * min(1.0, k)
         return QPointF(c.x() + d * math.sin(a), c.y() - d * math.cos(a)), k > 1.0
@@ -208,7 +212,7 @@ class SkyScope(QWidget):
         corners = []
         for lat, lon in ((north, west), (north, east), (south, east), (south, west)):
             bearing, metres = bearing_distance(middle, (lat, lon))
-            k = metres / (self.ring() * RINGS * unit_metres(self.miles)) * r
+            k = metres / self.reach() * r
             a = math.radians(bearing)
             corners.append(QPointF(c.x() + k * math.sin(a), c.y() - k * math.cos(a)))
         p.save()

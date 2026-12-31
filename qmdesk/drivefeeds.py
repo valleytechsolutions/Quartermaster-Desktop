@@ -62,12 +62,14 @@ def sky_planes(sky, here, now=None, lookup=None):
         info = planeid.describe(seen.hex, getattr(seen, "flight", "") or "", getattr(seen, "category", "") or "",
                                 getattr(seen, "squawk", "") or "", record)
         placed = seen.lat is not None and seen.lon is not None and at is not None and now - at <= PLACED_SECONDS
-        trail = []
+        trail, heights = [], []
         if placed:
             try:
-                trail = [(pt[1], pt[2]) for pt in sky.track(seen.hex) if now - pt[0] <= TRAIL_SECONDS]
+                points = [pt for pt in sky.track(seen.hex) if now - pt[0] <= TRAIL_SECONDS]
+                trail = [(pt[1], pt[2]) for pt in points]
+                heights = [pt[3] if len(pt) > 3 else None for pt in points]
             except Exception:
-                trail = []
+                trail, heights = [], []
         # On the ground (skyfit.py), what it said in the air is not what it does now.
         flying = seen.altitude != "ground"
 
@@ -76,7 +78,7 @@ def sky_planes(sky, here, now=None, lookup=None):
         out.append({"code": seen.hex, "lat": seen.lat if placed else None, "lon": seen.lon if placed else None,
                     "at": at, "heading": seen.heading, "feet": seen.altitude, "gs": getattr(seen, "gs", None),
                     "rate": air("rate"), "km": km, "squawk": getattr(seen, "squawk", "") or "",
-                    "info": info, "trail": trail, "last": last, "first": getattr(seen, "first", None),
+                    "info": info, "trail": trail, "heights": heights, "last": last, "first": getattr(seen, "first", None),
                     "rssi": getattr(seen, "rssi", None), "messages": getattr(seen, "messages", None),
                     "category": getattr(seen, "category", "") or "", "ias": air("ias"),
                     "tas": air("tas"), "geo_feet": air("alt_geom"),

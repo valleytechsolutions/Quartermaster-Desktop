@@ -110,6 +110,8 @@ def test_it_plays_meters_records_and_lets_go(tmp_path):
 @LINUX
 def test_a_receiver_that_dies_says_so_and_leaves_nothing_running(tmp_path, monkeypatch):
     monkeypatch.setattr(radio.hackrf, "devices", lambda *a: [])
+    explain = radio.Listener._explain
+    monkeypatch.setattr(radio.Listener, "_explain", lambda self: time.sleep(0.1) or explain(self))
     helper, which = programs(tmp_path, "os.write(2,b'hackrf_open() failed: HACKRF_ERROR_NOT_FOUND\\n')\nsys.exit(1)\n")
     listener = radio.Listener(SERIAL, ["101100000"], "wbfm", helper=helper, which=which, lock_dir=tmp_path / "locks")
     assert listener.start()

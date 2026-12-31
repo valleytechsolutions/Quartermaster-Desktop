@@ -439,8 +439,9 @@ class Listener:
         finally:
             self.level = 0.0
             if not self._stop.is_set() and self.state == "running":
-                self.state = "failed"
+                # The reason goes first: another thread may read both as soon as the state says failed.
                 self.error = self._explain() or "rtl_fm stopped"
+                self.state = "failed"
 
     def _errors(self):
         stream = self._radio.stderr
@@ -467,7 +468,7 @@ class Listener:
         """End it from the inside: what comes out is not reception."""
         if self._stop.is_set():
             return
-        self.state, self.error = "failed", words
+        self.error, self.state = words, "failed"
         self._stop.set()
         self.level = 0.0
         self.stop_recording()

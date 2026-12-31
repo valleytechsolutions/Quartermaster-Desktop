@@ -1379,6 +1379,7 @@ def test_nothing_stops_for_a_tool_whose_program_is_missing(ctl, monkeypatch):
         real(*args, **kwargs), which=lambda name: name if name in have else None))
     assert ctl.start_listen(["121500000"]) == listen.INSTALL_HINT == ctl.listen_note
     have.add("rtl_fm")
+    monkeypatch.setattr(listen, "WINDOWS", False)       # Windows needs no player program
     assert ctl.start_listen(["121500000"]) == listen.NO_SPEAKER == ctl.listen_note
     assert ctl.start_sensors(by_hand=True) == sensors.INSTALL_HINT
     assert ctl.scanning_spectrum() and scan.state == "running" and ctl.take_stick_notes() == []

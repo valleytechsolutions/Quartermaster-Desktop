@@ -28,7 +28,9 @@ Install the Windows tools separately from the Desktop executable:
 | --- | --- | --- |
 | [RTL-SDR Blog tools](https://github.com/rtlsdrblog/rtl-sdr-blog/releases) | `rtl-sdr` | `rtl_test`, `rtl_power`, `rtl_fm`, `rtl_adsb`, `rtl_tcp` and matching DLLs |
 | [rtl_433](https://github.com/merbanan/rtl_433/releases) | `rtl_433` | Sensors, with the DLLs from its own archive |
-| [FFmpeg/ffplay](https://ffmpeg.org/download.html) | `ffmpeg\bin` | Radio and Waterfall speaker playback |
+
+Radio and Waterfall play their sound from the app itself, through the output
+chosen in Windows. They need no player program.
 
 Executables on PATH are also accepted. Portable installations can use a `tools`
 folder beside the executable with these subfolders. For the Windows x64 app,
@@ -60,7 +62,7 @@ program's library does not update all of them.
 | Driver ready, tools missing | USB driver is present; reception programs are absent. | Install the tool archive and its DLLs in a supported folder. |
 | Descriptor check fails or receiver is busy | The selected library cannot access or uniquely identify the receiver. | Close other SDR software, verify matching libraries and refresh. |
 | Ambiguous serials | More than one receiver could match the selection. | Test with one connected receiver; do not guess by Windows enumeration order. |
-| Sample check passes, Radio has no sound | Sample reception works; playback is a separate path. | Check `ffplay`, the output device, mute, squelch and a known local broadcast frequency. |
+| Sample check passes, Radio has no sound | Sample reception works; playback is a separate path. | Check the output device chosen in Windows, the app in the Windows volume mixer, mute, squelch and a known local broadcast frequency. |
 | Receiver is assigned to a wardrive | Desktop is preserving its active recording owner. | Stop that recording or use a second receiver. |
 
 Keep the Stick status and tool names with a bug report. Remove private paths,

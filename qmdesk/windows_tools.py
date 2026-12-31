@@ -7,6 +7,3 @@ SETUP = ("Extract the Windows RTL-SDR tools and their DLLs to " + ROOT + r"\rtl-
 
 def missing(name):
     return name + " is missing. " + SETUP
-
-
-PLAYER = "No sound player found. Install ffplay on PATH or in " + ROOT + r"\ffmpeg\bin, then restart Quartermaster."

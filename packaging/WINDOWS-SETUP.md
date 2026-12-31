@@ -35,7 +35,7 @@ The standard data root is `%USERPROFILE%\quartermaster`. Engine settings use
 | Import, analyze and search saved logs | None. No radio, GPS or upload account is required. |
 | Wi-Fi / BLE | Working Windows adapter drivers, Wi-Fi/Bluetooth enabled and Windows location access when requested. Windows controls Wi-Fi scan channels. |
 | USB GPS / serial companion node | Manufacturer's USB serial driver if necessary; confirm its COM port. Choose GPS in Settings or the companion in LoRa. |
-| RTL-SDR / Nooelec NESDR | WinUSB for the selected receiver interface, plus RTL-SDR command tools and matching DLLs. Sensors also needs rtl_433; Radio playback needs ffplay. |
+| RTL-SDR / Nooelec NESDR | WinUSB for the selected receiver interface, plus RTL-SDR command tools and matching DLLs. Sensors also needs rtl_433. |
 | Elecrow MeshStick | WSL 2, a Linux distro, usbipd-win attachment and a compatible host service. This USB-to-SPI device is not a COM-port companion. |
 | Offline maps | Download an area in Settings → Offline maps before travel. The built-in renderer is default; optional MapLibre is bundled. |
 | Uploads | Configure your own WiGLE, WDGWars and Wardrift credentials in Settings. Local import/search does not require uploading. |
@@ -56,15 +56,15 @@ tools, radio firmware, Docker or platform credentials.
    `rtl_test.exe` and `rtlsdr.dll` or `librtlsdr.dll` must be together. A `tools`
    folder beside the app or programs on PATH are also supported.
 3. Add [rtl_433](https://github.com/merbanan/rtl_433/releases) under
-   `tools\rtl_433` for Sensors, and an [FFmpeg build with ffplay](https://ffmpeg.org/download.html)
-   under `tools\ffmpeg\bin` for playback. Keep each archive's supplied DLLs.
+   `tools\rtl_433` for Sensors. Keep each archive's supplied DLLs. Radio and
+   Waterfall sound needs no extra program.
 4. Restart Desktop, close other receiver software and use **RTL-SDR → Stick →
    Check**. USB detection alone is not a sample-reception test.
 
 Missing device: inspect cable/port and Device Manager. Missing driver: complete
 the driver step. Missing programs: check extraction paths and architecture.
 Busy or ambiguous receiver: close competing software and test one receiver at a
-time. Successful samples but no sound: check ffplay, speaker output, mute and
+time. Successful samples but no sound: check the output chosen in Windows, mute and
 squelch. See the [complete Windows SDR guide](https://github.com/valleytechsolutions/Quartermaster-Desktop/wiki/Windows-SDR).
 
 ## MeshStick: choose one protocol host

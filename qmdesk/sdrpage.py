@@ -1,5 +1,5 @@
-"""RTL-SDR: everything an RTL-SDR stick does, in one page: Aircraft (ADS-B), Waterfall, Radio, Spectrum, Sensors
-and the Stick itself, each a tab. The side bar item was called ADS-B until 0.2.41, and that name still opens it. A
+"""RTL-SDR: everything an RTL-SDR stick does, in one page: Aircraft (ADS-B), Waterfall, Radio, Recordings, Spectrum,
+Sensors and the Stick itself, each a tab. The side bar item was called ADS-B until 0.2.41, and that name still opens it. A
 line under the tabs says what the stick, or each of the sticks, is doing right now, since one stick does one thing at a time
 (sdrtools.py has the rules). Receive only, all of it.
 
@@ -9,11 +9,12 @@ new ones; each keeps its own buttons in the header, shown only while its tab is 
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter
-from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout
+from PySide6.QtWidgets import QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout
 
 from . import sdrtools, theme
 from .listenpage import ListenPage
 from .receiverpage import ReceiverPage
+from .recordingspage import RecordingsPage
 from .sensorspage import SensorsPage
 from .skypage import AircraftPage
 from .spectrumpage import SpectrumPage
@@ -22,8 +23,8 @@ from .widgets import SHORT, ElideLabel, Page
 
 NAME = "RTL-SDR"            # the side bar item
 ALIASES = ("ADS-B",)        # what the side bar item was called before: --page and old code still find it
-TABS = (("Aircraft", AircraftPage), ("Waterfall", ReceiverPage), ("Radio", ListenPage), ("Spectrum", SpectrumPage),
-        ("Sensors", SensorsPage), ("Stick", StickPage))
+TABS = (("Aircraft", AircraftPage), ("Waterfall", ReceiverPage), ("Radio", ListenPage),
+        ("Recordings", RecordingsPage), ("Spectrum", SpectrumPage), ("Sensors", SensorsPage), ("Stick", StickPage))
 BEFORE = {"Listen": "Radio"}    # what a tab was called as a page of its own
 
 
@@ -76,9 +77,10 @@ class SdrPage(Page):
         lay.setSpacing(0)
         row_frame = QFrame()
         row_frame.setObjectName("tabRow")
-        row = self.tab_row = QHBoxLayout(row_frame)
-        row.setContentsMargins(12, 4, 12, 0)
-        row.setSpacing(4)
+        self.tab_row = QGridLayout(row_frame)
+        self.tab_row.setContentsMargins(12, 4, 12, 0)
+        self.tab_row.setSpacing(4)
+        self._across = 0
         lay.addWidget(row_frame)
         # What the stick is doing: one line, cut short with … on a narrow screen and whole in its tool tip.
         self.line = ElideLabel("")
@@ -101,13 +103,32 @@ class SdrPage(Page):
             b.clicked.connect(lambda _=False, n=name: self.open_tab(n))
             group.addButton(b)
             self.buttons[name] = b
-            row.addWidget(b, 1)
+        self._place_tabs(len(TABS))
         self._actions = None
         self.inner_shape = "wide"
         last = tab_name(ctl.prefs.get("sdr_tab", "Aircraft")) or "Aircraft"
         self.current = last
         self.inner.setCurrentWidget(self.tabs[last])
         self.buttons[last].setChecked(True)
+
+    def _place_tabs(self, across):
+        """The tabs side by side, or in two rows where their names do not fit in one."""
+        if across == self._across:
+            return
+        self._across = across
+        for column in range(len(TABS)):
+            self.tab_row.setColumnStretch(column, 1 if column < across else 0)
+        for i, b in enumerate(self.buttons.values()):
+            self.tab_row.addWidget(b, i // across, i % across)
+
+    def _fit_tabs(self):
+        # One row has to be asked for as if it were narrow: what it needs decides, not what it has now.
+        need = sum(b.minimumSizeHint().width() for b in self.buttons.values()) + 4 * (len(TABS) - 1) + 24
+        self._place_tabs(len(TABS) if self.shape != "narrow" or need <= self.width() else (len(TABS) + 1) // 2)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_tabs()
 
     # The tabs
     def page_named(self, name):
@@ -157,7 +178,7 @@ class SdrPage(Page):
         ctl = self.ctl
         job = ctl.stick_job
         running = {"Aircraft": ctl.sky is not None, "Waterfall": ctl.receiving(), "Radio": ctl.listening(),
-                   "Spectrum": ctl.scanning_spectrum(),
+                   "Recordings": self.tabs["Recordings"].playing(), "Spectrum": ctl.scanning_spectrum(),
                    "Sensors": ctl.sensors_running(), "Stick": job is not None and job.state == "running"}
         for name, b in self.buttons.items():
             b.set_running(bool(running.get(name)))
@@ -189,9 +210,6 @@ class SdrPage(Page):
     def set_shape(self, shape):
         super().set_shape(shape)
         self.inner_shape = self.shape_inside(shape)
-        # Six names side by side on a screen 480 wide, whatever the font: every pixel around them counts.
-        side, between = (4, 0) if shape == "narrow" else (12, 4)
-        self.tab_row.setContentsMargins(side, 4, side, 0)
-        self.tab_row.setSpacing(between)
+        self._fit_tabs()
         for page in self.tabs.values():
             page.set_shape(self.inner_shape)

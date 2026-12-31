@@ -48,6 +48,9 @@ PIPE_STOPPED = "The receiver stopped sending"
 
 SET_FREQ, SET_RATE, SET_GAIN_MODE, SET_GAIN, SET_PPM, SET_AGC, SET_DIRECT, SET_BIAS = 1, 2, 3, 4, 5, 8, 9, 14
 
+GAP = 1.5                   # seconds of silence that end a signal, when each goes to a file of its own
+SHORTEST = 0.4              # seconds of sound under which it was a click and is not kept
+
 
 def lacks(which=shutil.which):
     """What is missing before a stick can be used here, or "". Without a sound player it still shows the band."""
@@ -663,8 +666,12 @@ class Receiver:
         self.scanner = None
         self.scan_note = ""
         self.recording = self.iq = None
-        self.iq_note = ""
+        self.iq_note = self.record_note = ""
         self.only_open = False                  # record nothing while the squelch is shut
+        self.split = False                      # each signal goes to a file of its own
+        self.made = 0                           # files kept since recording was pressed
+        self.began = None                       # called with (path, Hz, mode) as a sound file begins
+        self._into, self._shut_for, self._wav_hz = None, 0, 0
         self.started = time.monotonic()
         self._orders = {}
         self._demod = None
@@ -933,7 +940,9 @@ class Receiver:
                 left = right = reducer(left)
             self.level = min(1.0, float(np.sqrt(np.mean(left ** 2))) * 2.5)
         with self._lock:
-            if self._wav is not None and (heard is not None or not self.only_open):
+            if self._into is not None:
+                self._each_signal(heard is not None)
+            if self._wav is not None and (heard is not None or not self.only_open and self._into is None):
                 both = np.stack((left, right), axis=1) if self._wav.getnchannels() == 2 else left
                 try:
                     self._wav.writeframes((np.clip(both, -1.0, 1.0) * 32767).astype("<i2").tobytes())
@@ -977,29 +986,76 @@ class Receiver:
 
     # Recording
     def record(self, folder):
-        """Keep what is heard as a WAV file. Returns its path."""
+        """Keep what is heard as a WAV file, or as one for each signal. Returns the file, or the folder of them."""
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
-        path = fresh(sound_name(folder, self.vfo, self.mode))
+        with self._lock:
+            self.stop_recording()
+            self.made = 0
+            if self.split:
+                self._into = self.recording = folder
+            else:
+                self._new_wav(folder)
+            return self.recording
+
+    def _new_wav(self, folder):
+        hz, mode = self.vfo, self.mode
+        path = fresh(sound_name(folder, hz, mode))
         out = wave.open(str(path), "wb")
-        out.setnchannels(2 if self.mode == "wbfm" else 1)
+        out.setnchannels(2 if mode == "wbfm" else 1)
         out.setsampwidth(2)
         out.setframerate(dsp.AUDIO_RATE)
-        with self._lock:
-            self._close_wav()
-            self._wav, self.recording = out, path
-        return path
+        self._wav, self.recording, self._wav_hz, self._shut_for = out, path, hz, 0
+        self.made += 1
+        if self.began is not None:
+            self.began(path, hz, mode)
+
+    def _each_signal(self, heard):
+        """Begin a file as a signal opens the squelch, and end it once it is over or another one is tuned."""
+        if self._wav is not None:
+            self._shut_for = 0 if heard else self._shut_for + 1
+            if self._shut_for > GAP * dsp.BLOCKS or heard and self.vfo != self._wav_hz:
+                self._end_signal()
+        if heard and self._wav is None:
+            try:
+                self._new_wav(self._into)
+            except OSError as exc:
+                self._into = self.recording = None
+                self.record_note = "Recording stopped: %s" % (exc.strerror or exc)
+
+    def _end_signal(self):
+        path, short = self.recording, self._wav.getnframes() < SHORTEST * dsp.AUDIO_RATE
+        self._close_wav()
+        self.recording = self._into
+        if short and path.exists():             # a click, not a signal
+            self.made -= 1
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def stop_recording(self):
+        """End the recording. Returns its file, the folder when each signal had its own, or None when nothing was
+        heard and so nothing was kept."""
         with self._lock:
+            if self._into is not None:
+                folder = self._into
+                if self._wav is not None:
+                    self._end_signal()
+                self._into = self.recording = None
+                return folder if self.made else None
             path = self.recording
             self._close_wav()
-        return path
+            return path if path is not None and path.exists() else None
 
     def _close_wav(self):
         if self._wav is not None:
             try:
+                empty = not self._wav.getnframes()
                 self._wav.close()
+                if empty:
+                    self.made -= 1
+                    self.recording.unlink(missing_ok=True)      # nothing was heard: no file is left behind
             except (OSError, ValueError, struct.error, wave.Error):
                 pass
         self._wav = self.recording = None
@@ -1030,6 +1086,7 @@ class Receiver:
                 "sound": speaker.error if speaker is not None else "", "warning": self.source.warning,
                 "behind": bool(self.lost_at) and now - self.lost_at < 5.0,
                 "recording": str(self.recording) if self.recording else "",
+                "recorded": self.made, "record_note": self.record_note,
                 "iq": str(self.iq.path) if self.iq is not None else "",
                 "iq_bytes": self.iq.bytes if self.iq is not None else 0,
                 "scanning": scanner is not None, "held": scanner is not None and scanner.held is not None}

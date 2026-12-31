@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QApplication
 
 from quartermaster import config
 
-from qmdesk import bookmarks, dsp, listen, rds, receiver, sdrdemo, sdrset, sdrtools, theme
+from qmdesk import bookmarks, dsp, listen, rds, receiver, recordings, sdrdemo, sdrset, sdrtools, theme
 from qmdesk.core import Controller
 
 FAKE = str(Path(__file__).resolve().parent / "fake_rtl_tcp.py")
@@ -416,9 +416,33 @@ def test_silence_can_be_left_out_of_a_recording(tmp_path):
     path = live.record(tmp_path)
     assert until(lambda: live.power > -119) and not live.open
     time.sleep(0.3)
+    assert path.exists() and live.stop_recording() is None and not path.exists()     # nothing heard, nothing kept
     live.stop()
-    with wave.open(str(path)) as f:
-        assert f.getnframes() == 0 and f.getnchannels() == 1
+
+
+def test_each_signal_can_have_a_file_of_its_own(tmp_path):
+    live = receiver.Receiver(sdrdemo.Source(C, 1_024_000, sdrdemo.Air([])), C, "fm", squelch=-30, which=NAMES)
+    live.split, begun = True, []
+    live.began = lambda path, hz, mode: begun.append((path.name, hz, mode))
+    assert live.record(tmp_path) == tmp_path == live.recording
+    sound = (np.full(960, 0.2, np.float32),) * 2
+
+    def play(hz, blocks, quiet=0):
+        live.vfo = hz
+        for heard in [sound] * blocks + [None] * quiet:
+            live._hear(heard, None)
+    play(C, 50, 25)                             # a pause for breath is still the same signal
+    play(C, 50, 100)
+    play(C + 25_000, 5, 100)                    # a click is not kept
+    play(C + 50_000, 40)
+    play(C + 75_000, 40)                        # straight on to the next channel
+    assert live.status()["recorded"] == 3 and live.recording.name.startswith("listen_")
+    assert live.stop_recording() == tmp_path and live.recording is None and live.made == 3
+    files = {recordings.in_name(p.name)[0]: recordings.look(p)["seconds"] for p in tmp_path.glob("*.wav")}
+    assert files == pytest.approx({C: 2.0, C + 50_000: 0.8, C + 75_000: 0.8})
+    assert [hz for _name, hz, _mode in begun] == [C, C + 25_000, C + 50_000, C + 75_000]
+    live.record(tmp_path)
+    assert live.stop_recording() is None
 
 
 def test_recording_stops_before_the_disk_is_full(tmp_path, monkeypatch):

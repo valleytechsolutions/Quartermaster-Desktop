@@ -285,6 +285,7 @@ def test_a_finger_on_a_slider_moves_the_slider_not_the_page(app, tmp_path):
         slider.setValue(0)
         area = next(a for a in page.findChildren(QAbstractScrollArea) if a.isAncestorOf(slider))
         area.ensureWidgetVisible(slider)
+        w.move(0, -200)                 # the made-up screen is 800 high: a finger lands on nothing below that
         settle(app, 0.2)
         before = area.verticalScrollBar().value()
         device = QTest.createTouchDevice()

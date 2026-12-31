@@ -36,7 +36,7 @@ Tap a channel and it plays straight away, or press **Listen** at the top right:
 - **Volume**: changes at once, while it plays.
 
 The meter shows how loud the radio is, amber while the squelch is open. **Record** saves what you hear as a WAV file in
-`~/quartermaster/listen`; **Open folder** shows them.
+`~/quartermaster/listen`, and starts Radio first when it is off. Play it on the [Recordings](Recordings.md) tab.
 
 ## Below 24 MHz
 

@@ -10,6 +10,7 @@ with a tab for each tool:
 | [Aircraft](Aircraft.md) | The live map of the planes the stick hears on 1090 MHz, saved for WDGWars and Wardrift. |
 | [Waterfall](Waterfall.md) | A live receiver in the style of SDR++: click a signal in the waterfall to hear it, with a fast scanner, bookmarks and recording. |
 | [Radio](Listen.md) | Hear airband, weather radio, marine, family radios, ham and FM, scan and record. |
+| [Recordings](Recordings.md) | Everything Radio and the Waterfall recorded: find it, see it, play it, name it. No stick needed. |
 | [Spectrum](#spectrum) | See what is on the air across a band: a chart, the peaks held, a waterfall and the strongest signals. Sweep for hidden transmitters with [the bug sweep](#bug-sweep). |
 | [Sensors](Sensors.md) | Tyre pressure sensors, weather stations, meters and remotes, and the **Car following you?** alert. |
 | [Stick](#stick) | Which sticks are plugged in and what each is doing, a check of the stick, its frequency error, and the settings every tool uses. |
@@ -189,7 +190,7 @@ The installer adds them. If one is missing, the card shows the line that install
 | What | Where |
 | --- | --- |
 | A saved spectrum | `~/quartermaster/spectrum/spectrum_<time>.csv` |
-| Radio recordings | `~/quartermaster/listen/` (WAV) |
+| Radio and Waterfall recordings | `~/quartermaster/listen/` (WAV), and what you wrote about them in `recordings.json` there |
 | Sensors heard | `~/quartermaster/sensors/sensors_<time>.jsonl` |
 | Aircraft a wardrive logs | With the drive's other logs. See [Logs and uploads](Logs-and-uploads.md). |
 | Aircraft the Aircraft tab hears without a wardrive | `~/quartermaster/logs/quartermaster_<time>.aircraft.json.gz`, uploaded like a wardrive's |

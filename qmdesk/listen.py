@@ -258,8 +258,9 @@ def has_sound(which=shutil.which):
     return WINDOWS or find_player(which) is not None
 
 
-def open_player(rate, channels=1, which=shutil.which, launcher=subprocess.Popen):
-    """Something that plays what is written to its `stdin`, and is ended like a program. OSError says why not."""
+def open_player(rate, channels=1, which=shutil.which, launcher=subprocess.Popen, quick=False):
+    """Something that plays what is written to its `stdin`, and is ended like a program. OSError says why not.
+    quick: start with little sound in hand, where it comes evenly."""
     # A player program is a console program, and on Windows it brings a console window along.
     if WINDOWS and which is shutil.which:
         from . import winaudio
@@ -267,7 +268,10 @@ def open_player(rate, channels=1, which=shutil.which, launcher=subprocess.Popen)
     player = find_player(which, channels)
     if player is None:
         raise OSError(NO_SPEAKER)
-    return launcher(player(rate), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    command = player(rate)
+    name = os.path.basename(command[0])
+    command += {"paplay": ["--latency-msec=200"], "aplay": ["--buffer-time=200000"]}.get(name, []) if quick else []
+    return launcher(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def lacks(which=shutil.which):
@@ -421,7 +425,10 @@ class Listener:
     def _close_wav(self):
         if self._wav is not None:
             try:
+                empty = not self._wav.getnframes()
                 self._wav.close()
+                if empty:
+                    self.recording.unlink(missing_ok=True)      # nothing was heard: no file is left behind
             except (OSError, wave.Error):
                 pass
         self._wav = self.recording = None

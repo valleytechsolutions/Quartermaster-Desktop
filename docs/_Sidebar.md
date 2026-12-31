@@ -14,6 +14,7 @@
 - [What it detects](Detections.md)
 - [RTL-SDR](RTL-SDR.md)
   - [Aircraft](Aircraft.md)
+  - [Waterfall](Waterfall.md)
   - [Radio](Listen.md)
   - [Sensors](Sensors.md)
 - [LoRa](LoRa.md)

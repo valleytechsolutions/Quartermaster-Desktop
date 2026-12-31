@@ -171,7 +171,7 @@ def launcher(sticks):
     def launch(args, **kwargs):
         args = list(args)
         name = os.path.basename(str(args[0])).lower().removesuffix(".exe")
-        if name in ("rtl_test", "rtl_fm", "rtl_power", "rtl_433", "rtl_adsb") and "-d" in args:
+        if name in ("rtl_test", "rtl_fm", "rtl_power", "rtl_433", "rtl_adsb", "rtl_tcp") and "-d" in args:
             current = inventory(refresh=True)
             if fingerprint(current) != expected:
                 raise OSError("The RTL-SDR connections changed. Select the receiver again.")

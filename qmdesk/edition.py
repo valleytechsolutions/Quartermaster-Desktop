@@ -30,6 +30,8 @@ TUNING = (
     ("qmdesk.vector", "PREPARED_BYTES", 96 * 1024 * 1024, 32 * 1024 * 1024),
     ("qmdesk.tilemap", "MEMORY_BYTES", 0, 32 * 1024 * 1024),    # raster fallback per map
     ("qmdesk.tilemap", "TILE_BATCH_MS", 0, 50),                # group tile arrivals within one frame
+    ("qmdesk.receiver", "DEFAULT_RATE", 2_400_000, 1_024_000),  # the Waterfall tab: MHz worked through at once
+    ("qmdesk.receiverpage", "FRAME_MS", 40, 66),        # ... and how often its pictures are drawn
     ("qmdesk.locate", "SOLVE_BUDGET_S", 0.10, 0.04),    # Recon placing on the screen thread, per second
 )
 

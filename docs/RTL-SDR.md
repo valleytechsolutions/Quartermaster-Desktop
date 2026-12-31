@@ -8,6 +8,7 @@ with a tab for each tool:
 | Tab | What it does |
 | --- | --- |
 | [Aircraft](Aircraft.md) | The live map of the planes the stick hears on 1090 MHz, saved for WDGWars and Wardrift. |
+| [Waterfall](Waterfall.md) | A live receiver in the style of SDR++: click a signal in the waterfall to hear it, with a fast scanner, bookmarks and recording. |
 | [Radio](Listen.md) | Hear airband, weather radio, marine, family radios, ham and FM, scan and record. |
 | [Spectrum](#spectrum) | See what is on the air across a band: a chart, the peaks held, a waterfall and the strongest signals. Sweep for hidden transmitters with [the bug sweep](#bug-sweep). |
 | [Sensors](Sensors.md) | Tyre pressure sensors, weather stations, meters and remotes, and the **Car following you?** alert. |
@@ -43,7 +44,7 @@ The line under the tabs says how many sticks are plugged in and what each is doi
   stick is free and you did not press **Stop listening**. It never takes the stick from another tool that way; press
   **Listen** on it and it does.
 
-Two sticks cover most uses: aircraft on the first, and Radio, Spectrum or Sensors on the second.
+Two sticks cover most uses: aircraft on the first, and Waterfall, Radio, Spectrum or Sensors on the second.
 
 ## Spectrum
 
@@ -59,7 +60,7 @@ narrow band and slower for a wide one.
   far above it each is. The floor is the level most of the band sits at.
 - **Tap a signal** in the list or on the chart to mark it, then press **Listen at ... MHz** (or double tap): the scan
   stops, and the Radio tab opens tuned to it, in the mode that band uses (AM for airband, FM for marine, and so on) and
-  on the nearest channel of that band.
+  on the nearest channel of that band. **Waterfall** opens it on the [Waterfall](Waterfall.md) tab instead.
 - **Save** writes the sweep now and the peaks held to `~/quartermaster/spectrum/spectrum_<time>.csv`, one row for each
   frequency: `frequency_mhz, db, peak_db`.
 

@@ -7,8 +7,8 @@ The rules, the same for every tool:
   Nothing takes those, and the words say why and that a second stick does both.
 - A free stick is used first, and the last one of them, so the first stays free for aircraft.
 - With no stick free, the tool you start last takes one over and what had it stops, with a line saying so. The
-  stick's check gives way first, then Spectrum, Radio, Sensors you started by hand, and last the Aircraft tab's
-  own listening.
+  stick's check gives way first, then Spectrum, Waterfall, Radio, Sensors you started by hand, and last the
+  Aircraft tab's own listening.
 
 Receive only, all of it. No Qt here.
 """
@@ -16,11 +16,13 @@ Receive only, all of it. No Qt here.
 from collections import namedtuple
 import shutil
 import subprocess
+import threading
 
-from . import hackrf_aircraft, listen, sdrcheck, sdrset, spectrum
+from . import hackrf_aircraft, listen, receiver, sdrcheck, sdrset, spectrum
 
 AIRCRAFT, RADIO, SPECTRUM, SENSORS, CHECK, DRIVE = "Aircraft", "Radio", "Spectrum", "Sensors", "Stick", "Wardrive"
-GIVE_WAY = (CHECK, SPECTRUM, RADIO, SENSORS, AIRCRAFT)      # who lets go first
+WATERFALL = "Waterfall"
+GIVE_WAY = (CHECK, SPECTRUM, WATERFALL, RADIO, SENSORS, AIRCRAFT)      # who lets go first
 NO_STICK = "Plug in an RTL-SDR stick first."
 SECOND_STICK = "Another RTL-SDR stick lets both run."
 
@@ -106,6 +108,10 @@ def holders(ctl, count=None):
         found.append(Holder(RADIO, at(ctl.listener.index), False, lambda: stop_radio(ctl), "Radio"))
     if ctl.scanning_spectrum():
         found.append(Holder(SPECTRUM, at(ctl.spectrum.index), False, lambda: stop_spectrum(ctl), "Spectrum"))
+    if receiving(ctl) and ctl.receiver.source.uses_stick:
+        found.append(Holder(WATERFALL, at(ctl.receiver.source.index), False, lambda: stop_receiver(ctl), WATERFALL))
+    elif ctl.receiver_ending is not None and ctl.receiver_ending.is_alive():
+        found.append(Holder(WATERFALL, at(ctl.receiver_ending.index), False, lambda: _receiver_ended(ctl), WATERFALL))
     job = ctl.stick_job
     if job is not None and job.state == "running":
         found.append(Holder(CHECK, at(job.index), False, job.stop,
@@ -226,9 +232,9 @@ def in_the_way(ctl, index):
     for h in holders(ctl):
         if h.index == index and h.name == RADIO:
             return "Radio is using that RTL-SDR stick. Stop Radio first, or plug in another stick."
-        if h.index == index and h.name in (SPECTRUM, CHECK):
+        if h.index == index and h.name in (SPECTRUM, WATERFALL, CHECK):
             return "%s is using that RTL-SDR stick. Stop it first, or plug in another stick." % (
-                "Spectrum" if h.name == SPECTRUM else "The stick's check")
+                "The stick's check" if h.name == CHECK else h.name)
     return ""
 
 
@@ -266,7 +272,7 @@ def clear_first_stick(ctl):
         return hackrf_for_aircraft(ctl)
     stopped = False
     for h in holders(ctl):
-        if h.index != 0 or h.fixed or h.name not in (RADIO, SPECTRUM, CHECK, SENSORS):
+        if h.index != 0 or h.fixed or h.name not in (RADIO, SPECTRUM, WATERFALL, CHECK, SENSORS):
             continue
         h.stop()
         stopped = True
@@ -275,6 +281,8 @@ def clear_first_stick(ctl):
         words = "topped: %s. Plug in a second stick to do both." % DRIVE_TAKES
         if h.name == SPECTRUM:
             ctl.spectrum_note = "S" + words
+        elif h.name == WATERFALL:
+            ctl.receiver_note = "S" + words
         elif h.name == RADIO:
             ctl.listen_note = "Radio s" + words
     return stopped
@@ -289,7 +297,7 @@ def uses(ctl):
 
 def _one(words):
     """What the only stick is doing, to follow "1 RTL-SDR stick"."""
-    if words in (AIRCRAFT, RADIO, SPECTRUM, SENSORS):
+    if words in (AIRCRAFT, RADIO, SPECTRUM, WATERFALL, SENSORS):
         return "%s is using it" % words
     return "in use by " + words if words.startswith("the wardrive") else words
 
@@ -391,6 +399,7 @@ def watch(ctl):
     And with two sticks, a wardrive on the first and a tool of yours on the second: when one is pulled and the
     tool is left on the only stick, it lets go, as it would have had the drive started with one stick."""
     ended = _scan_unplugged(ctl)
+    ended = _receiver_unplugged(ctl) or ended
     if ctl.wardriving and not ctl.demo and _by_hand(ctl) and stick_count(ctl) == 1 and wardrive_listens(ctl):
         ended = clear_first_stick(ctl) or ended
     return ended
@@ -400,7 +409,8 @@ def _by_hand(ctl):
     """Whether a tool the user started has a stick (the Aircraft tab aside, which a wardrive carries along)."""
     job = ctl.stick_job
     radio = ctl.listening() and getattr(ctl.listener, "uses_stick", True)
-    return radio or ctl.scanning_spectrum() or job is not None and job.state == "running" or \
+    live = receiving(ctl) and ctl.receiver.source.uses_stick
+    return radio or live or ctl.scanning_spectrum() or job is not None and job.state == "running" or \
         ctl.sensors_running() and not ctl.sensor_by_drive
 
 
@@ -416,6 +426,104 @@ def _scan_unplugged(ctl):
         return False
     scan.fail(spectrum.UNPLUGGED)
     note(ctl, "Spectrum stopped: its RTL-SDR stick was unplugged.")
+    return True
+
+
+def _receiver_unplugged(ctl):
+    live = ctl.receiver
+    if not receiving(ctl) or getattr(live, "port", None) is None:
+        return False
+    try:
+        ports = {stick.get("port") for stick in ctl.sensor_dongles()}
+    except OSError:
+        return False
+    if live.port in ports:
+        return False
+    live.fail(spectrum.UNPLUGGED)
+    note(ctl, "Waterfall stopped: its RTL-SDR stick was unplugged.")
+    return True
+
+
+# The live receiver of the Waterfall tab
+
+def receiving(ctl):
+    return ctl.receiver is not None and ctl.receiver.state in ("starting", "running")
+
+
+def start_receiver(ctl, center, rate, gain="auto", address="", recording="", launcher=None, which=None, **settings):
+    """Start the Waterfall tab's receiver: a stick here, one behind an rtl_tcp server at `address`, or an IQ
+    `recording`. settings: as receiver.Receiver takes them. Returns "" when it started, or words saying why not."""
+    stop_receiver(ctl)          # here and now: the stick must be free before rtl_tcp opens it again
+    sdrset.load(ctl.prefs)
+    ctl.receiver_note = ""
+    notes = len(ctl.stick_notes)
+    found = hooks(ctl, launcher, which)
+    sound = {"which": which} if which is not None else {}
+    port = None
+    try:
+        if recording:
+            source = receiver.Recording(recording)
+        elif address:
+            host, number = receiver.host_port(address)
+            source = receiver.Net(host, number, center, rate, gain, sdrset.ppm())
+        elif ctl.demo and launcher is None:
+            if stick_count(ctl) <= 0:
+                raise ValueError(NO_STICK)
+            index, why = claim(ctl, WATERFALL)
+            if index is None:
+                raise ValueError(why)
+            from . import sdrdemo
+            source, sound = sdrdemo.Source(center, rate), {"sound": False}
+            source.index = index
+        else:
+            want = None
+            if center < receiver.LOW_HZ:
+                want, why = stick_for(ctl, [str(int(center))])
+                if why:
+                    raise ValueError(why)
+            index, why = claim(ctl, WATERFALL, want=want, ready=ready(receiver, found))
+            if index is None:
+                raise ValueError(why)
+            why = receiver.lacks(found.get("which") or shutil.which)
+            if why:
+                raise ValueError(why)
+            source = receiver.Stick(index, center, rate, gain, sdrset.ppm(),
+                                    bias_on(ctl, receiver.BINARY, found.get("which")), stick_model(ctl, index), **found)
+            port = stick_port(ctl, index)
+    except ValueError as exc:
+        ctl.receiver_note = str(exc)
+        return ctl.receiver_note
+    live = receiver.Receiver(source, **sound, **settings)
+    live.port = port
+    live.start()
+    ctl.receiver = live
+    ctl.receiver_note = ctl.stick_notes[-1] if len(ctl.stick_notes) > notes else ""
+    return ""
+
+
+def _receiver_ended(ctl):
+    """Wait for a receiver that is still letting go of its stick."""
+    ending, ctl.receiver_ending = ctl.receiver_ending, None
+    if ending is not None:
+        ending.join(timeout=5.0)
+
+
+def stop_receiver(ctl, wait=True):
+    """End the live receiver. wait=False: on a thread, since rtl_tcp takes up to a second to let go of the stick."""
+    live = ctl.receiver
+    if not receiving(ctl):
+        if wait:
+            _receiver_ended(ctl)
+        return False
+    if wait:
+        live.stop()
+        return True
+    live.state = "stopped"
+    ending = threading.Thread(target=live.stop, daemon=True, name="receiver-stop")
+    if live.source.uses_stick:
+        ending.index = live.source.index
+        ctl.receiver_ending = ending
+    ending.start()
     return True
 
 
@@ -474,4 +582,5 @@ def stop_job(ctl):
 def close(ctl):
     """The app is closing: nothing keeps a stick."""
     stop_spectrum(ctl)
+    stop_receiver(ctl)
     stop_job(ctl)

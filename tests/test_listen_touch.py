@@ -161,7 +161,7 @@ def test_every_scrolling_area_follows_a_finger(app, tmp_path):
             w.open_page(name)
             app.processEvents()
         w.touch.sweep()
-        for tab in ("Radio", "Spectrum", "Sensors", "Stick"):
+        for tab in ("Waterfall", "Radio", "Spectrum", "Sensors", "Stick"):
             inside = w.pages[tab].findChildren(QAbstractScrollArea)
             assert inside and all(QScroller.hasScroller(a.viewport()) for a in inside), tab
         areas = [a for a in w.findChildren(QAbstractScrollArea) if a.viewport() is not None]

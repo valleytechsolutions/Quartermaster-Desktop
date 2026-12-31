@@ -148,8 +148,8 @@ class StickPage(Page):
         g.setColumnStretch(1, 1)
         g.addWidget(label("SETTINGS FOR EVERY TOOL", "section", 9), 0, 0, 1, 3)
         g.addWidget(label("Frequency correction", None, 10.5, QFont.Weight.DemiBold), 1, 0)
-        g.addWidget(label("The stick's frequency error in ppm, as measured above. Aircraft, Radio, Spectrum and "
-                          "Sensors all tune that much the other way. 0 for a stick with a TCXO.", "help", 9,
+        g.addWidget(label("The stick's frequency error in ppm, as measured above. Every tool of this "
+                          "page tunes that much the other way. 0 for a stick with a TCXO.", "help", 9,
                           wrap=True), 1, 1)
         stepper = QWidget()
         sl = QHBoxLayout(stepper)
@@ -337,11 +337,12 @@ class StickPage(Page):
 
     def _show_bias(self):
         """The bias tee is only offered when an installed rtl_adsb or rtl_fm can switch it on."""
-        able = [name for name in ("rtl_adsb", "rtl_fm", "rtl_power", "rtl_433") if self._bias.get(name)]
+        able = [name for name in ("rtl_adsb", "rtl_fm", "rtl_power", "rtl_tcp", "rtl_433") if self._bias.get(name)]
         shown = bool(self._bias.get("rtl_adsb") or self._bias.get("rtl_fm"))
         for w in (self.bias_name, self.bias_help, self.bias):
             w.setVisible(shown)
-        tools = {"rtl_adsb": "Aircraft", "rtl_fm": "Radio", "rtl_power": "Spectrum", "rtl_433": "Sensors"}
+        tools = {"rtl_adsb": "Aircraft", "rtl_fm": "Radio", "rtl_power": "Spectrum", "rtl_tcp": "Waterfall",
+                 "rtl_433": "Sensors"}
         self.bias_help.setText(
             "Puts 4.5 V on the antenna lead, to feed an amplifier (LNA) at the antenna, for an RTL-SDR Blog V3 or "
             "V4 stick. It must stay off with a plain antenna: one that is a short circuit to DC can damage the "

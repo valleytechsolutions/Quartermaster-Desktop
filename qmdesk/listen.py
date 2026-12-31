@@ -121,6 +121,20 @@ def setup_error(line):
     return NO_RATE if "failed to set sample rate" in low else ""
 
 
+def explain(lines):
+    """Why an rtl-sdr program ended, in plain words, from the last lines it printed."""
+    text = " ".join(lines).lower()
+    if any(w in text for w in DRIVER_WORDS):
+        return "The TV driver holds the stick. Run ./install.sh again to keep it off"
+    if any(w in text for w in BUSY_WORDS):
+        return "The RTL-SDR stick is busy with another program"
+    if any(w in text for w in DENIED_WORDS):
+        return "No permission to use the RTL-SDR stick. Unplug it and plug it in again, or log in again"
+    if any(w in text for w in GONE_WORDS):
+        return "The RTL-SDR stick was not found. Is it plugged in?"
+    return lines[-1] if lines else ""
+
+
 def has_direct2(binary, runner=subprocess.run):
     """Whether this rtl_fm can sample the Q branch, where a Blog V3 has its shortwave input. An older one would
     read "direct" as the other branch and hear nothing."""
@@ -222,19 +236,20 @@ def rate_of(mode):
     return MODES.get(mode, MODES["am"])[2]
 
 
-def find_player(which=shutil.which):
-    """A command that plays raw signed 16-bit mono sound from its input, as a function of the sample rate."""
+def find_player(which=shutil.which, channels=1):
+    """A command that plays raw signed 16-bit sound from its input, as a function of the sample rate."""
+    count = str(channels)
     if which("paplay"):
-        return lambda rate: [which("paplay"), "--raw", "--rate=%d" % rate, "--format=s16le", "--channels=1",
+        return lambda rate: [which("paplay"), "--raw", "--rate=%d" % rate, "--format=s16le", "--channels=" + count,
                              "--client-name=Quartermaster Desktop", "--stream-name=Listen"]
     if which("pw-cat"):
         return lambda rate: [which("pw-cat"), "--playback", "--rate", str(rate), "--format", "s16", "--channels",
-                             "1", "-"]
+                             count, "-"]
     if which("aplay"):
-        return lambda rate: [which("aplay"), "-q", "-t", "raw", "-f", "S16_LE", "-r", str(rate), "-c", "1"]
+        return lambda rate: [which("aplay"), "-q", "-t", "raw", "-f", "S16_LE", "-r", str(rate), "-c", count]
     if which("ffplay"):
         return lambda rate: [which("ffplay"), "-nodisp", "-autoexit", "-loglevel", "error", "-f", "s16le",
-                             "-ar", str(rate), "-ch_layout", "mono", "-i", "pipe:0"]
+                             "-ar", str(rate), "-ch_layout", "mono" if channels == 1 else "stereo", "-i", "pipe:0"]
     return None
 
 
@@ -474,16 +489,7 @@ class Listener:
         self._end_processes()
 
     def _explain(self):
-        text = " ".join(self._tail).lower()
-        if any(w in text for w in DRIVER_WORDS):
-            return "The TV driver holds the stick. Run ./install.sh again to keep it off"
-        if any(w in text for w in BUSY_WORDS):
-            return "The RTL-SDR stick is busy with another program"
-        if any(w in text for w in DENIED_WORDS):
-            return "No permission to use the RTL-SDR stick. Unplug it and plug it in again, or log in again"
-        if any(w in text for w in GONE_WORDS):
-            return "The RTL-SDR stick was not found. Is it plugged in?"
-        return self._tail[-1] if self._tail else ""
+        return explain(self._tail)
 
     def status(self):
         now = time.monotonic()

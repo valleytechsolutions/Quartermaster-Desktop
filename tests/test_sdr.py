@@ -85,13 +85,13 @@ class Tool:
 
 # The page and its tabs
 
-def test_one_side_bar_item_holds_the_five_tabs(app, ctl):
+def test_one_side_bar_item_holds_the_six_tabs(app, ctl):
     from qmdesk.sdrpage import TABS, SdrPage
     from qmdesk.window import NAV
     names = [name for name, *_ in NAV]
     assert NAME == "RTL-SDR" and NAME in names
     assert not {"Aircraft", "Sensors", "Listen", "Radio", "Spectrum", "Stick"} & set(names)
-    assert [tab for tab, _cls in TABS] == ["Aircraft", "Radio", "Spectrum", "Sensors", "Stick"]
+    assert [tab for tab, _cls in TABS] == ["Aircraft", "Waterfall", "Radio", "Spectrum", "Sensors", "Stick"]
     w = window_with(ctl, app)
     try:
         hub = w.pages[NAME]
@@ -143,10 +143,11 @@ def test_the_header_has_the_open_tabs_buttons_only(app, ctl):
     w = window_with(ctl, app)
     try:
         hub = w.pages[NAME]
-        wanted = {"Aircraft": ["Stop listening"], "Radio": ["Mute speaker", "Record", "Listen"], "Spectrum": ["Scan"],
+        wanted = {"Aircraft": ["Stop listening"], "Waterfall": ["Controls", "Mute", "Start"],
+                  "Radio": ["Mute speaker", "Record", "Listen"], "Spectrum": ["Scan"],
                   "Sensors": ["Listen", "Mine", "My car"], "Stick": ["Check"]}
         every = hub.actions()
-        assert hub.actions() == every and len(every) == 9   # asked twice, the same buttons
+        assert hub.actions() == every and len(every) == 12   # asked twice, the same buttons
         for tab, texts in wanted.items():
             w.open_page(tab)
             w.refresh()
@@ -799,14 +800,14 @@ def test_a_job_keeps_its_stick_until_rtl_test_is_gone():
 def test_the_programs_installed_are_told():
     have = {"rtl_fm": "/usr/bin/rtl_fm", "rtl_test": "/usr/bin/rtl_test", "dump1090-fa": "/usr/bin/dump1090-fa"}
     rows = sdrcheck.programs(have.get)
-    assert [r["name"] for r in rows] == ["dump1090", "rtl_adsb", "rtl_fm", "rtl_power", "rtl_433", "rtl_test",
-                                         "readsb"]
+    assert [r["name"] for r in rows] == ["dump1090", "rtl_adsb", "rtl_fm", "rtl_power", "rtl_tcp", "rtl_433",
+                                         "rtl_test", "readsb"]
     by = {r["name"]: r for r in rows}
     assert by["rtl_fm"]["path"] == "/usr/bin/rtl_fm" and by["rtl_adsb"]["path"] == ""
     assert by["dump1090"]["path"] == "/usr/bin/dump1090-fa" and by["dump1090"]["optional"]
-    assert sdrcheck.missing(rows) == ["rtl_adsb", "rtl_power", "rtl_433"]
-    assert sdrcheck.missing(sdrcheck.programs(lambda name: None)) == ["rtl_adsb", "rtl_fm", "rtl_power", "rtl_433",
-                                                                     "rtl_test"]       # the optional one never
+    assert sdrcheck.missing(rows) == ["rtl_adsb", "rtl_power", "rtl_tcp", "rtl_433"]
+    assert sdrcheck.missing(sdrcheck.programs(lambda name: None)) == ["rtl_adsb", "rtl_fm", "rtl_power", "rtl_tcp",
+                                                                     "rtl_433", "rtl_test"]       # the optional one never
     assert ("Windows RTL-SDR tools" in sdrcheck.INSTALL_LINE if os.name == "nt" else
             sdrcheck.INSTALL_LINE == distro.install("rtl-sdr", "rtl-433"))
 
@@ -831,7 +832,7 @@ def test_a_bias_tee_is_only_switched_on_by_a_program_that_has_it():
     assert sdrcheck.has_bias_tee("/usr/bin/rtl_adsb", run) and len(asked) == 3          # each is asked once
     assert asked[0] == ["/usr/bin/rtl_adsb", "-h"]
     assert sdrcheck.bias_tee_tools(lambda name: None if name == "rtl_power" else "/usr/bin/" + name, run) == {
-        "rtl_adsb": True, "rtl_fm": False, "rtl_power": False, "rtl_433": True}
+        "rtl_adsb": True, "rtl_fm": False, "rtl_power": False, "rtl_tcp": False, "rtl_433": True}
 
     def broken(args, **kwargs):
         raise OSError("gone")
@@ -939,7 +940,7 @@ def test_the_stick_tab_checks_measures_and_sets(app, ctl):
         assert len(page._use_chips) == 2 and [c.text() for c in page._use_chips] == ["Free", "Free"]
         assert page.pick.isVisible() and page.pick.count() == 2
         # The programs: all there in the demo, so no install line.
-        assert page.program_rows.rowCount() == 7 and not page.install_row.isVisible()
+        assert page.program_rows.rowCount() == 8 and not page.install_row.isVisible()
         # Check.
         assert ctl.check_stick(0, launcher=sdrcheck.demo_launcher(finite=True), which=NAMES) == ""
         assert until(lambda: ctl.stick_job.state == "done")
@@ -1033,7 +1034,7 @@ def test_the_bias_tee_is_hidden_when_no_program_has_it(app, ctl):
         page.which = lambda name: "/usr/bin/" + name if name in ("rtl_fm", "rtl_test") else None
         page.probe()
         assert page.install_row.isVisible() and sdrcheck.INSTALL_LINE in page.install_words.text()
-        assert "rtl_adsb, rtl_power, rtl_433" in page.install_words.text()
+        assert "rtl_adsb, rtl_power, rtl_tcp, rtl_433" in page.install_words.text()
         page.copy_install()
         assert QApplication.clipboard().text() == sdrcheck.INSTALL_LINE
         assert StickPage.which is None and StickPage.runner is None

@@ -324,7 +324,8 @@ def test_the_live_list_rests_while_the_full_screen_map_hides_it(app, tmp_path):
         page.full_screen(False)
         settle(app)
         assert len(fills) == shown + 1  # back on screen: filled at once, with what is known now
-        assert page.model.rowCount() == len(ctl.live(wardrive.KINDS[page.filter]))
+        # What it was filled with, not what is known a moment later: the scan goes on meanwhile.
+        assert page.model.rowCount() == fills[-1] >= fills[shown - 1]
         page.refresh()
         assert len(fills) == shown + 2
     finally:

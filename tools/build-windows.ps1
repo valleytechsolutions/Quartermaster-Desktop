@@ -33,14 +33,9 @@ try {
             throw "The Windows package is missing $required."
         }
     }
-    $mapCheck = Start-Process -FilePath $exe -ArgumentList "--check-maplibre" `
-        -WorkingDirectory $package -WindowStyle Hidden -PassThru
-    $null = $mapCheck.Handle  # retain the native handle so ExitCode survives a fast exit
-    if (-not $mapCheck.WaitForExit(90000)) {
-        & taskkill.exe /PID $mapCheck.Id /T /F | Out-Null
-        throw "The packaged MapLibre check exceeded 90 seconds."
-    }
-    if ($mapCheck.ExitCode -ne 0) { throw "The packaged MapLibre renderer failed its local check ($($mapCheck.ExitCode))." }
+    & $Python tools/check-maplibre-package.py $exe `
+        --report "$project/build/maplibre-package-check.json" --log "$project/build/maplibre-package-check.log"
+    if ($LASTEXITCODE -ne 0) { throw "The packaged MapLibre renderer failed; see build/maplibre-package-check.json and .log." }
 
     & $Python -m zipfile -c "dist/$name-Windows-x64.zip" "dist/$name"
     if ($LASTEXITCODE -ne 0) { throw "ZIP creation failed ($LASTEXITCODE)." }

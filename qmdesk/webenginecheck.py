@@ -51,12 +51,18 @@ def _render(details):
             if info.requestUrl().scheme() not in ("file", "data", "qrc", "chrome", "about", "blob"):
                 info.block(True)
 
+    class CheckPage(QWebEnginePage):
+        def javaScriptConsoleMessage(self, level, message, line, source):
+            messages = details.setdefault("console", [])
+            if len(messages) < 8:
+                messages.append(str(message)[:300])
+
     app = QApplication([])
     profile = QWebEngineProfile(app)  # unnamed profiles never persist cookies or browser history
     guard = LocalRequests(profile)
     profile.setUrlRequestInterceptor(guard)
     view = QWebEngineView()
-    page = QWebEnginePage(profile, view)
+    page = CheckPage(profile, view)
     view.setPage(page)
     view.resize(400, 300)
     timer = QTimer(app)
@@ -64,6 +70,7 @@ def _render(details):
     deadline = QTimer(app)
     deadline.setSingleShot(True)
     result = {"code": 1, "pending": False, "finished": False}
+    details.update(load_finished=None, javascript_state="not-started")
 
     def finish(code):
         if result["finished"]:
@@ -78,39 +85,61 @@ def _render(details):
         result["pending"] = False
         if result["finished"]:
             return
-        if value == "ready":
-            timer.stop()
-            page.runJavaScript("JSON.stringify(window.qmRendererDetails)", verified)
-        elif value == "failed":
+        try:
+            state = json.loads(value)
+        except (TypeError, ValueError):
+            return
+        details.update(javascript_state=state.get("state", "waiting"),
+                       document_state=state.get("document"), visibility=state.get("visibility"))
+        if state.get("details"):
+            details.update(state["details"])
+        if state.get("error"):
+            details["error"] = str(state["error"])[:300]
+        if state.get("state") == "ready":
+            finish(0)
+        elif state.get("state") == "failed":
             finish(1)
 
-    def verified(value):
+    def loaded(ok):
+        details["load_finished"] = bool(ok)
+        if not ok:
+            details["error"] = "Synthetic page failed to load"
+            finish(1)
+
+    def terminated(status, code):
         if result["finished"]:
             return
-        try:
-            details.update(json.loads(value))
-        except (TypeError, ValueError):
-            finish(1)
-        else:
-            finish(0)
+        details["render_process_exit"] = {"status": status.name, "code": code}
+        finish(1)
+
+    def timed_out():
+        details["error"] = "Timed out waiting for the synthetic map pixels"
+        finish(1)
 
     def poll():
         if not result["pending"]:
             result["pending"] = True
-            page.runJavaScript("window.qmRendererStatus || 'waiting'", checked)
+            page.runJavaScript("JSON.stringify({state:window.qmRendererStatus || 'waiting',"
+                               "document:document.readyState,visibility:document.visibilityState,"
+                               "details:window.qmRendererDetails,error:window.qmRendererError})", checked)
 
+    page.loadFinished.connect(loaded)
+    page.renderProcessTerminated.connect(terminated)
     timer.timeout.connect(poll)
-    deadline.timeout.connect(lambda: finish(1))
+    deadline.timeout.connect(timed_out)
     assets = Path(__file__).resolve().parent / "assets" / "maplibre"
+    details["assets"] = {name: (assets / name).is_file() for name in ("maplibre-gl.js", "maplibre-gl.css")}
     page.setHtml("""<!doctype html><html><head><meta charset="utf-8">
 <link href="maplibre-gl.css" rel="stylesheet"></head><body style="margin:0">
 <div id="map" style="width:400px;height:300px"></div><script src="maplibre-gl.js"></script>
-<script>window.qmRendererStatus = 'waiting';
+<script>window.qmRendererStatus = 'constructing';
+window.addEventListener('error', e => { window.qmRendererError = e.message; });
 try {
   const map = new maplibregl.Map({container:'map', interactive:false, attributionControl:false,
     preserveDrawingBuffer:true,
     style:{version:8, sources:{}, layers:[{id:'background',type:'background',
       paint:{'background-color':'#18402f'}}]}, center:[0,0], zoom:1});
+  window.qmRendererStatus = 'waiting-for-idle';
   map.on('idle', () => {
     const canvas = map.getCanvas();
     const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
@@ -125,8 +154,8 @@ try {
     window.qmRendererStatus = pixels[0] === 24 && pixels[1] === 64 && pixels[2] === 47 && pixels[3] === 255
       ? 'ready' : 'failed';
   });
-  map.on('error', () => { window.qmRendererStatus = 'failed'; });
-} catch (error) { window.qmRendererStatus = 'failed'; }
+  map.on('error', e => { window.qmRendererError = String(e.error || e); window.qmRendererStatus = 'failed'; });
+} catch (error) { window.qmRendererError = String(error); window.qmRendererStatus = 'failed'; }
 </script></body></html>""", QUrl.fromLocalFile(str(assets / "check.html")))
     view.show()
     timer.start()

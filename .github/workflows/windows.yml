@@ -42,6 +42,15 @@ jobs:
         run: python -m pytest -q -p no:cacheprovider --durations=10 tests
       - name: Package
         run: ./tools/build-windows.ps1
+      - name: Preserve packaged map diagnostics
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: maplibre-package-check-windows
+          path: |
+            build/maplibre-package-check.json
+            build/maplibre-package-check.log
+          if-no-files-found: warn
       - name: GUI disposal soak
         run: python -X faulthandler tools/gui-soak.py --minutes 2 --report gui-soak-qt68.json
       - uses: actions/upload-artifact@v4

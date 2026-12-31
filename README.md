@@ -31,6 +31,13 @@ curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-D
 
 The installer sets up the application, radio helper and menu entry. Sign out and back in, or reboot, if it adds hardware-access groups. [Install, update and uninstall instructions →](docs/Install.md)
 
+The Windows ZIP includes Python, Qt and the optional MapLibre renderer. Receiver
+drivers, RTL-SDR tools, radio firmware and the optional MeshStick WSL host are
+separate installs. Use the [dependency matrix](docs/Install.md#what-you-need-to-install),
+[Windows RTL-SDR guide](docs/Windows-SDR.md) and
+[MeshStick bridge guide](docs/MeshStick-Bridge.md) for the exact setup route.
+Each Windows package also contains an offline **START-HERE.md** guide.
+
 For a first drive, connect your adapters and GPS, check **Hardware**, select the GPS source in **Settings**, and open **Wardrive**. Add upload credentials only for the platforms you use. [First-drive walkthrough →](docs/Getting-started.md)
 
 ## A complete drive workflow
@@ -58,7 +65,7 @@ Use **Direct** to travel to your destinations, **Detour** to add quick coverage 
 
 ### Follow an identifier through your local logs
 
-![Bluetooth history across synthetic wardrive recordings](docs/screenshots/device-history-bluetooth.png)
+![Silent walkthrough from a saved log to Bluetooth history and an earlier encounter](docs/screenshots/device-history-tour.gif)
 
 Start with a Bluetooth or Wi-Fi search, or open a recording from Logs and select
 a point on its trail. Device History shows the signals recorded nearby in time
@@ -67,8 +74,15 @@ drive** jumps to earlier evidence in another log. Use **Likely device** to find
 phones, headphones, AirPods or Beats from explained recorded-name hints. Unknown
 and conflicting types remain available. Imported Biscuit backups and your own
 recordings share the same index. Matching an address does not establish
-a device owner's identity. *Screenshot uses synthetic observations.*
+a device owner's identity. *Silent walkthrough uses synthetic observations.*
 [Device History guide →](docs/Device-History.md)
+
+Use **Ctrl+F** in Logs to find a recording by filename, date or imported device
+details. In Device History, the labeled **Search** field accepts recorded names,
+models and addresses; **All logs** expands discovery across the archive. Select
+a result to open its map and **All encounters** table, with first/last and direct
+page navigation. The selected encounter identifies its time, receiver location
+and source. [Static view](docs/screenshots/device-history-types.png).
 
 ### GPS, RTK and interrupted reception
 

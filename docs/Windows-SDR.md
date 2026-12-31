@@ -7,12 +7,18 @@ The app never installs or replaces a USB driver automatically.
 
 ## Driver
 
-For a Nooelec NESDR, follow the [manufacturer's Windows instructions](https://www.nooelec.com/store/qs).
-In [Zadig](https://zadig.akeo.ie/), select the receiver and verify its USB ID,
-normally `0BDA:2838` or `0BDA:2832`. Select **WinUSB** for the radio interface.
-Composite receivers use **Interface 0**. Other USB devices keep their own drivers.
-Windows error 28 means the device has no installed driver. A healthy driver
-entry establishes USB readiness; use **Check** to verify samples.
+1. Connect the receiver with its antenna and close other SDR software.
+2. Open [Zadig](https://zadig.akeo.ie/), choose **Options → List All Devices**, and
+   select the receiver. A Nooelec may appear as NESDR, RTL2838UHIDIR or
+   **Bulk-In Interface (Interface 0)**.
+3. Verify the selected receiver's USB ID, normally `0BDA:2838` or `0BDA:2832`.
+   Select **WinUSB**, then **Install Driver** or **Replace Driver**. Install for
+   that radio interface, not an unrelated device or its HID sibling.
+4. Reopen Desktop and inspect **RTL-SDR → Stick**. A healthy USB driver is the
+   first stage; install the tools below before running **Check**.
+
+These receiver names and IDs follow [Nooelec's Windows setup guide](https://www.nooelec.com/store/qs).
+Use the manufacturer's instructions when a model differs.
 
 ## Receive tools
 
@@ -25,14 +31,40 @@ Install the Windows tools separately from the Desktop executable:
 | [FFmpeg/ffplay](https://ffmpeg.org/download.html) | `ffmpeg\bin` | Radio speaker playback |
 
 Executables on PATH are also accepted. Portable installations can use a `tools`
-folder beside the executable with these subfolders. Use binaries for your
-system architecture and keep each tool's supplied libraries together. Restart
+folder beside the executable with these subfolders. For the Windows x64 app,
+use x64 RTL tools and librtlsdr; its identity helper cannot load a 32-bit DLL.
+Keep each tool's supplied libraries together. Restart
 Desktop after adding tools, then refresh the program check on **Stick**.
+
+For example, the final files should include
+`%LOCALAPPDATA%\Quartermaster Desktop\tools\rtl-sdr\rtl_test.exe` and the matching
+`rtlsdr.dll` or `librtlsdr.dll` beside it. Avoid an extra nested extraction folder.
+Desktop's descriptor helper loads that adjacent library; copying only the EXE
+or putting an unrelated DLL in `_internal` does not complete the setup.
+
+Use **Check** after installing the driver and tools. This deliberately opens the
+selected receiver for a bounded sample test. Stop other SDR programs first.
+Then open Spectrum, Radio, Sensors or Aircraft to test the intended use.
 
 RTL-SDR Blog V4 and V4 Lite require model-compatible libraries. Their check
 reports are separate: a V4 announcement does not confirm a V4 Lite driver.
 Different programs can ship different librtlsdr versions, so updating one
 program's library does not update all of them.
+
+## Diagnose the stage that failed
+
+| What you see | What it establishes | Next step |
+| --- | --- | --- |
+| Receiver absent from Windows and Desktop | No usable USB enumeration yet. | Check the cable, port, power and Windows Device Manager. |
+| Receiver listed, driver missing / Code 28 | Windows sees USB hardware but has no installed driver. | Install the correct receiver interface driver. |
+| Driver ready, tools missing | USB driver is present; reception programs are absent. | Install the tool archive and its DLLs in a supported folder. |
+| Descriptor check fails or receiver is busy | The selected library cannot access or uniquely identify the receiver. | Close other SDR software, verify matching libraries and refresh. |
+| Ambiguous serials | More than one receiver could match the selection. | Test with one connected receiver; do not guess by Windows enumeration order. |
+| Sample check passes, Radio has no sound | Sample reception works; playback is a separate path. | Check `ffplay`, the output device, mute, squelch and a known local broadcast frequency. |
+| Receiver is assigned to a wardrive | Desktop is preserving its active recording owner. | Stop that recording or use a second receiver. |
+
+Keep the Stick status and tool names with a bug report. Remove private paths,
+location data and account credentials before sharing logs.
 
 ## Receiver identity and ownership
 

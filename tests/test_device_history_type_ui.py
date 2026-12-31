@@ -160,7 +160,7 @@ def test_pending_type_backfill_is_not_presented_as_zero_matches(app, tmp_path):
         assert "No signals match" not in page.device_empty.text()
         assert not page.b_previous.isEnabled() and not page.b_next.isEnabled()
         page._devices_ready({"rows": [], "total": 0, "classification_status": "ready"})
-        assert "0–0 of 0" == page.device_count.text()
+        assert page.device_count.text() == "0–0 of 0 · results ready"
     finally:
         dispose(page)
 

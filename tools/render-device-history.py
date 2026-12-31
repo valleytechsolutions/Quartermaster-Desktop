@@ -1,4 +1,6 @@
-"""Render the local history workflow using an isolated, fictional archive."""
+"""Render screenshots and a silent walkthrough from an isolated fictional archive."""
+import io
+from datetime import datetime
 import os
 from pathlib import Path
 import sys
@@ -17,8 +19,10 @@ def main():
         isolate(root)
         import qmdesk  # noqa: F401  establishes the engine import path
         assert qmdesk.__version__
+        from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt
         from PySide6.QtWidgets import QApplication
-        from PySide6.QtGui import QFontDatabase, QFontMetrics
+        from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QImage, QPainter
+        from PIL import Image
         from quartermaster import config
         from qmdesk import offline, theme, tilemap
         from qmdesk.core import Controller
@@ -50,8 +54,10 @@ def main():
                                  ("59", "Sample Beats Pill"), ("5A", "Field sensor")):
                 rows.append(f"40:11:22:33:44:{suffix},{name},[BLE],2026-12-{day:02} 12:00:00,0,2402,-70,"
                             f"{40.003+day*.0004},{-83.006+day*.0002},BLE")
-            source = logs / f"2026-12-{day:02}-field-route.wigle.csv"
+            source = logs / f"quartermaster_2026-12-{day:02}-field-route.wigle.csv"
             source.write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
+            stamp = datetime.fromisoformat(f"2026-12-{day:02}T12:12:00+00:00").timestamp()
+            os.utime(source, (stamp, stamp))
         ctl = Controller(cfg=config.load(os.devnull), root=root, demo=True)
         window = MainWindow(ctl, splash=False)
         window.resize(1280, 800)
@@ -72,6 +78,34 @@ def main():
                     return True
                 time.sleep(.005)
             return bool(check())
+
+        def ready(check, message, seconds=15):
+            if not wait(check, seconds):
+                raise RuntimeError(message + ": " + page.status.text())
+            wait(seconds=.4)
+
+        frames = []
+
+        def frame(title):
+            """A caption band surrounds the actual native window; UI pixels stay intact."""
+            shot = window.grab().toImage()
+            canvas = QImage(shot.width(), shot.height() + 56, QImage.Format.Format_RGB32)
+            canvas.fill(QColor(theme.BG))
+            painter = QPainter(canvas)
+            painter.setPen(QColor(theme.TEXT))
+            painter.setFont(theme.ui_font(14, QFont.Weight.Bold))
+            painter.drawText(20, 35, title)
+            painter.setPen(QColor(theme.GOLD))
+            painter.setFont(theme.ui_font(9))
+            painter.drawText(canvas.rect().adjusted(0, 0, -20, -(canvas.height() - 56)),
+                             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, "SYNTHETIC LOCAL ARCHIVE")
+            painter.drawImage(0, 56, shot)
+            painter.end()
+            data = QByteArray()
+            buffer = QBuffer(data)
+            buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+            canvas.save(buffer, "PNG")
+            frames.append(Image.open(io.BytesIO(bytes(data))).convert("RGB"))
 
         if not wait(lambda: page._record_total == 96 and not page._syncing, 20):
             raise RuntimeError(page.status.text() + f"; records={page._record_total}")
@@ -99,6 +133,47 @@ def main():
             raise RuntimeError("Typed selected-log discovery did not retain complete archive history")
         wait(seconds=.8)
         assert window.grab().save(str(output / "device-history-types.png"))
+
+        # The walkthrough follows the same visible actions a user takes.
+        window.open_page("Logs")
+        log_page = window.pages["Logs"]
+        log_page.show_list()
+        log_page.log_search.setText("2026-12-08")
+        ready(lambda: len(log_page._paths) == 1, "Log filename search did not settle")
+        log_page.table.selectRow(0)
+        log_page.log_search.setFocus()
+        assert window.grab().save(str(output / "logs-history-search.png"))
+        frame("01  Find a saved drive")
+        log_page.b_history.click()
+        ready(lambda: not page._syncing and page._device_total > 0, "Log discovery did not load")
+        page.protocol.setCurrentIndex(page.protocol.findData("bluetooth"))
+        if page.b_trail.isChecked():
+            page.b_trail.click()
+        page.device_type.setCurrentIndex(page.device_type.findData("headphones"))
+        ready(lambda: page._device_total == 2 and not page._busy["devices"], "Headphone filter did not settle")
+        assert window.grab().save(str(output / "device-history-discovery.png"))
+        frame("02  Filter Bluetooth signals in that drive")
+        page.search.setText("AirPods")
+        page.b_search.click()
+        ready(lambda: page._device_total == 1 and not page._busy["devices"], "Recorded-name search did not settle")
+        frame("03  Search the recorded name or address")
+        page.devices.setCurrentIndex(page.device_model.index(0, 0))
+        ready(lambda: page._record_total == 8 and not page._busy["history"], "Complete history did not load")
+        assert window.grab().save(str(output / "device-history-encounters.png"))
+        frame("04  Open every saved encounter for that identifier")
+        page.records.setCurrentIndex(page.record_model.index(6, 0))
+        wait(seconds=.4)
+        frame("05  Select an earlier time, place and source")
+        page.b_source.click()
+        ready(lambda: window.pages["Logs"].stack.currentIndex() == 1 and
+              window.pages["Logs"].analyzer.book is not None, "Earlier source did not open")
+        frame("06  Verify and open the original source log")
+        palette_frames = [item.convert("P", palette=Image.Palette.ADAPTIVE, colors=256,
+                                       dither=Image.Dither.NONE) for item in frames]
+        palette_frames[0].save(output / "device-history-tour.gif", save_all=True,
+                               append_images=palette_frames[1:], duration=[2600, 2600, 2400, 3400, 3400, 3000],
+                               loop=0, optimize=True, disposal=2)
+        print("walkthrough", len(frames), "frames", (output / "device-history-tour.gif").stat().st_size, "bytes", flush=True)
         window.close()
         app.processEvents()
 

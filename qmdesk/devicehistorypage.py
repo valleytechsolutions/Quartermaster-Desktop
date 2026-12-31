@@ -6,11 +6,11 @@ import os
 import threading
 import time
 
-from PySide6.QtCore import QAbstractTableModel, QDateTime, QModelIndex, QRectF, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtCore import QAbstractTableModel, QDateTime, QEvent, QModelIndex, QRectF, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QCheckBox, QComboBox, QCompleter, QDateTimeEdit, QDialog,
                                QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit,
-                               QPlainTextEdit, QProgressBar, QSizePolicy, QSplitter, QTableView, QVBoxLayout, QWidget)
+                               QPlainTextEdit, QProgressBar, QSizePolicy, QSpinBox, QSplitter, QTableView, QVBoxLayout, QWidget)
 from . import theme
 from .tilemap import TileMap
 from .widgets import Page, WorkerInbox, button, label
@@ -24,6 +24,11 @@ TYPE_OPTIONS = (("All types", "all"), ("Phones", "phone"), ("Headphones / earbud
                 ("Trackers", "tracker"), ("Unknown", "unknown"), ("Conflicting hints", "conflicting"))
 TYPE_HELP = "Estimates from recorded Bluetooth names across the archive, not verified hardware or ownership. Headphones includes AirPods and Beats headphones; Beats also includes known Beats speakers."
 WIFI_TYPE_HELP = "Wi-Fi SSIDs do not identify physical hardware type. All Wi-Fi history remains available without a type filter."
+IDENTITY_NOTE = "An address match is recorded evidence, not proof of one physical device or its owner."
+MAP_NOTE = "Reception locations · local map tiles · not measured transmitter positions"
+SEARCH_SCOPE_HELP = ("Names are matched across all indexed logs for the same protocol and address. "
+                     "Log, time and place limits still require that identity to have been observed there. "
+                     "Matching names do not combine different addresses. Selected history always spans the complete archive.")
 
 
 def type_label(row):
@@ -131,6 +136,8 @@ class HistoryRows(QAbstractTableModel):
         if not index.isValid() or index.row() >= len(self.rows):
             return None
         row = self.rows[index.row()]
+        if role == Qt.ItemDataRole.ToolTipRole and self.columns[index.column()][0] == "Recorded name / identity":
+            return signal_label(row) + "\nThe recorded name may come from another indexed log.\n" + SEARCH_SCOPE_HELP
         if role == Qt.ItemDataRole.ToolTipRole and self.columns[index.column()][0] == "Likely device":
             return type_label(row) + "\n" + type_evidence(row) + "\nAn estimate, not verified hardware identity."
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
@@ -141,19 +148,23 @@ class HistoryRows(QAbstractTableModel):
         return None
 
 
+def signal_label(row):
+    # Keep the exact identity visible beside every recorded name; names are
+    # not unique and must never become a grouping or selection key.
+    name = " ".join(str(row.get("name") or "Unnamed").split())
+    return "%s\n%s · %s" % (name, row.get("kind", ""), row.get("address", ""))
+
+
 DEVICE_COLUMNS = (
-    ("Name", lambda r: r.get("name") or "Unnamed"),
-    ("Likely device", type_label),
-    ("Protocol", lambda r: KINDS.get(r.get("kind"), r.get("kind"))),
-    ("Address", lambda r: r.get("address")),
-    ("Last recorded", lambda r: when(r.get("last"))),
+    ("Recorded name / identity", signal_label),
+    ("Logs", lambda r: format(r.get("sources", 0), ",")),
     ("Observations", lambda r: format(r.get("observations", 0), ",")),
-    ("Logs", lambda r: format(r.get("sources", 0), ",")))
-CONTEXT_COLUMNS = (DEVICE_COLUMNS[0], DEVICE_COLUMNS[1],
-    ("Prior logs", lambda r: format(r.get("earlier_other_sources", 0), ",")),
-    ("Prior records", lambda r: format(r.get("earlier_other_records", 0), ",")),
-    ("Records here", lambda r: format(r.get("context_records", 0), ",")),
-    DEVICE_COLUMNS[2], DEVICE_COLUMNS[3])
+    ("Likely device", type_label),
+    ("Last recorded", lambda r: when(r.get("last"))))
+CONTEXT_COLUMNS = (DEVICE_COLUMNS[0],
+    ("Prior", lambda r: "{:,} logs\n{:,} records".format(r.get("earlier_other_sources", 0), r.get("earlier_other_records", 0))),
+    ("Here", lambda r: "{:,} records".format(r.get("context_records", 0))),
+    DEVICE_COLUMNS[3])
 RECORD_COLUMNS = (
     ("Recorded time (local)", record_time),
     ("Record", lambda r: "Summary (%s reported)" % format(r.get("reported_count") or 0, ",")
@@ -194,6 +205,8 @@ class EncounterTimeline(QWidget):
 
     def set_visits(self, visits):
         self.visits = [v for v in visits[:500] if v.get("first") is not None]
+        self._hits = []
+        self.setToolTip("")
         self.update()
 
     def paintEvent(self, event):
@@ -326,9 +339,26 @@ class DeviceHistoryPage(Page):
         self.filter_grid = QGridLayout()
         self.filter_grid.setSpacing(8)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search local signals by name or address…")
+        self.search.setPlaceholderText("Name, model or address — e.g. AirPods, Pixel, AA:BB:CC…")
+        self.search.setAccessibleName("Search local signals by recorded name, model or address")
+        self.search.setToolTip("Search recorded names or addresses, including historical names. Model names only match when present in a log. " +
+                               SEARCH_SCOPE_HELP + " Ctrl+F focuses this field; Enter searches immediately.")
+        self.search.setAccessibleDescription(SEARCH_SCOPE_HELP)
         self.search.setClearButtonEnabled(True)
+        self.search.setMaxLength(256)
         self.search.setMinimumWidth(80)
+        self.search_box = QWidget()
+        search_row = QHBoxLayout(self.search_box)
+        search_row.setContentsMargins(0, 0, 0, 0)
+        self.search_label = plain("Search", role=None)
+        self.search_label.setBuddy(self.search)
+        self.b_search = button("Search", "primary", self.search_now)
+        search_row.addWidget(self.search_label)
+        search_row.addWidget(self.search, 1)
+        search_row.addWidget(self.b_search)
+        self.search_shortcut = QShortcut(QKeySequence.StandardKey.Find, self)
+        self.search_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.search_shortcut.activated.connect(self.focus_search)
         self.source = QComboBox()
         self.source.setMinimumWidth(80)
         self.source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -340,7 +370,8 @@ class DeviceHistoryPage(Page):
         self.source.completer().setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
         self.source.lineEdit().editingFinished.connect(self._restore_source_label)
         self.source.addItem("All indexed logs", "")
-        self.source.setToolTip("Type part of a log filename to find it. Select a match to limit this list to that log; selected signal history still spans every log.")
+        self.source.setAccessibleName("Search and select an indexed log")
+        self.source.setToolTip("Type part of a log filename and select a match to find identities observed in that log. " + SEARCH_SCOPE_HELP)
         self.protocol = QComboBox()
         for text, kind in (("All signals", ""), ("Wi-Fi", "WIFI"), ("Bluetooth", "bluetooth"),
                            ("Bluetooth LE", "BLE"), ("Bluetooth classic", "BT")):
@@ -348,12 +379,24 @@ class DeviceHistoryPage(Page):
         self.protocol.setCurrentIndex(self.protocol.findData("bluetooth"))
         self.protocol.setToolTip("Bluetooth includes LE and classic. Choose Wi-Fi or All signals to search those records.")
         self.b_filters = button("Time and place", None, self._toggle_filters, checkable=True)
-        for index, field in enumerate((self.search, self.source, self.protocol, self.b_filters)):
+        self.source_box = QWidget()
+        source_row = QHBoxLayout(self.source_box)
+        source_row.setContentsMargins(0, 0, 0, 0)
+        self.source_label = plain("Log", role=None)
+        self.source_label.setBuddy(self.source)
+        self.b_all_logs = button("All logs", None, self.all_logs)
+        self.b_all_logs.setToolTip("Search all indexed logs and clear point, time and place limits. Keep the search text, protocol and likely-device filter; selected history remains complete.")
+        source_row.addWidget(self.source_label)
+        source_row.addWidget(self.source, 1)
+        source_row.addWidget(self.b_all_logs)
+        for index, field in enumerate((self.search_box, self.source_box, self.protocol, self.b_filters)):
             self.filter_grid.addWidget(field, 0, index)
         self.filter_grid.setColumnStretch(0, 3)
         self.filter_grid.setColumnStretch(1, 2)
         layout.addLayout(self.filter_grid)
-        type_row = QHBoxLayout()
+        self.type_filters = QWidget()
+        type_row = self.type_row = QHBoxLayout(self.type_filters)
+        type_row.setContentsMargins(0, 0, 0, 0)
         self.type_label = plain("Likely device", role=None)
         self.type_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         self.device_type = QComboBox()
@@ -370,15 +413,17 @@ class DeviceHistoryPage(Page):
         type_row.addWidget(self.device_type, 1)
         type_row.addWidget(self.type_note, 2)
         type_row.addStretch()
-        layout.addLayout(type_row)
+        layout.addWidget(self.type_filters)
         self._update_type_filter()
         self._build_filters(layout)
         self.status = plain("The local history index has not been opened yet.")
-        status_row = QHBoxLayout()
+        self.index_status = QWidget()
+        status_row = QHBoxLayout(self.index_status)
+        status_row.setContentsMargins(0, 0, 0, 0)
         status_row.addWidget(self.status, 1)
         self.b_import = button("Import logs…", None, self.import_logs)
         status_row.addWidget(self.b_import)
-        layout.addLayout(status_row)
+        layout.addWidget(self.index_status)
         self.progress = QProgressBar()
         self.progress.setMaximumHeight(5)
         self.progress.setTextVisible(False)
@@ -392,7 +437,8 @@ class DeviceHistoryPage(Page):
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(220)
         self._search_timer.timeout.connect(self._filters_changed)
-        self.search.textChanged.connect(lambda _: self._search_timer.start())
+        self.search.textChanged.connect(self._search_edited)
+        self.search.returnPressed.connect(self.search_now)
         self.source.currentIndexChanged.connect(self._source_changed)
         self.protocol.currentIndexChanged.connect(self._protocol_changed)
         self.device_type.currentIndexChanged.connect(self._filters_changed)
@@ -478,23 +524,25 @@ class DeviceHistoryPage(Page):
         left.addLayout(scope_row)
         self.device_model = HistoryRows(DEVICE_COLUMNS, self)
         self.devices = table(self.device_model)
-        # Preserve a readable name beside its estimate; further evidence
-        # columns scroll horizontally instead of squeezing the name away.
-        self.devices.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        for column, width in enumerate((180, 155, 110, 150, 150, 95, 45)):
-            self.devices.setColumnWidth(column, width)
+        self.devices.setWordWrap(False)
+        self.devices.verticalHeader().setDefaultSectionSize(48)
+        self.devices.viewport().installEventFilter(self)
         self.devices.selectionModel().currentRowChanged.connect(self._device_picked)
+        self.devices.clicked.connect(self._reopen_device)
+        self.devices.activated.connect(self._reopen_device)
         left.addWidget(self.devices, 1)
         self.device_empty = plain("Choose Update index to include your local wardrive logs.", size=10)
         left.addWidget(self.device_empty)
-        row = QHBoxLayout()
+        self.device_paging = QWidget()
+        row = QHBoxLayout(self.device_paging)
+        row.setContentsMargins(0, 0, 0, 0)
         self.b_previous = button("Previous", None, lambda: self._page_devices(-1))
         self.b_next = button("Next", None, lambda: self._page_devices(1))
         self.device_count = plain(size=8.5)
         row.addWidget(self.b_previous)
         row.addWidget(self.device_count, 1)
         row.addWidget(self.b_next)
-        left.addLayout(row)
+        left.addWidget(self.device_paging)
         self.body.addWidget(self.list_panel)
 
         self.detail_panel = QWidget()
@@ -509,6 +557,9 @@ class DeviceHistoryPage(Page):
         head.addWidget(self.device_title, 1)
         self.b_copy = button("Copy address", None, self.copy_address)
         self.b_copy.setEnabled(False)
+        self.b_detail_map = button("Map", None, self._layout_detail, checkable=True)
+        self.b_detail_map.setToolTip("On a short screen, switch between the map preview and the complete paged encounter list.")
+        head.addWidget(self.b_detail_map)
         head.addWidget(self.b_copy)
         detail.addLayout(head)
         self.summary = plain("Its previous encounters will appear here, across every indexed log.")
@@ -523,7 +574,7 @@ class DeviceHistoryPage(Page):
         self.b_earlier.setToolTip("Jump to the latest earlier record from another log. Copies of this log do not count as a separate drive.")
         self.b_earlier.hide()
         detail.addWidget(self.b_earlier)
-        self.identity = plain("An address match is recorded evidence, not proof of one physical device or its owner.", "help", 8.5)
+        self.identity = plain(IDENTITY_NOTE, "help", 8.5)
         detail.addWidget(self.identity)
         self.map = HistoryMap()
         self.map.picked.connect(self._map_record)
@@ -531,19 +582,22 @@ class DeviceHistoryPage(Page):
         self.timeline.picked.connect(self._visit_picked)
         self.views = QSplitter(Qt.Orientation.Vertical)
         self.views.setChildrenCollapsible(False)
-        map_panel = QWidget()
+        map_panel = self.map_panel = QWidget()
         map_layout = QVBoxLayout(map_panel)
         map_layout.setContentsMargins(0, 0, 0, 0)
         map_layout.setSpacing(2)
         map_layout.addWidget(self.map, 1)
         map_layout.addWidget(self.timeline)
-        self.map_note = plain("Reception locations · local map tiles · not measured transmitter positions", size=8)
+        self.map_note = plain(MAP_NOTE, size=8)
         map_layout.addWidget(self.map_note)
         self.views.addWidget(map_panel)
-        records_panel = QWidget()
+        records_panel = self.records_panel = QWidget()
         records = QVBoxLayout(records_panel)
         records.setContentsMargins(0, 0, 0, 0)
         records.setSpacing(5)
+        self.encounter = plain("Select an encounter to see its recorded time, receiver location and source.", size=8.5)
+        self.encounter.setAccessibleName("Selected encounter")
+        records.addWidget(self.encounter)
         self.record_model = HistoryRows(RECORD_COLUMNS, self)
         self.records = table(self.record_model)
         self.records.setColumnWidth(0, 160)
@@ -556,16 +610,39 @@ class DeviceHistoryPage(Page):
         self.b_record_previous = button("‹", None, lambda: self._page_records(-1))
         self.b_record_next = button("›", None, lambda: self._page_records(1))
         self.record_count = plain(size=8.5)
+        self.record_count.setToolTip("Every indexed observation, summary and summary sample is accessible through these pages. Map locations and timeline visits are bounded previews.")
+        self.b_record_first = button("«", None, lambda: self._go_record_page(1))
+        self.b_record_last = button("»", None, lambda: self._go_record_page(self.record_page.maximum()))
+        self.record_page = QSpinBox()
+        self.record_page.setRange(1, 1)
+        self.record_page.setPrefix("Page ")
+        self.record_page.setKeyboardTracking(False)
+        self.record_page.setAccessibleName("Encounter page")
+        self.record_page.setToolTip("Enter a page number to reach any encounter in this signal’s complete archive history.")
+        self.record_page.setMinimumWidth(80)
+        self.record_page.setMaximumWidth(155)
+        self.record_page.valueChanged.connect(self._go_record_page)
+        for control, name in ((self.b_record_first, "First encounter page"), (self.b_record_previous, "Previous encounter page"),
+                              (self.b_record_next, "Next encounter page"), (self.b_record_last, "Last encounter page")):
+            control.setAccessibleName(name)
+            control.setToolTip(name)
+            control.setFixedWidth(28)
+            control.setStyleSheet("padding-left: 3px; padding-right: 3px;")
         self.b_source = button("Open source log", None, self.open_source)
+        self.b_source.setAccessibleName("Open source log")
         self.b_source.setEnabled(False)
         self.b_details = button("Details", None, self.show_record_details)
         self.b_details.setEnabled(False)
-        footer.addWidget(self.b_record_previous)
-        footer.addWidget(self.record_count, 1)
-        footer.addWidget(self.b_record_next)
+        self.record_navigation = QHBoxLayout()
+        self.record_navigation.setSpacing(3)
+        for control in (self.b_record_first, self.b_record_previous, self.record_page, self.b_record_next, self.b_record_last):
+            self.record_navigation.addWidget(control)
+        footer.addLayout(self.record_navigation)
+        footer.addStretch(1)
         footer.addWidget(self.b_details)
         footer.addWidget(self.b_source)
         records.addLayout(footer)
+        records.addWidget(self.record_count)
         self.views.addWidget(records_panel)
         self.views.setStretchFactor(0, 3)
         self.views.setStretchFactor(1, 2)
@@ -620,6 +697,75 @@ class DeviceHistoryPage(Page):
     def actions(self):
         return [self.b_index, self.b_cancel]
 
+    def focus_search(self):
+        self._reveal_results()
+        self.search.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self.search.selectAll()
+
+    def _search_edited(self, *_):
+        # Invalidate immediately, not only after the debounce: an older
+        # worker must never label results fresh under newly typed text.
+        self._invalidate("devices")
+        self.device_model.replace([])
+        self._device_total = self._device_offset = 0
+        self._set_paging()
+        self.device_empty.setText("Search changed · updating local results…")
+        self.device_empty.show()
+        self._reveal_results()
+        self._search_timer.start()
+
+    def search_now(self):
+        self._search_timer.stop()
+        self._reveal_results()
+        if not self._started:
+            self.update_index(verify=False)
+        else:
+            self._filters_changed()
+
+    def _reveal_results(self):
+        # Keep active filters, but reveal their results instead of leaving
+        # the short screen occupied by the trail/filter editor.
+        self.b_filters.setChecked(False)
+        self.advanced.hide()
+        self.b_trail.setChecked(False)
+        self.trail_panel.hide()
+        self._showing_devices = True
+        self._fit_height()
+
+    def all_logs(self):
+        self._context_source = None
+        for field in (self.source, self.time_enabled, self.place_enabled):
+            field.blockSignals(True)
+        self.source.setCurrentIndex(0)
+        self.time_enabled.setChecked(False)
+        self.place_enabled.setChecked(False)
+        for field in (self.source, self.time_enabled, self.place_enabled):
+            field.blockSignals(False)
+        self.area = None
+        self.b_area.setText("Use visible map area")
+        self._source_changed()
+        self.back_to_devices()
+
+    def eventFilter(self, watched, event):
+        if watched is self.devices.viewport() and event.type() == QEvent.Type.Resize:
+            self._fit_device_columns()
+        return super().eventFilter(watched, event)
+
+    def _fit_device_columns(self):
+        compact = self.devices.viewport().width() < 640
+        context = self.device_model.columns == CONTEXT_COLUMNS
+        # Name and protocol/address remain together; counts stay visible
+        # without horizontal scrolling on compact screens.
+        widths = (240, 85, 85, 155) if context else (240, 50, 95, 155, 160)
+        for column, width in enumerate(widths):
+            self.devices.setColumnHidden(column, compact and column >= 3)
+            self.devices.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch
+                if compact and column == 0 else QHeaderView.ResizeMode.Interactive)
+            if not compact or column:
+                heading = self.device_model.columns[column][0]
+                width = max(width, self.devices.horizontalHeader().fontMetrics().horizontalAdvance(heading) + 20)
+                self.devices.setColumnWidth(column, width)
+
     def _toggle_filters(self):
         self.advanced.setVisible(self.b_filters.isChecked())
         self._fit_height()
@@ -642,6 +788,13 @@ class DeviceHistoryPage(Page):
 
     def _source_changed(self, *_):
         self.clear_point_scope(query=False)
+        # Choosing another log is a new discovery context, just like opening
+        # Device History from Logs. Do not leave the previous identity's
+        # complete-history detail beside the newly selected log label.
+        self._context_source = self._pending_identity = None
+        self._selected = None
+        self._showing_devices = True
+        self._reset_detail()
         self._invalidate("trail")
         self._trail_source = None
         self.trail_map.show_records([])
@@ -827,13 +980,15 @@ class DeviceHistoryPage(Page):
         self.type_label.setToolTip(help_text)
         self.type_note.setText("Wi-Fi types not inferred." if wifi else "Bluetooth name estimates · not verified hardware")
         self.type_note.setToolTip(help_text)
-        self.type_note.setVisible(wifi or (self.height() >= 610 and not self.narrow))
+        self.type_note.setVisible(getattr(self, "_filter_layout", "") != "compact" and
+                                  (wifi or (self.height() >= 610 and not self.narrow)))
 
     def _protocol_changed(self, *_):
         self._update_type_filter()
         self._filters_changed()
 
     def _filters_changed(self, *_):
+        self._search_timer.stop()
         if self._anchor and (self.time_enabled.isChecked() or self.place_enabled.isChecked() or self.area is not None):
             self.clear_point_scope(query=False)
         self._device_offset = 0
@@ -914,6 +1069,12 @@ class DeviceHistoryPage(Page):
         if generation == self._sequence[name]:
             if error:
                 self.status.setText("Could not read history: " + error)
+                if name == "devices":
+                    self.device_count.setText("Search unavailable")
+                    self.device_empty.setText("Could not search local signals: " + error)
+                    self.device_empty.show()
+                elif name == "history":
+                    self.record_count.setText("Encounter page unavailable · try again or update the index")
             elif name == "sources":
                 self._sources_ready(result)
             elif name == "devices":
@@ -951,7 +1112,19 @@ class DeviceHistoryPage(Page):
             self.trail_map.circle = (anchor["lat"], anchor["lon"], self.trail_radius.value())
             self.trail_map.update()
         else:
-            self.scope_note.setText("Signals in the selected log." if self.source.currentData() else "Search results span all indexed logs. Select a signal for its complete history.")
+            source = self.source.currentData()
+            self.scope_note.setText("Selected log: " + self.source.currentText() if source else
+                                    "All indexed logs · select a signal for its complete history.")
+        source = self.source.currentData()
+        self.scope_note.setToolTip((str(source) + "\n" if source else "") + SEARCH_SCOPE_HELP)
+        limits = []
+        if self.time_enabled.isChecked():
+            limits.append("time limit")
+        if self.place_enabled.isChecked() or self.area is not None:
+            limits.append("place limit")
+        if limits:
+            self.scope_note.setText(self.scope_note.text() + " · " + " and ".join(limits) + " active")
+        self.b_all_logs.setEnabled(bool(self.source.currentData() or self._anchor or limits))
         if self.device_type.currentData() != "all":
             self.scope_note.setText(self.scope_note.text() + "\nLikely device: " + self.device_type.currentText() + " · selected history remains complete.")
         if not self._started:
@@ -961,14 +1134,14 @@ class DeviceHistoryPage(Page):
         columns = CONTEXT_COLUMNS if anchor else DEVICE_COLUMNS
         if self.device_model.columns != columns:
             self.device_model.columns = columns
-            for column, width in enumerate((145, 155, 80, 95, 95, 110, 150) if anchor else (180, 155, 110, 150, 150, 95, 45)):
-                self.devices.setColumnWidth(column, width)
         self.device_model.replace([])
+        self._fit_device_columns()
         self._device_total = 0
         self._types_pending = False
         self._set_paging()
         self.device_empty.setText("Finding signals at this recorded point…" if anchor else "Searching local signals…")
         self.device_empty.show()
+        self.device_count.setText("Searching…")
         if anchor:
             self._queue("devices", self.store.near_event, (anchor["source"], anchor["id"]), {
                 "source_sha": anchor.get("source_sha"), "radius_m": self.trail_radius.value(),
@@ -987,8 +1160,47 @@ class DeviceHistoryPage(Page):
 
     def _query_history(self):
         if self._selected:
+            self.record_model.replace([])
+            self._clear_encounter()
+            self.record_count.setText("Loading encounter page {:,} · complete archive…".format(self._record_offset // PAGE_SIZE + 1))
             self._queue("history", self.store.history, self._selected,
                         {"limit": PAGE_SIZE, "offset": self._record_offset})
+
+    def _clear_encounter(self):
+        self._invalidate("verify")
+        self._verify_target = self._record = None
+        self.b_source.setEnabled(False)
+        self.b_source.setToolTip("")
+        self.b_details.setEnabled(False)
+        self.b_details.setToolTip("")
+        self.encounter.setText("Select an encounter for its recorded time, receiver location and source.")
+        self.encounter.setToolTip("")
+        self.map.select(None)
+
+    def _reset_detail(self, *, loading=False):
+        for lane in ("history", "record", "verify"):
+            self._invalidate(lane)
+        self._wanted_record_id = self._selected_context = None
+        self._record_offset = self._record_total = 0
+        self.record_model.replace([])
+        self._clear_encounter()
+        self.map.show_records([])
+        self.timeline.set_visits([])
+        self.map_note.setText(MAP_NOTE)
+        self.map_note.setToolTip("")
+        self.identity.setText(IDENTITY_NOTE)
+        self.identity.setToolTip("")
+        self.summary.setToolTip("")
+        self.device_title.setToolTip("")
+        self.device_title.setText(self._selected[1] if loading and self._selected else "Select a signal")
+        self.summary.setText("Loading this identifier’s history across all indexed logs…" if loading else
+                             "Its previous encounters will appear here, across every indexed log.")
+        self._set_type_detail(None)
+        self.earlier_note.clear()
+        self.earlier_note.setToolTip("")
+        self._set_context_note()
+        self.b_copy.setEnabled(bool(self._selected))
+        self._set_paging()
 
     def _sources_ready(self, sources):
         self._known_sources = {str(row["path"]) for row in sources}
@@ -996,9 +1208,16 @@ class DeviceHistoryPage(Page):
         self.source.blockSignals(True)
         self.source.clear()
         self.source.addItem("All indexed logs", "")
+        names = {}
+        for row in sources:
+            name = row.get("name") or Path(str(row["path"])).name
+            names[name] = names.get(name, 0) + 1
         for row in sources:
             path = str(row["path"])
-            self.source.addItem((row.get("name") or Path(path).name) + (" · missing" if not row.get("present", True) else ""), path)
+            name = row.get("name") or Path(path).name
+            if names[name] > 1:
+                name += " · " + str(Path(path).parent)
+            self.source.addItem(name + (" · missing" if not row.get("present", True) else ""), path)
             self.source.setItemData(self.source.count() - 1, path + ("\n" + row["error"] if row.get("error") else ""),
                                     Qt.ItemDataRole.ToolTipRole)
         index = self.source.findData(chosen)
@@ -1028,6 +1247,7 @@ class DeviceHistoryPage(Page):
             return
         self.device_model.columns = CONTEXT_COLUMNS if self._anchor else DEVICE_COLUMNS
         self.device_model.replace(result.get("rows", []))
+        self._fit_device_columns()
         self.device_empty.setVisible(not self.device_model.rows)
         self.device_empty.setText(result.get("error") or ("Preparing device-type estimates from recorded Bluetooth names. Update the index to finish preparation." if self._types_pending else
                                   "No signals match this point and filters. Widen the radius or time window, change likely device, or clear point scope." if self._anchor else
@@ -1045,6 +1265,8 @@ class DeviceHistoryPage(Page):
                     self.devices.selectionModel().blockSignals(False)
                     break
         self._set_paging()
+        if not result.get("error") and not self._types_pending:
+            self.device_count.setText(self.device_count.text() + " · results ready")
 
     def _history_ready(self, result):
         device = result.get("device") or {}
@@ -1055,9 +1277,7 @@ class DeviceHistoryPage(Page):
             self._query_history()
             return
         self.record_model.replace(result.get("rows", []))
-        self._record = None
-        self.b_source.setEnabled(False)
-        self.b_details.setEnabled(False)
+        self._clear_encounter()
         name = device.get("name") or (self._selected[1] if self._selected else "No indexed records")
         self.device_title.setText(name)
         address = device.get("address") or (self._selected[1] if self._selected else "")
@@ -1077,7 +1297,7 @@ class DeviceHistoryPage(Page):
         self.timeline.set_visits(result.get("visits", []))
         points = len(self.map.records)
         total_points = result.get("points_total", points)
-        self.map_note.setText("%s of %s reception locations · %s of %s visits on timeline. Receiver positions, not transmitter locations." % (
+        self.map_note.setText("Map preview: %s of %s reception locations · %s of %s visits on timeline. All encounters are available in the pages below; receiver positions, not transmitter locations." % (
             format(points, ","), format(total_points, ","), len(self.timeline.visits), result.get("visits_total", len(self.timeline.visits))))
         self.map_note.setToolTip(self.map_note.text())
         if self.height() < 610 or self.narrow:
@@ -1098,6 +1318,16 @@ class DeviceHistoryPage(Page):
             self._selected_context = dict(row) if self._anchor else None
             self._set_context_note()
 
+    def _reopen_device(self, index):
+        if not index.isValid() or index.row() >= len(self.device_model.rows):
+            return
+        row = self.device_model.rows[index.row()]
+        if self._selected == (row["kind"], row["address"]):
+            # A same-row click or Enter emits no currentRowChanged. Reopen
+            # the existing detail without duplicating a new-row worker query.
+            self._showing_devices = False
+            self._layout_detail()
+
     def select_device(self, kind, address):
         selected = str(kind).upper(), str(address).upper()
         changed = selected != self._selected
@@ -1105,22 +1335,7 @@ class DeviceHistoryPage(Page):
         self._showing_devices = False
         self.b_copy.setEnabled(True)
         if changed:
-            self._selected_context = None
-            self._set_context_note()
-            for lane in ("record", "verify"):
-                self._sequence[lane] += 1
-                self._cancel[lane].set()
-                self._pending[lane] = None
-            self._verify_target = self._wanted_record_id = None
-            self._record_offset = 0
-            self.device_title.setText(address)
-            self.summary.setText("Loading this identifier’s history across all indexed logs…")
-            self._set_type_detail(None)
-            self.record_model.replace([])
-            self.map.show_records([])
-            self.timeline.set_visits([])
-            self._record = None
-            self.b_source.setEnabled(False)
+            self._reset_detail(loading=True)
         self._query_history()
         self._layout_detail()
 
@@ -1158,6 +1373,22 @@ class DeviceHistoryPage(Page):
                                  and row.get("source_status") != "error")
         self.b_source.setToolTip("%s · record %s" % (row.get("source", ""), row.get("line", "?")))
         self.map.select(row, center=center)
+        self._show_encounter()
+
+    def _show_encounter(self):
+        row = self._record
+        if not row:
+            return
+        location = ("%.5f, %.5f" % (row["lat"], row["lon"]) if row.get("lat") is not None and row.get("lon") is not None
+                    else "GPS not recorded")
+        path = str(row.get("source") or "Source not recorded")
+        source = Path(path).name + (" · missing" if row.get("source_present") is False else "")
+        text = "%s · %s\n%s · record %s" % (record_time(row), location, source, row.get("line", "?"))
+        self.encounter.setToolTip("%s\nReceiver location: %s\n%s\nSource record %s" %
+                                 (record_time(row), location, path, row.get("line", "?")))
+        width = max(120, self.encounter.width())
+        self.encounter.setText("\n".join(self.encounter.fontMetrics().elidedText(line, Qt.TextElideMode.ElideMiddle, width)
+                                         for line in text.splitlines()))
 
     def _map_record(self, row):
         for index, current in enumerate(self.record_model.rows):
@@ -1229,7 +1460,16 @@ class DeviceHistoryPage(Page):
         self._query_devices()
 
     def _page_records(self, direction):
-        self._record_offset = max(0, self._record_offset + direction * PAGE_SIZE)
+        self._go_record_page(self._record_offset // PAGE_SIZE + 1 + direction)
+
+    def _go_record_page(self, number):
+        last = max(1, (self._record_total + PAGE_SIZE - 1) // PAGE_SIZE)
+        offset = (max(1, min(int(number), last)) - 1) * PAGE_SIZE
+        if not self._selected or offset == self._record_offset:
+            return
+        self._invalidate("record")
+        self._wanted_record_id = None
+        self._record_offset = offset
         self._query_history()
 
     def _set_paging(self):
@@ -1244,6 +1484,16 @@ class DeviceHistoryPage(Page):
             self.device_count.setText("Type estimates pending")
             self.b_previous.setEnabled(False)
             self.b_next.setEnabled(False)
+        pages = max(1, (self._record_total + PAGE_SIZE - 1) // PAGE_SIZE)
+        current = self._record_offset // PAGE_SIZE + 1
+        self.record_page.blockSignals(True)
+        self.record_page.setRange(1, pages)
+        self.record_page.setValue(current)
+        self.record_page.blockSignals(False)
+        self.record_page.setEnabled(self._record_total > 0)
+        self.b_record_first.setEnabled(self._record_offset > 0)
+        self.b_record_last.setEnabled(self._record_offset + PAGE_SIZE < self._record_total)
+        self.record_count.setText("All encounters: " + self.record_count.text() + " · page {:,}/{:,}".format(current, pages))
 
     def update_index(self, *, verify=True, paths=None):
         if self._syncing or self._closed:
@@ -1280,9 +1530,10 @@ class DeviceHistoryPage(Page):
     def _show_progress(self):
         value = self._sync_progress.get("latest")
         if value:
-            if value.get("phase") in ("summarizing", "classifying"):
+            if value.get("phase") in ("summarizing", "classifying", "preparing_search"):
                 self.progress.setRange(0, 0)
-                self.status.setText("Preparing local device-type hints…" if value["phase"] == "classifying" else
+                self.status.setText("Preparing local name search…" if value["phase"] == "preparing_search" else
+                                    "Preparing local device-type hints…" if value["phase"] == "classifying" else
                                     "Building signal and visit summaries…")
                 return
             done, total = value.get("done", 0), value.get("total", 0)
@@ -1306,21 +1557,8 @@ class DeviceHistoryPage(Page):
         self._extra_paths.update(paths)
         self._context_source = paths[0] if paths else None
         self._pending_identity = None
-        for lane in ("history", "record", "verify"):
-            self._sequence[lane] += 1
-            self._cancel[lane].set()
-            self._pending[lane] = None
-        self._selected = self._record = self._verify_target = self._wanted_record_id = None
-        self._record_offset = self._record_total = 0
-        self.record_model.replace([])
-        self.map.show_records([])
-        self.timeline.set_visits([])
-        self.device_title.setText("Select a signal")
-        self.summary.setText("Its previous encounters will appear here, across every indexed log.")
-        self._set_type_detail(None)
-        self.b_source.setEnabled(False)
-        self.b_details.setEnabled(False)
-        self.b_copy.setEnabled(False)
+        self._selected = None
+        self._reset_detail()
         if kind:
             requested = str(kind).upper()
             index = self.protocol.findData("bluetooth" if requested == "BLUETOOTH" else requested)
@@ -1431,8 +1669,9 @@ class DeviceHistoryPage(Page):
             self._cancel[name].set()
             self._pending[name] = None
         self.device_model.replace([])
-        self.record_model.replace([])
-        self.map.show_records([])
+        offset = self._record_offset
+        self._reset_detail(loading=bool(self._selected))
+        self._record_offset = offset
         self.map._release_hidden()
         self.trail_map.show_records([])
         self.trail_map.overlays = []
@@ -1442,8 +1681,6 @@ class DeviceHistoryPage(Page):
         self.trail_point.addItem("Choose a recorded point…", None)
         self.trail_point.blockSignals(False)
         self._trail_source = None
-        self.timeline.set_visits([])
-        self._record = None
 
     def shutdown(self):
         self._closed = True
@@ -1459,14 +1696,24 @@ class DeviceHistoryPage(Page):
         self._layout_detail()
 
     def _layout_detail(self):
+        compact = self.height() < 610
+        single = self.narrow or compact
+        detail_only = single and bool(self._selected) and not self._showing_devices and not self.b_trail.isChecked()
+        for widget in (self.source_box, self.protocol, self.b_filters, self.type_filters):
+            widget.setVisible(not detail_only)
+        self.index_status.setVisible(not detail_only or self._syncing)
+        self.b_detail_map.setVisible(compact and bool(self._selected))
+        self.b_detail_map.setText("Encounters" if self.b_detail_map.isChecked() else "Map")
+        self.map_panel.setVisible(not compact or self.b_detail_map.isChecked())
+        self.records_panel.setVisible(not compact or not self.b_detail_map.isChecked())
         if self.height() < 610 and self.b_trail.isChecked():
             self.b_back.hide()
             self.list_panel.show()
             self.detail_panel.hide()
             return
-        self.b_back.setVisible(self.narrow)
-        self.list_panel.setVisible(not self.narrow or self._showing_devices or not self._selected)
-        self.detail_panel.setVisible(not self.narrow or bool(self._selected) and not self._showing_devices)
+        self.b_back.setVisible(single)
+        self.list_panel.setVisible(not single or self._showing_devices or not self._selected)
+        self.detail_panel.setVisible(bool(self._selected) and not self._showing_devices)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1477,8 +1724,10 @@ class DeviceHistoryPage(Page):
 
     def _fit_height(self):
         compact = self.height() < 610
+        self._arrange_filters()
         self.intro.setVisible(not compact and not self.narrow)
-        self.type_note.setVisible((not compact and not self.narrow) or self.protocol.currentData() == "WIFI")
+        self.type_note.setVisible(self._filter_layout != "compact" and
+                                  ((not compact and not self.narrow) or self.protocol.currentData() == "WIFI"))
         self._set_type_detail(self._type_detail)
         self.map.setMinimumHeight(80 if compact else 140)
         self.records.setMinimumHeight(80 if compact else 100)
@@ -1488,24 +1737,55 @@ class DeviceHistoryPage(Page):
         browsing = compact and self.b_trail.isChecked()
         self.devices.setVisible(not browsing)
         self.device_empty.setVisible(not browsing and not self.device_model.rows)
-        for widget in (self.b_previous, self.b_next, self.device_count):
-            widget.setVisible(not browsing)
+        self.device_paging.setVisible(not browsing)
+        self.b_source.setText("Source" if self.narrow else "Open source log")
         if self.identity.toolTip():
             self.identity.setText("An address match does not prove one physical device or its owner." if compact else self.identity.toolTip())
         self.timeline.setVisible(not compact and not self.narrow)
         if self.map_note.toolTip():
             self.map_note.setText("Receiver positions · complete archive" if compact or self.narrow else self.map_note.toolTip())
         self._layout_detail()
+        self._show_encounter()
         filters_only = self.b_filters.isChecked() and self.height() < 760
         self.body.setVisible(not filters_only)
         self.b_filters.setText("Show results" if filters_only else "Time and place")
 
+    def _arrange_filters(self):
+        mode = "narrow" if self.narrow else "compact" if self.width() < 780 else "wide"
+        if getattr(self, "_filter_layout", None) == mode:
+            return
+        self._filter_layout = mode
+        for field in (self.search_box, self.source_box, self.protocol, self.b_filters):
+            self.filter_grid.removeWidget(field)
+        for field in (self.protocol, self.b_filters):
+            self.type_row.removeWidget(field)
+        for column in range(4):
+            self.filter_grid.setColumnStretch(column, 0)
+        if mode == "narrow":
+            self.filter_grid.addWidget(self.search_box, 0, 0, 1, 2)
+            self.filter_grid.addWidget(self.source_box, 1, 0, 1, 2)
+            self.filter_grid.addWidget(self.protocol, 2, 0)
+            self.filter_grid.addWidget(self.b_filters, 2, 1)
+            self.filter_grid.setColumnStretch(0, 1)
+            self.filter_grid.setColumnStretch(1, 1)
+        elif mode == "compact":
+            # The short-window navigation rail can leave only 668px for this
+            # page. Reuse the type row instead of adding vertical controls.
+            self.filter_grid.addWidget(self.search_box, 0, 0)
+            self.filter_grid.addWidget(self.source_box, 0, 1)
+            self.type_row.addWidget(self.protocol)
+            self.type_row.addWidget(self.b_filters)
+            self.filter_grid.setColumnStretch(0, 3)
+            self.filter_grid.setColumnStretch(1, 2)
+        else:
+            for index, field in enumerate((self.search_box, self.source_box, self.protocol, self.b_filters)):
+                self.filter_grid.addWidget(field, 0, index)
+            self.filter_grid.setColumnStretch(0, 3)
+            self.filter_grid.setColumnStretch(1, 2)
+
     def set_shape(self, shape):
         super().set_shape(shape)
-        for field in (self.search, self.source, self.protocol, self.b_filters):
-            self.filter_grid.removeWidget(field)
-        for index, field in enumerate((self.search, self.source, self.protocol, self.b_filters)):
-            self.filter_grid.addWidget(field, index // 2 if self.narrow else 0, index % 2 if self.narrow else index)
+        self._arrange_filters()
         self.b_cancel.setText("Cancel" if self.narrow else "Cancel indexing")
         grid = self.advanced_grid
         while grid.count():

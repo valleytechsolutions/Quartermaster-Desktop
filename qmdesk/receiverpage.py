@@ -369,6 +369,12 @@ class ReceiverPage(Page):
         self.linger = self._slider(1, 15, self._scan_moved)
         self.linger.setToolTip("How long to wait for an answer after the signal ends")
         self._named(column, "Wait for a reply", self.linger, self.linger_value)
+        self.longest_value = label("", None, 9)
+        self.longest = self._slider(1, 13, self._scan_moved)        # steps of 5 seconds; the last is no limit
+        self.longest.setToolTip("How long to stay on a signal that does not end. It is passed over for two minutes "
+                                "after that, or until it ends")
+        self._named(column, "Longest stay", self.longest, self.longest_value)
+        self.longest.setValue(int(prefs.get("rx_longest", 3)))
         self.trigger.setValue(int(prefs.get("rx_trigger", 12)))
         self.linger.setValue(int(prefs.get("rx_linger", 3)))
         self.b_scan = button("Start scan", "primary", self.toggle_scan)
@@ -555,6 +561,7 @@ class ReceiverPage(Page):
         self.refresh()
 
     def toggle_mute(self):
+        self.b_mute.setText("Unmute" if self.b_mute.isChecked() else "Mute")
         if self.live is not None:
             self.live.muted = self.b_mute.isChecked()
 
@@ -838,7 +845,7 @@ class ReceiverPage(Page):
 
     def keep(self):
         rds = self.live.status()["rds"] if self.live is not None else {}
-        name = self.keep_name.text().strip() or rds.get("name") or rds.get("call") or hz_text(self.hz)
+        name = self.keep_name.text().strip() or rds.get("name") or hz_text(self.hz)
         row = self._saved(lambda: self.marks.add(name=name, hz=self.hz, mode=self.mode, width=self.width_hz))
         self.keep_name.clear()
         self._marks_changed()
@@ -903,13 +910,21 @@ class ReceiverPage(Page):
             if self.live is not None and self.live.scanner is not None:
                 self.start_scan()
 
+    def _longest(self):
+        """Seconds, or None for no limit."""
+        return None if self.longest.value() > 12 else self.longest.value() * 5.0
+
     def _scan_moved(self, _value=None):
         self.trigger_value.setText("%d dB" % self.trigger.value())
         self.linger_value.setText("%d s" % self.linger.value())
+        longest = self._longest()
+        self.longest_value.setText("No limit" if longest is None else "%d s" % longest)
         scanner = self.live.scanner if self.live is not None else None
         if scanner is not None:
+            scanner.longest = longest
             scanner.trigger, scanner.linger = float(self.trigger.value()), float(self.linger.value())
-        for key, value in (("rx_trigger", self.trigger.value()), ("rx_linger", self.linger.value())):
+        for key, value in (("rx_trigger", self.trigger.value()), ("rx_linger", self.linger.value()),
+                           ("rx_longest", self.longest.value())):
             if self._built() and self.ctl.prefs.get(key) != value:
                 self.ctl.prefs.set(key, value)
 
@@ -952,7 +967,7 @@ class ReceiverPage(Page):
             return
         if self.live is None and not self.start():
             return
-        why = self.live.scan(channels, self.trigger.value(), self.linger.value())
+        why = self.live.scan(channels, self.trigger.value(), self.linger.value(), self._longest())
         if why:
             self.window().toast(why, theme.AMBER, 6)
         self.refresh()
@@ -981,6 +996,8 @@ class ReceiverPage(Page):
         for row in rows[:60]:
             name = row["name"] or hz_text(row["hz"])
             much = "%.0f s" % row["seconds"] if row["done"] else "now"
+            if row.get("why"):
+                much += ", " + row["why"]
             item = QListWidgetItem("%s  %s\n%s  ·  +%.0f dB" % (time.strftime("%H:%M:%S", time.localtime(row["at"])),
                                                               name, much, row["over"]))
             item.setData(Qt.ItemDataRole.UserRole, by_hz[row["hz"]][:3])
@@ -1179,7 +1196,7 @@ class ReceiverPage(Page):
                                            "This computer cannot keep up: pick a smaller sample rate on Source"))
         rds = st["rds"]
         if rds:
-            words += [w for w in (rds["name"] or rds["call"], rds["text"], rds["kind"]) if w]
+            words += [w for w in (rds["name"], rds["text"], rds["kind"]) if w]
         elif self._mark is not None:
             words.append(self._mark["name"])
         band = bookmarks.band_at(self.hz)

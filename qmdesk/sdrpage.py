@@ -76,7 +76,7 @@ class SdrPage(Page):
         lay.setSpacing(0)
         row_frame = QFrame()
         row_frame.setObjectName("tabRow")
-        row = QHBoxLayout(row_frame)
+        row = self.tab_row = QHBoxLayout(row_frame)
         row.setContentsMargins(12, 4, 12, 0)
         row.setSpacing(4)
         lay.addWidget(row_frame)
@@ -189,5 +189,9 @@ class SdrPage(Page):
     def set_shape(self, shape):
         super().set_shape(shape)
         self.inner_shape = self.shape_inside(shape)
+        # Six names side by side on a screen 480 wide, whatever the font: every pixel around them counts.
+        side, between = (4, 0) if shape == "narrow" else (12, 4)
+        self.tab_row.setContentsMargins(side, 4, side, 0)
+        self.tab_row.setSpacing(between)
         for page in self.tabs.values():
             page.set_shape(self.inner_shape)

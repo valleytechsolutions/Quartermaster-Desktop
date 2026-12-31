@@ -31,8 +31,8 @@ AM in the airband, wide FM for radio stations, and so on.
 The **Tune** section has the modes: NFM, WFM, AM, USB, LSB, DSB and CW. **Squelch just above the noise** sets the squelch
 from what is there now, so tune to a quiet place first. **Noise reduction** turns down steady hiss behind a voice.
 
-An FM station plays in stereo when it is strong enough, and its name, programme type and text (RDS) show under the
-frequency. On narrow FM the line names the tone (CTCSS) a repeater or a radio sends.
+An FM station plays in stereo when it is strong enough, and the name, programme type and text it sends (RDS) show
+under the frequency. On narrow FM the line names the tone (CTCSS) a repeater or a radio sends.
 
 ## The picture
 
@@ -55,7 +55,9 @@ import. The list is kept in `~/quartermaster/spectrum/bookmarks.json`.
 
 Pick a band, your list or a range of your own and press **Start scan**. It checks every channel in view at once instead
 of one after the other, so it goes through the airband in a moment. It stops on a signal that stands out of the noise by as much as you set,
-plays it, waits for a reply, and goes on. **Skip** leaves a signal, and **Lock out** keeps the scan from stopping there
+plays it, waits for a reply, and goes on. A carrier
+with nothing on it, often the stick's own clock (120.0 and 122.4 MHz in the airband), is left after four seconds, and
+**Longest stay** says how long to stay on a signal that does not end. Both are passed over for two minutes, or until they end. **Skip** leaves a signal, and **Lock out** keeps the scan from stopping there
 again. What it heard is listed with the time, how long and how strong; tap a line to go back to it.
 
 ## Recording

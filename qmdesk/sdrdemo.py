@@ -97,6 +97,8 @@ class Station:
             side = 1 if self.mode == "usb" else -1
             return self.level * (0.6 * oscillator(carrier + side * 700.0 * t) +
                                  0.4 * oscillator(carrier + side * 1500.0 * t))
+        if self.mode == "carrier":
+            return self.level * oscillator(carrier)
         keyed = (t % 1.2) % 0.3 < 0.1 + 0.1 * (t % 1.2 > 0.6)       # Morse
         return self.level * keyed * oscillator(carrier)
 

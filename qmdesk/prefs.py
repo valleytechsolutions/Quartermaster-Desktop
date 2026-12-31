@@ -68,7 +68,7 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             "rx_palette": "theme", "rx_speed": 25, "rx_auto_levels": True, "rx_low": -100, "rx_high": -30,
             "rx_peaks": True, "rx_bands": True, "rx_marks": True, "rx_smooth": 50, "rx_stereo": True,
             "rx_quiet": False, "rx_centered": False, "rx_auto_mode": True, "rx_steps": {}, "rx_panel": True,
-            "rx_trigger": 12, "rx_linger": 3, "rx_only_open": False, "rx_scan": "range", "rx_scan_range": "airband"}
+            "rx_trigger": 12, "rx_linger": 3, "rx_longest": 3, "rx_only_open": False, "rx_scan": "range", "rx_scan_range": "airband"}
 
 
 class Prefs(dict):

@@ -397,6 +397,33 @@ def test_hardware_watch_changes_are_listed_once():
     assert watch.take_changes() == [("removed", "SDR RTL-SDR Blog V4")]
 
 
+def test_hardware_reads_rtl_sdr_sticks_on_windows_too(monkeypatch):
+    from qmdesk import devices
+    stick = {"usb_id": "0bda:2838", "label": "NESDR Nano 2", "ready": True}
+    for name in ("wifi_adapters", "bluetooth_adapters", "adsbee_receivers", "stalled_usb_adapters"):
+        monkeypatch.setattr(devices.hardware, name, lambda: [])
+    monkeypatch.setattr(devices.hardware, "gps_candidates", lambda **kw: [])
+    monkeypatch.setattr(devices, "serial_ports", lambda: [])
+    monkeypatch.setattr(devices.hardware, "rtl_sdr_dongles", lambda: [stick])
+    monkeypatch.setattr(devices.adsb, "find_decoder", lambda: "readsb")
+    for windows, decoder in ((True, ""), (False, "readsb")):
+        monkeypatch.setattr(devices, "WINDOWS", windows)
+        found = devices.read_hardware()
+        assert found["sdr"] == [stick] and found["decoder"] == decoder
+
+
+def test_aircraft_radio_words_name_the_stick_and_what_it_still_needs():
+    from qmdesk.hwpages import aircraft_radio_words
+    good = {"label": "NESDR Nano 2", "ready": True, "driver": "WinUSB", "problem": 0}
+    bare = {"label": "RTL2838", "ready": False, "driver": "", "problem": 28}
+    assert "No RTL-SDR stick" in aircraft_radio_words([], "", True)
+    assert aircraft_radio_words([good], "", True) == "NESDR Nano 2 plugged in. Use it on the RTL-SDR page."
+    said = aircraft_radio_words([good, bare], "", True)
+    assert said.startswith("RTL2838: ") and "Zadig" in said
+    assert "heard with readsb" in aircraft_radio_words([good], "readsb", False)
+    assert "no ADS-B decoder" in aircraft_radio_words([good], "", False)
+
+
 def test_nodes_page_names_pairs_and_flashes(app, tmp_path):
     from qmdesk.window import MainWindow
     ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)

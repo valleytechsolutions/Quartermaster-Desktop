@@ -103,13 +103,27 @@ def gps_ports_words(likely, gps, valid=False):
     return words
 
 
+def aircraft_radio_words(sticks, decoder, windows):
+    """What the Hardware page says about the RTL-SDR sticks. On Windows a stick also needs the right USB driver."""
+    if not sticks:
+        return "No RTL-SDR stick. Plug one in for the RTL-SDR page."
+    names = ", ".join(s["label"] for s in sticks)
+    if windows:
+        from quartermaster.winsdr import problem_words
+        waiting = ["%s: %s" % (s["label"], problem_words(s)) for s in sticks if not s.get("ready")]
+        return "\n".join(waiting) or "%s plugged in. Use it on the RTL-SDR page." % names
+    if decoder:
+        return "%s, heard with %s. Planes show on Aircraft." % (names, decoder)
+    return "%s plugged in, but no ADS-B decoder is installed: %s." % (names, distro.install("readsb"))
+
+
 class HardwarePage(Page):
     title = "Hardware"
 
     def __init__(self, ctl, parent=None):
         super().__init__(ctl, parent)
         lay = scroll_body(self)
-        supported = ("Windows Wi-Fi adapters, Bluetooth LE radios, serial GPS receivers and ESP32 nodes."
+        supported = ("Windows Wi-Fi adapters, Bluetooth LE radios, serial GPS receivers, RTL-SDR sticks and ESP32 nodes."
                      if WINDOWS else "Everything you plug in is found by itself within a few seconds and used at once, also "
                             "in the middle of a wardrive: every Wi-Fi adapter Linux has a driver for, Bluetooth, USB "
                             "GPS receivers, RTL-SDR sticks, LoRa radios and ESP32 nodes.")
@@ -260,16 +274,7 @@ class HardwarePage(Page):
         self.bt.setText("Bluetooth: " + ", ".join("%s (%s)" % (b["label"], b["name"]) for b in bt) if bt else missing_bt)
         sdr = hw.sdr
         self.s_sdr.set(str(len(sdr)), "RTL-SDR" if sdr else "None found")
-        if WINDOWS and not ctl.demo:
-            words = "Live RTL-SDR aircraft reception is available on Linux."
-        elif sdr and hw.decoder:
-            words = "%s, heard with %s. Planes show on Aircraft." % (", ".join(s["label"] for s in sdr), hw.decoder)
-        elif sdr:
-            words = "%s plugged in, but no ADS-B decoder is installed: %s." % (
-                ", ".join(s["label"] for s in sdr), distro.install("readsb"))
-        else:
-            words = "No RTL-SDR stick. Plug one in for the RTL-SDR page."
-        self.sdr.setText("Aircraft radio: " + words)
+        self.sdr.setText("Aircraft radio: " + aircraft_radio_words(sdr, hw.decoder, WINDOWS and not ctl.demo))
         hub = getattr(ctl, "lora", None)
         st = hub.status() if hub is not None else None
         if st is None:

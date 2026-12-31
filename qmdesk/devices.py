@@ -232,9 +232,10 @@ def read_hardware():
     out = {"sdr": [], "decoder": "", "stalled": []}
     readers = [("adapters", hardware.wifi_adapters), ("bluetooth", hardware.bluetooth_adapters),
                ("gps_ports", lambda: hardware.gps_candidates(cardputer=False)), ("serial_ports", serial_ports),
-               ("adsbees", hardware.adsbee_receivers), ("stalled", hardware.stalled_usb_adapters)]
+               ("adsbees", hardware.adsbee_receivers), ("stalled", hardware.stalled_usb_adapters),
+               ("sdr", hardware.rtl_sdr_dongles)]
     if not WINDOWS:
-        readers.extend((("sdr", hardware.rtl_sdr_dongles), ("decoder", adsb.find_decoder)))
+        readers.append(("decoder", adsb.find_decoder))
     for key, read in readers:
         try:
             out[key] = read()

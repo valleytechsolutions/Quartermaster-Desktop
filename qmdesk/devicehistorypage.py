@@ -10,7 +10,7 @@ from PySide6.QtCore import QAbstractTableModel, QDateTime, QModelIndex, QRectF, 
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QCheckBox, QComboBox, QCompleter, QDateTimeEdit, QDialog,
                                QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit,
-                               QPlainTextEdit, QProgressBar, QSplitter, QTableView, QVBoxLayout, QWidget)
+                               QPlainTextEdit, QProgressBar, QSizePolicy, QSplitter, QTableView, QVBoxLayout, QWidget)
 from . import theme
 from .tilemap import TileMap
 from .widgets import Page, WorkerInbox, button, label
@@ -18,6 +18,21 @@ from .widgets import Page, WorkerInbox, button, label
 PAGE_SIZE = 200
 TRAIL_LIMIT = 1000
 KINDS = {"WIFI": "Wi-Fi", "BLE": "Bluetooth LE", "BT": "Bluetooth classic"}
+TYPE_OPTIONS = (("All types", "all"), ("Phones", "phone"), ("Headphones / earbuds", "headphones"),
+                ("AirPods", "airpods"), ("Beats", "beats"), ("Tablets", "tablet"),
+                ("Computers", "computer"), ("Watches", "watch"), ("Speakers", "speaker"),
+                ("Trackers", "tracker"), ("Unknown", "unknown"), ("Conflicting hints", "conflicting"))
+TYPE_HELP = "Estimates from recorded Bluetooth names across the archive, not verified hardware or ownership. Headphones includes AirPods and Beats headphones; Beats also includes known Beats speakers."
+WIFI_TYPE_HELP = "Wi-Fi SSIDs do not identify physical hardware type. All Wi-Fi history remains available without a type filter."
+
+
+def type_label(row):
+    return row.get("device_type_label") or ("Not estimated for Wi-Fi" if row.get("kind") == "WIFI" else "Unknown type")
+
+
+def type_evidence(row):
+    return row.get("device_type_evidence") or (WIFI_TYPE_HELP if row.get("kind") == "WIFI" else
+                                              "No reliable device-type hint is available in the indexed Bluetooth names.")
 
 
 def plain(text="", role="muted", size=9, bold=False):
@@ -116,6 +131,8 @@ class HistoryRows(QAbstractTableModel):
         if not index.isValid() or index.row() >= len(self.rows):
             return None
         row = self.rows[index.row()]
+        if role == Qt.ItemDataRole.ToolTipRole and self.columns[index.column()][0] == "Likely device":
+            return type_label(row) + "\n" + type_evidence(row) + "\nAn estimate, not verified hardware identity."
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
             value = self.columns[index.column()][1](row)
             return str(value) if value is not None else "—"
@@ -126,16 +143,17 @@ class HistoryRows(QAbstractTableModel):
 
 DEVICE_COLUMNS = (
     ("Name", lambda r: r.get("name") or "Unnamed"),
+    ("Likely device", type_label),
     ("Protocol", lambda r: KINDS.get(r.get("kind"), r.get("kind"))),
     ("Address", lambda r: r.get("address")),
     ("Last recorded", lambda r: when(r.get("last"))),
     ("Observations", lambda r: format(r.get("observations", 0), ",")),
     ("Logs", lambda r: format(r.get("sources", 0), ",")))
-CONTEXT_COLUMNS = (DEVICE_COLUMNS[0],
+CONTEXT_COLUMNS = (DEVICE_COLUMNS[0], DEVICE_COLUMNS[1],
     ("Prior logs", lambda r: format(r.get("earlier_other_sources", 0), ",")),
     ("Prior records", lambda r: format(r.get("earlier_other_records", 0), ",")),
     ("Records here", lambda r: format(r.get("context_records", 0), ",")),
-    DEVICE_COLUMNS[1], DEVICE_COLUMNS[2])
+    DEVICE_COLUMNS[2], DEVICE_COLUMNS[3])
 RECORD_COLUMNS = (
     ("Recorded time (local)", record_time),
     ("Record", lambda r: "Summary (%s reported)" % format(r.get("reported_count") or 0, ",")
@@ -287,6 +305,8 @@ class DeviceHistoryPage(Page):
         self._sync_import_revision = self._import_revision
         self._device_offset = self._record_offset = 0
         self._device_total = self._record_total = 0
+        self._types_pending = False
+        self._type_detail = None
         self._sequence = {name: 0 for name in ("devices", "history", "sources", "record", "verify", "trail")}
         self._busy = dict.fromkeys(self._sequence, False)
         self._pending = dict.fromkeys(self._sequence)
@@ -333,6 +353,25 @@ class DeviceHistoryPage(Page):
         self.filter_grid.setColumnStretch(0, 3)
         self.filter_grid.setColumnStretch(1, 2)
         layout.addLayout(self.filter_grid)
+        type_row = QHBoxLayout()
+        self.type_label = plain("Likely device", role=None)
+        self.type_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self.device_type = QComboBox()
+        self.device_type.setAccessibleName("Likely device")
+        self.device_type.setMinimumWidth(100)
+        self.device_type.setMaximumWidth(220)
+        self.device_type.setMinimumContentsLength(12)
+        self.device_type.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        for text, key in TYPE_OPTIONS:
+            self.device_type.addItem(text, key)
+        self.type_label.setBuddy(self.device_type)
+        self.type_note = plain("Bluetooth name estimates · not verified hardware", size=8.5)
+        type_row.addWidget(self.type_label)
+        type_row.addWidget(self.device_type, 1)
+        type_row.addWidget(self.type_note, 2)
+        type_row.addStretch()
+        layout.addLayout(type_row)
+        self._update_type_filter()
         self._build_filters(layout)
         self.status = plain("The local history index has not been opened yet.")
         status_row = QHBoxLayout()
@@ -355,7 +394,8 @@ class DeviceHistoryPage(Page):
         self._search_timer.timeout.connect(self._filters_changed)
         self.search.textChanged.connect(lambda _: self._search_timer.start())
         self.source.currentIndexChanged.connect(self._source_changed)
-        self.protocol.currentIndexChanged.connect(self._filters_changed)
+        self.protocol.currentIndexChanged.connect(self._protocol_changed)
+        self.device_type.currentIndexChanged.connect(self._filters_changed)
         for field in (self.time_enabled, self.place_enabled):
             field.toggled.connect(self._filters_changed)
         for field in (self.since, self.until):
@@ -438,8 +478,10 @@ class DeviceHistoryPage(Page):
         left.addLayout(scope_row)
         self.device_model = HistoryRows(DEVICE_COLUMNS, self)
         self.devices = table(self.device_model)
-        self.devices.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for column, width in enumerate((180, 110, 150, 150, 95, 45)):
+        # Preserve a readable name beside its estimate; further evidence
+        # columns scroll horizontally instead of squeezing the name away.
+        self.devices.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        for column, width in enumerate((180, 155, 110, 150, 150, 95, 45)):
             self.devices.setColumnWidth(column, width)
         self.devices.selectionModel().currentRowChanged.connect(self._device_picked)
         left.addWidget(self.devices, 1)
@@ -471,6 +513,9 @@ class DeviceHistoryPage(Page):
         detail.addLayout(head)
         self.summary = plain("Its previous encounters will appear here, across every indexed log.")
         detail.addWidget(self.summary)
+        self.type_detail = plain(size=8.5)
+        self.type_detail.hide()
+        detail.addWidget(self.type_detail)
         self.earlier_note = plain(size=8.5)
         self.earlier_note.hide()
         detail.addWidget(self.earlier_note)
@@ -723,7 +768,7 @@ class DeviceHistoryPage(Page):
                         {"record_id": row["earlier_other_record_id"], "limit": PAGE_SIZE})
 
     def filters(self):
-        result = {"text": self.search.text().strip()}
+        result = {"text": self.search.text().strip(), "device_type": self.device_type.currentData() or "all"}
         if self.source.currentData():
             result["source"] = self.source.currentData()
         if self.protocol.currentData():
@@ -747,24 +792,45 @@ class DeviceHistoryPage(Page):
         self._filters_changed()
 
     def clear_filters(self):
-        fields = self.search, self.source, self.protocol, self.time_enabled, self.place_enabled
+        fields = self.search, self.source, self.protocol, self.device_type, self.time_enabled, self.place_enabled
         for field in fields:
             field.blockSignals(True)
         self.search.clear()
         self.source.setCurrentIndex(0)
         self.protocol.setCurrentIndex(0)
+        self.device_type.setCurrentIndex(0)
         self.time_enabled.setChecked(False)
         self.place_enabled.setChecked(False)
         self.area = None
         self.b_area.setText("Use visible map area")
         for field in fields:
             field.blockSignals(False)
+        self._update_type_filter()
         self.clear_point_scope(query=False)
         self._invalidate("trail")
         self._trail_source = None
         self.b_trail.setChecked(False)
         self.b_trail.setEnabled(False)
         self.trail_panel.hide()
+        self._filters_changed()
+
+    def _update_type_filter(self):
+        wifi = self.protocol.currentData() == "WIFI"
+        if wifi:
+            self.device_type.blockSignals(True)
+            self.device_type.setCurrentIndex(0)
+            self.device_type.blockSignals(False)
+        self.device_type.setEnabled(not wifi)
+        help_text = WIFI_TYPE_HELP if wifi else TYPE_HELP
+        self.device_type.setToolTip(help_text)
+        self.device_type.setAccessibleDescription(help_text)
+        self.type_label.setToolTip(help_text)
+        self.type_note.setText("Wi-Fi types not inferred." if wifi else "Bluetooth name estimates · not verified hardware")
+        self.type_note.setToolTip(help_text)
+        self.type_note.setVisible(wifi or (self.height() >= 610 and not self.narrow))
+
+    def _protocol_changed(self, *_):
+        self._update_type_filter()
         self._filters_changed()
 
     def _filters_changed(self, *_):
@@ -886,6 +952,8 @@ class DeviceHistoryPage(Page):
             self.trail_map.update()
         else:
             self.scope_note.setText("Signals in the selected log." if self.source.currentData() else "Search results span all indexed logs. Select a signal for its complete history.")
+        if self.device_type.currentData() != "all":
+            self.scope_note.setText(self.scope_note.text() + "\nLikely device: " + self.device_type.currentText() + " · selected history remains complete.")
         if not self._started:
             return
         # Old rows must not sit below a new source/protocol/point label while
@@ -893,10 +961,11 @@ class DeviceHistoryPage(Page):
         columns = CONTEXT_COLUMNS if anchor else DEVICE_COLUMNS
         if self.device_model.columns != columns:
             self.device_model.columns = columns
-            for column, width in enumerate((145, 80, 95, 95, 110, 150) if anchor else (180, 110, 150, 150, 95, 45)):
+            for column, width in enumerate((145, 155, 80, 95, 95, 110, 150) if anchor else (180, 155, 110, 150, 150, 95, 45)):
                 self.devices.setColumnWidth(column, width)
         self.device_model.replace([])
         self._device_total = 0
+        self._types_pending = False
         self._set_paging()
         self.device_empty.setText("Finding signals at this recorded point…" if anchor else "Searching local signals…")
         self.device_empty.show()
@@ -904,6 +973,7 @@ class DeviceHistoryPage(Page):
             self._queue("devices", self.store.near_event, (anchor["source"], anchor["id"]), {
                 "source_sha": anchor.get("source_sha"), "radius_m": self.trail_radius.value(),
                 "window_seconds": self.trail_window.value(), "kind": self.protocol.currentData() or "all",
+                "device_type": self.device_type.currentData() or "all",
                 "text": self.search.text().strip(), "limit": PAGE_SIZE, "offset": self._device_offset})
             return
         try:
@@ -947,8 +1017,9 @@ class DeviceHistoryPage(Page):
         self._query_devices()
 
     def _devices_ready(self, result):
+        self._types_pending = result.get("classification_status") == "pending" and self.device_type.currentData() != "all"
         if result.get("error"):
-            self.status.setText("Could not search this recorded point: " + result["error"])
+            self.status.setText(result["error"] if self._types_pending else "Could not search local signals: " + result["error"])
         self._device_total = result.get("total", 0)
         last_page = max(0, (self._device_total - 1) // PAGE_SIZE * PAGE_SIZE)
         if self._device_offset > last_page:
@@ -958,8 +1029,9 @@ class DeviceHistoryPage(Page):
         self.device_model.columns = CONTEXT_COLUMNS if self._anchor else DEVICE_COLUMNS
         self.device_model.replace(result.get("rows", []))
         self.device_empty.setVisible(not self.device_model.rows)
-        self.device_empty.setText(result.get("error") or ("No signals match this point and protocol. Widen the radius or time window, switch protocol, or clear point scope." if self._anchor else
-                                  "No signals match. Try another protocol, clear filters, or update the index to include new logs."))
+        self.device_empty.setText(result.get("error") or ("Preparing device-type estimates from recorded Bluetooth names. Update the index to finish preparation." if self._types_pending else
+                                  "No signals match this point and filters. Widen the radius or time window, change likely device, or clear point scope." if self._anchor else
+                                  "No signals match. Try All types or another protocol, clear filters, or update the index to include new logs."))
         if self._pending_identity:
             identity, self._pending_identity = self._pending_identity, None
             self.select_device(*identity)
@@ -996,6 +1068,7 @@ class DeviceHistoryPage(Page):
             when(device.get("first")), when(device.get("last"))))
         names = device.get("names") or []
         self.summary.setToolTip("Recorded names: " + ", ".join(str(n) for n in names[:30]))
+        self._set_type_detail(device)
         identity = device.get("identity_note") or "Matching recorded addresses do not prove one physical device or its owner."
         self.identity.setToolTip(identity)
         self.identity.setText(identity if self.height() >= 610 else
@@ -1021,6 +1094,7 @@ class DeviceHistoryPage(Page):
         if current.isValid() and current.row() < len(self.device_model.rows):
             row = self.device_model.rows[current.row()]
             self.select_device(row["kind"], row["address"])
+            self._set_type_detail(row)
             self._selected_context = dict(row) if self._anchor else None
             self._set_context_note()
 
@@ -1041,6 +1115,7 @@ class DeviceHistoryPage(Page):
             self._record_offset = 0
             self.device_title.setText(address)
             self.summary.setText("Loading this identifier’s history across all indexed logs…")
+            self._set_type_detail(None)
             self.record_model.replace([])
             self.map.show_records([])
             self.timeline.set_visits([])
@@ -1048,6 +1123,21 @@ class DeviceHistoryPage(Page):
             self.b_source.setEnabled(False)
         self._query_history()
         self._layout_detail()
+
+    def _set_type_detail(self, row):
+        self._type_detail = row
+        self.type_detail.setVisible(bool(row))
+        if not row:
+            self.type_detail.clear()
+            self.type_detail.setToolTip("")
+            return
+        evidence = type_evidence(row)
+        full = type_label(row) + " · " + evidence
+        limit = 100 if self.height() < 610 or self.narrow else 180
+        concise = evidence if len(evidence) <= limit else evidence[:limit].rsplit(" ", 1)[0] + "…"
+        self.type_detail.setText(type_label(row) + " · " + concise)
+        self.type_detail.setToolTip(full)
+        self.type_detail.setAccessibleDescription(full)
 
     def _record_picked(self, current, previous):
         if current.isValid() and current.row() < len(self.record_model.rows):
@@ -1150,6 +1240,10 @@ class DeviceHistoryPage(Page):
             before.setEnabled(offset > 0)
             after.setEnabled(offset + len(rows) < total)
             count.setText("{:,}–{:,} of {:,}".format(offset + 1 if rows else 0, offset + len(rows), total))
+        if self._types_pending:
+            self.device_count.setText("Type estimates pending")
+            self.b_previous.setEnabled(False)
+            self.b_next.setEnabled(False)
 
     def update_index(self, *, verify=True, paths=None):
         if self._syncing or self._closed:
@@ -1186,9 +1280,10 @@ class DeviceHistoryPage(Page):
     def _show_progress(self):
         value = self._sync_progress.get("latest")
         if value:
-            if value.get("phase") == "summarizing":
+            if value.get("phase") in ("summarizing", "classifying"):
                 self.progress.setRange(0, 0)
-                self.status.setText("Building signal and visit summaries…")
+                self.status.setText("Preparing local device-type hints…" if value["phase"] == "classifying" else
+                                    "Building signal and visit summaries…")
                 return
             done, total = value.get("done", 0), value.get("total", 0)
             self.progress.setRange(0, max(1, total))
@@ -1222,6 +1317,7 @@ class DeviceHistoryPage(Page):
         self.timeline.set_visits([])
         self.device_title.setText("Select a signal")
         self.summary.setText("Its previous encounters will appear here, across every indexed log.")
+        self._set_type_detail(None)
         self.b_source.setEnabled(False)
         self.b_details.setEnabled(False)
         self.b_copy.setEnabled(False)
@@ -1231,6 +1327,7 @@ class DeviceHistoryPage(Page):
             self.protocol.blockSignals(True)
             self.protocol.setCurrentIndex(max(0, index))
             self.protocol.blockSignals(False)
+        self._update_type_filter()
         if kind and address:
             self._pending_identity = (kind, address)
         if paths:
@@ -1381,6 +1478,8 @@ class DeviceHistoryPage(Page):
     def _fit_height(self):
         compact = self.height() < 610
         self.intro.setVisible(not compact and not self.narrow)
+        self.type_note.setVisible((not compact and not self.narrow) or self.protocol.currentData() == "WIFI")
+        self._set_type_detail(self._type_detail)
         self.map.setMinimumHeight(80 if compact else 140)
         self.records.setMinimumHeight(80 if compact else 100)
         self.trail_map.setMinimumHeight(90 if compact else 120)

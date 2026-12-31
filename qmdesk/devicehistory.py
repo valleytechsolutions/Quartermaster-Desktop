@@ -22,7 +22,9 @@ import time
 import uuid
 import zlib
 
-VERSION = 1
+from . import devicetypes
+
+VERSION = 2
 PAGE_LIMIT = 500
 MAP_LIMIT = 1000
 VISIT_LIMIT = 500
@@ -419,8 +421,10 @@ CREATE TABLE IF NOT EXISTS devices(
  kind TEXT NOT NULL, address TEXT NOT NULL, name TEXT NOT NULL, first REAL, last REAL,
  observations INTEGER NOT NULL, summaries INTEGER NOT NULL, reported_sightings INTEGER NOT NULL,
  sources INTEGER NOT NULL, visits INTEGER NOT NULL, located INTEGER NOT NULL, random INTEGER NOT NULL,
+ device_type TEXT NOT NULL DEFAULT 'unknown', device_type_evidence TEXT NOT NULL DEFAULT '',
  PRIMARY KEY(kind,address));
 CREATE INDEX IF NOT EXISTS devices_latest ON devices(last DESC,kind,address);
+CREATE INDEX IF NOT EXISTS devices_type_latest ON devices(device_type,last DESC,kind,address);
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
@@ -511,7 +515,7 @@ class DeviceHistory:
             con.execute("PRAGMA temp_store=FILE")
             con.create_function("distance_m", 4, distance_m, deterministic=True)
             version = con.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, VERSION):
+            if version not in (0, 1, VERSION):
                 raise ValueError("Device History index uses an unsupported schema; retain it and rebuild with a compatible app")
             if version == 0 and not create:
                 yield None
@@ -519,8 +523,18 @@ class DeviceHistory:
             if create:
                 con.execute("PRAGMA journal_mode=WAL")
                 con.execute("PRAGMA synchronous=NORMAL")
-                con.executescript(_SCHEMA)
+                con.set_progress_handler(lambda: int(_canceled(cancel)), 1000)
+                con.execute("BEGIN IMMEDIATE")
+                if version == 1:
+                    columns = {row[1] for row in con.execute("PRAGMA table_info(devices)")}
+                    for field, default in (("device_type", "unknown"), ("device_type_evidence", "")):
+                        if field not in columns:
+                            con.execute("ALTER TABLE devices ADD COLUMN %s TEXT NOT NULL DEFAULT '%s'" % (field, default))
+                for statement in _SCHEMA.split(";"):
+                    if statement.strip():
+                        con.execute(statement)
                 con.execute("PRAGMA user_version=%d" % VERSION)
+                con.execute("COMMIT")
             con.set_progress_handler(lambda: int(_canceled(cancel)), 1000)
             _check(cancel)
             if not create:
@@ -645,6 +659,8 @@ class DeviceHistory:
                         if progress:
                             progress({"done": len(found), "total": len(found), "path": "", "phase": "summarizing", "rows": 0})
                         self._rebuild(con)
+                    if changed or not self._types_ready(con):
+                        self._classify(con, cancel, progress)
                     _check(cancel)
                     con.execute("INSERT OR REPLACE INTO metadata VALUES('last_sync',?)", (str(time.time()),))
                     con.execute("COMMIT")
@@ -728,7 +744,8 @@ class DeviceHistory:
           SELECT kind,address,SUM(CASE WHEN prior_end IS NULL OR epoch-prior_end>? THEN 1 ELSE 0 END) AS n
           FROM timing GROUP BY kind,address
         )
-        INSERT INTO devices
+        INSERT INTO devices(kind,address,name,first,last,observations,summaries,reported_sightings,
+                            sources,visits,located,random)
         SELECT o.kind,o.address,
           COALESCE((SELECT n.name FROM observations n WHERE n.kind=o.kind AND n.address=o.address AND n.name!=''
                     ORDER BY n.epoch DESC,n.id DESC LIMIT 1),''),
@@ -742,6 +759,43 @@ class DeviceHistory:
         """, (VISIT_GAP,))
 
     @staticmethod
+    def _types_ready(con):
+        row = con.execute("SELECT value FROM metadata WHERE key='device_type_version'").fetchone() if con else None
+        return row is not None and row[0] == str(devicetypes.VERSION)
+
+    @staticmethod
+    def _classify(con, cancel=None, progress=None):
+        """One worker-side streaming pass over Bluetooth aliases; no source rewrites."""
+        if progress:
+            progress({"done": 0, "total": 0, "path": "", "phase": "classifying", "rows": 0})
+        con.execute("UPDATE devices SET device_type=CASE WHEN kind='WIFI' THEN 'not_applicable' ELSE 'unknown' END,"
+                    "device_type_evidence=''")
+        active, evidence, count = None, devicetypes.Evidence(), 0
+
+        def save():
+            if active is not None:
+                key, reason = evidence.result()
+                if key != "unknown":
+                    con.execute("UPDATE devices SET device_type=?,device_type_evidence=? WHERE kind=? AND address=?",
+                                (key, reason, *active))
+
+        rows = con.execute("SELECT DISTINCT kind,address,name FROM observations WHERE kind IN ('BLE','BT') "
+                           "AND name!='' ORDER BY kind,address,name")
+        for row in rows:
+            _check(cancel)
+            identity = (row["kind"], row["address"])
+            if identity != active:
+                save()
+                active, evidence = identity, devicetypes.Evidence()
+            evidence.add(row["name"])
+            count += 1
+            if count % 1024 == 0 and progress:
+                progress({"done": 0, "total": 0, "path": "", "phase": "classifying", "rows": count})
+        save()
+        _check(cancel)
+        con.execute("INSERT OR REPLACE INTO metadata VALUES('device_type_version',?)", (str(devicetypes.VERSION),))
+
+    @staticmethod
     def _totals(con):
         return {"observations": con.execute("SELECT COUNT(*) FROM observations WHERE record_type='observation'").fetchone()[0],
                 "devices": con.execute("SELECT COUNT(*) FROM devices").fetchone()[0]}
@@ -749,12 +803,14 @@ class DeviceHistory:
     def status(self, cancel=None):
         with self._connection(cancel=cancel) as con:
             if con is None:
-                return {"observations": 0, "devices": 0, "sources": 0, "missing": 0, "errors": 0, "last_sync": None}
+                return {"observations": 0, "devices": 0, "sources": 0, "missing": 0, "errors": 0, "last_sync": None,
+                        "classification_status": "pending"}
             result = self._totals(con)
             result.update(dict(con.execute("SELECT COUNT(*) AS sources,COALESCE(SUM(present=0),0) AS missing,"
                                            "COALESCE(SUM(status='error'),0) AS errors FROM sources").fetchone()))
             saved = con.execute("SELECT value FROM metadata WHERE key='last_sync'").fetchone()
             result["last_sync"] = float(saved[0]) if saved else None
+            result["classification_status"] = "ready" if self._types_ready(con) else "pending"
             return result
 
     def sources(self, cancel=None):
@@ -797,6 +853,7 @@ class DeviceHistory:
                     con.execute("INSERT OR REPLACE INTO metadata VALUES(?,?)", ("discard:" + directory + os.sep + stem, "1"))
                 con.execute("DELETE FROM observations WHERE NOT EXISTS(SELECT 1 FROM refs WHERE observation_id=observations.id)")
                 self._rebuild(con)
+                self._classify(con, cancel)
                 con.execute("COMMIT")
             except BaseException:
                 con.set_progress_handler(None, 0)
@@ -864,12 +921,21 @@ class DeviceHistory:
         limit, offset = _page(limit, offset)
         result = {"rows": [], "total": 0, "offset": offset, "limit": limit}
         data = dict(filters or {})
+        types = devicetypes.filter_values(data.pop("device_type", "all"))
         kind = data.pop("kind", data.pop("protocol", ""))
         cached, cached_values = self._filters({"kind": kind}, alias="d")
+        if types:
+            cached += " AND d.device_type IN (%s)" % ",".join("?" for _ in types)
+            cached_values.extend(types)
         source = data.pop("source", data.pop("path", None))
         source_id = data.pop("source_id", None)
         where, values = self._filters(data)
         with self._connection(cancel=cancel) as con:
+            ready = self._types_ready(con)
+            result["classification_status"] = "ready" if ready else "pending"
+            if types and not ready:
+                result["error"] = "Type hints are not ready. Update the local index to prepare them."
+                return result
             if con is None:
                 return result
             # Cached all-history summaries remain constant while selecting a
@@ -887,7 +953,7 @@ class DeviceHistory:
                 tables += (" JOIN (SELECT DISTINCT o.kind,o.address FROM refs r JOIN observations o "
                            "ON o.id=r.observation_id WHERE r.source_id=? AND " + inner +
                            ") matched ON matched.kind=d.kind AND matched.address=d.address")
-                clause, values = "1", [int(source_id), *inner_values]
+                clause, values = cached, [int(source_id), *inner_values, *cached_values]
             elif where == "1":
                 # The initial Bluetooth list and protocol switches need only
                 # the small cached device table, including its cached totals.
@@ -918,14 +984,14 @@ class DeviceHistory:
                     row = dict(saved)
                     result["total"] = row.pop("_match_total")
                     if row["kind"] is not None:
-                        result["rows"].append(row)
+                        result["rows"].append(devicetypes.decorate(row, ready))
                 return result
             else:
                 clause = cached + " AND EXISTS(SELECT 1 FROM observations o WHERE o.kind=d.kind AND o.address=d.address AND %s)" % where
                 values = [*cached_values, *values]
             query = " FROM " + tables + " WHERE " + clause
             result["total"] = con.execute("SELECT COUNT(*)" + query, values).fetchone()[0]
-            result["rows"] = [dict(row) for row in con.execute("SELECT d.*" + query +
+            result["rows"] = [devicetypes.decorate(row, ready) for row in con.execute("SELECT d.*" + query +
                               " ORDER BY d.last DESC,d.kind,d.address LIMIT ? OFFSET ?", (*values, limit, offset))]
             return result
 
@@ -965,7 +1031,7 @@ class DeviceHistory:
             return result
 
     def near_event(self, source, record_id, *, source_sha=None, radius_m=100, window_seconds=30,
-                   kind="bluetooth", text="", limit=200, offset=0, cancel=None):
+                   kind="bluetooth", text="", device_type="all", limit=200, offset=0, cancel=None):
         """Signals recorded near one source's selected time/place, plus prior evidence.
 
         The device list is local to that log and event. Its ordinary device
@@ -974,6 +1040,7 @@ class DeviceHistory:
         names never substitute for an address/protocol identity.
         """
         name = self._path(source)
+        types = devicetypes.filter_values(device_type)
         limit, offset = _page(limit, offset)
         window = _number(window_seconds)
         identity = _number(record_id, integer=True)
@@ -983,6 +1050,11 @@ class DeviceHistory:
                   "offset": offset, "limit": limit, "radius_m": radius_m, "window_seconds": window,
                   "status": "unavailable", "error": "This log or trail point is not indexed yet."}
         with self._connection(cancel=cancel) as con:
+            ready = self._types_ready(con)
+            result["classification_status"] = "ready" if ready else "pending"
+            if types and not ready:
+                result["error"] = "Type hints are not ready. Update the local index to prepare them."
+                return result
             saved = con.execute("SELECT id,sha,present,status FROM sources WHERE path=?", (name,)).fetchone() if con else None
             if saved is None:
                 return result
@@ -1008,13 +1080,15 @@ class DeviceHistory:
                        "SUM(o.record_type='summary_point') AS context_summary_samples,"
                        "MIN(o.epoch) AS context_first,MAX(o.epoch) AS context_last "
                        "FROM observations o WHERE " + where + " GROUP BY o.kind,o.address")
-            result["total"] = con.execute("SELECT COUNT(*) FROM (" + context + ")", values).fetchone()[0]
+            typed = "d.device_type IN (%s)" % ",".join("?" for _ in types) if types else "1"
+            joined = " FROM context c JOIN devices d ON d.kind=c.kind AND d.address=c.address WHERE " + typed
+            result["total"] = con.execute("WITH context AS (" + context + ") SELECT COUNT(*)" + joined,
+                                          (*values, *types)).fetchone()[0]
             rows = con.execute("WITH context AS (" + context + ") SELECT d.*,c.context_records,c.context_observations,"
-                               "c.context_summary_samples,c.context_first,c.context_last "
-                               "FROM context c JOIN devices d ON d.kind=c.kind AND d.address=c.address "
+                               "c.context_summary_samples,c.context_first,c.context_last" + joined + " "
                                "ORDER BY CASE d.kind WHEN 'BLE' THEN 0 WHEN 'BT' THEN 1 ELSE 2 END,"
-                               "c.context_last DESC,d.address LIMIT ? OFFSET ?", (*values, limit, offset))
-            result["rows"] = [dict(row) for row in rows]
+                               "c.context_last DESC,d.address LIMIT ? OFFSET ?", (*values, *types, limit, offset))
+            result["rows"] = [devicetypes.decorate(row, ready) for row in rows]
             for row in result["rows"]:
                 _check(cancel)
                 earlier = "o.kind=? AND o.address=? AND COALESCE(o.end_epoch,o.epoch)<?"
@@ -1109,7 +1183,7 @@ class DeviceHistory:
             summary = con.execute("SELECT * FROM devices WHERE kind=? AND address=?", (kind, mac)).fetchone()
             if summary is None:
                 return result
-            device = dict(summary)
+            device = devicetypes.decorate(summary, self._types_ready(con))
             device["names"] = [r[0] for r in con.execute("SELECT DISTINCT name FROM observations WHERE kind=? AND address=? "
                                                        "AND name!='' ORDER BY name LIMIT 100", (kind, mac))]
             device["names_total"] = con.execute("SELECT COUNT(DISTINCT name) FROM observations WHERE kind=? AND address=? AND name!=''",

@@ -45,8 +45,11 @@ def main():
                             f"{40.003+point*.0001+day*.0004},{-83.006+point*.0002},WIFI")
             for i in range(7):
                 rows.append(f"20:11:22:33:55:{i:02X},Local network {i+1},[ESS],2026-12-{day:02} 12:00:00,1,2412,-68,40.003,-83.006,WIFI")
-            rows.append(f"40:11:22:33:44:55,Field sensor,[BLE],2026-12-{day:02} 12:00:00,0,2402,-70,"
-                        f"{40.003+day*.0004},{-83.006+day*.0002},BLE")
+            for suffix, name in (("55", "Sample AirPods Pro"), ("56", "Sample Beats Studio Buds"),
+                                 ("57", "Sample iPhone 16"), ("58", "Sample Galaxy Watch"),
+                                 ("59", "Sample Beats Pill"), ("5A", "Field sensor")):
+                rows.append(f"40:11:22:33:44:{suffix},{name},[BLE],2026-12-{day:02} 12:00:00,0,2402,-70,"
+                            f"{40.003+day*.0004},{-83.006+day*.0002},BLE")
             source = logs / f"2026-12-{day:02}-field-route.wigle.csv"
             source.write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
         ctl = Controller(cfg=config.load(os.devnull), root=root, demo=True)
@@ -90,6 +93,12 @@ def main():
             raise RuntimeError("Bluetooth archive history did not load")
         wait(seconds=.8)
         assert window.grab().save(str(output / "device-history-bluetooth.png"))
+        window.device_history([source], "BLE", "40:11:22:33:44:55")
+        page.device_type.setCurrentIndex(page.device_type.findData("headphones"))
+        if not wait(lambda: page._record_total == 8 and page._device_total == 2 and not page._syncing, 10):
+            raise RuntimeError("Typed selected-log discovery did not retain complete archive history")
+        wait(seconds=.8)
+        assert window.grab().save(str(output / "device-history-types.png"))
         window.close()
         app.processEvents()
 

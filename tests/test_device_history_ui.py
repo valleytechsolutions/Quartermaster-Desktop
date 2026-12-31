@@ -141,12 +141,13 @@ def test_filters_preserve_local_time_and_explicit_place_semantics(app, tmp_path)
         page.latitude.setValue(40)
         page.longitude.setValue(-83)
         page.radius.setValue(1.25)
-        assert page.filters() == {"text": "", "kind": "bluetooth", "start": 1000, "end": 2000, "center": (40, -83, 1250)}
+        assert page.filters() == {"text": "", "kind": "bluetooth", "device_type": "all", "start": 1000,
+                                  "end": 2000, "center": (40, -83, 1250)}
         page.until.setDateTime(QDateTime.fromSecsSinceEpoch(500))
         with pytest.raises(ValueError, match="start time"):
             page.filters()
         page.clear_filters()
-        assert page.filters() == {"text": ""}
+        assert page.filters() == {"text": "", "device_type": "all"}
         page.use_map_area()
         assert "bounds" in page.filters()
     finally:
@@ -223,7 +224,7 @@ def test_new_log_context_clears_stale_filters_and_selection(app, tmp_path):
         page._selected = ("BLE", "AA:BB:CC:DD:EE:FF")
         path = tmp_path / "new.csv"
         page.open_context([path])
-        assert page.filters() == {"text": "", "source": os.path.normcase(str(path.absolute()))}
+        assert page.filters() == {"text": "", "source": os.path.normcase(str(path.absolute())), "device_type": "all"}
         assert page._selected is None
         assert not page.b_source.isEnabled()
     finally:

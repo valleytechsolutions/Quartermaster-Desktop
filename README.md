@@ -40,7 +40,7 @@ For a first drive, connect your adapters and GPS, check **Hardware**, select the
 | **[Wardrive](docs/Wardrive.md)** | Follow the live map, route and device list; record Wi-Fi and Bluetooth observations with available location data. |
 | **[Plan](docs/Plan-a-drive.md)** | Choose destinations or coverage squares, compare routes, organize saved plans, recover drafts, name stops and export an itinerary PDF. |
 | **[Analyze](docs/Analyze.md)** | Open one wardrive at a time for route, security, vendor and alert reports, including imported logs. |
-| **[Device History](docs/Device-History.md)** | Search Bluetooth and Wi-Fi identifiers across local recordings. Select a log and trail point, inspect nearby signals, then jump to an earlier drive with the same recorded identifier. |
+| **[Device History](docs/Device-History.md)** | Search Bluetooth and Wi-Fi identifiers across local recordings. Filter likely Bluetooth device types, inspect a log or trail point, then open every saved encounter for the selected identifier. |
 | **[Alerts and Sightings](docs/Sightings.md)** | Keep a shared reference map across drives, with filters for alert category, drive and time. |
 | **[Recon and Foxhunt](docs/Recon-and-Foxhunt.md)** | Review nearby observations and follow signal changes for a selected device. Detection labels are indicators to investigate, not proof of identity. |
 | **[Logs and uploads](docs/Logs-and-uploads.md)** | Drag in saved logs, folders, ZIPs or Biscuit backups; manage recordings and send supported data to WiGLE, WDGWars and Wardrift with your own accounts. Export KML, GPX or GeoJSON. |
@@ -63,8 +63,10 @@ Use **Direct** to travel to your destinations, **Detour** to add quick coverage 
 Start with a Bluetooth or Wi-Fi search, or open a recording from Logs and select
 a point on its trail. Device History shows the signals recorded nearby in time
 and place, then expands a chosen identifier across your local archive. **Previous
-drive** jumps to earlier evidence in another log. Imported Biscuit backups and
-your own recordings share the same index. Matching an address does not establish
+drive** jumps to earlier evidence in another log. Use **Likely device** to find
+phones, headphones, AirPods or Beats from explained recorded-name hints. Unknown
+and conflicting types remain available. Imported Biscuit backups and your own
+recordings share the same index. Matching an address does not establish
 a device owner's identity. *Screenshot uses synthetic observations.*
 [Device History guide →](docs/Device-History.md)
 

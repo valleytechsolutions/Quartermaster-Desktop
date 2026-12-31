@@ -50,6 +50,37 @@ imported recordings and compatible local Recon/drive JSONL observations can
 participate. Only Wi-Fi, BLE and Bluetooth classic addresses are included;
 aircraft, cellular and LoRa identifiers use their existing pages.
 
+## Filter likely Bluetooth device types
+
+![A previous log filtered to likely headphones, with complete selected history](screenshots/device-history-types.png)
+
+*Synthetic names and observations. The discovery list is scoped to one log;
+the selected signal's history spans the fictional archive.*
+
+Open a previous recording from **Logs > Device history**, then choose a **Likely
+device** filter. You can narrow the list to phones, headphones and earbuds,
+AirPods, Beats, tablets, computers, watches, speakers or trackers. **All types**
+keeps the complete list; **Unknown** and **Conflicting** keep uncertain evidence
+accessible.
+
+The type is a name-based estimate from recorded Bluetooth names in the local
+archive, including earlier names for the same recorded address and protocol.
+The result and selected-device details explain the hint. A manufacturer name by
+itself does not identify a phone or accessory, and a matching name is not proof
+of a model, owner or physical device. For example, a Beats Pill is a speaker,
+while named Beats earbuds belong under headphones and earbuds.
+
+The type filter narrows the discovery list together with the selected log,
+search, time and place. Clicking a result still opens its **Complete archive**
+history, including encounters under other names and outside those filters. It
+never combines different Bluetooth addresses. Wi-Fi history remains searchable;
+an SSID alone is not used to classify its physical hardware as a phone or
+headphones.
+
+Existing archives prepare this derived lookup in the background. An explicit
+preparation message distinguishes an unfinished lookup from a completed search
+with no matches. Original recordings and observation identities are preserved.
+
 ## Find observations by time and place
 
 Device History starts with **Bluetooth** signals. Switch to **Wi-Fi** or

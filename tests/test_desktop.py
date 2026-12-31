@@ -240,7 +240,9 @@ def test_tile_numbers_round_trip():
         assert tileid_to_zxy(zxy_to_tileid(z, x, y)) == (z, x, y)
 
 
-def test_offline_region_download_and_drawing(app, tmp_path):
+@pytest.mark.parametrize("hold_center", [False, True])
+def test_offline_region_download_and_drawing(app, tmp_path, monkeypatch, hold_center):
+    import threading
     from PySide6.QtGui import QColor
     from mapfixture import RangeServer, make_town
     from qmdesk import tilemap, vector
@@ -275,22 +277,55 @@ def test_offline_region_download_and_drawing(app, tmp_path):
     renderer.library = library
     renderer.clear()
     tilemap.set_source("offline")
+    release_center = threading.Event()
+    m = None
     try:
         m = TileMap()
         m.resize(600, 400)
         m.center, m.zoom = (40.0, -105.0), 17
+        started_center = threading.Event()
+        cx, cy = world_px(*m.center, m.zoom)
+        center_key = (m.zoom, int(cx // 256), int(cy // 256), m._scale())
+        if hold_center:
+            draw = renderer._draw
+
+            def controlled_draw(file, generation, *key):
+                if key == center_key:
+                    started_center.set()
+                    if not release_center.wait(10):
+                        raise TimeoutError("test did not release the center tile")
+                return draw(file, generation, *key)
+
+            monkeypatch.setattr(renderer, "_draw", controlled_draw)
         m.show()
-        end = time.time() + 10
-        while time.time() < end:
-            app.processEvents()
-            m.repaint()
-            if m._vector_shown and not renderer._queue:
-                break
-            time.sleep(0.05)
+
+        def wait_for(predicate):
+            end = time.monotonic() + 10
+            while time.monotonic() < end:
+                app.processEvents()
+                m.repaint()
+                if predicate():
+                    return True
+                time.sleep(0.01)
+            return False
+
+        if hold_center:
+            # Workers remove a job from _queue before drawing it. Other tiles
+            # can already be visible while the center is still in flight.
+            assert wait_for(lambda: started_center.is_set() and m._vector_shown and not renderer._queue)
+            assert center_key in renderer._queued and renderer.cached(center_key) is None
+            assert m.grab().toImage().pixelColor(300, 200) == QColor("#10141c")
+            release_center.set()
+        # _queued includes waiting AND actively drawn jobs; an empty work list
+        # alone does not mean that every visible tile has reached the cache.
+        assert wait_for(lambda: m._vector_shown and not renderer._queued)
         assert m._vector_shown and not m._pending
         shot = m.grab().toImage()
         assert shot.pixelColor(300, 200) != QColor("#10141c")
     finally:
+        release_center.set()
+        if m is not None:
+            m.close()
         tilemap.set_source("auto")
         renderer.library = Library()
         renderer.clear()

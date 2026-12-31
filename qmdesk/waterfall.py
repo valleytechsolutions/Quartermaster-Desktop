@@ -763,7 +763,7 @@ class Meter(QWidget):
         super().__init__(parent)
         self.power, self.squelch, self.open, self.snr = self.LOW, None, False, None
         self.held = self.LOW
-        self.setMinimumWidth(120)
+        self.setMinimumWidth(80)
         self.setFixedHeight(34)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)

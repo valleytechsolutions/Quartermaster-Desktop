@@ -13,6 +13,21 @@ planning, reports and troubleshooting. Pages here are maintained in the reposito
 4. [LG290P and RTK](LG290P-RTK.md): ordinary GNSS, optional corrections and receiver diagnostics.
 5. [Shared USB scanning](Shared-USB-scanning.md): adapter allocation, adaptive wardriving and overlap limits.
 
+**Installing hardware?** Start with the [dependency matrix](Install.md#what-you-need-to-install).
+The Windows ZIP bundles the app runtime; [RTL-SDR drivers and tools](Windows-SDR.md)
+and the optional [MeshStick WSL host](MeshStick-Bridge.md) have separate setup steps.
+
+## Search your saved drives
+
+![Silent walkthrough using fictional logs and an offline sample map](screenshots/device-history-tour.gif)
+
+Find a recording in **Logs**, open **Device history**, narrow Bluetooth results
+by recorded name or likely type, and select a signal for its complete local
+archive. The encounter table exposes the time, source and receiver position of
+each available record. [Follow the walkthrough](Device-History.md) or
+[open the static view](screenshots/device-history-types.png). All illustrated
+names, identifiers and map observations are synthetic.
+
 For new Hackberry, uConsole and TypixDeck handheld work, use
 [Quartermaster Lite](https://github.com/valleytechsolutions/quartermaster-lite). Desktop retains its existing
 [handheld mode](Handheld.md), [Hackberry installer](HackberryPi.md) and [uConsole installer](uConsole.md).

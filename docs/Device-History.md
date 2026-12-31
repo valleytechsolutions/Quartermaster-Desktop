@@ -2,7 +2,8 @@
 
 Device History searches the Wi-Fi and Bluetooth observations already saved on this
 computer. It includes ordinary signals as well as signals that triggered an alert.
-Available in Quartermaster Desktop 0.2.67 and later.
+Available in Quartermaster Desktop 0.2.67 and later. Version 0.2.68 makes search,
+discovery results and complete encounter navigation more prominent.
 
 ![Bluetooth identifier history with synthetic observations](screenshots/device-history-bluetooth.png)
 
@@ -11,8 +12,9 @@ and [selected-log view](screenshots/device-history-source.png).*
 
 ## Start with a log
 
-1. Open **Logs**, select one recording, and choose **Device history**. On a small
-   window the action is under **More** or the log's context menu.
+1. Open **Logs**, use its search field to find a recording by date, filename or
+   imported device details, select it, and choose **Device history**. The same
+   action is available in the log's context menu.
 2. The **Local signals** table lists identifiers from that recording. Choose a
    Wi-Fi, Bluetooth LE or Bluetooth classic row.
 3. The detail panel expands that exact recorded address and protocol across
@@ -24,6 +26,15 @@ and [selected-log view](screenshots/device-history-source.png).*
    **Open source log** verifies the source and opens the log analyzer with that
    identifier selected. A supported Recon JSONL source opens its referenced
    original line in a plain-text preview instead.
+
+![Find a saved log, narrow signals and open complete history](screenshots/device-history-tour.gif)
+
+*Silent walkthrough with fictional recordings. No physical radio or online
+account is required to explore the local archive.*
+
+Static views: [find the recording](screenshots/logs-history-search.png),
+[browse matching signals](screenshots/device-history-discovery.png), and
+[open complete encounters](screenshots/device-history-encounters.png).
 
 Inside an open log, select a Wi-Fi or Bluetooth row and choose **Device history**
 or right-click **History across all logs**. The same history action is available
@@ -84,12 +95,36 @@ with no matches. Original recordings and observation identities are preserved.
 ## Find observations by time and place
 
 Device History starts with **Bluetooth** signals. Switch to **Wi-Fi** or
-**All signals** when needed. **Search local signals by name or address…** searches
+**All signals** when needed. The labeled **Search** field searches
 recorded addresses and names, including names used in earlier encounters. Pasting
 a full address with colons, hyphens, dots or no separators finds the same canonical
 address while the original search text can still match recorded names. Opening
 a complete log from Logs shows all its supported protocols; opening a specific
 signal selects that signal's recorded protocol.
+
+Name searches accept multiple words in any order: `pro airpods` can match
+`Sample AirPods Pro`. Every word must occur within **one recorded name**; terms
+are not combined across different historical names or identifiers. Partial
+addresses also work, for example `02-11-22` or `021122`, with common separators
+normalized for matching.
+
+Use **Ctrl+F** to focus Search, then press **Enter** or **Search** to run it
+immediately. Typing also updates results after a short pause. A model such as
+AirPods or Pixel matches only when that text exists in a recorded name; it is
+not a cloud lookup. The visible result count and empty-state guidance distinguish
+an unfinished query from no matches. Until a signal is selected, discovery gets
+the available workspace; selecting a result opens its full-history detail.
+
+The **Log** selector finds filenames as you type. **All logs** removes source,
+point, time and place limits while retaining your search text, protocol and
+likely-device choice. **Clear filters** also resets those choices.
+Changing **Log** or choosing **All logs** clears the previously selected signal,
+its counts, map and source actions, and returns to discovery. Select a result
+again to open its complete history. Changing only search text, time, place or
+likely type preserves the selected signal's complete archive detail.
+Searching returns to the result list from an open trail or time/place editor;
+the chosen constraints remain active until cleared. **Results ready** describes
+the completed query, not a fresh verification of every file on disk.
 
 The source selector, address/name search and protocol selector filter the **device
 list**. Open **Time and place** to add a date range, latitude/longitude and radius,
@@ -102,12 +137,17 @@ These filters answer “which identifiers were recorded here or then?” Selecti
 one expands its **complete indexed history**, including encounters outside the
 list's source, time and place filters. A selected identifier's counts are archive
 totals. Changing the filters does not silently restrict its historical detail.
-Opening another log clears the old list filters to avoid concealing that log's
+Opening a recording through **Logs → Device history** also clears the old list filters to avoid concealing that log's
 signals. **Clear filters** returns the list to the entire indexed archive.
 
 On a narrow window, the selected signal replaces the device list; **‹ Devices**
-returns to the list. Where height is limited, the expanded filter editor has a
+returns to the list and its log/type controls. **Ctrl+F** also returns to discovery
+and focuses Search. Compact detail keeps Search visible while giving the map
+and encounters more room. Where height is limited, the expanded filter editor has a
 **Show results** button so controls and results remain usable without overlap.
+The short-screen **Map** control switches between the map preview and encounter
+list. Full-width tables and expandable detail preserve room for the search
+workflow; they do not load the whole archive into memory.
 Tables scroll horizontally to show the remaining columns. Hover over a source
 name for its full path; **Details** includes the source path and record reference.
 
@@ -118,8 +158,8 @@ name for its full path; **Details** includes the source path and record referenc
 2. Click a point or choose its recorded time. Set **Radius (m)** and
    **Time window (± sec)** to define the area and interval around that point.
 3. The signal table now includes only identifiers with a recorded sample inside
-   that area and interval **in the selected log**. **Records here** counts that
-   scoped evidence; the earlier columns describe evidence ending strictly before
+   that area and interval **in the selected log**. **Here** counts that scoped
+   evidence; **Prior** shows other-log and record counts ending strictly before
    the selected point in other source logs.
 4. Choose a signal to open its **Complete archive** history. **Previous drive**
    selects its latest independent earlier record from another source log. Earlier
@@ -173,6 +213,14 @@ indexing** rolls back the current refresh and leaves the previously committed
 index searchable. Source recordings are unchanged. A source that cannot be read
 during a completed refresh retains its previous evidence with an error marker.
 
+After upgrading, an existing index prepares a recorded-name search cache once
+in the background. Later index updates maintain it as recordings change, so
+repeated name searches can use the cached names instead of scanning every
+observation. Preparation is cancellable: **Cancel indexing** rolls back the
+unfinished refresh and preserves previously committed history. Use **Update
+index** to retry. This derived cache does not change source logs or require
+reimporting them.
+
 Automatic updates reuse unchanged file metadata. Opening an already indexed log
 shows cached results immediately and checks that selected source in the
 background. Explicit **Update index** verifies file contents across the library;
@@ -184,6 +232,13 @@ map/timeline limits. Page controls retrieve later table rows. Choosing an older
 displayed visit or an off-page map point loads its matching record page. Nearby
 map observations may share a location marker; the record table retains their
 individual source references.
+
+**All encounters** reports the full record count and current page. Use the first,
+previous, next and last controls, or enter a **Page** number, to reach any record.
+The selected-encounter summary shows its timestamp, receiver coordinates when
+recorded, source filename and source record. The map and timeline are bounded
+previews, not limits on which encounters you can open. Missing coordinates or
+time remain explicit in both the table and detail.
 
 Queries, indexing and source verification run outside Qt's UI thread. Replaced
 queries are canceled, late results are ignored, and an inactive page releases its

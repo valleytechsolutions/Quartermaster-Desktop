@@ -92,7 +92,10 @@ QT_QPA_PLATFORM=offscreen python3 tools/screenshots.py
 Takes every page from the simulated drive into `docs/screenshots`, with a made-up town drawn by the offline map renderer.
 
 `python tools/render-tour.py` produces silent animated GIFs and static PNG alternatives in `docs/media`.
-Both renderers isolate configuration, accounts, data and caches before importing the app. Use synthetic fixtures
+`python tools/render-device-history.py docs/screenshots` regenerates the Device
+History and Logs search screenshots plus the silent `device-history-tour.gif`
+walkthrough. It uses a temporary fictional archive and an offline sample map.
+These renderers isolate configuration, accounts, data and caches before importing the app. Use synthetic fixtures
 for published media, and inspect the finished images before committing them.
 
 ## Wiki publishing

@@ -28,6 +28,14 @@ try {
     if ($check.ExitCode -ne 0) { throw "The Windows package failed its startup check ($($check.ExitCode))." }
 
     $package = Join-Path $project "dist/$name"
+    Copy-Item -LiteralPath "$project/packaging/WINDOWS-SETUP.md" -Destination "$package/START-HERE.md"
+    & $Python tools/write-runtime-info.py "$package/RUNTIME-VERSIONS.json"
+    if ($LASTEXITCODE -ne 0) { throw "The package runtime inventory could not be generated." }
+    foreach ($guide in @('START-HERE.md', 'RUNTIME-VERSIONS.json')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $package $guide) -PathType Leaf)) {
+            throw "The Windows package is missing $guide."
+        }
+    }
     foreach ($required in @('QtWebEngineProcess.exe', 'qtwebengine_resources.pak', 'icudtl.dat', 'QtWebEngine-6.8.3-notices.zip')) {
         if (-not (Get-ChildItem -LiteralPath $package -Recurse -File -Filter $required)) {
             throw "The Windows package is missing $required."

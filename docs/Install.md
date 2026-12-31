@@ -1,18 +1,49 @@
 # Install
 
-Quartermaster Desktop runs on **Parrot OS, Kali, Debian 12 and 13 (trixie), Ubuntu 22.04 and later, Raspberry Pi OS,
+The release includes a portable **Windows 10/11 x64** package and a Linux installer.
+Importing, analyzing and searching saved logs needs no connected radio or GPS.
+Live reception needs the dependencies for the selected hardware below.
+
+The Linux installer supports **Parrot OS, Kali, Debian 12 and 13 (trixie), Ubuntu 22.04 and later, Raspberry Pi OS,
 Armbian, Fedora (44 and later) and Arch (with Omarchy, EndeavourOS, Manjaro, CachyOS and Garuda)**, on x86-64 (Intel
-N100 and up) and 64-bit ARM (Raspberry Pi 4 and 5, most Armbian boards). The same line installs it on all of them: it
+and AMD) and 64-bit ARM (Raspberry Pi 4 and 5, compatible Armbian boards). The same line installs it on these systems: it
 uses `apt` on the Debian family, `dnf` on Fedora and `pacman` on Arch.
 
 On a handheld, choose the [HackberryPi CM5 installer](HackberryPi.md) or the
 [ClockworkPi uConsole installer](uConsole.md). Both select [Handheld mode](Handheld.md) automatically by default.
+
+## What you need to install
+
+| Feature | Windows portable ZIP | Linux installation | Where to check |
+| --- | --- | --- | --- |
+| Saved logs, imports, reports, Device History, planning | Python, Qt/PySide6, the engine and runtime libraries are bundled. No Python, pip, radio or GPS install is needed. | Installer sets up Python, Qt and runtime packages. | Open Logs and import a recording. |
+| Built-in maps | Bundled. Download map regions separately for offline travel. | Included with the app. | Settings → Offline maps. |
+| Optional MapLibre maps | QtWebEngine is bundled in the supported Windows ZIP; select the renderer and restart the app. | May need matching PySide6-Addons or distribution QtWebEngine packages; follow the app's install guidance. | [Map engine](Offline-maps.md#map-engine). |
+| Wi-Fi | Adapter manufacturer's driver, WLAN AutoConfig and required Windows location permission. | `iw`, NetworkManager, appropriate driver/firmware; privileged scan modes use the installed radio helper. | Hardware; [shared scanning limits](Shared-USB-scanning.md). |
+| Bluetooth | Windows Bluetooth driver and Bluetooth enabled; Desktop receives BLE advertisements. | BlueZ and adapter access. | Hardware and Wardrive. |
+| Serial GPS / compatible nodes | A working COM port; install the manufacturer's USB serial driver if needed. pySerial is bundled. | Serial permissions, usually `dialout` or `uucp`; gpsd is optional for a gpsd source. | Settings → GPS; Nodes. |
+| RTL-SDR | **Separate WinUSB driver and RTL tools/DLLs**. Add `rtl_433` for Sensors and `ffplay` for Radio playback. | Installer requests `rtl-sdr`; Sensors also needs `rtl_433`. Package availability varies. | [RTL-SDR → Stick](Windows-SDR.md). |
+| Meshtastic / MeshCore serial companion | Compatible companion firmware and a working COM port. The client is bundled. | Compatible firmware and serial access. | LoRa → Radio, then Messages. |
+| Elecrow MeshStick USB-to-SPI | **Separate WSL 2, usbipd-win and Linux host service**. It is not a serial companion. | Compatible MeshtasticD or explicitly configured OpenHop companion host. | [MeshStick setup](MeshStick-Bridge.md). |
+| HackRF / PortaPack aircraft | Discovery does not provide native reception; the current native transport is Linux-only. | Explicit experimental receiver, `hackrf_transfer` and compatible decoder. | [HackRF setup and limits](HackRF.md). |
+| ADSBee USB aircraft | Explicit experimental serial source; compatible firmware and COM port required. | Explicit experimental serial source and serial permissions. | [Aircraft](Aircraft.md); keep GPS on its own source. |
+| Uploads | Your WiGLE, WDGWars and Wardrift credentials, configured separately. | Same account requirements. | Settings → Uploads; [receipts](Logs-and-uploads.md#receipts-and-interrupted-uploads). |
+
+An installed driver, a device appearing in Hardware, and a successful reception
+test are different milestones. Only the last confirms data from that receiver
+on that computer. Driver installers, SDR command tools, radio firmware, WSL,
+Docker, correction subscriptions and upload credentials are not included in the
+Windows ZIP.
 
 ## Windows 10 and 11
 
 Extract `Quartermaster-Desktop-Windows-x64.zip` and double-click `Quartermaster-Desktop.exe`. Keep the `_internal`
 folder beside the executable. Open **Releases** in the sidebar to find newer builds. To update, extract the new ZIP
 to a separate folder and open its executable after closing the old app.
+
+Use the **Windows-x64 ZIP asset**, not GitHub's Source code ZIP, for this route.
+Do not run the executable from inside the archive or move it away from `_internal`.
+An existing installed Python does not supply or replace the portable app's runtime.
 
 - **Wi-Fi** uses Windows WLAN AutoConfig. If the app reports that it needs location access, open **Settings → Privacy
   & security → Location** on Windows 11 and allow desktop apps to access location. Windows and the adapter driver
@@ -24,7 +55,9 @@ to a separate folder and open its executable after closing the old app.
   A USB-to-SPI MeshStick needs a host service such as MeshtasticD in WSL 2; see
   [USB LoRa sticks and platform connection routes](meshstick.md).
 - **Maps, Analyze, logs and uploads** use the same file formats and workflows as the Linux app. Logs and drive plans
-  are under `%USERPROFILE%\quartermaster`. Upload settings are under `%APPDATA%\quartermaster`. Desktop preferences
+  are under `%USERPROFILE%\quartermaster`. Engine settings use `%APPDATA%\quartermaster\config.json`;
+  upload credentials default to `%USERPROFILE%\.config\quartermaster\accounts.json`. `QUARTERMASTER_CONFIG`
+  and `QUARTERMASTER_ACCOUNTS` override those respective paths. Desktop preferences
   are under `%APPDATA%\Quartermaster Desktop`, and offline maps and the tile cache are under
   `%LOCALAPPDATA%\Quartermaster Desktop`.
 - **RTL-SDR** reception, Spectrum, Radio, Sensors and Aircraft use separately installed Windows tools
@@ -33,6 +66,8 @@ to a separate folder and open its executable after closing the old app.
   screen orientation through Display Settings.
 
 To remove the Windows app, delete the extracted folder. Your logs, maps and settings are stored separately.
+The ZIP's **START-HERE.md** gives offline setup guidance; **RUNTIME-VERSIONS.json**
+records its packaged component versions for support reports.
 
 ### Run or build from source on Windows
 
@@ -69,8 +104,8 @@ curl -fsSL https://raw.githubusercontent.com/valleytechsolutions/Quartermaster-D
 It asks for your password once, then:
 
 1. Installs the system packages the engine uses: `iw`, NetworkManager, BlueZ, `alsa-utils` (alert tones and Foxhunt
-   clicks), `rtl-sdr` (aircraft), `gpsd-clients` and the Qt libraries. A package your system does not have is skipped
-   and named at the end; it never stops the install.
+   clicks), `rtl-sdr` (aircraft), `gpsd-clients` and the Qt libraries. Unavailable optional packages are named at the
+   end. Essential Python/Qt setup or the final startup check can stop installation; resolve that error before continuing.
 2. Sets up Qt for Python (PySide6) from your system's packages, or from PyPI where there are none (Parrot 6 and other
    Debian 12 based releases). On Fedora that is `python3-pyside6`, on Arch `pyside6`.
 3. Copies the app to `~/.local/share/quartermaster-desktop/app`, so nothing depends on the folder you downloaded.
@@ -135,7 +170,27 @@ cd Quartermaster-Desktop
 ```
 
 Options: `QMDESK_NO_HELPER=1 ./install.sh` skips the radio helper, and `QMDESK_NO_DESKTOP_ICON=1 ./install.sh` skips
-the desktop icon.
+the desktop icon. `QMDESK_NO_MESHTASTICD=1 ./install.sh` skips automatic Linux
+MeshtasticD setup for a detected USB-to-SPI stick. These switches do not install
+missing firmware or change which capabilities the hardware supports.
+
+## macOS: source and companion-client boundary
+
+There is no packaged macOS release or full native scanning acceptance claim.
+The source supports serial and TCP Meshtastic/MeshCore companion clients, and
+focused macOS CI exercises those client paths. Linux's radio helper, BlueZ and
+native HackRF backend do not become macOS features by installing Python.
+
+For source evaluation, use a virtual environment with a compatible Python and
+install `requirements.txt`, then run `python -m qmdesk --check` before opening
+`python -m qmdesk`. Optional MapLibre needs matching PySide6-Addons. Hardware
+permissions, firmware and host services remain separate prerequisites.
+
+Meshtastic's current native Homebrew host supports USB radios on macOS 15 and 26;
+its feature table excludes direct SPI, MUI and the web interface. That upstream
+host support does not certify every Quartermaster feature or USB radio. Follow
+the [official macOS host instructions](https://meshtastic.org/docs/meshtasticd/installation/macos/)
+and [Desktop companion connection guide](meshstick.md#macos-and-meshtastic).
 
 ## Update
 

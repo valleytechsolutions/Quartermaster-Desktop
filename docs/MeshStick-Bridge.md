@@ -14,6 +14,19 @@ Windows restart command in this bundle.
 
 ## Before installing
 
+This optional host setup is separate from extracting the Windows ZIP. Use it
+for the USB-to-SPI MeshStick, not an ordinary serial companion node.
+
+| Component | Where it runs | Supplied by Desktop? |
+| --- | --- | --- |
+| LoRa client and message journal | Windows Desktop application | Yes, in the Windows ZIP. |
+| WSL 2 and Debian/Ubuntu distro | Windows / local Linux environment | No; install using Microsoft's instructions. |
+| usbipd-win | Windows USB attachment service | No; attach only the selected stick to WSL. |
+| Docker Engine 28+ and Python 3 / `psmisc` | Inside that WSL distro | No; Docker Desktop is not needed. |
+| Bridge controller and build definitions | `tools/` in the Desktop source checkout/archive | Included in source, not the executable's `_internal` folder. |
+| MeshtasticD / OpenHop host stack | Selected local bridge container | Downloaded/built by the explicit bridge build step. |
+| Antenna, region and peer channel settings | Radio and private bridge configuration | Supplied and verified by the operator. |
+
 Use a dedicated WSL2 Debian/Ubuntu distro with a working Linux kernel, systemd,
 USBIP passthrough, and Docker Engine **28.0.0 or newer installed inside the distro**.
 Docker Desktop is not required. Install Python3 and `psmisc` (`fuser`) there too.
@@ -26,6 +39,14 @@ Follow the official instructions for
 [Debian](https://docs.docker.com/engine/install/debian/). Do not attach unrelated
 USB devices. Stop any existing native `meshtasticd`, OpenHop, or other owner of
 this same MeshStick before starting the managed bridge.
+
+Microsoft's USBIP sequence is: identify the device with `usbipd list`, share its
+selected BUSID with `usbipd bind --busid <BUSID>` from an administrator PowerShell,
+then attach it with `usbipd attach --wsl --busid <BUSID>`. Verify that it appears
+inside WSL before starting the host. It is unavailable to Windows while attached
+to WSL. If installing usbipd with winget, use Microsoft's documented interactive
+installation so a required restart is presented to you. See the
+[official USB attachment guide](https://learn.microsoft.com/windows/wsl/connect-usb).
 
 Keep the WSL session open while using the radio. Systemd services alone do not
 keep a WSL instance alive; closing its last active session can stop Docker and
@@ -76,6 +97,10 @@ profile sources, and attribution are listed in
 are resolved at build time; save the resulting local image IDs with validation.
 
 ## Desktop connection
+
+First confirm that the selected bridge is running, then open **LoRa → Radio →
+Companion hosts** in Desktop. Add the matching protocol and endpoint below.
+A listening TCP port alone is not a radio or message-delivery test.
 
 | Selected service | Desktop setting | Endpoint |
 | --- | --- | --- |
@@ -191,6 +216,13 @@ MeshCore physical reception and delivery require a matching MeshCore peer and
 remain separate from the simulated companion tests.
 
 ## Validation and limits
+
+For a practical receive/send check, match the peer's region, modem preset and
+channel. Receive a known text from a second radio and confirm it in Messages.
+After enabling transmission deliberately, send one reply and confirm it on that
+peer. This distinguishes an app connection, a transmitted packet and a received
+reply. Meshtastic acceptance does not establish MeshCore acceptance: switch the
+host protocol and use a matching peer to test that path separately.
 
 Run the local checks without any USB device or radio service:
 

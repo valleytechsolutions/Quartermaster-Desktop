@@ -16,6 +16,24 @@ Everything a wardrive records goes to `~/quartermaster/logs`, one set of files p
 The Logs page lists them with their kind, size, when they were saved, and whether WiGLE, WDGWars and Wardrift have
 each taken them.
 
+### Find a saved recording
+
+Use **Find a log by date, filename or device…** to search the library. It matches
+filenames, saved dates, radio kind and available imported drive/device metadata;
+all entered words must match. For example, combine a date with `biscuit` to find
+an imported drive. **Ctrl+F** focuses the field. **Enter** selects and focuses
+the first matching log; open it with **Open** or choose **Device history** to
+cross-reference its Wi-Fi/Bluetooth signals with the rest of the archive.
+
+The count shows matching logs against the complete saved library, after applying
+both the search and **Show** scope. Clear the
+search or switch **Show** back to **All logs** when a recording is hidden by a
+filter. Filtering does not rename, move, upload or delete any recording.
+
+![Search saved recordings before opening local device history](screenshots/logs-history-search.png)
+
+*Fictional recordings; the same search works with locally imported Biscuit logs.*
+
 - **Open** (or double-click, or Enter) opens a log in the log analyzer, below. The other files of the same drive
   come with it.
 - Pick several logs with Ctrl or Shift and press **Open … merged** to see them as one: the same network, aircraft or

@@ -237,6 +237,26 @@ def imported_tip(f):
     return "\n".join(lines)
 
 
+def matches_log_search(file, query):
+    """Search directory metadata only; never open recordings while typing."""
+    words = str(query).casefold().split()
+    if not words:
+        return True
+    meta = file.get("imported") or {}
+    fields = [file.get("name", ""), file.get("kind", ""),
+              *(str(meta.get(key) or "") for key in ("drive", "device", "format", "from"))]
+    for stamp in (file.get("mtime"), meta.get("start")):
+        try:
+            if stamp is not None:
+                fields.append(time.strftime("%Y-%m-%d %H:%M", time.localtime(float(stamp))))
+        except (ValueError, TypeError, OverflowError, OSError):
+            pass
+    text = " ".join(fields).casefold()
+    compact = text.replace("-", "").replace("/", "")
+    return all(word in text or (normalized and normalized in compact)
+               for word in words for normalized in (word.replace("-", "").replace("/", ""),))
+
+
 class LogRows(QAbstractTableModel):
     """Hold the directory snapshot once. Format only the cells Qt requests."""
 
@@ -342,11 +362,12 @@ class LogsPage(Page):
 
         lst = QWidget()
         lay = page_layout(lst)
-        lay.addWidget(label("Open a log to see everything in it: Wi-Fi, Bluetooth, cell towers, LoRa, aircraft and "
+        self.intro = label("Open a log to see everything in it: Wi-Fi, Bluetooth, cell towers, LoRa, aircraft and "
                             "every alert, each with its own list, filters and map. Pick several to merge them. "
                             "WiGLE logs upload to WiGLE, WDGWars and Wardrift; aircraft and mesh logs to WDGWars "
                             "and Wardrift. Import brings in logs from your other devices and other wardrivers.",
-                            "help", 9.5, wrap=True))
+                            "help", 9.5, wrap=True)
+        lay.addWidget(self.intro)
         self.bar = UploadBar(self)
         lay.addWidget(self.bar)
         self.import_bar = ImportBar(self)
@@ -399,7 +420,7 @@ class LogsPage(Page):
             self.show_pick.addItem(text, data)
         self.show_pick.setToolTip("Which logs to list: all of them, the ones this computer made, or imported ones")
         self.show_pick.currentIndexChanged.connect(self._show_changed)
-        for b in (self.b_open, self.b_upload, self.b_report, self.b_history, self.b_export, self.b_delete):
+        for b in (self.b_open, self.b_upload, self.b_report, self.b_export, self.b_delete):
             tools.addWidget(b)
         tools.addStretch(1)
         tools.addWidget(self.show_pick)
@@ -411,6 +432,20 @@ class LogsPage(Page):
         self.b_more.hide()
         tools.addWidget(self.b_more)
         lay.addLayout(tools)
+        search_row = QHBoxLayout()
+        self.log_search = QLineEdit()
+        self.log_search.setPlaceholderText("Find a log by date, filename or recorder…")
+        self.log_search.setAccessibleName("Search saved logs")
+        self.log_search.setToolTip("Search filenames, saved dates, radio kind and imported drive/device details. "
+                                  "For example: 2026-10-08 biscuit. All words must match. This does not upload logs.")
+        self.log_search.setClearButtonEnabled(True)
+        self.log_search.setMaxLength(256)
+        self.log_search.setMinimumWidth(80)
+        self.log_count = label("", "muted", 8.5)
+        search_row.addWidget(self.log_search, 1)
+        search_row.addWidget(self.log_count)
+        search_row.addWidget(self.b_history)
+        lay.addLayout(search_row)
         self.drop_hint = label("", size=9, wrap=True)
         self.drop_hint.setAccessibleName("Import local wardrive logs by dragging and dropping files or folders")
         self.drop_hint.setToolTip("Drop local log files, Biscuit Manager backups, ZIP or other supported archives, "
@@ -442,6 +477,15 @@ class LogsPage(Page):
         QShortcut(QKeySequence(Qt.Key.Key_Return), self.table, activated=self.open_logs,
                   context=Qt.ShortcutContext.WidgetShortcut)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self.show_list)
+        QShortcut(QKeySequence(QKeySequence.StandardKey.Find), lst, activated=self._focus_log_search,
+                  context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(180)
+        self._search_timer.timeout.connect(self._filter_logs)
+        self.log_search.textChanged.connect(lambda _: self._search_timer.start())
+        self.log_search.returnPressed.connect(self._select_search_result)
+        self._catalog_result = None
         self._sig = None
         self._paths = []
         self._sendable = set()
@@ -667,8 +711,9 @@ class LogsPage(Page):
         """A narrow screen gets short button names, so the tools stay on one line."""
         super().set_shape(shape)
         narrow = shape == "narrow"
-        for b in (self.b_report, self.b_history, self.b_export, self.b_folder):
+        for b in (self.b_report, self.b_export, self.b_folder):
             b.setVisible(not narrow)
+        self.b_history.setText("History" if narrow else "Device history")
         self.b_more.setVisible(narrow)
         self.tools.setSpacing(6 if narrow else 8)
         self.b_delete.setText("Delete" if narrow else "Delete…")
@@ -690,7 +735,7 @@ class LogsPage(Page):
             # Release its header minimum for the supported 480px layout first.
             analyzer_width = min(analyzer_width, 480 - 32)
         self.analyzer.set_narrow(self.shape in ("narrow", "short"), width=analyzer_width)
-        full = [self.b_open, self.b_upload, self.b_report, self.b_history, self.b_export, self.b_delete, self.show_pick,
+        full = [self.b_open, self.b_upload, self.b_report, self.b_export, self.b_delete, self.show_pick,
                 self.b_import, self.b_folder]
         need = sum(w.sizeHint().width() for w in full) + 8 * (len(full) - 1) + 32 + 24
         # A short page must release the full row's minimum before a resize.
@@ -701,12 +746,14 @@ class LogsPage(Page):
         reduced_need = sum(w.sizeHint().width() for w in reduced) + 8 * (len(reduced) - 1) + 56
         compact = self.shape in ("narrow", "short") or reduced_need > self.width()
         self.show_pick.setVisible(roomy)
-        self.b_history.setVisible(roomy)
+        self.b_history.show()
         self.b_folder.setVisible(roomy)
         self.b_report.setVisible(not compact)
         self.b_export.setVisible(not compact)
         self.b_more.setVisible(not roomy)
-        hidden = ["Device history"]
+        self.intro.setVisible(not narrow and self.height() >= 560)
+        self.hint.setVisible(not narrow and self.height() >= 460)
+        hidden = []
         if compact:
             hidden.extend(("Drive report", "Export"))
         if narrow:
@@ -929,6 +976,9 @@ class LogsPage(Page):
         return super().eventFilter(watched, event)
 
     def _listed(self, files):
+        query = self.log_search.text().strip()
+        if query:
+            files = [f for f in files if matches_log_search(f, query)]
         show = self.show_pick.currentData()
         if show == "own":
             return [f for f in files if f.get("imported") is None]
@@ -944,6 +994,23 @@ class LogsPage(Page):
     def _show_changed(self, _index=None):
         self._sig = None
         self.refresh()
+
+    def _focus_log_search(self):
+        self.log_search.setFocus()
+        self.log_search.selectAll()
+
+    def _filter_logs(self):
+        self._search_timer.stop()
+        if self._catalog_result is not None and self.stack.currentIndex() == 0:
+            self._display(self._catalog_result)
+
+    def _select_search_result(self):
+        self._filter_logs()
+        if self._paths:
+            self.table.clearSelection()
+            self.table.setCurrentIndex(self.rows.index(0, 0))
+            self.table.selectRow(0)
+            self.table.setFocus()
 
     def _import_menu(self):
         if self._importing is not None:
@@ -1047,6 +1114,7 @@ class LogsPage(Page):
 
     def hideEvent(self, event):
         super().hideEvent(event)
+        self._search_timer.stop()
         self._drop_look()
         self._listing.discard = True
         self._idle.start(0 if tilecache.SHARED.pressure else tilecache.IDLE_MS)
@@ -1066,6 +1134,7 @@ class LogsPage(Page):
         self._sig = None
         self._file_cache = {}
         self._sendable.clear()
+        self._catalog_result = None
         self.bar._look = None
         self._selection_changed()
 
@@ -1111,12 +1180,19 @@ class LogsPage(Page):
         if self.stack.currentIndex() != 0:
             return
         files, self._file_cache, cells, self._sendable, self.indicator, pending = result
+        self._catalog_result = result
         recovery_files = bool(self.indicator.get("recovery_files"))
         self.recovery_notice.setVisible(recovery_files)
         self.b_recovery.setVisible(recovery_files)
         self._large_library = len(files) >= 256
         self.bar.show_state(*self._bar_state(self.indicator, pending))
+        total = len(files)
         files = self._listed(files)
+        filtered = bool(self.log_search.text().strip()) or self.show_pick.currentData() != "all"
+        self.log_count.setText("{:,} / {:,}".format(len(files), total) if filtered else "{:,} logs".format(total))
+        self.log_count.setToolTip("{:,} matching logs of {:,} saved logs".format(len(files), total))
+        self.table_hint.source = ("No logs match. Clear the search or choose All logs." if filtered else
+                                  "No logs yet. Import a backup or finish a recording to add it to this library.")
         sig = [(f["path"], f["size"], f["mtime"], f["active"], f.get("imported"),
                 f["name"] in self._sendable, cells[f["name"]]) for f in files]
         if sig == self._sig:

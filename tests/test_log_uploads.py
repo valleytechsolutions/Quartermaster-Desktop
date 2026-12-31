@@ -260,11 +260,12 @@ def test_logs_page_tools_fit(app, tmp_path, keyfile, size):
             assert b.fontMetrics().horizontalAdvance(b.text()) <= b.width()
         # More holds secondary tools on short/portrait screens, and on a wide one when the whole row is wider
         # than the page (Windows' wider fonts can tip 960 px over).
-        full = [page.b_open, page.b_upload, page.b_report, page.b_history, page.b_export, page.b_delete, page.show_pick,
+        full = [page.b_open, page.b_upload, page.b_report, page.b_export, page.b_delete, page.show_pick,
                 page.b_import, page.b_folder]
         need = sum(b.sizeHint().width() for b in full) + 8 * (len(full) - 1) + 56
         assert page.b_more.isVisible() == (page.shape in ("narrow", "short") or need > page.width())
         assert page.show_pick.isVisible() == (not page.b_more.isVisible())
+        assert page.b_history.isVisible() and page.log_search.isVisible()
     finally:
         w.close()
         ctl.close()

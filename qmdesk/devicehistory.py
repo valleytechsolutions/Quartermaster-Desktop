@@ -25,6 +25,7 @@ import zlib
 from . import devicetypes
 
 VERSION = 2
+SEARCH_VERSION = 1
 PAGE_LIMIT = 500
 MAP_LIMIT = 1000
 VISIT_LIMIT = 500
@@ -163,11 +164,29 @@ def address(value):
 
 def _search_terms(value):
     text = str(value or "").strip()[:256]
+    return _literal_like(_search_address(text) or text), _literal_like(text)
 
-    def literal_like(needle):
-        return "%%%s%%" % needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
-    return literal_like(address(text) or text), literal_like(text)
+def _literal_like(value):
+    return "%%%s%%" % value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _search_address(value):
+    """Normalize complete/partial address input without changing stored identity."""
+    compact = re.sub(r"[:.\-\s]", "", str(value or ""))
+    if 4 <= len(compact) <= 12 and re.fullmatch(r"[0-9a-fA-F]+", compact):
+        return ":".join(compact[i:i + 2] for i in range(0, len(compact), 2)).upper()
+    return ""
+
+
+def _name_search(value, alias):
+    # All words belong to one recorded alias. Never combine words from separate
+    # names, identities or protocols. SQL metacharacters remain literal input.
+    words = list(dict.fromkeys(str(value or "").strip()[:256].split()))
+    if len(words) > 16:
+        raise ValueError("Search supports at most 16 words")
+    return (" AND ".join("%s.name LIKE ? ESCAPE '\\'" % alias for _ in words) or "1",
+            [_literal_like(word) for word in words])
 
 
 def protocol(value):
@@ -426,7 +445,26 @@ CREATE TABLE IF NOT EXISTS devices(
 CREATE INDEX IF NOT EXISTS devices_latest ON devices(last DESC,kind,address);
 CREATE INDEX IF NOT EXISTS devices_type_latest ON devices(device_type,last DESC,kind,address);
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS search_aliases(
+ kind TEXT NOT NULL,address TEXT NOT NULL,name TEXT NOT NULL,observations INTEGER NOT NULL,
+ PRIMARY KEY(kind,address,name)) WITHOUT ROWID;
 """
+
+_SEARCH_TRIGGERS = (
+    """CREATE TRIGGER IF NOT EXISTS search_alias_insert AFTER INSERT ON observations
+    WHEN NEW.name!='' AND EXISTS(SELECT 1 FROM metadata WHERE key='search_version' AND value='1')
+    BEGIN
+      INSERT INTO search_aliases(kind,address,name,observations) VALUES(NEW.kind,NEW.address,NEW.name,1)
+      ON CONFLICT(kind,address,name) DO UPDATE SET observations=observations+1;
+    END""",
+    """CREATE TRIGGER IF NOT EXISTS search_alias_delete AFTER DELETE ON observations
+    WHEN OLD.name!='' AND EXISTS(SELECT 1 FROM metadata WHERE key='search_version' AND value='1')
+    BEGIN
+      DELETE FROM search_aliases WHERE kind=OLD.kind AND address=OLD.address AND name=OLD.name AND observations=1;
+      UPDATE search_aliases SET observations=observations-1
+        WHERE kind=OLD.kind AND address=OLD.address AND name=OLD.name;
+    END""",
+)
 
 
 def _stamp(path):
@@ -533,6 +571,8 @@ class DeviceHistory:
                 for statement in _SCHEMA.split(";"):
                     if statement.strip():
                         con.execute(statement)
+                for statement in _SEARCH_TRIGGERS:
+                    con.execute(statement)
                 con.execute("PRAGMA user_version=%d" % VERSION)
                 con.execute("COMMIT")
             con.set_progress_handler(lambda: int(_canceled(cancel)), 1000)
@@ -610,6 +650,7 @@ class DeviceHistory:
                 result["files"] = len(found)
                 con.execute("BEGIN IMMEDIATE")
                 try:
+                    self._prepare_search(con, cancel, progress)
                     changed = False
                     for index, name in enumerate(found):
                         _check(cancel)
@@ -759,6 +800,30 @@ class DeviceHistory:
         """, (VISIT_GAP,))
 
     @staticmethod
+    def _search_ready(con):
+        row = con.execute("SELECT value FROM metadata WHERE key='search_version'").fetchone() if con else None
+        return row is not None and row[0] == str(SEARCH_VERSION)
+
+    @staticmethod
+    def _prepare_search(con, cancel=None, progress=None):
+        """Build a bounded derived lookup inside the existing refresh transaction.
+
+        SQLite groups existing evidence on disk; no source is reopened and no
+        Python list grows with archive size. Triggers maintain counts only after
+        this preparation commits. Cancellation preserves the prior index/cache.
+        """
+        if DeviceHistory._search_ready(con):
+            return
+        if progress:
+            progress({"done": 0, "total": 0, "path": "", "phase": "preparing_search", "rows": 0})
+        _check(cancel)
+        con.execute("DELETE FROM search_aliases")
+        con.execute("INSERT INTO search_aliases SELECT kind,address,name,COUNT(*) FROM observations "
+                    "WHERE name!='' GROUP BY kind,address,name")
+        _check(cancel)
+        con.execute("INSERT OR REPLACE INTO metadata VALUES('search_version',?)", (str(SEARCH_VERSION),))
+
+    @staticmethod
     def _types_ready(con):
         row = con.execute("SELECT value FROM metadata WHERE key='device_type_version'").fetchone() if con else None
         return row is not None and row[0] == str(devicetypes.VERSION)
@@ -804,13 +869,14 @@ class DeviceHistory:
         with self._connection(cancel=cancel) as con:
             if con is None:
                 return {"observations": 0, "devices": 0, "sources": 0, "missing": 0, "errors": 0, "last_sync": None,
-                        "classification_status": "pending"}
+                        "classification_status": "pending", "search_status": "pending"}
             result = self._totals(con)
             result.update(dict(con.execute("SELECT COUNT(*) AS sources,COALESCE(SUM(present=0),0) AS missing,"
                                            "COALESCE(SUM(status='error'),0) AS errors FROM sources").fetchone()))
             saved = con.execute("SELECT value FROM metadata WHERE key='last_sync'").fetchone()
             result["last_sync"] = float(saved[0]) if saved else None
             result["classification_status"] = "ready" if self._types_ready(con) else "pending"
+            result["search_status"] = "ready" if self._search_ready(con) else "pending"
             return result
 
     def sources(self, cancel=None):
@@ -881,8 +947,9 @@ class DeviceHistory:
             values.append(canonical)
         text = str(data.get("text", data.get("search", "")) or "").strip()[:256]
         if text:
-            parts.append("(%s.address LIKE ? ESCAPE '\\' OR %s.name LIKE ? ESCAPE '\\')" % (alias, alias))
-            values.extend(_search_terms(text))
+            names, words = _name_search(text, alias)
+            parts.append("(%s.address LIKE ? ESCAPE '\\' OR (%s))" % (alias, names))
+            values.extend((_search_terms(text)[0], *words))
         for key, expression in (("start", "COALESCE(%s.end_epoch,%s.epoch)>=?" % (alias, alias)),
                                 ("end", "COALESCE(%s.epoch,%s.end_epoch)<=?" % (alias, alias))):
             if data.get(key) is not None:
@@ -933,6 +1000,8 @@ class DeviceHistory:
         with self._connection(cancel=cancel) as con:
             ready = self._types_ready(con)
             result["classification_status"] = "ready" if ready else "pending"
+            search_ready = self._search_ready(con)
+            result["search_status"] = "ready" if search_ready else "pending"
             if types and not ready:
                 result["error"] = "Type hints are not ready. Update the local index to prepare them."
                 return result
@@ -960,26 +1029,36 @@ class DeviceHistory:
                 clause, values = cached, cached_values
             elif set(data) <= {"text", "search"}:
                 text = data.get("text", data.get("search", ""))
-                address_term, name_term = _search_terms(text)
-                canonical = address(str(text or "").strip()[:256])
+                address_term = _search_terms(text)[0]
+                canonical = address(_search_address(str(text or "").strip()[:256]))
                 address_match = "d.address=?" if canonical else "d.address LIKE ? ESCAPE '\\'"
-                # _rebuild caches the latest NONEMPTY historical name. An empty
-                # cached name therefore proves this identity has no name alias,
-                # avoiding observation probes for the many unnamed BLE signals.
-                # Current-name matches also need no historical lookup. UNION and
-                # the shared CTE deduplicate matches and serve count/page once,
-                # including an empty page past the last result.
-                query = ("WITH matched AS (SELECT d.kind,d.address FROM devices d WHERE " + cached +
-                         " AND " + address_match + " UNION SELECT d.kind,d.address FROM devices d WHERE " +
-                         cached + " AND d.name!='' AND (d.name LIKE ? ESCAPE '\\' OR EXISTS("
-                         "SELECT 1 FROM observations o WHERE o.kind=d.kind AND o.address=d.address "
-                         "AND o.name LIKE ? ESCAPE '\\'))), page AS (SELECT d.* FROM matched m "
-                         "JOIN devices d ON d.kind=m.kind AND d.address=m.address "
-                         "ORDER BY d.last DESC,d.kind,d.address LIMIT ? OFFSET ?) "
-                         "SELECT counted.total AS _match_total,page.* FROM (SELECT COUNT(*) AS total FROM matched) counted "
-                         "LEFT JOIN page ON 1 ORDER BY page.last DESC,page.kind,page.address")
-                rows = con.execute(query, (*cached_values, canonical or address_term,
-                                           *cached_values, name_term, name_term, limit, offset))
+                # Enumerating protocol keys makes an exact address a primary-key
+                # lookup. Original text still matches address-looking names.
+                possible_address = bool(re.fullmatch(r"[0-9a-fA-F:.\-\s]+", str(text or "").strip()))
+                matched = ("SELECT d.kind,d.address FROM devices d WHERE d.kind IN ('WIFI','BLE','BT') AND " +
+                           address_match + " UNION ") if possible_address else ""
+                args = [canonical or address_term] if possible_address else []
+                if search_ready:
+                    names, words = _name_search(text, "a")
+                    matched += "SELECT DISTINCT a.kind,a.address FROM search_aliases a WHERE " + names
+                    args.extend(words)
+                else:
+                    # Keep old indexes correct while the existing sync worker
+                    # prepares their cache; queries never perform hidden writes.
+                    names, words = _name_search(text, "d")
+                    aliases, old_words = _name_search(text, "o")
+                    matched += ("SELECT d.kind,d.address FROM devices d WHERE d.name!='' AND ((" + names +
+                                ") OR EXISTS(SELECT 1 FROM observations o WHERE o.kind=d.kind "
+                                "AND o.address=d.address AND " + aliases + "))")
+                    args.extend((*words, *old_words))
+                query = ("WITH matched AS (" + matched + "), eligible AS (SELECT d.* FROM matched m "
+                         "JOIN devices d ON d.kind=m.kind AND d.address=m.address WHERE " + cached +
+                         "), page AS (SELECT * FROM eligible ORDER BY CASE WHEN address=? THEN 0 ELSE 1 END,"
+                         "last DESC,kind,address LIMIT ? OFFSET ?) "
+                         "SELECT counted.total AS _match_total,page.* FROM (SELECT COUNT(*) AS total FROM eligible) counted "
+                         "LEFT JOIN page ON 1 ORDER BY CASE WHEN page.address=? THEN 0 ELSE 1 END,"
+                         "page.last DESC,page.kind,page.address")
+                rows = con.execute(query, (*args, *cached_values, canonical, limit, offset, canonical))
                 for saved in rows:
                     row = dict(saved)
                     result["total"] = row.pop("_match_total")
@@ -991,8 +1070,12 @@ class DeviceHistory:
                 values = [*cached_values, *values]
             query = " FROM " + tables + " WHERE " + clause
             result["total"] = con.execute("SELECT COUNT(*)" + query, values).fetchone()[0]
+            canonical = address(_search_address(data.get("text", data.get("search", ""))))
+            order = "CASE WHEN d.address=? THEN 0 ELSE 1 END," if canonical else ""
+            ranked = [canonical] if canonical else []
             result["rows"] = [devicetypes.decorate(row, ready) for row in con.execute("SELECT d.*" + query +
-                              " ORDER BY d.last DESC,d.kind,d.address LIMIT ? OFFSET ?", (*values, limit, offset))]
+                              " ORDER BY " + order + "d.last DESC,d.kind,d.address LIMIT ? OFFSET ?",
+                              (*values, *ranked, limit, offset))]
             return result
 
     def trail(self, source, limit=1000, cancel=None):
@@ -1084,10 +1167,13 @@ class DeviceHistory:
             joined = " FROM context c JOIN devices d ON d.kind=c.kind AND d.address=c.address WHERE " + typed
             result["total"] = con.execute("WITH context AS (" + context + ") SELECT COUNT(*)" + joined,
                                           (*values, *types)).fetchone()[0]
+            canonical = address(_search_address(text))
+            order = "CASE WHEN d.address=? THEN 0 ELSE 1 END," if canonical else ""
+            ranked = [canonical] if canonical else []
             rows = con.execute("WITH context AS (" + context + ") SELECT d.*,c.context_records,c.context_observations,"
                                "c.context_summary_samples,c.context_first,c.context_last" + joined + " "
-                               "ORDER BY CASE d.kind WHEN 'BLE' THEN 0 WHEN 'BT' THEN 1 ELSE 2 END,"
-                               "c.context_last DESC,d.address LIMIT ? OFFSET ?", (*values, *types, limit, offset))
+                               "ORDER BY " + order + "CASE d.kind WHEN 'BLE' THEN 0 WHEN 'BT' THEN 1 ELSE 2 END,"
+                               "c.context_last DESC,d.address LIMIT ? OFFSET ?", (*values, *types, *ranked, limit, offset))
             result["rows"] = [devicetypes.decorate(row, ready) for row in rows]
             for row in result["rows"]:
                 _check(cancel)

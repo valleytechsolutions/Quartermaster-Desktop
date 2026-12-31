@@ -402,6 +402,7 @@ def test_everything_is_recorded_and_played_again(tmp_path):
         assert live.want_center == 100_800_000 and live.vfo == 101_312_000           # it holds no more than it holds
     finally:
         live.stop()
+    assert again.file.getfp() is None and again.read() == b"" and not again.error    # let go of, so it can be deleted
     with pytest.raises(ValueError, match="sound file"):
         receiver.Recording(sound)
     (tmp_path / "x.wav").write_bytes(b"nothing")
@@ -439,7 +440,8 @@ def test_each_signal_can_have_a_file_of_its_own(tmp_path):
     assert live.status()["recorded"] == 3 and live.recording.name.startswith("listen_")
     assert live.stop_recording() == tmp_path and live.recording is None and live.made == 3
     files = {recordings.in_name(p.name)[0]: recordings.look(p)["seconds"] for p in tmp_path.glob("*.wav")}
-    assert files == pytest.approx({C: 2.0, C + 50_000: 0.8, C + 75_000: 0.8})
+    # The hiss before the squelch shuts is left out, unless the signal was still there at the end.
+    assert files == pytest.approx({C: 1.8, C + 50_000: 0.8, C + 75_000: 0.8})
     assert [hz for _name, hz, _mode in begun] == [C, C + 25_000, C + 50_000, C + 75_000]
     live.record(tmp_path)
     assert live.stop_recording() is None

@@ -68,7 +68,7 @@ the controls has more:
 - **Record sound** keeps what you hear as a WAV file. **Leave out the silence** records only while the squelch is open,
   which suits a scan.
 - **A file for each signal** starts a new recording each time the squelch opens and names it after its frequency. With a
-  scan, every call it stops on is kept by itself. A signal ends after 1.5 seconds of silence, and clicks under half a second
+  scan, every call it stops on is kept by itself. A signal ends after 1.5 seconds of silence, the hiss at its end is left out, and clicks under half a second
   are not kept. It counts from the next time you press Record.
 - **Record everything (IQ)** keeps all the stick sees. Play it here later and tune around in it as if it were live, or
   open it in SDR++ and other programs. It is large, about 580 MB a minute at 2.4 MHz. It stops by itself before the file reaches

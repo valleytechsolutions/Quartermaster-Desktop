@@ -49,6 +49,7 @@ PIPE_STOPPED = "The receiver stopped sending"
 SET_FREQ, SET_RATE, SET_GAIN_MODE, SET_GAIN, SET_PPM, SET_AGC, SET_DIRECT, SET_BIAS = 1, 2, 3, 4, 5, 8, 9, 14
 
 GAP = 1.5                   # seconds of silence that end a signal, when each goes to a file of its own
+HISS, HISS_SCAN = 0.2, 0.36     # seconds the squelch stays open after a signal is gone, left out at its end
 SHORTEST = 0.4              # seconds of sound under which it was a click and is not kept
 
 
@@ -304,6 +305,7 @@ class Recording:
         self.words = self.path.name
         self.error = ""
         self.closed = False
+        self._reading = threading.Lock()
         try:
             self.file = wave.open(str(self.path), "rb")
         except (OSError, EOFError, wave.Error) as exc:
@@ -343,10 +345,13 @@ class Recording:
         self.due = max(self.due or now, now - 0.2) + 1.0 / dsp.BLOCKS
         time.sleep(max(0.0, self.due - now))
         try:
-            raw = self.file.readframes(count)
-            if len(raw) < count * self.sample_bytes:
-                self.file.rewind()
+            with self._reading:
+                if self.closed:
+                    return b""
                 raw = self.file.readframes(count)
+                if len(raw) < count * self.sample_bytes:
+                    self.file.rewind()
+                    raw = self.file.readframes(count)
         except (OSError, ValueError, EOFError, wave.Error, AttributeError):
             self.error = "" if self.closed else "The recording could not be read"
             return b""
@@ -365,6 +370,8 @@ class Recording:
 
     def close(self):
         self.closed = True
+        with self._reading:
+            self.file.close()               # Windows deletes no file that is open
 
 
 def frequency_in(name):
@@ -672,6 +679,7 @@ class Receiver:
         self.made = 0                           # files kept since recording was pressed
         self.began = None                       # called with (path, Hz, mode) as a sound file begins
         self._into, self._shut_for, self._wav_hz = None, 0, 0
+        self._held_back = deque()               # the newest sound of a signal, which may turn out to be its hiss
         self.started = time.monotonic()
         self._orders = {}
         self._demod = None
@@ -944,8 +952,14 @@ class Receiver:
                 self._each_signal(heard is not None)
             if self._wav is not None and (heard is not None or not self.only_open and self._into is None):
                 both = np.stack((left, right), axis=1) if self._wav.getnchannels() == 2 else left
+                sound = (np.clip(both, -1.0, 1.0) * 32767).astype("<i2").tobytes()
                 try:
-                    self._wav.writeframes((np.clip(both, -1.0, 1.0) * 32767).astype("<i2").tobytes())
+                    if self._into is None:
+                        self._wav.writeframes(sound)
+                    else:
+                        self._held_back.append(sound)
+                        while len(self._held_back) > (HISS_SCAN if self.scanner is not None else HISS) * dsp.BLOCKS:
+                            self._wav.writeframes(self._held_back.popleft())
                 except (OSError, ValueError, struct.error, wave.Error):
                     self._close_wav()
         if self._speaker is not None:
@@ -1024,6 +1038,12 @@ class Receiver:
                 self.record_note = "Recording stopped: %s" % (exc.strerror or exc)
 
     def _end_signal(self):
+        if self._shut_for == 0:                 # cut off while it could be heard: there is no hiss to leave out
+            try:
+                self._wav.writeframes(b"".join(self._held_back))
+            except (OSError, ValueError, struct.error, wave.Error):
+                pass
+        self._held_back.clear()
         path, short = self.recording, self._wav.getnframes() < SHORTEST * dsp.AUDIO_RATE
         self._close_wav()
         self.recording = self._into

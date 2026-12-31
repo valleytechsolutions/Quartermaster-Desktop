@@ -112,6 +112,23 @@ def test_what_is_written_down_is_kept_and_goes_with_the_file(tmp_path):
     assert (tmp_path / "recordings.broken.json").read_text() == "{oops"
 
 
+def test_deleting_waits_for_a_file_that_is_open_a_moment_longer(tmp_path, monkeypatch):
+    path, real, tries = sound(tmp_path / "a.wav"), type(tmp_path).unlink, []
+
+    def unlink(self, missing_ok=False):
+        tries.append(self)
+        if len(tries) < 4:
+            raise PermissionError(13, "in use")
+        real(self, missing_ok=missing_ok)
+    monkeypatch.setattr(type(tmp_path), "unlink", unlink)
+    recordings.Library(tmp_path).delete("a.wav")
+    assert len(tries) == 4 and not path.exists()
+    sound(path)
+    monkeypatch.setattr(type(tmp_path), "unlink", lambda self, missing_ok=False: tries.clear() or unlink(self))
+    with pytest.raises(PermissionError):
+        recordings.Library(tmp_path).delete("a.wav")
+
+
 def test_a_name_cannot_reach_outside_the_folder(tmp_path):
     outside = sound(tmp_path / "keep.wav")
     recordings.Library(tmp_path / "listen").delete("../keep.wav")
@@ -136,6 +153,12 @@ def test_what_a_frequency_is_called():
     assert recordings.called(162_551_000, "fm", marks) == "Weather 1"
     assert recordings.called(101_130_000, "wbfm", marks) == "Big FM" and recordings.called(101_130_000, "fm", marks) == "FM radio"
     assert recordings.called(0) == recordings.called(5_000_000) == ""
+
+
+def test_a_picture_nobody_waits_for_is_given_up(tmp_path):
+    path = sound(tmp_path / "a.wav")
+    assert recordings.loudness(path, stopped=lambda: True) is None
+    assert recordings.waterfall(iq(tmp_path / "b.wav"), stopped=lambda: True) is None
 
 
 def test_pictures(tmp_path):

@@ -236,7 +236,7 @@ class HardwarePage(Page):
                     band_cell = cell(bands_text(a["bands"]), theme.BAND_COLORS.get(a["bands"][-1]) if a["bands"] else None)
                 self.wifi.setItem(i, 2, band_cell)
                 self.wifi.setItem(i, 3, cell(a.get("chipset") or a.get("driver", "")))
-                usb = a.get("usb_id") or ("—" if a.get("windows") else "built-in")
+                usb = a.get("usb_id") or "built-in"
                 self.wifi.setItem(i, 4, cell(usb, mono=True))
                 self.wifi.setItem(i, 5, cell(deep, theme.GREEN if deep == "Yes" else None))
                 self.wifi.setItem(i, 6, cell(state, color))

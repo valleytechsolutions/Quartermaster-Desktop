@@ -40,6 +40,9 @@ it. When an adapter has been plugged in for a few seconds and still has not star
 attention**, says why, and gives the command that fixes it, with a **Copy** button. For example, an RTL8812AU (ALFA
 AWUS036ACH) without its firmware gets `sudo apt install firmware-realtek` (`sudo dnf install realtek-firmware` on Fedora).
 
+On Windows, the page names a known USB Wi-Fi adapter that Windows has no driver for. Install the maker's Windows driver
+and plug the adapter in again. Windows cannot scan with it, in any app, until then.
+
 ## Quartermaster Nodes
 
 ![Nodes](screenshots/nodes.png)

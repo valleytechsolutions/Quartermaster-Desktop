@@ -509,6 +509,7 @@ DISC_PRODUCT = re.compile(r"802\.11|wlan|wi-?fi|wireless|driver|\bdisk\b", re.I)
 
 # Why a Wi-Fi adapter on USB has no network interface.
 SETUP, NO_DRIVER, TOO_NEW, FIRMWARE, POWER, STALLED = "setup", "no driver", "too new", "firmware", "power", "stalled"
+WINDOWS_DRIVER = "windows driver"
 
 # Kernel log lines that mean the adapter or the port did not get enough power.
 POWER_LOG = re.compile(r"failed:-(110|71|108)\b|failed with -110|fail, status: -71|write port txch \d+ failed|"
@@ -531,6 +532,9 @@ def stalled_usb_adapters(sys_usb=Path("/sys/bus/usb/devices")):
     powered and recognised, yet Linux never created wlanN for it. An adapter still showing
     its driver disc is one too."""
     stalled = []
+    if os.name == "nt" and sys_usb == Path("/sys/bus/usb/devices"):
+        from .winwifi import without_interface
+        return without_interface(wifi_adapters())
     try:
         nodes = sorted(Path(sys_usb).iterdir())
     except OSError:
@@ -678,6 +682,8 @@ def explain(item, modules=Path("/lib/modules"), firmware=Path("/lib/firmware"), 
     """Why a stalled adapter has no interface: the item with "why" set, and "needs" or "package" when they help.
     "package" is only set when that package is not installed yet."""
     item = dict(item, needs="", package="")
+    if item.get("why"):
+        return item     # Windows says why itself
     chip = CHIPS.get(item.get("chip", ""))
     if item.get("disc"):
         return dict(item, why=SETUP)
@@ -703,6 +709,9 @@ def stall_words(item):
     why = item.get("why", STALLED)
     if why == SETUP:
         return "Wi-Fi adapter in setup mode", "It shows as a driver disc. Replug it."
+    if why == WINDOWS_DRIVER:
+        return item["label"], "Windows has no driver for it, so it cannot scan. Install the maker's Windows driver, " \
+            "then replug it."
     if why == NO_DRIVER and item.get("needs"):
         return item["label"], "No driver for it here. It needs Linux %s." % item["needs"]
     if why == NO_DRIVER:

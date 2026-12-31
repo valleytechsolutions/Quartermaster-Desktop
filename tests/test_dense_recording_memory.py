@@ -136,3 +136,22 @@ def test_idle_extrema_query_uses_fresh_index_without_walking_full_history():
             raise AssertionError("Idle upkeep walked the full device history")
     tracker.devices = NoHistoryWalk(tracker.devices)
     assert tracker.pending_extremes(idle_before=NOW + 600) == []
+
+def test_no_single_sweep_saves_a_large_share_of_the_records(make_drive, monkeypatch):
+    drive = make_drive()
+    monkeypatch.setattr(engine, "MAX_TRACKED", 200)
+    retired, real = [], drive._set_aside
+
+    def set_aside(devices):
+        retired[-1] += len(devices)
+        return real(devices)
+
+    monkeypatch.setattr(drive, "_set_aside", set_aside)
+    every = networks(1000)
+    for start in range(0, 1000, 10):
+        retired.append(0)
+        drive._wifi_sink(every[start:start + 10], ADAPTERS[0])
+        assert len(drive.tracker.devices) <= 200
+    assert max(retired) <= engine.MEMORY_BATCH + 10 and sum(retired) >= 800
+    drive.stop()
+    assert len(summary_of(drive.log_path)) == 1000 and not drive.failed

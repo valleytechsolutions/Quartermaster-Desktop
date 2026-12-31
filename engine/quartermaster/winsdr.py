@@ -78,7 +78,7 @@ def _native():
                 if node_id(parent_node, buf, len(buf), 0) == 0:
                     parent_id = buf.value
             found.append({"instance": instance, "parent": parent_id,
-                          "label": value(12) or value(0), "driver": value(4),
+                          "label": value(12) or value(0), "driver": value(4), "kind": value(7),
                           "location": value(13), "problem": code})
     finally:
         close(handle)
@@ -109,17 +109,22 @@ def normalize(rows):
     return sorted(found, key=lambda row: row["port"])
 
 
-def usb_devices(*, refresh=False):
+def usb_rows(*, refresh=False):
+    """Every USB device and interface present, as Windows lists them."""
     global _cached, _at
     with _lock:
         now = time.monotonic()
         if refresh or not _at or now - _at >= 2.0:
             try:
-                _cached = tuple(normalize(_native()))
+                _cached = tuple(_native())
             except OSError:
                 _cached = ()
             _at = now
         return [dict(row) for row in _cached]
+
+
+def usb_devices(*, refresh=False):
+    return normalize(usb_rows(refresh=refresh))
 
 
 def problem_words(row):

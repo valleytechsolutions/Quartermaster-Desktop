@@ -223,21 +223,22 @@ class MainWindow(QMainWindow):
         self.b_window.clicked.connect(self.toggle_full_screen)
         sl.addWidget(self.b_window)
         # Update: gold once GitHub has a newer release; pressing it installs that release and reopens the app.
-        update_label = "Releases" if WINDOWS else "Update"
-        self.b_update = QWidgetButton("↻   " + update_label)
-        self._side_labels[self.b_update] = ("↻", update_label)
+        self.b_update = QWidgetButton("↻   Update")
+        self._side_labels[self.b_update] = ("↻", "Update")
         self.b_update.setCheckable(False)
         self.b_update.setObjectName("update")
-        self.b_update.setToolTip("Open Quartermaster Desktop releases" if WINDOWS else
-                                 "Check for a new version of Quartermaster Desktop and install it")
+        self.b_update.setToolTip("Check for a new version of Quartermaster Desktop and install it")
         self.b_update.clicked.connect(self.update_app)
         sl.addWidget(self.b_update)
         from .updater import Checker
+        from .winupdate import Installer
+        self.installer = Installer()        # Windows: the app installs the new version itself
         self.updates = Checker(on_found=lambda version: self.later(lambda: self._update_found(version)))
-        if not WINDOWS and not getattr(ctl, "demo", False):
+        if not getattr(ctl, "demo", False):
             self.updates.start()
         self._closing_for_update = False
-        self.reopen_args = None       # set when the app closes to open again, in a new theme
+        self.reopen_args = None       # set when the app closes to open again, in a new theme or a new version
+        self.reopen_exe = None        # the new version's program, after an update on Windows
         self.b_quit = QWidgetButton("✕   Quit")
         self._side_labels[self.b_quit] = ("✕", "Quit")
         self.b_quit.setCheckable(False)
@@ -1064,6 +1065,8 @@ class MainWindow(QMainWindow):
 
     # Updates
     def _update_found(self, version):
+        if self.installer.running or self.reopen_exe is not None:
+            return                      # the button is showing how far the update is
         self._side_text(self.b_update, name="Update to %s" % version)
         self.b_update.setProperty("available", True)
         self.b_update.style().unpolish(self.b_update)
@@ -1075,8 +1078,8 @@ class MainWindow(QMainWindow):
 
     def update_app(self):
         from . import updater
-        if WINDOWS:
-            QDesktopServices.openUrl(QUrl(updater.RELEASES))
+        if self.installer.running or self.reopen_exe is not None:
+            self.toast("The update is on its way. The app closes and opens again by itself when it is ready.")
             return
         if self.updates.state == updater.AVAILABLE:
             self._offer_update(self.updates.version)
@@ -1101,18 +1104,28 @@ class MainWindow(QMainWindow):
             self.toast("Could not check for updates just now. Try again in a minute.", theme.AMBER)
 
     def _offer_update(self, version):
-        from . import __version__, updater
+        from . import __version__, updater, winupdate
+        if WINDOWS and not winupdate.supported():
+            # Run from its source: there is no package to replace.
+            QDesktopServices.openUrl(QUrl(updater.RELEASES))
+            return
         scanning = self.ctl.wardriving or self.ctl.recon_running
         text = ("Quartermaster Desktop %s is out (you have %s).\n\n"
-                "The app closes, a terminal window installs the update (it may ask for your password), "
-                "and the app opens again by itself." % (version, __version__))
-        if scanning:
+                "%s" % (version, __version__,
+                        "It downloads while you keep using the app. When it is ready, the app closes and opens again "
+                        "by itself. A scan running then stops, and its log is saved first." if WINDOWS else
+                        "The app closes, a terminal window installs the update (it may ask for your password), "
+                        "and the app opens again by itself."))
+        if scanning and not WINDOWS:
             text += "\n\nThe running scan stops and its log is saved first."
         box = QMessageBox(QMessageBox.Icon.Question, "Update Quartermaster Desktop?", text,
                           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, self)
         box.button(QMessageBox.StandardButton.Yes).setText("Update now")
         from . import popups
         if popups.answer(box) != QMessageBox.StandardButton.Yes:
+            return
+        if WINDOWS:
+            self._install_here(version)
             return
         if not updater.start_update(version):
             from PySide6.QtWidgets import QApplication
@@ -1124,6 +1137,47 @@ class MainWindow(QMainWindow):
             return
         self._closing_for_update = True
         self.close()
+
+    def _install_here(self, version):
+        """Windows: download and install the new version while the app runs, then reopen in it."""
+        shown = [None]
+
+        def progress(step, part):           # from the installer's thread, many times a second
+            words = {"download": "Getting %d%%" % (part * 100), "install": "Installing…"}.get(step, "Checking…")
+            if words != shown[0]:
+                shown[0] = words
+                self.later(lambda: self._side_text(self.b_update, name=words))
+
+        def done(exe, moved, error):
+            self.later(lambda: self._installed(version, exe, moved, error))
+
+        if self.installer.start(version, progress, done):
+            self.toast("Downloading Quartermaster Desktop %s. You can keep using the app." % version, seconds=6)
+
+    def _installed(self, version, exe, moved, error):
+        from . import popups
+        if error:
+            self._side_text(self.b_update, name="Update to %s" % version)
+            popups.tell(self, "The update did not finish", error + "\n\nNothing has changed: this version keeps "
+                        "working.")
+            return
+        self.reopen_exe = exe
+        self._side_text(self.b_update, name="Reopening…")
+        if not moved:
+            popups.tell(self, "Quartermaster Desktop %s is installed" % version,
+                        "A shortcut could not be changed and still opens the old version. The new one is here:"
+                        "\n\n%s" % exe)
+        self._reopen_updated()
+
+    def _reopen_updated(self):
+        """Reopen in the new version, once no card is waiting for an answer."""
+        from . import popups
+        if self._closed:
+            return
+        if popups._modal:
+            QTimer.singleShot(1000, self, self._reopen_updated)
+            return
+        self.reopen()
 
     def reopen(self):
         """Close properly (a running scan stops and saves its log) and open again on this page at this size: how a
@@ -1163,6 +1217,7 @@ class MainWindow(QMainWindow):
         self.rotation.stop()
         self.touch.stop()
         self.updates.stop()
+        self.installer.stop()
         self.awake.stop(int(self.winId()))
         self.ctl.close()
         event.accept()
@@ -1212,7 +1267,10 @@ class NavButton(QPushButton):
         says how it went in a message of its own."""
         if name == "Device History":
             return "History"
-        return "Update" if name.startswith("Update to ") or name == "Checking…" else name
+        if name.startswith("Getting "):
+            return name.split()[1]              # how much of the update has arrived, as "43%"
+        return "Update" if name.startswith("Update to ") or name in (
+            "Checking…", "Installing…", "Reopening…") else name
 
     @staticmethod
     def room_for(mode, name):

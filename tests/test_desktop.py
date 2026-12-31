@@ -91,7 +91,7 @@ def test_settings_follow_the_engine_list_and_lock_while_driving(app, tmp_path):
     every = {key for _, entries in config.SECTIONS for key, _, _, _ in entries}
     hidden = {"lora", "gps_power"}
     if WINDOWS:
-        hidden.update({"wifi_adapters", "check_updates", "power_guard"})
+        hidden.update({"wifi_adapters", "power_guard"})
         hidden.update(key for name, entries in config.SECTIONS if name == "DEEP SCAN" for key, _, _, _ in entries)
     assert shown == every - hidden
     assert page.combos["adaptive_wardriving"].isEnabled() is not WINDOWS
@@ -814,19 +814,15 @@ def test_update_installs_main_and_checks_the_version_it_got(tmp_path):
 
 
 def test_update_button_sits_above_quit(app, tmp_path):
-    from qmdesk import WINDOWS
     from qmdesk.window import MainWindow
     ctl = Controller(cfg=config.load(os.devnull), root=tmp_path, demo=True)
     w = MainWindow(ctl, splash=False)
     try:
         side = w.b_quit.parentWidget().layout()
         assert side.indexOf(w.b_update) == side.indexOf(w.b_quit) - 1
-        if WINDOWS:
-            assert w.b_update.text().endswith("Releases")
-        else:
-            assert w.b_update.text().endswith("Update")
-            w._update_found("9.9.9")
-            assert w.b_update.text().endswith("Update to 9.9.9") and w.b_update.property("available")
+        assert w.b_update.text().endswith("Update")
+        w._update_found("9.9.9")
+        assert w.b_update.text().endswith("Update to 9.9.9") and w.b_update.property("available")
     finally:
         w.updates.stop()
         ctl.close()

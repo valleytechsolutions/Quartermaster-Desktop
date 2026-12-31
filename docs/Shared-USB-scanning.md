@@ -41,7 +41,9 @@ There are several limits to the no-overlap guarantee.
   use the coordinated managed path. Monitor choices are never silently changed on startup.
 - Windows' native WLAN scan API does not expose a frequency-list parameter. Desktop
   therefore continues to use independent Windows scans and does not claim disjoint
-  channel ownership there. See [Microsoft's WlanScan documentation](https://learn.microsoft.com/en-us/windows/win32/api/wlanapi/nf-wlanapi-wlanscan).
+  channel ownership there. It uses every adapter and spreads the starts of their sweeps,
+  so that they do not sweep in step. Which channels each one visits, and when, stays with
+  Windows and the driver. See [Microsoft's WlanScan documentation](https://learn.microsoft.com/en-us/windows/win32/api/wlanapi/nf-wlanapi-wlanscan).
 - Existing generic ESP32 nodes scan independently in this Desktop integration.
 - Scheduling receipts establish what the scanner completed. They do not establish
   real-world RF reception or guarantee that every nearby network was heard.

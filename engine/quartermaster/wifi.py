@@ -403,11 +403,17 @@ class WifiFleet:
         self.stopped = threading.Event()
         self.lock = threading.Lock()
         self.running = {}      # interface -> (scanner, stop event, thread)
+        self.turns = None      # Windows only: spreads the starts of sweeps whose channels cannot be chosen
 
     @property
     def scanners(self):
         with self.lock:
             return [entry[0] for entry in self.running.values()]
+
+    @property
+    def interfaces(self):
+        with self.lock:
+            return tuple(self.running)
 
     def start(self):
         self.refresh(self.adapters)
@@ -422,8 +428,9 @@ class WifiFleet:
                     continue
                 scanner_class = self.scanner_class
                 if scanner_class is AdapterScanner and adapter.get("windows"):
-                    from .winwifi import WindowsScanner
+                    from .winwifi import Turns, WindowsScanner
                     scanner_class = WindowsScanner
+                    self.turns = self.turns or Turns(self.clock)
                 scanner, gone = scanner_class(adapter), threading.Event()
                 if isinstance(scanner, AdapterScanner):
                     scanner.adaptive = self.adaptive
@@ -456,6 +463,10 @@ class WifiFleet:
             return
         while not self.stopped.is_set() and not gone.is_set():
             try:
+                if self.turns is not None:
+                    wait = self.turns.wait(scanner.interface, self.interfaces, scanner.last_sweep_seconds)
+                    if wait and gone.wait(wait):
+                        return
                 networks = scanner.scan()
                 failures = 0
                 scanner.last_error = ""

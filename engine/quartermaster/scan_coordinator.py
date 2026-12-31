@@ -118,7 +118,9 @@ def status(fleet, cfg):
     if query is not None:
         return query()
     if os.name == "nt":
-        return {"state": "independent", "reason": "Windows controls Wi-Fi channel selection"}
+        count = len(getattr(fleet, "interfaces", ()))
+        return {"state": "independent", "reason": "Windows picks the channels" + (
+            "; %d adapters start their sweeps at different times" % count if count > 1 else "")}
     if any(cfg.get(k) for k in ("deep_scan", "direct_scan")):
         return {"state": "incompatible", "reason": "Channel sharing needs Deep scan and Direct scans off"}
     return {"state": "independent", "reason": "This scan backend manages its own channels"}

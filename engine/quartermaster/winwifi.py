@@ -2,12 +2,19 @@
 
 from contextlib import contextmanager
 import ctypes as c
+import re
+import subprocess
 import threading
 import time
 import uuid
 
 from .wifi import ScanUnavailable, band_of, capabilities, channel_of, security_label
 
+
+NETWORK_KEY = r"SYSTEM\CurrentControlSet\Control\Network\{4D36E972-E325-11CE-BFC1-08002BE10318}\{%s}\Connection"
+BAND_LINE = re.compile(r"^\s*(2\.4|5|6) GHz \[", re.M)
+USB_ID = re.compile(r"^USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})", re.I)
+_bands = {}     # (interface, device) -> bands its driver supports; these stay the same while it is plugged in
 
 DWORD = c.c_uint32
 PTR = c.c_void_p
@@ -30,6 +37,107 @@ class Bss(c.Structure):
 
 class Notification(c.Structure):
     _fields_ = [("source", DWORD), ("code", DWORD), ("guid", GUID), ("data_size", DWORD), ("data", PTR)]
+
+
+def connection(ident):
+    """(connection name, device instance) Windows keeps for a network interface, or two empty strings."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, NETWORK_KEY % ident.upper()) as key:
+            return tuple(str(winreg.QueryValueEx(key, name)[0]) for name in ("Name", "PnPInstanceID"))
+    except OSError:
+        return "", ""
+
+
+def driver_bands(name, runner=subprocess.run):
+    """The bands an adapter's driver supports. The WLAN API has no documented query for them; netsh lists them."""
+    if not name:
+        return []
+    try:
+        result = runner(["netsh", "wlan", "show", "drivers", "interface=" + name], capture_output=True, text=True,
+                        errors="replace", timeout=5, check=False,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return []
+    heard = set(BAND_LINE.findall(result.stdout or ""))
+    return [band for band in ("2.4", "5", "6") if band in heard]
+
+
+def describe(ident, label, connection=connection, bands=driver_bands):
+    """What the scanner and the pages need to know about one adapter."""
+    name, device = connection(ident)
+    usb = USB_ID.match(device)
+    key = (ident, device)
+    if key not in _bands:
+        found = bands(name)
+        if found:
+            if len(_bands) >= 16:
+                _bands.clear()
+            _bands[key] = found
+    return {"interface": ident, "label": label or "Wi-Fi", "bands": list(_bands.get(key, ())),
+            "external": usb is not None, "monitor": False, "driver": "Windows WLAN",
+            "usb_id": ("%s:%s" % usb.groups()).lower() if usb else "", "windows": True}
+
+
+def without_interface(adapters, rows=None):
+    """USB Wi-Fi adapters that are plugged in but give Windows no Wi-Fi interface, usually for want of a driver."""
+    from . import hardware
+    if rows is None:
+        from .winsdr import usb_rows
+        rows = usb_rows()
+    working = {a["usb_id"] for a in adapters if a.get("usb_id")}
+    found = {}
+    for row in rows:
+        match = USB_ID.match(str(row.get("instance", "")))
+        usb_id = ("%s:%s" % match.groups()).lower() if match else ""
+        chip = hardware.USB_CHIPS.get(usb_id, "")
+        # A combined adapter also shows its Bluetooth half, which has a driver and problems of its own.
+        if usb_id in working or not (chip or usb_id in hardware.USB_ADAPTERS) or \
+                not row.get("problem") or row.get("kind") == "Bluetooth":
+            continue
+        # One entry for each adapter: the parts of a combined device share its parent.
+        port = row["parent"] if USB_ID.match(str(row.get("parent", ""))) else row["instance"]
+        found[port] = {"usb_id": usb_id, "port": port, "chip": chip, "disc": False, "plugged": "", "bound": [],
+                       "label": hardware.USB_ADAPTERS.get(usb_id) or hardware.CHIPS[chip][0] + " adapter",
+                       "why": hardware.WINDOWS_DRIVER if row["problem"] in (1, 18, 28) else hardware.STALLED}
+    return [found[port] for port in sorted(found)]
+
+
+class Turns:
+    """Keeps adapters that sweep on their own from starting together.
+
+    Windows chooses the channels of a sweep, so two adapters that start at the same moment are likely to visit the
+    same channels at the same time. Spreading their starts gives each channel a visit from the second adapter while
+    the first is elsewhere. An adapter waits a fraction of a sweep at most, and one alone never waits."""
+
+    FIRST, SHARE = 1.0, 0.5
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.starts, self.lengths = {}, {}
+
+    def wait(self, name, present, length=0.0):
+        """Seconds until `name` may start its next sweep. `present` is every adapter scanning now."""
+        with self.lock:
+            for known in (self.starts, self.lengths):
+                for gone in [n for n in known if n not in present]:
+                    del known[gone]
+            if length > 0:
+                # A sweep that ran past the wait for it ends the next one early: the longer of two is its length.
+                self.lengths[name] = (self.lengths.get(name, (0, 0))[1], length)
+            now = self.clock()
+            if len(present) < 2:
+                self.starts[name] = now
+                return 0.0
+            lengths = [max(pair) for pair in self.lengths.values()]
+            gap = min(lengths) * self.SHARE / len(present) if lengths else self.FIRST
+            start = now
+            for other in sorted(at for n, at in self.starts.items() if n != name):
+                if abs(start - other) < gap:
+                    start = other + gap
+            self.starts[name] = start
+            return start - now
 
 
 def check(code):
@@ -85,9 +193,9 @@ class Wlan:
                 name = c.string_at(c.addressof(item) + Interface.description.offset, 512)
                 label = name.decode("utf-16-le", errors="replace").split("\0", 1)[0]
                 ident = str(uuid.UUID(bytes_le=bytes(item.guid)))
-                adapters.append({"interface": ident, "label": label or "Wi-Fi", "bands": [], "external": False,
-                                 "monitor": False, "driver": "Windows WLAN", "usb_id": "", "windows": True})
-        return adapters
+                adapters.append(describe(ident, label))
+        # USB first and widest first, the order every other platform uses.
+        return sorted(adapters, key=lambda a: (not a["external"], -len(a["bands"]), a["interface"]))
 
     def scan(self, interface):
         guid = GUID.from_buffer_copy(uuid.UUID(interface).bytes_le)

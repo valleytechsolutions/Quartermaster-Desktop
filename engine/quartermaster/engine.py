@@ -837,7 +837,9 @@ class Wardrive:
         if (len(self.tracker.devices) <= limit and not self._storage_paused) or not self._saving.acquire(False):
             return
         try:
-            target = max(0, limit - limit // 5)
+            # A small step below the limit: the same records retire over a drive, but no single sweep
+            # has to save thousands of them before the next one can start.
+            target = max(0, limit - min(MEMORY_BATCH, limit // 5))
             while len(self.tracker.devices) > target:
                 # Checkpoints own _saving first. A new observation cannot change
                 # a selected visit until its endpoint and summary handoff finish.

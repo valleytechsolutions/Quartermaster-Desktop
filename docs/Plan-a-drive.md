@@ -8,7 +8,11 @@ way there, sweeping the squares on the way if you like. Then it gives you spoken
 wardrive it.
 
 The buttons over the map choose what a tap does: **Squares**, **Territory**, **Route** (destinations), **Start**
-and **End** pins. The top of the panel holds the one choice that matters for that mode.
+and **End** pins. The top of the panel holds the one choice that matters for that mode, and once a drive is planned
+each choice shows how long it would take, so you can pick by the time you have. Changing it is instant.
+
+**Drag a pin** to move it, or tap it again in its own mode to take it out. **Start drive** stays at the bottom of the
+panel, however far the panel is scrolled.
 
 ## Library, Editor and Review
 
@@ -51,8 +55,8 @@ sharing a file.
 2. With **Squares** chosen at the top of the map, **tap one or more squares**. Tap a square again to take it out.
    A moment after the last tap the drive is planned and drawn, with arrows the way you drive it when you zoom in.
 3. Optional: press **Start** and tap where you will set off (else the drive starts from where you are), then tap
-   where it should end (**End**). Under **How it goes**, choose to finish back at the start, at the end pin, or
-   anywhere (the shortest).
+   **End** and where it should end. Under the drive, choose to finish back at the start, at the end pin (the map
+   then asks you to tap one), or anywhere (the shortest).
 4. Under **How much of each square**, choose:
    - **Quick**: a fast pass. Only enough streets that no street of the square is more than about 250 m from the
      drive: long runs side by side, linked up into a sweep.
@@ -74,10 +78,16 @@ with antennas, terrain, buildings, speed and channel timing. Review every route 
 ### How the drive is planned
 
 Coverage planning uses a route-inspection approach: the selected streets become a graph of junctions, connecting
-paths link the covered areas, and repeated segments produce a continuous tour. Some pairing choices are greedy,
-so the result is not guaranteed to be the globally shortest drive. Motorways can connect areas but are not swept.
-The planner uses the map's available direction information; it does not have live closures, traffic or every
-turn restriction. Review the result before travelling. Up to 25 squares fit in one area plan.
+paths link the covered areas, and repeated segments produce a continuous tour. Streets driven twice are paired so that
+the extra distance is short, and the order at each junction is chosen to go straight on where it can and to turn
+round only where little else works. This is a very good drive, not a proof of the shortest one.
+
+One-way streets are driven their own way. A street that cannot be driven both to and away from by the map's one-way
+directions is left out, and the panel says how many there are; the rest of the plan goes ahead. When streets are out
+of reach like that, the planner also looks for a way about 1.6 km outside the squares.
+
+Motorways can connect areas but are not swept. The planner does not have live closures, traffic or every turn
+restriction. Review the result before travelling. Up to 25 squares fit in one area plan.
 
 The streets come from your offline maps (Settings > Offline maps), so a plan works with no signal. Where there is no
 offline map and the online map is allowed, the streets are read from the online map and kept on disk, so a plan made
@@ -113,6 +123,9 @@ drop them, and the drive goes to each in turn. Tap a destination again to take i
 starts where you are (or at the **Start** pin, if you set one); with no GPS fix and no Start pin, the first
 destination is where it starts. An **End** pin is the last destination.
 
+**Shortest order** puts the destinations in the order that makes the shortest drive. The start stays first and an
+**End** pin stays last, and the names and notes you gave the stops go with them. **Undo** puts your order back.
+
 Under **How to get there**, choose:
 
 - **Direct**: a street route to each destination, without coverage sweeps. It uses distance and road-class weights,
@@ -122,11 +135,12 @@ Under **How to get there**, choose:
 - **Max**: every street of every block of each square on the way, as Complete does.
 
 A square the direct route only clips a corner of (less than 150 m through it) is not swept, and a square swept on
-the way to one destination is not swept again on the way to the next. The squares are swept a few at a time, each
+the way to one destination is not swept again on the way to the next. The times on Detour and Max are worked out
+ahead for trips through up to 12 squares; on longer ones, press the choice to plan it. The squares are swept a few at a time, each
 sweep ending on the side of the next destination, so the drive keeps moving the right way. Squares swept show on
 the map, with the street in each, and fill in on the Wardrive map as you drive them. One trip sweeps up to 60
-squares: for a longer journey, create separate plans or use Direct. Straight lines are drawn where there is no
-street map.
+squares: for a longer journey, create separate plans or use Direct. On a long trip the streets along the way are
+read, not the whole region between. Straight lines are drawn where there is no street map.
 
 ## Driving it
 

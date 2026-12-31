@@ -38,7 +38,7 @@ from . import pins, planbook, roads, theme, wars
 from .core import distance_m
 from .guidance import Plan, describe, fmt_distance, fmt_duration
 from .roads import SQUARE, Area, square_box, square_corner, square_key
-from .tilemap import MIN_ZOOM, TileMap, latlon, world_px
+from .tilemap import DRAG_SLOP, MIN_ZOOM, TAP_SLOP, TileMap, latlon, world_px
 from .widgets import BackgroundRead, EmptyHint, Page, WorkerInbox, button, label, side_by_side
 
 PLAN_COLOR = theme.PLAN
@@ -68,6 +68,9 @@ STYLE_REACH = {"detour": roads.REACH["quick"], "max": 0.0}
 PASS_INSIDE_M = 150.0   # a square the quickest way only clips a corner of is not swept
 CHUNK = 6               # squares on the way swept as one drive: few enough that the streets read stay near the way
 TRIP_SQUARES_MOST = 60  # squares one trip sweeps at most
+KNOWN_MOST = 8          # plans made a moment ago kept ready, for a choice changed back
+AHEAD_SQUARES = 12      # squares on the way up to which the other route styles are planned ahead, for their times
+HERE_M = 25.0           # how far you can move before a plan from where you are starts somewhere else
 STOP_TAP_PX = 22        # a tap this close to a destination on the map takes it out
 PATH_ROLE = 256         # Qt.ItemDataRole.UserRole: a plan's file, in the list of plans
 DETAIL_ROLE = 257       # the second, smaller line of a list row
@@ -887,6 +890,12 @@ class PlanFacts(QObject):
         send(True)
 
 
+def short_time(seconds):
+    """A time for a small button: "35 min", "1h 15m"."""
+    minutes = max(1, int(round(seconds / 60.0)))
+    return "%d min" % minutes if minutes < 60 else "%dh %02dm" % (minutes // 60, minutes % 60)
+
+
 def length_km(points):
     return sum(distance_m(a, b) for a, b in zip(points, points[1:])) / 1000.0
 
@@ -1036,10 +1045,16 @@ class _Line:
         self.junctions += list(junctions[1:])
 
 
-def _quickest(net, a, b):
+class Superseded(Exception):
+    """A newer plan is asked for: this one is not needed any more."""
+
+
+def _quickest(net, a, b, progress=None):
     """(points, names, junctions) of the quickest way along the streets, or None (no street map there)."""
     try:
-        leg = net.route(a, b)
+        leg = net.route(a, b) if progress is None else net.route(a, b, progress=progress)
+    except Superseded:
+        raise
     except Exception:
         leg = None
     return leg if leg is not None and len(leg[0]) >= 2 else None
@@ -1051,6 +1066,10 @@ def _route_job(job, net, progress=None):
     street), CHUNK squares at a time, each drive ending on the side of the next destination; then on to it. A square
     swept on one leg is not swept again on the next."""
     stops = job["stops"]
+    order = None
+    if job.get("order"):
+        order = net.order(stops, ends=job["order"] == "ends", progress=progress)
+        stops = [stops[i] for i in order]
     style = job.get("style") or "direct"
     style = style if style in STYLE_REACH or style == "direct" else "direct"
     line = _Line(stops[0])
@@ -1058,10 +1077,10 @@ def _route_job(job, net, progress=None):
     swept, per, done = [], {}, set()
     street = area_m = streets = missed = failed = 0
     for a, b in zip(stops, stops[1:]):
-        leg = _quickest(net, a, b)
+        leg = _quickest(net, a, b, progress)
         if style != "direct":
             keys = [k for k in squares_along(leg[0] if leg else [a, b]) if k not in done]
-            if len(done) + len(keys) > TRIP_SQUARES_MOST:
+            if len(done) + len(keys) > job.get("most", TRIP_SQUARES_MOST):
                 return {"ok": False, "why": "That trip runs through more than %d squares. Create separate plans "
                         "or use Direct." % TRIP_SQUARES_MOST}
             here = a
@@ -1085,7 +1104,7 @@ def _route_job(job, net, progress=None):
                 for k, m in (facts.get("per_square") or {}).items():
                     per[k] = per.get(k, 0.0) + m
             if here != a:
-                leg = _quickest(net, here, b)
+                leg = _quickest(net, here, b, progress)
             a = here
         if leg is None:
             leg = ([a, b], [""], [None, None])
@@ -1094,6 +1113,8 @@ def _route_job(job, net, progress=None):
         line.add(*leg)
         index.append(len(line.points) - 1)
     facts = {"straight": straight, "legs": len(stops) - 1, "style": style}
+    if order is not None:
+        facts["order"] = order
     if swept:
         facts.update(swept=swept, street_m=street, area_m=area_m, streets=streets, missed=missed,
                      per_square=per, failed_tiles=failed)
@@ -1103,11 +1124,13 @@ def _route_job(job, net, progress=None):
 
 class Planner(QObject):
     """Plans in a thread of its own, newest request first: tapping another square while one plan is being made
-    starts again with the newer choice instead of waiting for the old one. A job's "then" (answer -> answer) runs
-    there too, on a plan made: what is done with it before the window has it."""
+    drops it for the newer choice as soon as it can stop. A job's "then" (answer -> answer) runs there too, on a
+    plan made: what is done with it before the window has it. Jobs given to ahead() are planned when nothing else
+    is asked for."""
 
     done = Signal(int, object)        # request number, run_job's answer
     step = Signal(int, str)           # request number, what it is doing
+    spare = Signal(object, object)    # the key a job of ahead() was given with, run_job's answer
 
     def __init__(self, net=None, parent=None):
         super().__init__(parent)
@@ -1115,6 +1138,7 @@ class Planner(QObject):
         self._lock = threading.Lock()
         self._inbox = WorkerInbox(self, self._notify)
         self._job = None
+        self._ahead = []
         self.number = 0
         self._thread = None
 
@@ -1122,14 +1146,28 @@ class Planner(QObject):
         with self._lock:
             self.number += 1
             self._job = (self.number, job)
-            if self._thread is None:
-                self._thread = threading.Thread(target=self._run, args=(self._inbox.begin(),),
-                                                daemon=True, name="planner")
-                self._thread.start()
+            self._ahead = []
+            self._start()
             return self.number
 
+    def ahead(self, jobs):
+        """Plans these too ([(key, job)]), one by one, until something is asked for. In place of any left from the
+        last call."""
+        with self._lock:
+            self._ahead = list(jobs)
+            if self._ahead:
+                self._start()
+
+    def _start(self):
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._run, args=(self._inbox.begin(),), daemon=True,
+                                            name="planner")
+            self._thread.start()
+
     def _notify(self, number, value):
-        if isinstance(value, str):
+        if number is None:
+            self.spare.emit(*value)
+        elif isinstance(value, str):
             self.step.emit(number, value)
         else:
             self.done.emit(number, value)
@@ -1137,24 +1175,32 @@ class Planner(QObject):
     def _run(self, send):
         while True:
             with self._lock:
-                if self._job is None:
+                key = None
+                if self._job is not None:
+                    number, job = self._job
+                    self._job = None
+                elif self._ahead:
+                    number, (key, job) = None, self._ahead.pop(0)
+                else:
                     self._thread = None
                     send()
                     return
-                number, job = self._job
-                self._job = None
 
             def progress(done, total, number=number):
-                if total > 8 and done % 4 == 0:
+                if self._job is not None:
+                    raise Superseded
+                if number is not None and total > 8 and done % 4 == 0:
                     send(number, "Reading the streets: %d of %d map pieces" % (done, total), final=False)
 
             try:
                 answer = run_job(job, self.net or roads.network(), progress)
                 if answer.get("ok") and job.get("then") is not None:
                     answer = job["then"](answer)
+            except Superseded:
+                continue
             except Exception as exc:   # never take the window down with it
                 answer = {"ok": False, "why": "The plan could not be made (%s)." % exc}
-            send(number, answer, final=False)
+            send(number, answer if number is not None else (key, answer), final=False)
 
 
 # Lists
@@ -1288,15 +1334,103 @@ class TurnModel(QAbstractListModel):
 
 
 class PlanMap(TileMap):
-    """The planning map: the squares picked, the drive, and its start, end and stops."""
+    """The planning map: the squares picked, the drive, and its start, end and stops, which can be dragged."""
+
+    pin_moved = Signal(object, float, float)        # "start", "end" or a stop's index, and where it was let go
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._held = None           # the pin being dragged: [which, where it was, from
+        #                             the finger to its spot, where the finger came down, moved]
         self.start_pin = None
         self.end_pin = None
         self.stops = []
         self.grid = False           # the WDGWars square grid, while squares are being picked
         self.turn = None            # (lat, lon, kind, side): the turn picked in the list of turns
+
+    # Pins dragged to another place
+    def pin_at(self, at):
+        """The pin drawn under a point of the map: "start", "end", a stop's index or None. The one on top first."""
+        for which, pin in (("end", self.end_pin), ("start", self.start_pin)):
+            if pin is not None:
+                spot = self.to_screen(*pin)
+                if abs(at.x() - spot.x()) <= 16 and spot.y() - 38 <= at.y() <= spot.y() + 10:
+                    return which
+        best = None
+        for i, stop in enumerate(self.stops):
+            spot = self.to_screen(*stop)
+            d = math.hypot(at.x() - spot.x(), at.y() - spot.y())
+            if d <= STOP_TAP_PX and (best is None or d <= best[0]):
+                best = (d, i)
+        return best[1] if best else None
+
+    def _pin(self, which):
+        return self.start_pin if which == "start" else self.end_pin if which == "end" else self.stops[which]
+
+    def _set_pin(self, which, where):
+        if which == "start":
+            self.start_pin = where
+        elif which == "end":
+            self.end_pin = where
+        else:
+            self.stops[which] = where
+        self.update()
+
+    def _hold_pin(self, at):
+        which = self.pin_at(at)
+        self._held = None if which is None else [which, self._pin(which), self.to_screen(*self._pin(which)) - at, at,
+                                                 False]
+
+    def _drag_pin(self, at, slop):
+        """True while a pin is held (the map stays where it is)."""
+        held = self._held
+        if held is None:
+            return False
+        delta = at - held[3]
+        if held[4] or abs(delta.x()) + abs(delta.y()) >= slop:
+            held[4] = True
+            self._set_pin(held[0], self.to_latlon(at + held[2]))
+        return True
+
+    def _drop_pin(self, cancel=False):
+        """Lets go of the pin held. True when it was moved."""
+        held, self._held = self._held, None
+        if held is None or not held[4]:
+            return False
+        if cancel:
+            self._set_pin(held[0], held[1])
+        else:
+            self.pin_moved.emit(held[0], *self._pin(held[0]))
+        return True
+
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._hold_pin(event.position())
+
+    def mouseMoveEvent(self, event):
+        if self._drag is None or not self._drag_pin(event.position(), DRAG_SLOP):
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._drop_pin():
+            self._drag = None
+        super().mouseReleaseEvent(event)
+
+    def touch(self, points, cancel=False):
+        if cancel or not points:
+            if self._drop_pin(cancel):
+                self._touch = None
+                return
+        elif len(points) == 1:
+            at = next(iter(points.values()))
+            if self._touch is None:
+                self._hold_pin(at)
+            elif self._drag_pin(at, TAP_SLOP):
+                return
+        else:
+            self._drop_pin(cancel=True)         # a second finger: a pinch, not a drag
+        super().touch(points, cancel)
 
     def _draw_overlays(self, p):
         if self.grid and self.zoom >= 11:
@@ -1417,6 +1551,10 @@ class PlanPage(Page):
         self.planner = Planner(parent=self)
         self.planner.done.connect(self._planned)
         self.planner.step.connect(self._step)
+        self.planner.spare.connect(self._planned_ahead)
+        self._known = {}            # _key(job) -> its answer: the last few plans made, and those made ahead
+        self._spot = None           # where you were when a plan last started from where you are (_here)
+        self._ordering = False      # the plan asked for also puts the destinations in the shortest order
         self._soon = QTimer(self)    # a plan follows a moment after the last tap, not after every tap
         self._soon.setSingleShot(True)
         self._soon.setInterval(650)
@@ -1478,34 +1616,13 @@ class PlanPage(Page):
         self.status = label("", None, 9, wrap=True)
         self.status.hide()
         sl.addWidget(self.status)
-        self.b_go = button("▶  Start drive", "primary", self._start_drive)
-        self.b_go.setToolTip("Save the plan, start the wardrive and give turn-by-turn directions on the Wardrive map")
-        self.b_go.setMinimumHeight(40)
-        self.b_go.setEnabled(False)
-        sl.addWidget(self.b_go)
-        self.b_rest = button("Plan the rest", None, self._plan_rest)
-        self.b_rest.setToolTip("Plan a drive over only the streets of this plan not driven yet, from where you are")
-        self.b_rest.setMinimumHeight(40)
-        self.b_rest.hide()
-        sl.addWidget(self.b_rest)
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        self.b_save = button("Save", None, self._save)
-        self.b_copy = button("Save copy", None, lambda: self._save(copy=True))
-        self.b_copy.setToolTip("Save as a separate plan with its own progress")
-        self.b_gpx = button("GPX", None, self._gpx)
-        self.b_gpx.setToolTip("Export the drive and its turns as GPX for other apps")
-        for b in (self.b_save, self.b_copy, self.b_gpx):
-            b.setEnabled(False)
-            b.setMinimumHeight(38)
-            row.addWidget(b)
-        sl.addLayout(row)
-        self.name = QLineEdit()
-        self.name.setPlaceholderText("Name this plan")
-        sl.addWidget(self.name)
+        self.b_order = button("Shortest order", None, self._order)
+        self.b_order.setToolTip("Put the destinations in the order that makes the shortest drive. The first stays "
+                                "first when the drive starts there; an End pin stays last.")
+        self.b_order.setMinimumHeight(38)
+        self.b_order.hide()
+        sl.addWidget(self.b_order)
 
-        sl.addSpacing(4)
-        sl.addWidget(label("HOW IT GOES", "section", 9))
         self.choice = label("", "muted", 9, wrap=True)
         self.choice.setTextFormat(Qt.TextFormat.PlainText)
         sl.addWidget(self.choice)
@@ -1533,6 +1650,40 @@ class PlanPage(Page):
             b.setMinimumHeight(38)
             row.addWidget(b)
         sl.addLayout(row)
+
+        sl.addSpacing(4)
+        sl.addWidget(label("KEEP IT", "section", 9))
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Name this plan")
+        sl.addWidget(self.name)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self.b_save = button("Save", None, self._save)
+        self.b_copy = button("Save copy", None, lambda: self._save(copy=True))
+        self.b_copy.setToolTip("Save as a separate plan with its own progress")
+        self.b_gpx = button("GPX", None, self._gpx)
+        self.b_gpx.setToolTip("Export the drive and its turns as GPX for other apps")
+        for b in (self.b_save, self.b_copy, self.b_gpx):
+            b.setEnabled(False)
+            b.setMinimumHeight(38)
+            row.addWidget(b)
+        sl.addLayout(row)
+
+        # Under the panel, in view however far it is scrolled: what the page is for
+        foot = QVBoxLayout()
+        foot.setContentsMargins(12, 8, 12, 10)
+        foot.setSpacing(6)
+        self.b_rest = button("Plan the rest", None, self._plan_rest)
+        self.b_rest.setToolTip("Plan a drive over only the streets of this plan not driven yet, from where you are")
+        self.b_rest.setMinimumHeight(38)
+        self.b_rest.hide()
+        foot.addWidget(self.b_rest)
+        self.b_go = button("▶  Start drive", "primary", self._start_drive)
+        self.b_go.setToolTip("Save the plan, start the wardrive and give turn-by-turn directions on the Wardrive map")
+        self.b_go.setMinimumHeight(40)
+        self.b_go.setEnabled(False)
+        foot.addWidget(self.b_go)
+        outer.addLayout(foot)
 
         # Every turn of the drive: tap one to see it on the map
         sl.addSpacing(4)
@@ -1602,6 +1753,7 @@ class PlanPage(Page):
         self._refit.timeout.connect(self._refit_view)
         self.map.follow(False)
         self.map.clicked.connect(self._tap)
+        self.map.pin_moved.connect(self._pin_moved)
         self.map.grid = True
         tools = QVBoxLayout(self.map)
         tools.setContentsMargins(8, 8, 8, 8)
@@ -1679,6 +1831,7 @@ class PlanPage(Page):
         buttons = {}
         for key, name, what in options:
             b = button(name, "filter", lambda _=False, k=key: changed(k), checkable=True)
+            b.setStyleSheet("padding: 3px 4px;")
             b.setToolTip(what)
             b.setMinimumHeight(34)
             b.setChecked(key == current)
@@ -1690,6 +1843,63 @@ class PlanPage(Page):
         lay.addWidget(note)
         box._group = group
         return box, buttons, note
+
+    def _show_times(self):
+        """How long the drive takes with each choice, on its button, as far as it is known."""
+        jobs = self._variants()
+        for buttons, names in ((self.cover_buttons, {k: n for k, _m, n, _w in roads.COVERAGES}),
+                               (self.style_buttons, {k: n for k, n, _w in ROUTE_STYLES})):
+            for key, b in buttons.items():
+                job = jobs.get(key)
+                known = self._known.get(self._key(job)) if job is not None else None
+                text = names[key]
+                if known is not None:
+                    text += "\n" + short_time(known["length_m"] / WARDRIVE_SPEED)
+                if text != b.text():
+                    b.setText(text)
+                    b.setMinimumHeight(44 if known is not None else 34)
+
+    def _variants(self):
+        """{choice: job} of the drive picked with each coverage, or each way to get there."""
+        if self.todo is not None or self.opened is not None or self._job() is None:
+            return {}
+        if self._routing():
+            return {k: self._job(k) for k, _n, _w in ROUTE_STYLES}
+        return {k: self._job(k) for k in roads.REACH} if self.squares else {}
+
+    @staticmethod
+    def _key(job):
+        """What tells one job from another."""
+        if job["kind"] == "route":
+            return ("route", job["style"]) + tuple(tuple(p) for p in job["stops"])
+        return ("cover", tuple(sorted(job["squares"])), job["start"], job["end"], job["finish"], job["sweep"],
+                job.get("coverage"))
+
+    def _keep_known(self, job, answer):
+        """Keeps a plan made for a choice changed back to it. One with streets missing for want of internet is
+        made again."""
+        if not answer.get("ok") or answer["facts"].get("failed_tiles") or job.get("todo") is not None:
+            return
+        key = self._key(job)
+        self._known.pop(key, None)
+        self._known[key] = dict(answer, length_m=length_km(answer["points"]) * 1000.0)
+        while len(self._known) > KNOWN_MOST:
+            del self._known[next(iter(self._known))]
+
+    def _plan_ahead(self):
+        """The other choices planned too, once the one picked is: their times show, and picking one is instant."""
+        jobs = []
+        for job in self._variants().values():
+            key = self._key(job)
+            if key in self._known:
+                self._known[key] = self._known.pop(key)     # still wanted: not the next to go
+            else:
+                jobs.append((job, dict(job, most=AHEAD_SQUARES)))
+        self.planner.ahead(jobs)
+
+    def _planned_ahead(self, job, answer):
+        self._keep_known(job, answer)
+        self._show_times()
 
     def _coverage_changed(self, key):
         self.coverage = key
@@ -1718,6 +1928,8 @@ class PlanPage(Page):
         self.style_box.setVisible(routing)
         self.cover_box.setVisible(not routing and (self.mode in ("squares", "territory") or bool(self.squares)))
         self.finish.setVisible(not routing)
+        # An order to choose: two destinations or more after the first place and before the last
+        self.b_order.setVisible(routing and len(self.stops) - (0 if self.start or self._here() else 1) >= 2)
 
     def set_shape(self, shape):
         """Portrait: the map on top and the panel under it."""
@@ -1783,7 +1995,7 @@ class PlanPage(Page):
         self.mode = mode
         if not self.modes[mode].isChecked():
             self.modes[mode].setChecked(True)
-        self.hint.setText(dict((k, tip) for k, _t, tip in MODES)[mode])
+        self._show_hint()
         self.map.grid = mode in ("squares", "territory")
         if mode == "territory" and not self.map.show_wars:
             self.b_wars.setChecked(True)        # a team's ground is picked off the WDGWars layer
@@ -1797,6 +2009,39 @@ class PlanPage(Page):
             self._changed()                     # Route and Squares plan different drives from the same pins
         self._shown_routing = self._routing()
         self.map.update()
+
+    def _show_hint(self):
+        text = dict((k, tip) for k, _t, tip in MODES)[self.mode]
+        if (self.mode == "start" and self.start) or (self.mode == "end" and self.end):
+            text = "Drag the pin to move it, tap it to remove it"
+        self.hint.setText(text)
+
+    def _pin_moved(self, which, lat, lon):
+        """A pin dragged to another place on the map."""
+        if which == "start":
+            self.start = (lat, lon)
+        elif which == "end":
+            self.end = (lat, lon)
+        elif which < len(self.stops):
+            self.stops[which] = (lat, lon)
+            self.workspace.edits.keep_labels()
+        self._changed()
+
+    def _order(self):
+        """The destinations in the order that makes the shortest drive."""
+        self._ordering = True
+        self._changed()
+
+    def _ordered(self, order):
+        """The planned order of _job's stops, taken over: the destinations and their names and notes."""
+        first = 1 if self._from_elsewhere() else 0
+        old = [i - first for i in order if first <= i < first + len(self.stops)]
+        if old == list(range(len(self.stops))):
+            return self._toast("The destinations are in the shortest order already", theme.GREEN)
+        self.stops = [self.stops[i] for i in old]
+        self.map.stops = list(self.stops)
+        self.workspace.edits.reorder(old)
+        self._toast("Shortest order set. Undo puts yours back.", theme.GREEN)
 
     def _tap(self, lat, lon):
         if self.mode == "territory":
@@ -1817,10 +2062,17 @@ class PlanPage(Page):
                     self._toast(wars.detail(held, self.wars.me.get("team")).split("\n")[0], None, 2.5)
             self.stops = []
             self._drop_rest()
+        elif self.mode in ("start", "end") and self.map.pin_at(self.map.to_screen(lat, lon)) == self.mode:
+            if self.mode == "start":
+                self.start = None               # a pin tapped again comes out
+            else:
+                self.end = None
         elif self.mode == "start":
             self.start = (lat, lon)
             if self.stops:
                 self.set_mode("stops")          # back to the destinations, from the new start
+            elif self.squares and self.finish.currentData() != "end":
+                self.set_mode("squares")        # nothing else is needed: the next tap must not end the drive
             elif self.end is None:
                 self.set_mode("end")
         elif self.mode == "end":
@@ -1847,8 +2099,15 @@ class PlanPage(Page):
         return best[1] if best else None
 
     def _here(self):
+        """Where you are, to plan from. The same spot while it moves less than HERE_M: a fix that wanders about a
+        parked car must not make every plan a new one."""
         fix = self.ctl.gps_fix()
-        return (fix["latitude"], fix["longitude"]) if fix.get("valid") else None
+        if not fix.get("valid"):
+            return None
+        here = (fix["latitude"], fix["longitude"])
+        if self._spot is None or distance_m(self._spot, here) > HERE_M:
+            self._spot = here
+        return self._spot
 
     def _territory_known(self, key):
         """True when who holds this square is known: the territory around it was asked about."""
@@ -1999,20 +2258,27 @@ class PlanPage(Page):
 
     def _finish_changed(self):
         self.ctl.prefs.set("plan_finish", self.finish.currentData())
+        if self.finish.currentData() == "end" and self.end is None and self.mode != "end":
+            self.set_mode("end")
+            self._toast("Tap the map where the drive should end")
         self._changed()
 
     def _sweep_changed(self):
         self.ctl.prefs.set("plan_sweep", int(self.sweep.currentData()))
         self._changed()
 
-    def _job(self):
+    def _from_elsewhere(self):
+        """Where a Route starts: the start pin, else where you are; None: at the first destination."""
+        return self.start or (self._here() if self.stops else None)
+
+    def _job(self, choice=None):
+        """What to plan, or None. choice: with this coverage or way to get there, not the one picked."""
         if self._routing():
-            # From the start pin, else from where you are; with neither, the first destination is where it starts.
-            origin = self.start or (self._here() if self.stops else None)
+            origin = self._from_elsewhere()
             stops = ([origin] if origin else []) + self.stops + ([self.end] if self.end else [])
             if len(stops) < 2:
                 return None
-            return {"kind": "route", "stops": stops, "style": self.route_style}
+            return {"kind": "route", "stops": stops, "style": choice or self.route_style}
         if self.squares or (self.start and self.end) or self.corridor:
             finish = self.finish.currentData()
             if finish == "end" and self.end is None:
@@ -2021,7 +2287,7 @@ class PlanPage(Page):
             job = {"kind": "cover", "squares": list(self.squares), "start": start, "end": self.end,
                    "finish": finish, "sweep": int(self.sweep.currentData())}
             if self.squares:
-                job["coverage"] = self.coverage
+                job["coverage"] = choice or self.coverage
             if self.todo is not None:
                 job["todo"] = self.todo
                 if self.corridor is not None and not self.squares:
@@ -2037,13 +2303,24 @@ class PlanPage(Page):
         self._shown_routing = self._routing()
         self._show_sweep()
         self._show_choices()
+        self._show_hint()
         self._describe()
-        if self._job() is None:
+        self._show_times()
+        job = self._job()
+        if job is None:
+            self._ordering = False
             self._soon.stop()
             self._asked = self.planner.number + 1      # whatever is being planned now is no longer wanted
             self.pending = False
             self.status.hide()
             self._set_result(None)
+            return
+        known = None if self._ordering or job.get("todo") is not None else self._known.get(self._key(job))
+        if known is not None:                       # planned a moment ago, or ahead
+            self._soon.stop()
+            self._asked = self.planner.number + 1
+            self.pending = False
+            self._take_plan(job, known)
             return
         self.pending = True
         self.workspace.result_changed()
@@ -2083,6 +2360,9 @@ class PlanPage(Page):
         job = self._job()
         if job is None:
             return
+        if self._ordering:
+            job["order"] = "ends" if self.end else "first"
+        self._planning = job
         self._asked = self.planner.ask(job)
 
     def _busy(self, text):
@@ -2098,19 +2378,33 @@ class PlanPage(Page):
         if number != self._asked or self._soon.isActive():
             return              # an older plan: the choice has changed since
         self.pending = False
+        ordering, self._ordering = self._ordering, False
+        job = self._planning
         if not answer.get("ok"):
             self._set_result(None)
             self.status.setText(answer.get("why") or "No plan")
             self.status.setStyleSheet("color: %s;" % theme.AMBER)
             self.status.show()
             return
+        order = answer["facts"].pop("order", None)
+        if ordering and order is not None:
+            self._ordered(order)
+            job = dict(job, stops=[job["stops"][i] for i in order])
+        self._keep_known(job, answer)
+        self._take_plan(job, answer)
+
+    def _take_plan(self, job, answer):
+        """A plan made for what is picked now: shown, and the other choices planned after it."""
         self.status.hide()
+        answer = dict(answer)
         answer["plan"] = Plan(answer["points"], answer["names"], answer["junctions"], answer["stops"],
                               self.name.text())
         answer.setdefault("kind", "cover" if "street_m" in answer["facts"] else "route")
         self._set_result(answer)
         if not self.map.rect().contains(self.map.to_screen(*answer["points"][0]).toPoint()):
             self._fit(answer["points"])
+        self._show_times()
+        self._plan_ahead()
 
     def _set_result(self, answer):
         self._auto_view = None
@@ -2504,6 +2798,8 @@ class PlanPage(Page):
         self.pending = False
         self.map.start_pin, self.map.end_pin, self.map.stops = self.start, self.end, list(self.stops)
         self._show_sweep()
+        self._show_choices()
+        self._show_hint()
         self._describe()
         plan = full["plan"]
         facts = {}
@@ -2527,6 +2823,8 @@ class PlanPage(Page):
         self._set_result({"ok": True, "points": plan.points, "names": plan.names, "junctions": plan.junctions,
                           "stops": plan.stops, "facts": facts, "plan": plan, "kind": kind_of(props)})
         self.status.hide()
+        self._ordering = False
+        self._show_times()
         self.name.setText(Path(path).stem)
         self.workspace.edits.opened(props)
         if plan.points:
@@ -2630,6 +2928,8 @@ class PlanPage(Page):
         super().hideEvent(event)
         self._index_read.discard = True
         self.workspace.edits.flush()
+        self.planner.ahead(())
+        self._known.clear()             # map files may be added or taken away before the page is seen again
 
     def shown(self):
         # Reuse a populated library on return. Save, delete and manual refresh still read immediately.

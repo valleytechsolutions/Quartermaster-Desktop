@@ -29,6 +29,8 @@ class PlanEdits(QObject):
         self._owned = False
         self._baseline = self.current = self.capture()
         panel.recovery.setVisible(self.pending)
+        panel.stop_box.hide()           # until there is a stop to name, and a plan to write notes on
+        panel.notes.hide()
         panel.restore.clicked.connect(self.restore)
         panel.discard.clicked.connect(self.discard)
         panel.where.currentIndexChanged.connect(self.select_stop)
@@ -68,7 +70,22 @@ class PlanEdits(QObject):
         box.setCurrentIndex(max(0, box.findData(old)) if rows else -1)
         box.blockSignals(False)
         self.panel.stop_box.setVisible(bool(rows))
+        self.panel.notes.setVisible(bool(rows or p.squares or self.panel.notes.toPlainText()))
         self.select_stop()
+
+    def keep_labels(self):
+        """A stop was dragged: its name and note go with it."""
+        p = self.page
+        self._rows = planbook.stop_list(p.start, p.stops, p.end)
+
+    def reorder(self, order):
+        """The stops are in a new order (each one's old index): their names and notes go with them. One step."""
+        moved = {str(new + 1): self.labels[str(old + 1)] for new, old in enumerate(order)
+                 if str(old + 1) in self.labels}
+        self.labels = {k: v for k, v in self.labels.items() if k in ("start", "end")}
+        self.labels.update(moved)
+        self.keep_labels()
+        self.record()
 
     def select_stop(self, *_):
         panel = self.panel

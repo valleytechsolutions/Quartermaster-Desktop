@@ -387,18 +387,18 @@ def test_a_plane_tapped_in_the_list_is_followed_on_the_map_until_it_is_gone(ctl,
         code = page.map.planes[0][0]
         row = page.codes.index(code)
         page.map.zoom = 6
-        page._picked(row, 0)                           # a tap on its row
+        page.list.itemClicked.emit(page.list.item(row))    # a tap on its row
         app.processEvents()
         assert page.map.selected == code and page.map.chase and page.map.zoom >= page.PICK_ZOOM
         plane = next(p for p in page.map.planes if p[0] == code)
         spot = page.map.spot(code, plane[1], plane[2])
         assert page.map.center == pytest.approx(spot, abs=0.05)
         assert not page.follow_bar.isHidden() and "Following" in page.follow_title.text()
-        assert page.table.currentRow() == page.codes.index(code) and page.table.selectedItems()
+        assert page.panel.currentIndex() == 1 and page.head.row["code"] == code       # everything about it
         assert plane[10]                               # its altitude, speed and distance on the map
         page.map.grab()
         page.refresh()
-        assert page.table.selectedItems() and page.map.selected == code    # kept as the list fills again
+        assert page.panel.currentIndex() == 1 and page.map.selected == code    # kept as the list fills again
         # Looking around by hand lets the plane go for a while; the map comes back to it, not to every plane.
         page.map.user_moved()
         assert not page.map.chase
@@ -407,6 +407,7 @@ def test_a_plane_tapped_in_the_list_is_followed_on_the_map_until_it_is_gone(ctl,
         # Stop following: every plane again.
         page._unpick()
         assert page.map.selected is None and page.map.following and page.follow_bar.isHidden()
+        assert page.panel.currentIndex() == 0
         # A plane no longer heard is let go by itself.
         page.map.selected, page.map.chase, page._chosen_name = "ffffff", True, "GONE1"
         page.refresh()

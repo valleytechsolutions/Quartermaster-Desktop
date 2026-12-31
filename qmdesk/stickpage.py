@@ -50,7 +50,8 @@ AIR_OPTIONS = (
      "The free list of registered aircraft (about 10 MB) is fetched the first time planes are heard without it, "
      "so each one shows its exact type, registration and owner."),
     ("sky_reach", "Show how far the stick hears",
-     "A dashed outline on the Aircraft map around the furthest planes heard in each direction: an antenna's "
+     "A dashed outline on the Aircraft map around the furthest planes heard, once they came from enough "
+     "directions: an antenna's "
      "blind side, or a hill in the way, shows at a glance."),
     ("sky_by_altitude", "Colour planes by altitude",
      "Off: planes are coloured by what they are (airliner, business jet, light aircraft, helicopter and so on). "

@@ -101,7 +101,7 @@ def main():
 
     w.open_page("Aircraft")         # listens by itself: the demo has a stick plugged in
     run(6)
-    w.pages["Aircraft"]._picked(1, 0)
+    w.pages["Aircraft"]._pick(w.pages["Aircraft"].codes[1])
     shot("Aircraft")
     w.pages["Aircraft"].toggle()
     # Two more tabs of the ADS-B page: the FM band scanned, with a signal marked, and a stick checked and measured.

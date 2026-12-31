@@ -227,22 +227,25 @@ def test_the_aircraft_page_marks_and_filters_military(app, tmp_path):
         if w.ctl.sky is None:
             w.ctl.sky_open()
         page.refresh()
-        names = [page.table.item(r, 0).text() for r in range(page.table.rowCount())]
+        names = page.list.names()
         assert len(names) == 8 and sum(n.startswith("★") for n in names) == 1
         assert "1 military" in page.count.text()
         assert any(p[7] for p in page.map.planes)       # the military flag; the last one says "on the ground"
-        page.filter.setCurrentIndex(page.filter.findData("military"))
-        page._filtered(0)
-        assert page.table.rowCount() == 1 and page.table.item(0, 0).text() == "★ RCH871"
-        page._picked(0, 0)
+        page.kinds.buttons["military"].click()
+        assert page.list.names() == ["★ RCH871"] and len(page.map.planes) == 1
+        page.list.itemClicked.emit(page.list.item(0))
         text = page.detail.text()
         for words in ("WHO", "FLYING", "WHERE", "HEARD", "US Air Force (Reach)", "callsign RCH871", "GPS altitude",
                       "Bearing from you", "Elevation", "Messages"):
             assert words in text, words
-        page.filter.setCurrentIndex(page.filter.findData("civil"))
-        page._filtered(0)
-        assert page.table.rowCount() == 7
+        page._unpick()
+        page.kinds.buttons["civil"].click()
+        assert page.list.count() == 7
         assert w.ctl.prefs["sky_filter"] == "civil"
+        page.kinds.buttons["heli"].click()
+        assert page.list.names() == ["N911LH"]
+        page.kinds.buttons["heli"].click()                  # tapped again: every aircraft
+        assert page.list.count() == 8 and w.ctl.prefs["sky_filter"] == "all"
         assert skypage.elevation(30000, 10) > 30 and skypage.elevation(1000, 200) < 0
     finally:
         w.ctl.sky_close()

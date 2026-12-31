@@ -135,6 +135,17 @@ class Lease:
         self.journal.write([])
         self.row = None
 
+    def _reply_adapter(self, row):
+        """A successful helper reply cannot qualify a vanished USB attachment.
+
+        The helper checks its own kernel operation, but removal can happen while
+        that reply crosses the process boundary. Check only local identity here;
+        another NetworkManager query or scan is unnecessary on the success path.
+        """
+        if (self.row is not row or self.system.identity(row["iface"]) != row["identity"] or
+                self.system.phy(row["iface"]) != row.get("phy")):
+            raise Pending("USB scan adapter identity changed")
+
     def recover(self, recording=False):
         """Restore a previous lease before another one is allowed to start."""
         self._durable_scan = None
@@ -251,6 +262,7 @@ class Lease:
                                      expected_phy=expected_phy, expected_ifindex=expected_ifindex)
         if result.get("settled") is not True:
             raise Declined("USB scan ownership unavailable")
+        self._reply_adapter(row)
         row["session_live"] = True  # In memory only: never trusted after worker death.
         return {"state": "ready"}
 
@@ -276,7 +288,9 @@ class Lease:
             if row.get("session_live") is True and self.client is not None:
                 self._durable_scan = (self.client, snapshot)
         row["scan_sent"] = True
-        return self.client.request("exclusive_scan", timeout=RPC_TIMEOUT, iface=iface, freqs=freqs)
+        result = self.client.request("exclusive_scan", timeout=RPC_TIMEOUT, iface=iface, freqs=freqs)
+        self._reply_adapter(row)
+        return result
 
     def tune(self, enabled):
         """Use the already reserved radio; tuning never acquires a second owner."""
@@ -291,7 +305,9 @@ class Lease:
             # An older helper can still share channels. Do not send it an
             # unknown mutation or imply the saved tuning preference applied.
             return {"state": "unsupported"}
-        return self.client.request("exclusive_tune", timeout=RPC_TIMEOUT, iface=row["iface"], enabled=enabled)
+        result = self.client.request("exclusive_tune", timeout=RPC_TIMEOUT, iface=row["iface"], enabled=enabled)
+        self._reply_adapter(row)
+        return result
 
     def recover_link(self):
         """Recover only a currently owned, disconnected USB scan interface."""
@@ -310,6 +326,7 @@ class Lease:
         result = self.client.request("exclusive_recover", timeout=RPC_TIMEOUT, iface=row["iface"])
         if not isinstance(result, dict) or result.get("state") != "recovered" or result.get("settled") is not True:
             raise ValueError("USB scan recovery confirmation unavailable")
+        self._reply_adapter(row)
         return {"state": "recovered", "settled": True}
 
     def close(self, recording=False):

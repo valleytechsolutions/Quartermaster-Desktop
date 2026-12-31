@@ -47,7 +47,7 @@ def test_frequencies_are_read_as_people_type_them():
     assert listen.parse_freqs("162.4, 162.55 MHz") == ["162400000", "162550000"]
     assert listen.parse_freqs("118-137:25k") == ["118000000:137000000:25000"]
     assert listen.parse_freqs("118-137") == ["118000000:137000000:25000"]
-    for bad in ("", "abc", "5", "3000", "137-118", "118-137:0.5", "100-900:1k"):
+    for bad in ("", "abc", "0.1", "3000", "137-118", "118-137:0.5", "100-900:1k"):
         with pytest.raises(ValueError):
             listen.parse_freqs(bad)
     assert listen.words_for(["121500000"]) == "121.500 MHz"

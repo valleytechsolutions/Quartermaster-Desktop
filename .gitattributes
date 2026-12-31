@@ -1,2 +1,6 @@
 # Shell helpers also run from Windows checkouts through WSL and from packaged assets.
 *.sh text eol=lf
+
+# The HackRF Listen helper is checked by hash: its source stays LF and the programs keep their exact bytes.
+qmdesk/native/receive_demod.c text eol=lf
+qmdesk/native/receive-demod/*/receive-demod binary

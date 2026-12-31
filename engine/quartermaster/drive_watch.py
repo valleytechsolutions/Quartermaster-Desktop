@@ -271,6 +271,20 @@ class SsidConflicts:
         return found
 
 
+def _conflict_rssis(conflicts, networks):
+    """Only incident senders need RSSI; duplicates keep the first observation."""
+    remaining = {open_bssid for _, open_bssid, _ in conflicts}
+    rssis = dict.fromkeys(remaining)
+    for network in networks:
+        address = str(network.get("bssid", "")).upper()
+        if address in remaining:
+            rssis[address] = network.get("rssi")
+            remaining.remove(address)
+            if not remaining:
+                break
+    return rssis
+
+
 class _Device(dict):
     """Handoff relationships must not keep an evicted device's evidence alive."""
 
@@ -728,8 +742,13 @@ class DriveWatch:
     def _process(self, item):
         kind, payload = item
         if kind == "sweep":
-            for ssid, open_bssid, other in self._conflicts.observe(payload, self.monotonic()):
-                self._conflict(ssid, open_bssid, other, payload)
+            conflicts = self._conflicts.observe(payload, self.monotonic())
+            # Each incident used to search the same entire sweep for its RSSI.
+            # Keep the first matching observation, but visit a dense sweep only
+            # once for all accepted incidents. Ordinary sweeps allocate nothing.
+            rssis = _conflict_rssis(conflicts, payload) if len(conflicts) > 1 else None
+            for ssid, open_bssid, other in conflicts:
+                self._conflict(ssid, open_bssid, other, payload, rssis=rssis)
             return
         if kind == "external":
             return self._external(payload)
@@ -788,7 +807,7 @@ class DriveWatch:
             self._incident("burst", kind, "BLE advert burst: %d %s in %d s; fake adverts, often from a hacking tool" % (
                 count, kind, BURST_WINDOW), "BLE advert burst, %d nearby" % count, item.get("rssi"), "ble")
 
-    def _conflict(self, ssid, open_bssid, other, networks):
+    def _conflict(self, ssid, open_bssid, other, networks, *, rssis=None):
         differ = open_bssid[:8] != other[:8]
         evidence = "Same name open on %s and protected on %s%s" % (
             open_bssid, other, "; different makers" if differ else "")
@@ -797,7 +816,8 @@ class DriveWatch:
             clash = self._clashes.get(bssid)
             if clash is not None and now - clash[0] <= CLASH_KEEP:
                 evidence += "; " + clash[1]
-        rssi = next((n.get("rssi") for n in networks if str(n.get("bssid", "")).upper() == open_bssid), None)
+        rssi = rssis.get(open_bssid) if rssis is not None else next(
+            (n.get("rssi") for n in networks if str(n.get("bssid", "")).upper() == open_bssid), None)
         tag = zlib.crc32(ssid.encode("utf-8", "replace")) ^ zlib.crc32(open_bssid.encode())
         self._incident("eviltwin", tag, evidence, ssid, rssi, "wifi", address=open_bssid)
 

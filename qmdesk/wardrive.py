@@ -1046,7 +1046,9 @@ class WardrivePage(Page):
             lines.append("%s  ·  %s" % (display, state))
             if adapter.get("six_off"):
                 trouble = True
-                lines.append("%s  6 GHz is off: set your country in Settings > Country" % name)
+                lines.append("%s  6 GHz is off: %s" % (name, "Linux keeps it off for this adapter. See Hardware"
+                                                      if self.ctl.cfg.get("country_set") else
+                                                      "set your country in Settings > Country"))
         if not lines:
             lines.append("No Wi-Fi adapter is scanning. Check the Hardware page.")
             trouble = True

@@ -113,7 +113,7 @@ def test_unplug_replug_preserves_healthy_lease_and_fences_departed_callbacks(mak
     assert_partition(test.subject, FREQUENCIES)
 
 
-def test_retry_backoff_and_physical_failure_budget_survive_epochs(make):
+def test_retry_backoff_survives_epochs_but_replacement_attachment_can_rejoin(make):
     test = make([radio(1), radio(2)])
     for attempt in range(1, 4):
         test.settle()
@@ -135,10 +135,14 @@ def test_retry_backoff_and_physical_failure_budget_survive_epochs(make):
         else:
             test.adapters[0]["ifindex"] += 100
             test.sources()
-            assert member.identity not in test.subject.members
+            assert member.identity in test.subject.members
+            assert not test.subject.members[member.identity].ready
+            assert member.identity not in test.subject.physical_failures
             assert test.subject.status["quarantined_participant_count"] == 0
-            assert test.subject.status["independent_participant_count"] == 1
-            assert "scan_plan" not in test.sources()[0]
+            assert test.subject.status["independent_participant_count"] == 0
+            assert "scan_plan" in test.sources()[0]
+            test.settle()
+            assert_partition(test.subject, FREQUENCIES)
 
 
 def test_known_scope_revision_removes_disabled_target_but_unplug_preserves_it(make):

@@ -32,6 +32,21 @@ BAND_TEXT = {"2.4": "2.4", "5": "5", "6": "6"}
 SIX_OFF = ("This adapter has 6 GHz, but the computer's Wi-Fi country is not set, so Linux keeps 6 GHz off. "
            "Choose your country in Settings > Country; with the radio helper installed, 6 GHz turns on at once. "
            "Without it: sudo iw reg set US (with your country's code).")
+SIX_BLOCKED = ("Your country is chosen in Settings, but Linux still keeps this adapter's 6 GHz channels off. The driver, "
+               "the adapter's own region or the country rules in force can do that. \"iw reg get\" shows the rules.")
+SIX_UNREPORTED = ("This model is sold as tri-band, but its driver lists no 6 GHz channels here. That usually needs a newer "
+                  "Linux kernel or firmware; the country setting does not change it.")
+
+
+def six_ghz_note(adapter, country_set):
+    """(words, what to do) when an adapter's 6 GHz is missing, or None. The country is blamed only when it is unset."""
+    if adapter.get("six_off"):
+        if country_set:
+            return "6 GHz off", SIX_BLOCKED
+        return "6 GHz off", SIX_OFF
+    if adapter.get("six_ghz") == "unreported" and "tri-band" in str(adapter.get("label", "")).lower():
+        return "6 GHz not reported", SIX_UNREPORTED
+    return None
 
 
 def bands_text(bands):
@@ -213,10 +228,10 @@ class HardwarePage(Page):
                 deep = "Yes" if a["monitor"] and len(adapters) > 1 else ("Can listen" if a["monitor"] else "No")
                 self.wifi.setItem(i, 0, cell(a.get("label", ""), theme.TEXT))
                 self.wifi.setItem(i, 1, cell(a["interface"], mono=True))
-                if a.get("six_off"):
-                    # The adapter has 6 GHz, but the Wi-Fi country in force keeps it off.
-                    band_cell = cell(bands_text(a["bands"]) + "  ·  6 GHz off", theme.AMBER)
-                    band_cell.setToolTip(SIX_OFF)
+                note = six_ghz_note(a, bool(self.ctl.cfg.get("country_set")))
+                if note:
+                    band_cell = cell(bands_text(a["bands"]) + "  ·  " + note[0], theme.AMBER)
+                    band_cell.setToolTip(note[1])
                 else:
                     band_cell = cell(bands_text(a["bands"]), theme.BAND_COLORS.get(a["bands"][-1]) if a["bands"] else None)
                 self.wifi.setItem(i, 2, band_cell)

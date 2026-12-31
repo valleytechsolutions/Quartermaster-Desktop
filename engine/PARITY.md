@@ -7,7 +7,8 @@ preserve Desktop's Qt interface, Windows backends, detection extensions and GPL-
 attribution; they do not claim identical hardware capabilities across editions.
 
 The subsequent local 1.5.16 stability review is documented in
-[stability provenance and parity inventory](STABILITY_UPSTREAM.md).
+[stability provenance and parity inventory](STABILITY_UPSTREAM.md). Desktop 0.2.69 adds
+selected changes from the [1.5.17 candidate](CANDIDATE_1517_UPSTREAM.md).
 
 ## Recording and recovery
 

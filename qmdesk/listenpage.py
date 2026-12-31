@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPat
 from PySide6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QScrollArea, QSizePolicy,
                                QSlider, QToolButton, QVBoxLayout, QWidget)
 
-from . import listen, theme
+from . import hackrf_listen, listen, theme
 from .widgets import Chip, FitLabel, Page, Reflow, button, card, label
 
 
@@ -56,8 +56,8 @@ class ListenPage(Page):
         lay = QVBoxLayout(inner)
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(12)
-        lay.addWidget(label("Hear the radio with an RTL-SDR stick: airband, weather radio, marine, family radios, "
-                            "ham calling and FM. It only receives. A stick that is free is used, so a second stick "
+        lay.addWidget(label("Hear the radio with an RTL-SDR stick, or a HackRF on Linux: airband, weather radio, marine, "
+                            "family radios, ham calling, AM and FM. It only receives. A stick that is free is used, so a second stick "
                             "lets you listen while the first one logs aircraft; with one stick, what was using it "
                             "stops while you listen.", "help", 9.5, wrap=True))
 
@@ -140,8 +140,15 @@ class ListenPage(Page):
         g.addWidget(self.volume_value, 5, 2)
         self.volume.valueChanged.connect(self._volume_moved)
         self.volume.sliderReleased.connect(lambda: self._volume_moved(self.volume.value()))
+        # Only where there is a choice: with a HackRF connected, or chosen before.
+        self.receiver_name = label("Receiver", None, 10, QFont.Weight.DemiBold)
+        g.addWidget(self.receiver_name, 6, 0)
+        self.receiver = QComboBox()
+        self.receiver.activated.connect(lambda _i: self._receiver_picked())
+        g.addWidget(self.receiver, 6, 1, 1, 2)
+        self._receivers = None
         self.about = label("", "help", 9, wrap=True)
-        g.addWidget(self.about, 6, 0, 1, 3)
+        g.addWidget(self.about, 7, 0, 1, 3)
         lay.addWidget(tune)
 
         files = QHBoxLayout()
@@ -176,6 +183,47 @@ class ListenPage(Page):
         self._squelch_moved(self.squelch.value())
         self._volume_moved(self.volume.value())
         self._mark_tile()
+        self._show_receivers()
+
+    # Which receiver
+    def _show_receivers(self):
+        """Fill the choice of receiver, and leave it out where an RTL-SDR stick is all there is."""
+        chosen = self.ctl.prefs.get("listen_receiver", "auto")
+        found = hackrf_listen.hackrf.devices() if hackrf_listen.hackrf_aircraft.LINUX and not self.ctl.demo else []
+        self._hackrfs = found
+        choices = [("RTL-SDR stick", "auto")]
+        for device in found:
+            choices.append(("%s · …%s" % (device.get("label", "HackRF"), device["serial"][-6:]),
+                            hackrf_listen.CHOICE + device["serial"]))
+        if chosen not in [value for _text, value in choices]:
+            choices.append(("HackRF · …%s, not connected" % chosen[-6:], chosen))
+        if (choices, chosen) != self._receivers:
+            self._receivers = (choices, chosen)
+            self.receiver.clear()
+            for text, value in choices:
+                self.receiver.addItem(text, value)
+            self.receiver.setCurrentIndex(max(0, self.receiver.findData(chosen)))
+        self.receiver_name.setVisible(len(choices) > 1)
+        self.receiver.setVisible(len(choices) > 1)
+        # The HackRF's own demodulator has no squelch.
+        self.squelch.setEnabled(chosen == "auto")
+        self.squelch.setToolTip("" if chosen == "auto" else "Squelch works with an RTL-SDR stick")
+
+    def _receiver_picked(self):
+        on = self.ctl.listening()
+        if on:
+            self.ctl.stop_listen()
+        self.ctl.prefs.set("listen_receiver", self.receiver.currentData())
+        self._show_receivers()
+        self.refresh()
+
+    def _parse(self):
+        """The frequencies typed, read against what the chosen receiver hears."""
+        serial = hackrf_listen.chosen(self.ctl.prefs)
+        if not serial:
+            return listen.parse_freqs(self.freq.text())
+        device = hackrf_listen.find(serial, self._hackrfs)
+        return listen.parse_freqs(self.freq.text(), hackrf_listen.low_mhz(device), hackrf_listen.HIGH_MHZ, "A HackRF")
 
     def _save(self):
         prefs = self.ctl.prefs
@@ -245,7 +293,7 @@ class ListenPage(Page):
 
     def start(self):
         try:
-            freqs = listen.parse_freqs(self.freq.text())
+            freqs = self._parse()
         except ValueError as exc:
             self.window().toast(str(exc), theme.AMBER, 6)
             return
@@ -308,6 +356,7 @@ class ListenPage(Page):
         ctl = self.ctl
         listener = ctl.listener
         on = ctl.listening()
+        self._show_receivers()
         self.b_mute.setEnabled(on)
         self.b_mute.setText("Unmute speaker" if getattr(listener, "muted", False) else "Mute speaker")
         self.b_listen.setText("Stop" if on else "Listen")
@@ -321,7 +370,7 @@ class ListenPage(Page):
         self.b_record.style().polish(self.b_record)
         if listener is None:
             try:
-                freqs = listen.parse_freqs(self.freq.text())
+                freqs = self._parse()
                 self.readout.setText(listen.words_for(freqs))
             except ValueError:
                 self.readout.setText("—")
@@ -334,11 +383,13 @@ class ListenPage(Page):
             self.meter_timer.start()
         self.readout.setText(st["label"])
         if st["state"] == "running":
-            if st["scanning"]:
+            if st["checking"]:
+                self.state.set("Starting")
+            elif st["scanning"]:
                 self.state.set("Signal" if st["open"] else "Scanning", "ok" if st["open"] else "")
             else:
                 self.state.set("Signal" if st["open"] else "Listening", "ok")
-            words = ["Stick %d" % (st["index"] + 1)]
+            words = [st["receiver"]]
             if st["recording"]:
                 words.append("recording to %s" % st["recording"].rsplit("/", 1)[-1])
             if st["error"]:

@@ -265,8 +265,11 @@ stays bounded if it stops. stop() cancels even when either pipe is full. There i
 no synthetic pid: use stop(), not a legacy single-process killpg operation.
 """
 
+    decoder_ended = "The aircraft decoder ended (exit %d)"
+    pipe_failed = "The aircraft receiver pipe failed (%s)"
+
     def __init__(self, tools, serial, *, lock_dir=None, prefix=(), lna=32, vga=32, launcher=subprocess.Popen):
-        receive, decode = commands(tools, serial, lna, vga, prefix)
+        receive, decode = self.commands(tools, serial, lna, vga, prefix)
         self._stop = threading.Event()
         self._done = threading.Event()
         self._guard = threading.Lock()
@@ -298,6 +301,14 @@ no synthetic pid: use stop(), not a legacy single-process killpg operation.
     def error(self):
         with self._guard:
             return self._error
+
+    @staticmethod
+    def commands(tools, serial, lna, vga, prefix):
+        return commands(tools, serial, lna, vga, prefix)
+
+    @staticmethod
+    def convert_iq(block):
+        return block.translate(XOR)
 
     def stderr_tail(self):
         with self._guard:
@@ -405,7 +416,7 @@ no synthetic pid: use stop(), not a legacy single-process killpg operation.
                                     _close(sink)
                                 continue
                             if key.data == "iq":
-                                pending = block.translate(XOR)
+                                pending = self.convert_iq(block)
                                 ready.unregister(source)
                                 ready.register(sink, selectors.EVENT_WRITE, "write")
                             else:
@@ -418,7 +429,7 @@ no synthetic pid: use stop(), not a legacy single-process killpg operation.
                         self._failed(detail)
                         break
                     if decoded is not None:
-                        self._failed("The aircraft decoder ended (exit %d)" % decoded)
+                        self._failed(self.decoder_ended % decoded)
                         break
                     if eof and not pending and time.monotonic() - ended_at > 1.0:
                         # Live capture is not expected to finish without a stop.
@@ -426,7 +437,7 @@ no synthetic pid: use stop(), not a legacy single-process killpg operation.
                         break
         except (OSError, ValueError) as exc:
             if not self._stop.is_set():
-                self._failed("The aircraft receiver pipe failed (%s)" % type(exc).__name__)
+                self._failed(self.pipe_failed % type(exc).__name__)
         finally:
             if self._cleanup():
                 self.returncode = 0 if self._stop.is_set() else 1

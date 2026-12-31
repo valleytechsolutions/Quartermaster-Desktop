@@ -127,7 +127,7 @@ Desktop preserves its existing [handheld compatibility](docs/Handheld.md). Engin
 | Meshtastic / MeshCore serial companions and TCP hosts | COM ports or explicit host connection | Serial devices or explicit host connection |
 | USB-to-SPI MeshStick | Separate Linux host, including WSL 2 | Separate compatible host service |
 | ADSBee USB aircraft input | Explicit serial selection | Explicit serial selection |
-| Deep Scan, Wi-Fi radio tuning and native HackRF aircraft transport | Linux backends required | Compatible hardware and permissions; HackRF aircraft reception is experimental |
+| Deep Scan, Wi-Fi radio tuning and native HackRF aircraft transport | Linux backends required | Compatible hardware and permissions; HackRF aircraft and Radio reception are experimental |
 
 Radio pages include **[Aircraft](docs/Aircraft.md)**, **[Radio](docs/Listen.md)**, **[Spectrum and stick diagnostics](docs/RTL-SDR.md)**, **[Sensors](docs/Sensors.md)** and **[LoRa](docs/LoRa.md)**. [Windows SDR setup](docs/Windows-SDR.md) covers the separate tools and driver. Available bands and features depend on the adapter, driver, firmware and local regulations. Normal Wi-Fi discovery can send probe requests; monitor capture listens where supported. Optional mesh messaging and user-selected service requests transmit data.
 

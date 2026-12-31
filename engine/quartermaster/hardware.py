@@ -127,7 +127,7 @@ USB_ADAPTERS = {
     "0e8d:7925": "MT7925 tri-band Wi-Fi 7",
     "3574:6211": "COMFAST CF-952AX (MT7921AU tri-band)",
     "0846:9060": "Netgear A8000 (MT7921AU tri-band)",
-    "0846:9065": "Netgear A7500 (MT7921AU tri-band)",
+    "0846:9065": "Netgear A7500 (dual-band Wi-Fi 6)",
     "35bc:0107": "TP-Link TXE50UH (MT7921AU tri-band)",
     "0e8d:7612": "ALFA AWUS036ACM (MT7612U dual-band)",
     "0e8d:7610": "MT7610U dual-band (ALFA AWUS036ACHM)",
@@ -189,7 +189,7 @@ def _usb_parent(device):
 
 def parse_iw_phy(text):
     """Bands and modes from `iw phy <phy> info`."""
-    bands, modes, freqs, section, six_off = set(), set(), set(), None, False
+    bands, modes, freqs, section, six_off, reported = set(), set(), set(), None, False, False
     for line in text.splitlines():
         stripped = line.strip()
         if re.match(r"Band \d+:", stripped):
@@ -205,8 +205,9 @@ def parse_iw_phy(text):
             section = None
         if section == "band":
             match = re.match(r"\* (\d+)(?:\.\d+)? MHz \[\d+\](.*)", stripped)
+            reported = reported or match is not None
             if match and "disabled" in match.group(2) and 5925 <= int(match.group(1)) <= 7125:
-                six_off = True     # the radio has 6 GHz, but the Wi-Fi country in force turns it off
+                six_off = True     # the driver lists 6 GHz, but the rules in force turn it off
             elif match and "disabled" not in match.group(2):
                 freq = int(match.group(1))
                 if 2412 <= freq <= 2484 or 4900 <= freq <= 7125:
@@ -218,7 +219,8 @@ def parse_iw_phy(text):
                 elif 5925 <= freq <= 7125:
                     bands.add("6")
     order = [b for b in ("2.4", "5", "6") if b in bands]
-    return {"bands": order, "monitor": "monitor" in modes, "six_off": six_off and "6" not in bands,
+    six = "enabled" if "6" in bands else "disabled" if six_off else "unreported" if reported else "unknown"
+    return {"bands": order, "monitor": "monitor" in modes, "six_off": six == "disabled", "six_ghz": six,
             "freqs": sorted(freqs)}
 
 
@@ -265,7 +267,7 @@ def wifi_adapters(sys_net=SYS_NET, runner=subprocess.run):
         if usb is not None:
             usb_id = "%s:%s" % (_read(usb / "idVendor").lower(), _read(usb / "idProduct").lower())
             product = " ".join(x for x in (_read(usb / "manufacturer"), _read(usb / "product")) if x)
-        info = {"bands": [], "monitor": False, "six_off": False, "freqs": []}
+        info = {"bands": [], "monitor": False, "six_off": False, "six_ghz": "unknown", "freqs": []}
         # What a radio can do does not change while it stays plugged in, and the Hardware watch asks every few
         # seconds: ask iw once per radio. A radio plugged in again gets a new phy name, so it is asked again. The
         # desktop also reads whether 6 GHz is switched off by the country setting, which can change once the helper
@@ -295,7 +297,8 @@ def wifi_adapters(sys_net=SYS_NET, runner=subprocess.run):
             "freqs": list(info.get("freqs") or ()), "ifindex": int(ifindex) if ifindex.isdecimal() else None,
             "radio_id": radio_identity("wifi", base / "device", usb, _read(base / "phy80211" / "macaddress")),
             "_identity_port": str((base / "device").resolve()),
-            "six_off": info["six_off"], "mac": _read(base / "address").upper(), "type": _read(base / "type"),
+            "six_off": info["six_off"], "six_ghz": info.get("six_ghz", "unknown"),
+            "mac": _read(base / "address").upper(), "type": _read(base / "type"),
             "autosuspend": _read(usb / "power" / "control") if usb is not None else "",
         })
     ports = {}

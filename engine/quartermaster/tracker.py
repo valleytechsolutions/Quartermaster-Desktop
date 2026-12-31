@@ -7,9 +7,11 @@ row, and remembers which extremes still have to be written to the log.
 
 import bisect
 import heapq
+from functools import lru_cache
 from itertools import islice
 import math
 import re
+import struct
 import threading
 import weakref
 
@@ -20,7 +22,24 @@ _UNKNOWN = float("inf")
 RECENT_CACHE_QUERIES = 8
 # Desktop displays up to 400 live rows; bound indexes to that visible budget.
 RECENT_CACHE_ROWS = 400
+METADATA_CACHE_ENTRIES = 256
+METADATA_CACHE_TEXT = 128
 _MAC = re.compile(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\Z")
+
+
+@lru_cache(maxsize=METADATA_CACHE_ENTRIES)
+def _metadata_value(value):
+    """Share bounded, immutable radio metadata across live device records."""
+    return value
+
+
+def _shared_metadata(name, value):
+    # Names and addresses stay outside this cache. Long/unknown capability
+    # payloads retain their complete original value without entering it.
+    if name == "capabilities" and type(value) is str and len(value) <= METADATA_CACHE_TEXT or \
+            name == "frequency" and type(value) is int and 0 <= value <= 7125:
+        return _metadata_value(value)
+    return value
 
 
 def distance_m(a, b):
@@ -93,6 +112,89 @@ class Ends:
         edge = min(weak, key=lambda point: self._rank(point, 1)) if weak else self.best
         return [self.best] if edge is self.best else [self.best, edge]
 
+    def count(self):
+        if self.best is None:
+            return 0
+        edge = self.edge
+        blind = self.blind if _accuracy(self.best[5]) is None else None
+        if edge is None or blind is not None and self._rank(blind, 1) < self._rank(edge, 1):
+            edge = blind
+        return 1 if edge is None or edge is self.best else 2
+
+
+_PART_POINT = struct.Struct("!ddBd")
+
+
+class _PackedPart:
+    """Retired journal counts need rankings, not another copy of GPS positions.
+
+    The actual observations already belong to the journal. Only signal, time,
+    accuracy and endpoint identity decide how many of its rows remain selected.
+    Keep those rankings packed while a visit is retired. A returning visit
+    expands them once before adding observations; held old visits share this
+    wrapper and still receive the same count updates and part reset.
+    """
+
+    __slots__ = ("_value",)
+
+    def __init__(self, ends):
+        self._value = ends
+        self.freeze()
+
+    def freeze(self):
+        if isinstance(self._value, bytes):
+            return
+        ends = self._value
+        points, indexes = [], []
+        for point in (ends.best, ends.edge, ends.blind):
+            if point is None:
+                indexes.append(255)
+                continue
+            index = next((i for i, prior in enumerate(points) if prior is point), None)
+            if index is None:
+                index = len(points)
+                points.append(point)
+            indexes.append(index)
+        packed = bytearray((ends.count(), *indexes))
+        try:
+            for point in points:
+                signal, stamp = point[0], point[3]
+                # Real receiver values are small numbers. Preserve an unusual
+                # caller's exact numeric ranking rather than round a large int.
+                if type(signal) not in (int, float) or type(stamp) not in (int, float) or \
+                        float(signal) != signal or float(stamp) != stamp:
+                    return
+                accuracy = _accuracy(point[5])
+                # NaN tuple comparisons can depend on object identity. Such
+                # an unusual accuracy must retain its original Python object.
+                if accuracy is not None and math.isnan(accuracy):
+                    return
+                packed.extend(_PART_POINT.pack(signal, stamp, accuracy is not None,
+                                               0.0 if accuracy is None else accuracy))
+        except (OverflowError, struct.error):
+            return
+        self._value = bytes(packed)
+
+    def _expanded(self):
+        if not isinstance(self._value, bytes):
+            return self._value
+        raw, ends = self._value, Ends()
+        points = [(signal, None, None, stamp, None, accuracy if known else None)
+                  for signal, stamp, known, accuracy in _PART_POINT.iter_unpack(raw[4:])]
+        ends.best, ends.edge, ends.blind = (None if index == 255 else points[index] for index in raw[1:4])
+        return ends
+
+    def add(self, point):
+        if isinstance(self._value, bytes):
+            self._value = self._expanded()
+        return self._value.add(point)
+
+    def chosen(self):
+        return self._expanded().chosen()
+
+    def count(self):
+        return self._value[0] if isinstance(self._value, bytes) else self._value.count()
+
 
 class Device:
     __slots__ = ("kind", "mac", "name", "previous_name", "security", "capabilities", "channel", "frequency", "band", "first_seen",
@@ -115,7 +217,7 @@ class Device:
         self.rows = 0
         self.extra = None
         self.ignored = False
-        self.ends = self.part = None       # with extremes: Ends of every sighting, and of those in the open log
+        self.ends = self.part = None       # sighting extrema and open-journal row-selection rankings
         self.part_index = None             # its entry in Tracker._parted; reused only within the open part
         self.sent = ()                     # the points of ends that are logged
         self.fresh = False                 # ends has changed since its chosen points were last all handed out
@@ -124,11 +226,46 @@ class Device:
         self.local_at = self.local_best = self.local_worst = None
 
 
+class _PartSlots(list):
+    """Reset live visits at rotation without retaining a slot for every expired visit.
+
+    Retirement keeps a weak reference while a caller may still need the record.
+    Once that caller releases it, the slot can be reused in constant time. The
+    callback belongs to this container, so an old part cannot free a new part's
+    identically numbered slot.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self._free = []
+        self._reference = weakref.ref(self)
+
+    def add(self, device):
+        if self._free:
+            index = self._free.pop()
+            self[index] = device
+        else:
+            index = len(self)
+            self.append(device)
+        return index
+
+    def retire(self, device):
+        index = device.part_index
+
+        def released(reference, owner=self._reference, index=index):
+            slots = owner()
+            if slots is not None and slots[index] is reference:
+                slots[index] = None
+                slots._free.append(index)
+
+        self[index] = weakref.ref(device, released)
+
+
 class Tracker:
     def __init__(self, relog_seconds=30.0, relog_meters=25.0, rssi_step=4, accuracy=None, extremes=False):
         self.extremes = extremes
         self.kept = 0                      # rows the open part of the log keeps, with extremes
-        self._parted = []                  # live devices; evicted entries become weak references in place
+        self._parted = _PartSlots()        # reset handles; released evicted visits leave reusable slots
         self._gone = {}
         self._fresh = {}                   # devices whose ends changed since take_extremes last looked
         self.relog_seconds = relog_seconds
@@ -175,8 +312,7 @@ class Tracker:
                 device = Device(kind, mac, now, self.made)
                 device.part = self._gone.pop(key, None)
                 if device.part is not None:
-                    device.part_index = len(self._parted)
-                    self._parted.append(device)
+                    device.part_index = self._parted.add(device)
                 self.made += 1
                 self.counts[kind] = self.counts.get(kind, 0) + 1
                 self._held[kind] = self._held.get(kind, 0) + 1
@@ -204,6 +340,8 @@ class Tracker:
             for name in ("security", "capabilities", "channel", "frequency", "band", "extra"):
                 value = fields.get(name)
                 if value not in (None, ""):
+                    if name in ("capabilities", "frequency"):
+                        value = _shared_metadata(name, value)
                     setattr(device, name, value)
             if fields.get("name"):
                 device.name = fields["name"]
@@ -278,11 +416,10 @@ class Tracker:
         part = device.part
         if part is None:
             part = device.part = Ends()
-            device.part_index = len(self._parted)
-            self._parted.append(device)
-        before = len(part.chosen())
+            device.part_index = self._parted.add(device)
+        before = part.count()
         part.add(point)
-        self.kept += len(part.chosen()) - before
+        self.kept += part.count() - before
         ends = device.ends
         device.sent = tuple(p for p in device.sent + (point,) if p is ends.best or p is ends.edge or p is ends.blind)
 
@@ -300,7 +437,7 @@ class Tracker:
     def log_rows(self, device):
         """Rows the device has in the log, or will have once the open part is finished."""
         part = device.part
-        return device.rows + (len(part.chosen()) if part is not None else 0)
+        return device.rows + (part.count() if part is not None else 0)
 
     def reset_part(self):
         """The open part of the log has ended. Returns the rows it was to keep."""
@@ -310,7 +447,7 @@ class Tracker:
                 if device is not None:
                     device.part = None
                     device.part_index = None
-            kept, self._parted, self._gone, self.kept = self.kept, [], {}, 0
+            kept, self._parted, self._gone, self.kept = self.kept, _PartSlots(), {}, 0
             return kept
 
     def add_rows(self, counts):
@@ -581,7 +718,7 @@ class Tracker:
                 # Keep rotation's reset behavior for callers still holding a
                 # summary record, without retaining its full data ourselves.
                 # Reappearing addresses receive a distinct Device and index.
-                self._parted[device.part_index] = weakref.ref(device)
+                self._parted.retire(device)
         for kind in {device.kind for device in gone} & self._recent_rows.keys():
             rows = self._recent_rows[kind]
             kept = [row for row in rows if (kind, row[2].mac) in self.devices]
@@ -594,6 +731,10 @@ class Tracker:
                     self._invalidate_recent(kind)
         for key, device in zip(keys, gone):
             if device.part is not None:
+                if isinstance(device.part, _PackedPart):
+                    device.part.freeze()
+                else:
+                    device.part = _PackedPart(device.part)
                 self._gone[key] = device.part
             self._fresh.pop(key, None)
         if not self._fresh:

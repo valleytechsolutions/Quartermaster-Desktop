@@ -78,3 +78,6 @@ HackRF pipe/process/flock checks and an existing GPS platform check. Those tests
 must run on Linux before claiming Linux runtime validation of this candidate.
 Physical ADSBee reception, disconnect/reconnect, long-drive reliability, Pro RF
 behavior and live service acceptance remain separate acceptance checks.
+
+Radio reception changes taken from the later 1.5.17 candidate are recorded in
+[candidate provenance](CANDIDATE_1517_UPSTREAM.md).

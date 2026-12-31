@@ -39,14 +39,6 @@ def block(data, name):
 SYNDROME = {offset: name for name, offset in OFFSETS.items()}
 
 
-def call_sign(pi):
-    """The call letters behind a North American programme number, or ""."""
-    if 4096 <= pi <= 39247:
-        first, rest = ("K", pi - 4096) if pi < 21672 else ("W", pi - 21672)
-        return first + "".join(chr(65 + rest // div % 26) for div in (676, 26, 1))
-    return ""
-
-
 def printable(code):
     return chr(code) if 32 <= code < 127 else " "
 
@@ -70,8 +62,8 @@ class Groups:
         self.pi = None
         self._pi_seen = {}
         self.pty = 0
-        self.name = [" "] * 8
-        self._name_new = {}
+        self.name = ""
+        self._name_parts, self._name_before = [], None
         self.text = [" "] * 64
         self.text_flag = None
         self.text_done = ""
@@ -138,12 +130,24 @@ class Groups:
             self.traffic = bool(b >> 10 & 1 and b >> 4 & 1)
             at = b & 3
             pair = (printable(d >> 8), printable(d & 255))
-            # Shown once it came the same twice: a name must not flicker with a bit error.
-            if self._name_new.get(at) == pair:
-                self.name[at * 2:at * 2 + 2] = pair
-            self._name_new[at] = pair
+            self._name_part(at, pair)
         elif kind == 2:
             self._radio_text(b, version, group)
+
+    def _name_part(self, at, pair):
+        """The name comes in four parts. It is shown when all four came in a row, and the same way twice: some
+        stations keep changing it, and parts of two names must not end up as one."""
+        if at == 0:
+            self._name_parts = [pair]
+        elif at == len(self._name_parts):
+            self._name_parts.append(pair)
+        else:
+            self._name_parts = []
+        if at == 3 and len(self._name_parts) == 4:
+            name = "".join(a + b for a, b in self._name_parts)
+            if name == self._name_before:
+                self.name = name.strip()
+            self._name_before = name
 
     def _radio_text(self, b, version, group):
         flag = b >> 4 & 1
@@ -164,7 +168,7 @@ class Groups:
             self.text_done = "".join(self.text[:end]).strip()
 
     def _forget_words(self):
-        self.name, self._name_new = [" "] * 8, {}
+        self.name, self._name_parts, self._name_before = "", [], None
         self.text, self.text_flag, self.text_done = [" "] * 64, None, ""
 
 
@@ -215,6 +219,6 @@ class Decoder:
         g = self.groups
         if g.pi is None:
             return {}
-        return {"pi": "%04X" % g.pi, "call": call_sign(g.pi) if america else "", "name": "".join(g.name).strip(),
+        return {"pi": "%04X" % g.pi, "name": g.name,
                 "text": g.text_done, "kind": (PTY_US if america else PTY_WORLD)[g.pty], "traffic": g.traffic,
                 "quality": g.good / float(max(1, g.total))}

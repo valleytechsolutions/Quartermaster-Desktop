@@ -513,11 +513,17 @@ class Scanner:
     channel inside it is judged from the same few spectra instead of tuning to them one by one."""
 
     LOOKS = 3                   # spectra put together before a window is judged
+    SILENT = 4.0                # seconds of a carrier with nothing on it: often the stick's own clock, not a station
+    SAID = 0.03                 # sound louder than this is something being sent
+    PASSED = 120.0              # how long a signal that did not end is passed over, unless it ends sooner
 
-    def __init__(self, channels, trigger=12.0, linger=2.5):
+    def __init__(self, channels, trigger=12.0, linger=2.5, longest=15.0):
         self.channels = sorted(set(channels))
         self.trigger, self.linger = float(trigger), float(linger)
+        self.longest = longest      # seconds on one signal before the scan goes on, or None for as long as it lasts
         self.locked = set()
+        self.passed = {}            # Hz: until when it is passed over
+        self.said = 0.0             # when something was last heard on the held channel
         self.windows = []
         self.window = 0
         self.after = -1             # the last channel looked at in this window
@@ -559,6 +565,17 @@ class Scanner:
                 self.locked.add(self.channels[self.held][0])
             self._leave(now)
 
+    def hear(self, loud, now):
+        """How loud the held channel is, before anything evens it out."""
+        if loud >= self.SAID:
+            self.said = now
+
+    def _endless(self, now):
+        """Why to go on although the signal is still there, or ""."""
+        if self.channels[self.held][1] in ("am", "fm") and now - max(self.since, self.said) > self.SILENT:
+            return "nothing on it"
+        return "still on" if self.longest is not None and now - self.since > self.longest else ""
+
     def _leave(self, now):
         entry = self.log[-1] if self.log else None
         if entry is not None:
@@ -580,6 +597,11 @@ class Scanner:
             self.level = self._level(row, center, self.held) - floor
             if self.level >= self.trigger - 3.0:
                 self.heard = now
+                why = self._endless(now)
+                if why:
+                    self.passed[self.channels[self.held][0]] = now + self.PASSED
+                    self.log[-1]["why"] = why
+                    self._leave(now)
             elif now - self.heard > self.linger:
                 self._leave(now)
             return self.held
@@ -592,6 +614,14 @@ class Scanner:
         floor = dsp.floor_of(row)
         levels = {i: self._level(row, center, i) - floor for i in range(first, end)
                   if self.channels[i][0] not in self.locked}
+        for i in list(levels):
+            until = self.passed.get(self.channels[i][0])
+            if until is None:
+                continue
+            if now >= until or levels[i] < self.trigger - 3.0:
+                del self.passed[self.channels[i][0]]        # it ended, so the next one there is new
+            else:
+                del levels[i]
         for i in range(max(first, self.after + 1), end):
             if levels.get(i, -200.0) < self.trigger:
                 continue
@@ -855,6 +885,9 @@ class Receiver:
             seen = front.push(block)
             heard = demod.feed(seen, self._opened) if abs(offset) < self.rate / 2.0 else None
             self.power, self.open = demod.power, heard is not None
+            scanner = self.scanner
+            if scanner is not None and heard is not None:
+                scanner.hear(float(np.std(heard[0])), time.monotonic())
             self._hear(heard, reducer)
 
     def _change_rate(self, rate):
@@ -871,6 +904,10 @@ class Receiver:
         if self.scanner is not None:
             self.scanner.plan(rate)
             self.set_center(self.scanner.center())
+        elif abs(self.vfo - self.want_center) + self.width / 2.0 > rate / 2.0:
+            # Narrower than before, and the station was out at the side: it stays in view.
+            aside = rate // 8 if self.width / 2.0 < rate * 0.35 else 0
+            self.set_center(self.vfo - aside if self.vfo - aside >= LOW_HZ or self.vfo < LOW_HZ else self.vfo)
 
     def _opened(self, power):
         now = time.monotonic()
@@ -910,12 +947,12 @@ class Receiver:
             self._speaker.play((both * 32767).astype("<i2").tobytes())
 
     # Scanning
-    def scan(self, channels, trigger=12.0, linger=2.5):
+    def scan(self, channels, trigger=12.0, linger=2.5, longest=15.0):
         """Look through (Hz, mode, width, name) channels. "" when it began, or why not."""
         inside = [c for c in channels if self.source.low <= c[0] <= self.source.high]
         if not inside:
             return "None of those channels are within reach of this receiver"
-        scanner = Scanner(inside, trigger, linger)
+        scanner = Scanner(inside, trigger, linger, longest)
         scanner.plan(self.rate)
         if self.source.fixed:
             scanner.windows = [(self.source.center, 0, len(inside))]

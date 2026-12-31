@@ -97,9 +97,9 @@ def test_broadcast_fm_in_stereo_with_its_name(rate):
     assert level(left, 440) > 0.15 and level(right, 660) > 0.15
     assert level(right, 440) < 0.03                     # what is sent left stays left
     info = demod.rds.info(True)
-    assert (info["name"], info["text"], info["kind"], info["pi"], info["call"]) == (
-        "DEMO FM", "Now playing: a test", "Rock", "54A8", "WAAA")
-    assert demod.rds.info(False)["kind"] == "Education" and demod.rds.info(False)["call"] == ""
+    assert (info["name"], info["text"], info["kind"], info["pi"]) == (
+        "DEMO FM", "Now playing: a test", "Rock", "54A8")
+    assert demod.rds.info(False)["kind"] == "Education"
     demod.retuned()
     assert demod.rds.info() == {} and not demod.has_stereo
 
@@ -120,7 +120,6 @@ def test_rds_checks_every_block():
     word = rds.block(0x54A8, "A")
     assert rds.Groups._check(word) == "A"
     assert all(rds.Groups._check(word ^ 1 << bit) is None for bit in range(26))
-    assert rds.call_sign(0x54A8) == "WAAA" and rds.call_sign(0x1000) == "KAAA" and rds.call_sign(0xC201) == ""
 
 
 def test_noise_reduction_quiets_hiss():
@@ -283,6 +282,86 @@ def test_a_scan_stops_on_a_voice_and_goes_on():
         assert live.scan([(5_000_000_000, "am", 8_000, "")]) != ""
     finally:
         live.stop()
+
+
+def test_a_scan_goes_on_from_a_signal_that_never_ends():
+    channels = [(120_000_000, "am", 8_000, ""), (120_500_000, "am", 8_000, "")]
+    scanner = receiver.Scanner(channels, 12, 1, longest=10)
+    scanner.plan(2_400_000)
+    now, on = 100.0, {120_000_000: 40.0}
+
+    def run(seconds, loud):
+        nonlocal now
+        end = now + seconds
+        while now < end:
+            now += 0.04
+            row = np.full(8192, -80.0, dtype=np.float32)
+            for hz, over in on.items():
+                row[int(4096 + (hz - scanner.center()) / (2_400_000 / 8192))] += over
+            if scanner.step(row, scanner.center(), now) is not None:
+                scanner.hear(loud, now)
+    run(3, 0.01)
+    assert scanner.held == 0
+    run(2, 0.01)                                # a carrier with nothing on it, such as the stick's own clock
+    assert scanner.held is None and scanner.log[-1]["why"] == "nothing on it"
+    on[120_500_000] = 30.0
+    run(8, 0.2)
+    assert scanner.held == 1                    # someone who speaks is heard longer
+    run(5, 0.2)
+    assert scanner.held is None and scanner.log[-1]["why"] == "still on" and len(scanner.log) == 2
+    del on[120_000_000]
+    run(1, 0.2)
+    on[120_000_000] = 40.0
+    run(1, 0.2)
+    assert scanner.held == 0                    # it had ended, so this is a new one
+    scanner.longest = None
+    run(60, 0.2)
+    assert scanner.held == 0 and len(scanner.log) == 3
+
+
+def test_a_carrier_with_nothing_on_it_is_told_from_a_voice():
+    voice = sdrdemo.Station(119.1e6, "am", -35)
+    carrier = sdrdemo.Station(119.6e6, "carrier", -35)
+    live = receiver.Receiver(sdrdemo.Source(C, 2_400_000, sdrdemo.Air([voice, carrier])), which=NAMES)
+    live.start()
+    try:
+        assert live.scan([(119_100_000, "am", 8_000, "")], 12, 1) == ""
+        assert until(lambda: live.scanner.held is not None)
+        time.sleep(0.5)
+        assert live.scanner.said > live.scanner.since
+        assert live.scan([(119_600_000, "am", 8_000, "")], 12, 1) == ""
+        live.scanner.SILENT = 0.5
+        assert until(lambda: live.scanner.log and live.scanner.log[-1].get("why") == "nothing on it")
+    finally:
+        live.stop()
+
+
+def test_a_narrower_view_keeps_the_station():
+    live = receiver.Receiver(sdrdemo.Source(C, 2_400_000, sdrdemo.Air([sdrdemo.Station(C + 300_000, "wbfm", -20)])),
+                             C + 300_000, "wbfm", which=NAMES)
+    live.start()
+    try:
+        assert until(lambda: live.power > -40)
+        live.set_rate(250_000)
+        assert until(lambda: live.rate == 250_000 and abs(live.vfo - live.center) < 40_000 and live.power > -40)
+        assert live.vfo == C + 300_000
+    finally:
+        live.stop()
+
+
+def test_a_name_that_changes_is_never_a_mix():
+    groups, shown = rds.Groups(), set()
+    names = ["BIG 100 ", "TAYLOR S", "NOW PLAY"]
+
+    def send(name, parts=range(4)):
+        for at in parts:
+            groups._group([0x1822, at, 0, ord(name[at * 2]) << 8 | ord(name[at * 2 + 1])])
+            shown.add(groups.name)
+    send(names[0], [2, 3])
+    for name in names:
+        for parts in (range(4), [0, 1, 3], range(4), range(4), [0, 1]):
+            send(name, parts)
+    assert shown == {""} | {name.strip() for name in names}
 
 
 def test_scan_windows_hold_every_channel_once():

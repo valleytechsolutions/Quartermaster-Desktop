@@ -109,6 +109,7 @@ def test_off_page_map_and_timeline_selection_load_the_matching_record_page(app, 
         page._selected = ("WIFI", "02:00:00:00:00:01")
         result = store.history(*page._selected)
         page._history_ready(result)
+        page.show_visits(False)
         selected = result["points"][-2]
         assert selected["id"] not in {row["id"] for row in page.record_model.rows}
         page._map_record(selected)

@@ -115,6 +115,7 @@ class HistoryRows(QAbstractTableModel):
     def __init__(self, columns, parent=None):
         super().__init__(parent)
         self.columns, self.rows = columns, []
+        self.marks = None       # the bookmarks (signalmarks.py), to put a star before a signal's name
 
     def replace(self, rows):
         self.beginResetModel()
@@ -142,6 +143,8 @@ class HistoryRows(QAbstractTableModel):
             return type_label(row) + "\n" + type_evidence(row) + "\nAn estimate, not verified hardware identity."
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
             value = self.columns[index.column()][1](row)
+            if index.column() == 0 and self.marks is not None and (row.get("kind"), row.get("address")) in self.marks:
+                value = "★ " + str(value)
             return str(value) if value is not None else "—"
         if role == Qt.ItemDataRole.ForegroundRole and row.get("source_present") is False:
             return QColor(theme.MUTED)
@@ -174,6 +177,89 @@ RECORD_COLUMNS = (
     ("Signal", lambda r: "%s dBm" % r["rssi"] if r.get("rssi") is not None else "—"),
     ("Latitude", lambda r: "%.6f" % r["lat"] if r.get("lat") is not None else "—"),
     ("Longitude", lambda r: "%.6f" % r["lon"] if r.get("lon") is not None else "—"))
+
+
+def day(value):
+    try:
+        return time.strftime("%a %d %b %Y", time.localtime(float(value)))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "Day not recorded"
+
+
+def hours(row):
+    """'18:02 – 18:11', with the end's day when the visit went past midnight."""
+    try:
+        first = time.localtime(float(row["first"]))
+        last = time.localtime(float(row["last"] if row.get("last") is not None else row["first"]))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "Time not recorded"
+    start, end = time.strftime("%H:%M", first), time.strftime("%H:%M", last)
+    if first[:3] != last[:3]:
+        end = time.strftime("%a %d %b ", last) + end
+    return start if start == end else start + " – " + end
+
+
+def lasted(row):
+    if row.get("first") is None:
+        return "—"
+    seconds = (row["last"] if row.get("last") is not None else row["first"]) - row["first"]
+    if seconds < 60:
+        return "Under 1 min"
+    minutes = int(seconds // 60)
+    return "%d min" % minutes if minutes < 60 else "%d h %02d min" % divmod(minutes, 60)
+
+
+def place(row):
+    return "%.5f, %.5f" % (row["lat"], row["lon"]) if row.get("lat") is not None and row.get("lon") is not None else "No GPS"
+
+
+VISIT_COLUMNS = (
+    ("Day", lambda r: day(r.get("first"))),
+    ("Time (local)", hours),
+    ("For", lasted),
+    ("Where you were", place),
+    ("Best", lambda r: "%d dBm" % r["rssi"] if r.get("rssi") is not None else "—"),
+    ("Records", lambda r: format(r.get("observations") or 0, ",") + (" (summary)" if r.get("record_type") == "summary" else "")))
+VISIT_WIDTHS = (124, 108, 84, 150, 76, 100)
+
+
+def visit_rows(result):
+    """The separate occasions a signal was heard, newest first, from a history() answer.
+
+    A log that kept only a summary of a signal has a time range and a count, but no single observations to group.
+    Such ranges are listed when there is nothing better, and say so."""
+    if result.get("visits"):
+        return [dict(v, epoch=v["first"], record_type="observation") for v in result["visits"]]
+    return [dict(r, first=r["epoch"], last=r.get("end_epoch"), observations=r.get("reported_count"))
+            for r in result.get("rows", []) if r.get("record_type") == "summary" and r.get("epoch") is not None]
+
+
+class VisitRows(HistoryRows):
+    """The visits of one signal: the database hands out at most VISIT_LIMIT (500) of them."""
+
+    def __init__(self, parent=None):
+        super().__init__(VISIT_COLUMNS, parent)
+
+    def replace(self, rows):
+        self.beginResetModel()
+        self.rows = list(rows)
+        self.endResetModel()
+
+    def at(self, first, last):
+        """The row of the visit a time range falls in, or -1."""
+        if first is None:
+            return -1
+        last = first if last is None else last
+        return next((i for i, r in enumerate(self.rows) if r["first"] <= last and
+                     first <= (r["last"] if r.get("last") is not None else r["first"])), -1)
+
+
+def visit_table(model):
+    view = table(model)
+    for column, width in enumerate(VISIT_WIDTHS):
+        view.setColumnWidth(column, width)
+    view.horizontalHeader().setStretchLastSection(True)
+    return view
 
 
 def table(model):
@@ -320,7 +406,7 @@ class DeviceHistoryPage(Page):
         self._device_total = self._record_total = 0
         self._types_pending = False
         self._type_detail = None
-        self._sequence = {name: 0 for name in ("devices", "history", "sources", "record", "verify", "trail")}
+        self._sequence = {name: 0 for name in ("devices", "history", "sources", "record", "verify", "trail", "visit")}
         self._busy = dict.fromkeys(self._sequence, False)
         self._pending = dict.fromkeys(self._sequence)
         self._cancel = {name: threading.Event() for name in (*self._sequence, "sync")}
@@ -523,6 +609,7 @@ class DeviceHistoryPage(Page):
         scope_row.addWidget(self.b_clear_scope)
         left.addLayout(scope_row)
         self.device_model = HistoryRows(DEVICE_COLUMNS, self)
+        self.device_model.marks = getattr(self.ctl, "marks", None)
         self.devices = table(self.device_model)
         self.devices.setWordWrap(False)
         self.devices.verticalHeader().setDefaultSectionSize(48)
@@ -559,7 +646,10 @@ class DeviceHistoryPage(Page):
         self.b_copy.setEnabled(False)
         self.b_detail_map = button("Map", None, self._layout_detail, checkable=True)
         self.b_detail_map.setToolTip("On a short screen, switch between the map preview and the complete paged encounter list.")
+        self.b_mark = button("☆ Bookmark", None, self.toggle_mark)
+        self.b_mark.setEnabled(False)
         head.addWidget(self.b_detail_map)
+        head.addWidget(self.b_mark)
         head.addWidget(self.b_copy)
         detail.addLayout(head)
         self.summary = plain("Its previous encounters will appear here, across every indexed log.")
@@ -597,7 +687,24 @@ class DeviceHistoryPage(Page):
         records.setSpacing(5)
         self.encounter = plain("Select an encounter to see its recorded time, receiver location and source.", size=8.5)
         self.encounter.setAccessibleName("Selected encounter")
-        records.addWidget(self.encounter)
+        # The same history, twice: the separate occasions first, which is what someone looks for, and every record.
+        choice = QHBoxLayout()
+        choice.setSpacing(6)
+        self.b_visits = button("Visits", "filter", lambda: self.show_visits(True), checkable=True)
+        self.b_visits.setToolTip("Each separate occasion this signal was heard: the day, the time, how long and where. "
+                                 "Records at most 10 minutes apart are one visit.")
+        self.b_records = button("Every record", "filter", lambda: self.show_visits(False), checkable=True)
+        self.b_records.setToolTip("Every single observation and summary in your logs, in pages")
+        choice.addWidget(self.b_visits)
+        choice.addWidget(self.b_records)
+        choice.addWidget(self.encounter, 1)
+        records.addLayout(choice)
+        self.visit_model = VisitRows(self)
+        self.visits = visit_table(self.visit_model)
+        self.visits.selectionModel().currentRowChanged.connect(self._visit_chosen)
+        self.visits.doubleClicked.connect(self._visit_opened)
+        records.addWidget(self.visits, 1)
+        self._by_visit = None           # None: visits where there are any; else what the user chose
         self.record_model = HistoryRows(RECORD_COLUMNS, self)
         self.records = table(self.record_model)
         self.records.setColumnWidth(0, 160)
@@ -643,6 +750,7 @@ class DeviceHistoryPage(Page):
         footer.addWidget(self.b_source)
         records.addLayout(footer)
         records.addWidget(self.record_count)
+        self.show_visits(None)
         self.views.addWidget(records_panel)
         self.views.setStretchFactor(0, 3)
         self.views.setStretchFactor(1, 2)
@@ -1089,6 +1197,9 @@ class DeviceHistoryPage(Page):
                     self._record_offset = result["offset"]
                     self._set_record(result["row"])
                     self._query_history()
+            elif name == "visit":
+                if result.get("row"):
+                    self._set_record(result["row"])
             elif name == "verify":
                 row, self._verify_target = self._verify_target, None
                 if result.get("ready") and row and hasattr(self.window(), "open_history_source"):
@@ -1178,11 +1289,12 @@ class DeviceHistoryPage(Page):
         self.map.select(None)
 
     def _reset_detail(self, *, loading=False):
-        for lane in ("history", "record", "verify"):
+        for lane in ("history", "record", "verify", "visit"):
             self._invalidate(lane)
         self._wanted_record_id = self._selected_context = None
         self._record_offset = self._record_total = 0
         self.record_model.replace([])
+        self.visit_model.replace([])
         self._clear_encounter()
         self.map.show_records([])
         self.timeline.set_visits([])
@@ -1200,6 +1312,7 @@ class DeviceHistoryPage(Page):
         self.earlier_note.setToolTip("")
         self._set_context_note()
         self.b_copy.setEnabled(bool(self._selected))
+        self.marks_changed()
         self._set_paging()
 
     def _sources_ready(self, sources):
@@ -1279,6 +1392,7 @@ class DeviceHistoryPage(Page):
         self.record_model.replace(result.get("rows", []))
         self._clear_encounter()
         name = device.get("name") or (self._selected[1] if self._selected else "No indexed records")
+        self._recorded_name = device.get("name") or ""
         self.device_title.setText(name)
         address = device.get("address") or (self._selected[1] if self._selected else "")
         self.summary.setText("%s · %s\nComplete archive: %s observations · %s summaries · %s logs · %s visits\n%s → %s" % (
@@ -1295,6 +1409,7 @@ class DeviceHistoryPage(Page):
                               "An address match does not prove one physical device or its owner.")
         self.map.show_records(result.get("points", []), fit=self._record_offset == 0 and self._wanted_record_id is None)
         self.timeline.set_visits(result.get("visits", []))
+        self._fill_visits(result)
         points = len(self.map.records)
         total_points = result.get("points_total", points)
         self.map_note.setText("Map preview: %s of %s reception locations · %s of %s visits on timeline. All encounters are available in the pages below; receiver positions, not transmitter locations." % (
@@ -1334,6 +1449,7 @@ class DeviceHistoryPage(Page):
         self._selected = selected
         self._showing_devices = False
         self.b_copy.setEnabled(True)
+        self.marks_changed()
         if changed:
             self._reset_detail(loading=True)
         self._query_history()
@@ -1391,6 +1507,8 @@ class DeviceHistoryPage(Page):
                                          for line in text.splitlines()))
 
     def _map_record(self, row):
+        moment = row.get("last") if row.get("last") is not None else row.get("epoch")
+        self._select_visit(self.visit_model.at(moment, moment))
         for index, current in enumerate(self.record_model.rows):
             if current.get("id") == row.get("id"):
                 self._set_record(current)
@@ -1402,6 +1520,12 @@ class DeviceHistoryPage(Page):
             self._queue("record", self.store.record, self._selected, {"record_id": row["id"], "limit": PAGE_SIZE})
 
     def _visit_picked(self, visit):
+        if self._visits_shown and self._by_visit is not False:
+            row = self.visit_model.at(visit.get("first"), visit.get("last"))
+            if row >= 0:
+                self._select_visit(row)
+                self._visit_chosen(self.visit_model.index(row, 0))
+                return
         if visit.get("lat") is not None and visit.get("lon") is not None:
             self.map.center = visit["lat"], visit["lon"]
             self.map.zoom = max(15, self.map.zoom)
@@ -1413,6 +1537,72 @@ class DeviceHistoryPage(Page):
                 return
         if self._selected:
             self._queue("record", self.store.record, self._selected, {"start": first, "end": last, "limit": PAGE_SIZE})
+
+    # Visits: the occasions a signal was heard
+    def show_visits(self, on):
+        """True for the visits, False for every record, None for visits as long as there are any."""
+        self._by_visit = on
+        visits = bool(self.visit_model.rows) if on is None else on
+        self._visits_shown = visits
+        self.b_visits.setChecked(visits)
+        self.b_records.setChecked(not visits)
+        self.visits.setVisible(visits)
+        for widget in (self.records, self.record_count, self.b_record_first, self.b_record_previous, self.record_page,
+                       self.b_record_next, self.b_record_last):
+            widget.setVisible(not visits)
+
+    def _fill_visits(self, result):
+        kept = self.visits.currentIndex()
+        kept = self.visit_model.rows[kept.row()]["first"] if kept.isValid() else None
+        self.visit_model.replace(visit_rows(result))
+        total = result.get("visits_total", 0)
+        self.b_visits.setText("Visits (%s)" % format(total, ",") if total else "Visits")
+        if kept is not None:
+            self._select_visit(self.visit_model.at(kept, None))
+        self.show_visits(self._by_visit)
+
+    def _select_visit(self, row):
+        self.visits.selectionModel().blockSignals(True)
+        self.visits.setCurrentIndex(self.visit_model.index(row, 0))
+        self.visits.selectionModel().blockSignals(False)
+        self.visits.viewport().update()
+        if row >= 0:
+            self.visits.scrollTo(self.visit_model.index(row, 0))
+
+    def _visit_chosen(self, current, previous=None):
+        """Its place on the map and its latest record, without leaving the list of visits."""
+        if not current.isValid() or current.row() >= len(self.visit_model.rows):
+            return
+        visit = self.visit_model.rows[current.row()]
+        if visit.get("lat") is not None:
+            self.map.center = visit["lat"], visit["lon"]
+            self.map.zoom = max(15, self.map.zoom)
+            self.map.update()
+        if self._selected:
+            last = visit["last"] if visit.get("last") is not None else visit["first"]
+            self._queue("visit", self.store.record, self._selected, {"start": visit["first"], "end": last, "limit": PAGE_SIZE})
+
+    def _visit_opened(self, index):
+        """Double-click: the records of that visit."""
+        if index.isValid() and index.row() < len(self.visit_model.rows):
+            self.show_visits(False)
+            self._visit_picked(self.visit_model.rows[index.row()])
+
+    # Bookmarks
+    def toggle_mark(self):
+        window = self.window()
+        if self._selected and hasattr(window, "toggle_mark"):
+            window.toggle_mark(*self._selected, getattr(self, "_recorded_name", ""), quiet=True)
+
+    def marks_changed(self):
+        kept = bool(self._selected) and self._selected in (getattr(self.ctl, "marks", None) or ())
+        star = "★" if kept else "☆"
+        self.b_mark.setText(star if self.narrow else star + (" Bookmarked" if kept else " Bookmark"))
+        self.b_mark.setAccessibleName("Remove the bookmark" if kept else "Bookmark this signal")
+        self.b_mark.setToolTip("Remove it from Bookmarks" if kept else
+                               "Keep this signal in Bookmarks, to look it up again and to be told when it is heard")
+        self.b_mark.setEnabled(bool(self._selected) and hasattr(self.ctl, "marks"))
+        self.devices.viewport().update()
 
     def copy_address(self):
         if self._selected:
@@ -1568,6 +1758,10 @@ class DeviceHistoryPage(Page):
         self._update_type_filter()
         if kind and address:
             self._pending_identity = (kind, address)
+            if not self._started:
+                # The first visit brings the index up to date, which takes a while on a big library. What was indexed
+                # before is shown meanwhile.
+                self.select_device(kind, address)
         if paths:
             self.source.blockSignals(True)
             index = self.source.findData(paths[0])
@@ -1786,6 +1980,7 @@ class DeviceHistoryPage(Page):
     def set_shape(self, shape):
         super().set_shape(shape)
         self._arrange_filters()
+        self.marks_changed()
         self.b_cancel.setText("Cancel" if self.narrow else "Cancel indexing")
         grid = self.advanced_grid
         while grid.count():

@@ -1030,6 +1030,8 @@ class AnalyzePage(Page):
         device = self.model.rows[self.proxy.mapToSource(index).row()]
         menu = QMenu(self)
         menu.addAction("History across all logs", lambda: self._device_history(device))
+        if hasattr(self.window(), "mark_action"):
+            self.window().mark_action(menu, device.kind, device.mac, device.name or "")
         menu.addAction("Show on map", lambda: self._show_device(device)).setEnabled(device.where is not None)
         menu.exec(self.table.viewport().mapToGlobal(pos))
 

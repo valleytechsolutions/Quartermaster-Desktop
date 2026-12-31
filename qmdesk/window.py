@@ -27,7 +27,10 @@ from .plans import PlanPage
 from .reconpage import ReconPage
 from .settingspage import SettingsPage
 from .sightingspage import SightingsPage
+from .bookmarkspage import BookmarksPage
 from .devicehistorypage import DeviceHistoryPage
+from .historyindex import HistoryIndex
+from .signalmarks import Watch
 from .statspage import StatsPage
 from .wardrive import WardrivePage
 from .widgets import (BackgroundRead, Banner, BatteryChip, Chip, ElideLabel, WorkerInbox, fmt_time, is_square,
@@ -37,6 +40,7 @@ NAV = (("Wardrive", "◉", WardrivePage), ("Recon", "◎", ReconPage), ("Foxhunt
        (SDR, "≋", SdrPage), ("LoRa", "⌇", LoraPage), ("Plan", "⤳", PlanPage),
        ("Analyze", "▦", AnalyzePage), ("Sightings", "⌖", SightingsPage),
        ("Device History", "↶", DeviceHistoryPage), ("Logs", "≡", LogsPage),
+       ("Bookmarks", "★", BookmarksPage),
        ("Stats", "▲", StatsPage),
        ("Hardware", "⌁", HardwarePage), ("Nodes", "⋯", NodesPage), ("Settings", "⚙", SettingsPage),
        ("About", "ℹ", AboutPage))
@@ -47,6 +51,7 @@ SIDE_WIDE = 212
 # Where a font is so big that the names do not fit even a size or two smaller, the bar shows icons only, as before.
 SIDE_ROW = (104, 140)
 SIDE_STACK = (76, 96)
+SIDE_STACK_SLIM = 84        # what the names of the narrow one are first made to fit
 SIDE_ICONS = 58             # icons only, when chosen (drag the side bar's edge in, or Settings > Side bar)
 TOAST_ICONS = {"GREEN": "✓", "AMBER": "!", "RED": "✕", "GOLD": "●"}   # looked up in the theme in use
 SIDE_MARGINS = {"wide": (12, 16, 12, 12), "row": (5, 10, 5, 8), "stack": (3, 10, 3, 8), "icons": (6, 10, 6, 8)}
@@ -59,7 +64,8 @@ KEYS = (("Anywhere", (("F5", "Start or stop the wardrive"), ("Alt+1 … Alt+0", 
         ("Wardrive page", (("M", "Full-screen map with the counters on top, and back"), ("F", "Follow your position"),
                            ("P", "Pin where you are"), ("+  /  −", "Zoom the map"), ("Ctrl+F", "Filter the live list"),
                            ("Esc", "Leave the full-screen map, or clear the filter"),
-                           ("Right-click", "A row: show on map, foxhunt, copy. The header: choose columns"))))
+                           ("Click", "A row: when it was heard before, and Bookmark"),
+                           ("Right-click", "A row: bookmark, history, foxhunt, copy. The header: choose columns"))))
 
 
 class Pages(dict):
@@ -344,6 +350,9 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(300, self.rotation.start)
         self._was_wardriving = False
         self.summary = None
+        self.history_index = HistoryIndex(ctl, self)
+        self.history_index.updated.connect(self._history_updated)
+        self._marks_watch = Watch()
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(lambda: self.refresh(periodic=True))
@@ -601,14 +610,19 @@ class MainWindow(QMainWindow):
         names = [name for _glyph, name in self._side_labels.values()] + list(NavButton.SPARE_NAMES)
         low, high = {"wide": (SIDE_WIDE, SIDE_WIDE), "row": SIDE_ROW, "stack": SIDE_STACK}[mode]
         margins = 2 * SIDE_MARGINS[mode][0]
-        size = NavButton.FONTS[mode][1]
-        least = max(8.0, size - NavButton.SHRINK)
-        while size >= least:
-            NavButton.NAME_SIZE[mode] = size
-            need = max((NavButton.room_for(mode, name) for name in names), default=0) + margins
-            if need <= high:
-                return int(max(low, need))
-            size -= 0.5
+        most = NavButton.FONTS[mode][1]
+        least = max(8.0, most - NavButton.SHRINK)
+        # Beside the names there is room for the list's scroll bar, which a low screen needs. A portrait screen has no
+        # width to spare for the page, so there the names give way first and the bar grows only after that.
+        bar = 2 if mode == "stack" else 8         # there it is 4 px wide, and takes half from the names' spare room
+        for limit in (min(SIDE_STACK_SLIM, high), high) if mode == "stack" else (high,):
+            size = most
+            while size >= least:
+                NavButton.NAME_SIZE[mode] = size
+                need = max((NavButton.room_for(mode, name) for name in names), default=0) + margins + bar
+                if need <= limit:
+                    return int(max(low, need))
+                size -= 0.5
         NavButton.NAME_SIZE[mode] = NavButton.FONTS[mode][1]
         return None
 
@@ -623,7 +637,10 @@ class MainWindow(QMainWindow):
         self.side.setFixedWidth(width)
         self.side_layout.setContentsMargins(*SIDE_MARGINS[mode])
         self.side_layout.setSpacing({"wide": 4, "row": 2, "stack": 2, "icons": 2}[mode])
-        self.nav_list.layout().setSpacing({"wide": 3, "row": 1, "stack": 2, "icons": 1}[mode])
+        self.nav_list.layout().setSpacing({"wide": 2, "row": 1, "stack": 2, "icons": 1}[mode])
+        self.nav_area.verticalScrollBar().setStyleSheet(
+            "QScrollBar:vertical { width: 4px; margin: 0; } QScrollBar::handle:vertical { border-radius: 2px; }"
+            if mode == "stack" else "")
         self.brand_gap.changeSize(0, 14 if mode == "wide" else 6)
         self.side_grip.place()
         self.brand_names.setVisible(mode == "wide")
@@ -775,6 +792,65 @@ class MainWindow(QMainWindow):
         page = self.pages["Device History"]
         page.open_context(paths, kind, address)
         self.open_page("Device History")
+
+    # Bookmarked signals
+    def toggle_mark(self, kind, address, name="", *, rssi=None, here=False, quiet=False):
+        """Bookmark a signal, or take its bookmark away. `here`: it is being heard where the GPS says we are.
+        `quiet`: the button pressed shows the change itself."""
+        from . import popups, signalmarks
+        marks = self.ctl.marks
+        kept = marks.get(kind, address)
+        try:
+            if kept is not None:
+                if (kept["label"] or kept["note"]) and popups.ask(
+                        self, "Remove the bookmark?", "“%s” has a name or a note of yours. Removing the bookmark "
+                        "deletes them. Its history in your logs stays." % signalmarks.title(kept)) \
+                        != QMessageBox.StandardButton.Yes:
+                    return False
+                marks.remove(kind, address)
+                words, color = "Bookmark removed: %s", theme.MUTED
+            else:
+                fix = self.ctl.gps_fix() if here else {}
+                place = {"lat": fix["latitude"], "lon": fix["longitude"]} if fix.get("valid") else {}
+                kept = marks.add(kind, address, name, rssi=rssi, **place)
+                words, color = "Bookmarked: %s", theme.GOLD
+        except (OSError, ValueError) as exc:
+            self.toast("The bookmark could not be saved: %s" % exc, theme.RED, 6)
+            return False
+        if not quiet:
+            self.toast(words % signalmarks.title(kept), color, 3)
+        self.marks_changed()
+        return True
+
+    def mark_action(self, menu, kind, address, name="", *, rssi=None, here=False):
+        """The bookmark line of a signal's right-click menu, on any page."""
+        from .signalmarks import key_of
+        if key_of(kind, address) is None:
+            return None
+        return menu.addAction("Remove its bookmark" if self.ctl.marks.get(kind, address) else "Bookmark this signal",
+                              lambda: self.toggle_mark(kind, address, name, rssi=rssi, here=here))
+
+    def marks_changed(self):
+        for name in ("Wardrive", "Device History", "Bookmarks"):
+            page = self.pages.loaded(name)
+            if page is not None:
+                page.marks_changed()
+
+    def _history_updated(self):
+        self.pages["Wardrive"].strip.ask()
+        page = self.pages.loaded("Bookmarks")
+        if page is not None:
+            page.history_updated()
+
+    def _tell_marks(self):
+        """A bookmarked signal is heard again: said once per drive, whatever page is on screen."""
+        from .signalmarks import title
+        fresh = self._marks_watch.fresh(self.ctl.listening_session(), self.ctl.marks, self.ctl.heard_marks())
+        if fresh:
+            mark, seen = fresh[0]
+            signal = "" if seen["rssi"] is None else "  ·  %d dBm" % seen["rssi"]
+            more = "  (and %d more)" % (len(fresh) - 1) if len(fresh) > 1 else ""
+            self.toast("★ Heard again: %s%s%s" % (title(mark), signal, more), theme.GOLD, 7)
 
     def open_history_source(self, row):
         """Open the original source and select the matching identifier in its analyzer."""
@@ -997,6 +1073,9 @@ class MainWindow(QMainWindow):
         elif not isinstance(page, (LogsPage, SettingsPage)):
             page.refresh()
         self.show_alerts()
+        if periodic:
+            self.history_index.tick()
+            self._tell_marks()
         drive = self.pages["Wardrive"]
         if page is not drive:
             # Whatever page is on screen: the engine's calls run, and Recon keeps placing what it hears (the Foxhunt
@@ -1206,6 +1285,7 @@ class MainWindow(QMainWindow):
         self.timer.stop()
         self.fast.stop()
         self._calls.clear()
+        self.history_index.close()
         history = self.pages.loaded("Device History")
         if history is not None:
             history.shutdown()
@@ -1235,7 +1315,7 @@ class NavButton(QPushButton):
 
     # (icon size, name size) in points, for each mode of the side bar
     FONTS = {"wide": (14.0, 10.5), "row": (13.0, 9.5), "stack": (17.0, 8.5), "icons": (15.0, 9.5)}
-    HEIGHT = {"wide": 36, "row": 28, "stack": 48, "icons": 28}
+    HEIGHT = {"wide": 34, "row": 26, "stack": 48, "icons": 26}
     NAME_SIZE = {}              # the name's size in each mode where it had to be made smaller to fit (side_width)
     SHRINK = 1.5
     PAD = {"wide": 12, "row": 6, "stack": 2, "icons": 2}      # left and right, inside the button

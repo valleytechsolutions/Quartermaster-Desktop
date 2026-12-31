@@ -104,8 +104,10 @@ best signal, how many times it was seen and when. A device found in the last 20 
 - The filter box (**Ctrl+F**) finds names, addresses and makers.
 - Click a column to sort. Right-click the header to choose the columns. On a narrow screen the least useful columns
   step aside by themselves, so the list never scrolls sideways.
-- Click a row to see where it was heard best. Right-click it to show it on the map, **Foxhunt** it, or copy its
-  address, name or the whole row.
+- Click a row to see where it was heard best. A strip under the list then says whether you heard it before this drive,
+  when and how far from here. **☆ Bookmark** keeps it for later and **History** opens every time it was heard. See
+  [Bookmarks](Bookmarks.md).
+- Right-click a row to show it on the map, **Foxhunt** it, bookmark it, or copy its address, name or the whole row.
 
 The maker comes from the IEEE list on your system (Wireshark, nmap or arp-scan install one), or from the one the
 Analyze page can download.

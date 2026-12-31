@@ -1272,7 +1272,7 @@ class DeviceHistory:
           SELECT g.visit,MIN(g.epoch) AS first,MAX(COALESCE(g.end_epoch,g.epoch)) AS last,
             COUNT(DISTINCT CASE WHEN g.record_type='observation' THEN g.id END) AS observations,
             COUNT(DISTINCT CASE WHEN g.record_type='summary' THEN g.id END) AS summaries,
-            COUNT(DISTINCT r.source_id) AS sources,MAX(CASE WHEN g.lat IS NOT NULL THEN g.id END) AS point_id
+            MAX(g.rssi) AS rssi,COUNT(DISTINCT r.source_id) AS sources,MAX(CASE WHEN g.lat IS NOT NULL THEN g.id END) AS point_id
           FROM grouped g JOIN refs r ON r.observation_id=g.id GROUP BY g.visit
         )
         """ % (where, VISIT_GAP)
@@ -1323,9 +1323,46 @@ class DeviceHistory:
             cte = self._visit_cte(where)
             result["visits_total"] = con.execute(cte + "SELECT COUNT(*) FROM summaries", values).fetchone()[0]
             result["visits"] = [dict(row) for row in con.execute(cte +
-                "SELECT s.first,s.last,s.observations,s.summaries,s.sources,o.lat,o.lon FROM summaries s "
+                "SELECT s.first,s.last,s.observations,s.summaries,s.sources,s.rssi,o.lat,o.lon FROM summaries s "
                 "LEFT JOIN observations o ON o.id=s.point_id ORDER BY s.first DESC LIMIT ?", (*values, VISIT_LIMIT))]
             return result
+
+    def glances(self, keys, cancel=None):
+        """The archive totals of each (protocol, address) that is indexed, with where it was last located.
+
+        Every key is a primary-key lookup, and its latest place an index walk, so a bookmark list stays quick on a
+        large archive. {"devices": {key: row}, "last_sync": epoch seconds or None}."""
+        result = {"devices": {}, "last_sync": None}
+        with self._connection(cancel=cancel) as con:
+            if con is None:
+                return result
+            saved = con.execute("SELECT value FROM metadata WHERE key='last_sync'").fetchone()
+            result["last_sync"] = float(saved[0]) if saved else None
+            ready = self._types_ready(con)
+            for kind, mac in keys:
+                _check(cancel)
+                row = con.execute("SELECT * FROM devices WHERE kind=? AND address=?", (kind, mac)).fetchone()
+                if row is None:
+                    continue
+                place = con.execute("SELECT lat,lon FROM observations WHERE kind=? AND address=? AND lat IS NOT NULL "
+                                    "ORDER BY epoch DESC,id DESC LIMIT 1", (kind, mac)).fetchone() if row["located"] else None
+                result["devices"][kind, mac] = dict(devicetypes.decorate(row, ready), lat=place["lat"] if place else None,
+                                                    lon=place["lon"] if place else None)
+        return result
+
+    def before(self, kind, mac, when=None, cancel=None):
+        """What the archive holds of one signal from before a moment (the start of the drive that runs):
+        {"records", "visits", "first", "last", "lat", "lon", "last_sync"}. `visits` is 0 when only summaries are left."""
+        filters = {"end": when} if when is not None else None
+        found = self.history(kind, mac, filters, limit=1, cancel=cancel)
+        with self._connection(cancel=cancel) as con:
+            saved = con.execute("SELECT value FROM metadata WHERE key='last_sync'").fetchone() if con else None
+        visits = found["visits"]
+        latest = visits[0] if visits else found["rows"][0] if found["rows"] else {}
+        return {"records": found["total"], "visits": found["visits_total"],
+                "first": visits[-1]["first"] if visits and len(visits) == found["visits_total"] else None,
+                "last": latest.get("last") or latest.get("end_epoch") or latest.get("epoch"),
+                "lat": latest.get("lat"), "lon": latest.get("lon"), "last_sync": float(saved[0]) if saved else None}
 
     def record(self, kind, mac, record_id=None, start=None, end=None, filters=None, limit=200, cancel=None):
         """Resolve an off-page map/timeline selection without loading every row."""

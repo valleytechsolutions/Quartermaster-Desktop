@@ -988,6 +988,11 @@ class ReconPage(Page):
         menu.addAction("Copy address", lambda: QGuiApplication.clipboard().setText(row["key"][1]))
         if row.get("name"):
             menu.addAction("Copy name", lambda: QGuiApplication.clipboard().setText(row["name"]))
+        window, (transport, address) = self.window(), row["key"]
+        if hasattr(window, "mark_action"):
+            found = next((i for i in self._all_items if i["key"] == row["key"]), {})
+            window.mark_action(menu, transport, address, row.get("name") or "", rssi=found.get("rssi"))
+            menu.addAction("Every time it was heard before", lambda: window.device_history((), transport, address))
         menu.addAction("See it in History", self.show_history)
         menu.exec(self.flagged.viewport().mapToGlobal(pos))
 

@@ -11,10 +11,11 @@ the Quartermaster engine and its Python runtime libraries are included.
    inside the ZIP, or copy the EXE out on its own.
 3. Double-click `Quartermaster-Desktop.exe`. Open Logs to import saved recordings,
    or Hardware to inspect connected devices.
-4. To update, close the old app, extract the new release into a separate folder,
-   and run its EXE. Point your shortcut to that new EXE. Logs, accounts, maps and
-   settings are stored separately; deleting the old application folder does not
-   delete them.
+4. To update, press **Update** at the bottom of the side bar. The app downloads and
+   checks the new version, then closes and reopens in it, and your shortcuts follow.
+   To update by hand instead, close the app, extract the new release into a separate
+   folder and run its EXE. Logs, accounts, maps and settings are stored separately;
+   deleting the old application folder does not delete them.
 
 If the app will not open, re-extract the complete release ZIP first. Installing
 a separate Python or moving DLLs from another program into `_internal` is not

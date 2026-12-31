@@ -142,13 +142,21 @@ def main(argv=None):
         if trace is not None:
             trace.stop()
     if window.reopen_args is not None:
-        # A new theme: the window has closed properly (a scan saved its log), so the app starts again in it.
+        # A new theme or, on Windows, a new version: the window has closed properly (a scan saved its log), so the
+        # app starts again in it.
         frozen = getattr(sys, "frozen", False)
         command = [sys.executable] if frozen else [sys.executable, "-m", "qmdesk"]
         command.extend(window.reopen_args)
         folder = Path(sys.executable).parent if frozen else Path(__file__).resolve().parent.parent
         if WINDOWS:
-            env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1") if frozen else None
+            from .winupdate import environment
+            env = environment() if frozen else None
+            if window.reopen_exe is not None:
+                try:
+                    subprocess.Popen([str(window.reopen_exe)] + window.reopen_args, cwd=window.reopen_exe.parent, env=env)
+                    return code
+                except OSError:
+                    pass                # the version that was running still works: open that one again
             subprocess.Popen(command, cwd=folder, env=env)
         else:
             os.chdir(folder)

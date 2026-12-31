@@ -26,7 +26,7 @@ ROTATION = (("system", "Leave it to the system"), ("auto", "Automatic (sensor)")
 
 # CardputerZero only: the Cap LoRa-1262 and the power of the Cap and Grove port.
 DEVICE_ONLY = {"lora", "gps_power"}
-WINDOWS_UNAVAILABLE = {"wifi_adapters", "check_updates", "power_guard"}
+WINDOWS_UNAVAILABLE = {"wifi_adapters", "power_guard"}
 LOCKED_WHILE_SCANNING = {key for section, entries in config.SECTIONS
                          if section in ("SCANNING", "DEEP SCAN", "LOGGING", "GPS")
                          for key, _, _, _ in entries} - {"ignore"}
@@ -893,8 +893,7 @@ class SettingsPage(Page):
                 self.ctl.change("drive_alert_sounds", {k: c.currentData() for k, c in dlg.tones.items()})
                 self.ctl.change("drive_alert_mute", [k for k, c in dlg.tone_on.items() if not c.isChecked()])
         elif key == "check_updates":
-            self.window().toast("Quartermaster Desktop %s. Release checks arrive with the first GitHub release."
-                                % __version__)
+            self.window().update_app()
         else:
             self.window().open_page("Nodes" if key in ("nodes", "flash_node", "biscuit_node") else "Settings")
         self.refresh()

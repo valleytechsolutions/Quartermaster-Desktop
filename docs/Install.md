@@ -38,8 +38,8 @@ Windows ZIP.
 ## Windows 10 and 11
 
 Extract `Quartermaster-Desktop-Windows-x64.zip` and double-click `Quartermaster-Desktop.exe`. Keep the `_internal`
-folder beside the executable. Open **Releases** in the sidebar to find newer builds. To update, extract the new ZIP
-to a separate folder and open its executable after closing the old app.
+folder beside the executable. After that, press **Update** in the side bar when a new version is out: see
+[Update](#update).
 
 Use the **Windows-x64 ZIP asset**, not GitHub's Source code ZIP, for this route.
 Do not run the executable from inside the archive or move it away from `_internal`.
@@ -199,7 +199,16 @@ opens and every few hours; when one is out, the button turns gold and says which
 (a running scan saves its log first), opens a terminal window that installs the new version, where you may be asked
 for your password, and opens the app again. When no update is waiting, pressing it checks right away.
 
-You can also run the same line again. The new version replaces the old one in one step. Your logs, keys, settings, plans and maps
+**On Windows** the app does it all itself, with no terminal window and no administrator prompt. It downloads the
+release while you keep using the app, checks it against the SHA-256 on GitHub, unpacks it into
+`%LOCALAPPDATA%\Programs\Quartermaster Desktop\<version>`, makes sure it starts, and then closes and reopens in it.
+Shortcuts on your desktop, in the Start menu and on the taskbar that opened the old version open the new one. If any
+step fails, nothing changes and the app says why. The version you updated from stays on the disk; the update after
+that removes it if an update installed it. Folders you unpacked yourself are never removed. This works from the first
+version that has it, so 0.2.70 and earlier need one last update by hand: extract the new ZIP to a separate folder and
+open it. An app run from its source code opens the releases page instead.
+
+On Linux you can also run the install line again. The new version replaces the old one in one step. Your logs, keys, settings, plans and maps
 are kept, because they live outside the app folder.
 
 ## Quit

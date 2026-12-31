@@ -39,6 +39,9 @@ jobs:
       # Check the completed renderer early; the full suite below remains a release gate.
       - name: Package
         run: ./tools/build-windows.ps1
+      # The Update button's own steps, on the package just built: unpack, start it, move a real shortcut.
+      - name: In-app update
+        run: python tools/check-windows-update.py dist/Quartermaster-Desktop-Windows-x64.zip
       - name: Preserve packaged map diagnostics
         uses: actions/upload-artifact@v4
         if: always()

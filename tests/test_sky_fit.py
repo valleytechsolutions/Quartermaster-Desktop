@@ -300,8 +300,11 @@ def test_the_aircraft_page_draws_what_the_real_viewer_decodes(app, tmp_path):
         assert drawn["a00002"][4] == 0                              # on the ground: drawn in the lowest colour
         assert "3 aircraft" in page.count.text() and "2 on the map" in page.count.text()
         assert "1 with no position yet" in page.count.text()
-        rows = {page.table.item(r, 0).text(): r for r in range(page.table.rowCount())}
-        assert page.table.item(rows["N1A"], 3).text() == "on the ground"       # N1A is what a00002 is registered as
+        from qmdesk.skylist import ROW
+        rows = {page.list.item(r).text(): page.list.item(r).data(ROW) for r in range(page.list.count())}
+        assert rows["N1A"]["high"] == "On the ground"               # N1A is what a00002 is registered as
+        silent = next(r for r in rows.values() if r["code"] == "a00003")
+        assert silent["far"] == "no position yet" and silent["bearing"] is None
         page.map.grab()
         # Every plane and you fit in the map, the labels too.
         for code, lat, lon, *_ in page.map.planes:

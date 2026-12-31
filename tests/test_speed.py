@@ -184,9 +184,54 @@ def table_shape(t):
             [int(t.horizontalHeader().sectionResizeMode(c).value) for c in range(t.columnCount())])
 
 
-def test_a_table_refilled_with_the_same_rows_does_not_measure_every_row_for_every_cell(app, tmp_path):
+def test_a_table_refilled_with_the_same_rows_does_not_measure_every_row_for_every_cell(app):
     from PySide6.QtWidgets import QHeaderView
-    from qmdesk import core, widgets
+    from qmdesk import widgets
+    from qmdesk.pages import cell, fit_columns, table
+    t = table(["Name"] + ["Column %d" % n for n in range(1, 12)], stretch=3)
+    fit_columns(t, range(12))
+    t.resize(1400, 700)
+    t.show()
+
+    def fill(name="TST"):
+        t.setRowCount(80)
+        with widgets.filling(t):
+            for row in range(80):
+                for col in range(12):
+                    t.setItem(row, col, cell("%s%d" % (name, row) if col == 0 else "%d ft" % (row * col)))
+
+    try:
+        fill()
+        settle(app)                     # the row count settles: from here on every fill is a refill
+        before = table_shape(t)
+        took = []
+        for _ in range(3):
+            start = time.perf_counter()
+            fill()
+            took.append(time.perf_counter() - start)
+            settle(app)
+        # It was about a second for 80 rows on a fast computer, every second. Held, it is some 25 ms.
+        assert min(took) < 0.3, took
+        # The same widths, the same columns shown, and every column sizing itself to its contents again.
+        assert table_shape(t) == before
+        modes = set(before[2]) - {int(QHeaderView.ResizeMode.Stretch.value)}
+        assert modes == {int(QHeaderView.ResizeMode.ResizeToContents.value)}
+        # A fill that fails half way still gives the columns back.
+        with pytest.raises(RuntimeError):
+            with widgets.filling(t):
+                raise RuntimeError("stopped half way")
+        assert table_shape(t) == before
+        # And the columns still follow what is in them: a longer name widens its column.
+        fill("A VERY LONG CALLSIGN INDEED ")
+        settle(app)
+        assert t.columnWidth(0) > before[0][0]
+    finally:
+        t.close()
+        t.deleteLater()
+
+
+def test_a_crowded_sky_is_listed_quickly_and_keeps_its_rows(app, tmp_path):
+    from qmdesk import core
     ctl, window = demo_window(app, tmp_path)
     try:
         page = window.pages["Aircraft"]
@@ -198,32 +243,16 @@ def test_a_table_refilled_with_the_same_rows_does_not_measure_every_row_for_ever
             sky.seen[code] = core.DemoPlane(code, "TST%d" % len(sky.seen), 39.96 + rnd.uniform(-0.3, 0.3),
                                             -82.99 + rnd.uniform(-0.3, 0.3), rnd.uniform(0, 360), 30000, 400)
         page.refresh()
-        settle(app)                     # the row count settles: from here on every fill is a refill
-        assert page.table.rowCount() == 80
-        before = table_shape(page.table)
-        took = []
+        settle(app)
+        assert page.list.count() == 80
+        first, took = page.list.item(0), []
         for _ in range(3):
             start = time.perf_counter()
             page.refresh()
             took.append(time.perf_counter() - start)
             settle(app)
-        # It was about a second for 80 planes on a fast computer, every second. Held, it is some 25 ms.
         assert min(took) < 0.3, took
-        # The same widths, the same columns shown, and every column sizing itself to its contents again.
-        assert table_shape(page.table) == before
-        modes = set(before[2]) - {int(QHeaderView.ResizeMode.Stretch.value)}
-        assert modes == {int(QHeaderView.ResizeMode.ResizeToContents.value)}
-        # A fill that fails half way still gives the columns back.
-        with pytest.raises(RuntimeError):
-            with widgets.filling(page.table):
-                raise RuntimeError("stopped half way")
-        assert table_shape(page.table) == before
-        # And the columns still follow what is in them: a longer name widens its column.
-        widest = max(sky.seen.values(), key=lambda plane: len(plane.flight))
-        widest.flight = "A VERY LONG CALLSIGN INDEED"
-        page.refresh()
-        settle(app)
-        assert page.table.columnWidth(0) > before[0][0]
+        assert page.list.count() == 80 and page.list.item(0) is first
     finally:
         ctl.sky_close()
         window.close()

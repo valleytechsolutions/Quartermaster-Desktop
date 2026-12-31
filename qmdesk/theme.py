@@ -396,6 +396,7 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
 QSplitter::handle { background: %(LINE)s; }
 QSplitter::handle:vertical { height: 1px; }
+QSplitter#gapSplit::handle { background: transparent; }
 QSplitter#mapSplit::handle:vertical { height: 16px; background: transparent; }
 QScrollArea { border: none; }
 #navArea, #navList { background: transparent; }

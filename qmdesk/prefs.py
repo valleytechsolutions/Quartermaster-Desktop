@@ -33,7 +33,8 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             "my_networks": [], "sensors": "auto", "sensor_plan": "auto", "my_sensors": [],
             "touch_drag": "touch",      # what scrolls a list by dragging: "touch" (a finger) or "mouse" (a finger or
                                         # the mouse, for touch screens that reach Linux as a mouse)
-            "sky_filter": "all",        # the Aircraft list: "all", "military" or "civil"
+            "sky_filter": "all",        # the Aircraft tab: "all", "military", "civil" or a kind (skypage.TYPE_GROUPS)
+            "sky_sort": "near", "sky_view": "map", "sky_rings": True,   # its list's order, map or radar, and rings
             # The Aircraft tab (stickpage.AIR_OPTIONS): save its planes for uploads, look up routes and photos, get
             # the aircraft list by itself (and when that was last tried), draw the stick's reach.
             "sky_log": True, "sky_online": True, "sky_types_auto": True, "sky_types_tried": 0, "sky_reach": True,

@@ -1534,7 +1534,7 @@ class DemoSky:
                                         rnd.uniform(0, 360), rnd.choice([3500, 11000, 24000, 36000, 41000, 1800]),
                                         rnd.uniform(120, 470))
             self.seen[code].category = kinds.get(flight, "A3")
-        self._at = time.monotonic()
+        self._at = self._from = time.monotonic()
 
     def start(self):
         pass
@@ -1557,7 +1557,8 @@ class DemoSky:
             plane.alt_geom = plane.alt_baro + 175
 
     def status(self):
-        return {"state": "running", "detail": "Demo sky", "aircraft": len(self.seen), "frames": 0,
+        return {"state": "running", "detail": "Demo sky", "aircraft": len(self.seen),
+                "frames": int((time.monotonic() - self._from) * 11 * len(self.seen)),
                 "listening": True, "shared": False, "capture": None}
 
     def planes(self, order="near", here=None):

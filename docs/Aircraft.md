@@ -9,8 +9,12 @@ Linux users can also select experimental [HackRF / PortaPack HRF reception](Hack
 The default remains RTL-SDR or an existing system feed; the stick-sharing rules below describe that default.
 
 Plug in an RTL-SDR stick with a 1090 MHz antenna and press **Listen**. Every plane that sends ADS-B appears on the
-map as a plane shape pointing where it flies, coloured by what it is, with its trail. The list beside it gives the
-flight, altitude, speed, distance from you, heading and squawk. Emergency squawks (7500, 7600, 7700) are red.
+map as a plane shape pointing where it flies, coloured by what it is, with its callsign, altitude and trail. The map
+shows all of them at once, with rings around you for the distance. Emergency squawks (7500, 7600, 7700) are red.
+
+The cards along the top give the sky at a glance: how many aircraft, the nearest one and which way to look, the
+highest, the furthest heard since you started, how many are military, and how many messages a second come in. A small
+screen shows fewer of them, or none, and leaves the room to the map.
 
 Opening the tab with an RTL-SDR stick plugged in starts listening by itself; **Stop listening** stops it until you
 press **Listen** again. Aircraft are heard with the first stick. If Radio, Spectrum or Sensors is using it, the tab
@@ -23,19 +27,28 @@ The gain the stick listens for aircraft with, its frequency correction and the b
 When a wardrive takes the stick, the tab shows the wardrive's planes, and when the drive ends it listens on its own
 again, unless you pressed **Stop listening** in between.
 
-The list gives each plane's flight, exact type, operator, altitude, speed, climb rate, distance, heading, squawk,
-registration and when it was last heard.
+### Detected
+
+The **Detected** list has two lines for each plane: its callsign with its distance and an arrow pointing to where it is
+from you, then its type and operator with its altitude and speed. Choose the order at the top of the list: nearest,
+highest, fastest, newest or by callsign. An emergency always comes first.
+
+The buttons above the list count each kind of aircraft around and are the key to the colours. Tap one to see only that
+kind, in the list and on the map; tap it again for every aircraft.
+
+The **⋯** button turns the distance rings, the stick's reach and the colours by altitude on or off, and gets the
+[aircraft list](#exact-aircraft-types).
 
 ### Following a plane
 
 Tap a flight in the list, or a plane on the map, to follow it. The map zooms in to it and keeps it in the middle as
-it flies, with a card beside it giving its altitude, speed and distance. Its row stays marked in the list, a bar over
-the details says **Following** and which plane, and the details get the most room. Drag or zoom the map to look
-around: 15 seconds after your last touch it goes back to the plane. Following ends by itself when the plane is no
-longer heard (out of range, or landed), with a note saying so, or when you press **Stop following**; the map then
-shows every plane again.
+it flies, with a card beside it giving its altitude, speed and distance. A small radar in the corner of the map keeps
+the overview: every plane around you, and a frame for the part the map shows. Tap it to see all of them again. The
+plane's details take the place of the list. Drag or zoom the map to look around: 15 seconds after your last touch it goes back to the plane. Following ends by itself when the plane is no
+longer heard (out of range, or landed), with a note saying so, or when you press
+**‹ All planes**; the map then shows every plane again.
 
-The box under the list gives everything the plane says, in four groups:
+The details open with its altitude, speed, distance and heading, then give everything the plane says, in groups:
 
 - **Who**: callsign, ICAO address, registration, country of registration, military or state (and how that is known),
   exact type and type code, the class it sends (Airliner, Helicopter, Drone...), operator, owner and year built.
@@ -63,15 +76,24 @@ under the list says how many aircraft are being kept and how many files were sav
 nothing: what was heard is on disk every 30 seconds and is finished the next time. It needs the time from the GPS or
 a set clock, as every log does. Turn it off on the [Stick](RTL-SDR.md#aircraft-settings) tab.
 
-### The map
+### The map and the radar
+
+The buttons over the map choose what you see:
+
+- **Map** or **Radar**. Radar draws the same planes on a round scope with you in the middle and north at the top, with
+  no map behind them. Tap a plane on it to follow it.
+- **All planes** fits every plane in view. **Near me** shows the sky close around you.
+- **⤢** gives the map the whole page, and **+** and **−** zoom.
+
+The thin rings are the distance from you, in miles or kilometres as set in Settings.
 
 Planes glide along their track at their speed between positions, ten times a second, so they move like planes
 instead of jumping once a second. When a new position puts a plane a little elsewhere, it slides there in about a
 second. The same happens on the Wardrive map.
 
-The dashed blue outline is **how far the stick hears**: the furthest plane in each direction since you started
-listening, and the line above the list says the furthest. A dent in it shows the antenna's blind side or a hill in
-the way. Turn it off on the [Stick](RTL-SDR.md#aircraft-settings) tab.
+The blue outline is **how far the stick hears**: the furthest plane in each direction since you started listening. It
+appears once planes were heard on enough sides of you, and the **Furthest** card gives the distance. A dent in it shows the antenna's blind side or a hill in
+the way. Turn it off with the list's **⋯** button or on the [Stick](RTL-SDR.md#aircraft-settings) tab.
 
 The map fits every plane in view by itself, with you in it when there is a GPS fix. Drag, pinch or zoom it and it
 stays where you put it; 15 seconds after your last touch it shows every plane again. A plane beyond the edge of the
@@ -85,16 +107,16 @@ enough for a plane within 150 km, where it can only be in one place; further out
 to be heard within ten seconds of each other. Either way a second message has to agree before the plane is drawn. A
 plane on the ground is drawn once both of its halves give the same place.
 
-The line above the list counts the rest as "with no position yet". Many military and older aircraft never send a
+The line under the map counts the rest as "with no position yet". Many military and older aircraft never send a
 position: they are listed with their altitude and speed, and never reach the map.
 
 While no plane is on the map, a line at its foot says why: none heard yet, planes heard that have not sent a position
-yet, planes hidden by the list's filter, or, after 20 seconds with not a single aircraft message, a reminder to check
+yet, planes hidden by the kind picked above the list, or, after 20 seconds with not a single aircraft message, a reminder to check
 the antenna (screwed on, upright, with a view of the sky) and the gain.
 
 ### What hears the planes
 
-The line at the top of the tab says what listens and how much it hears: "Listening with dump1090-mutability · 40
+The line under the map says what listens and how much it hears: "Listening with dump1090-mutability · 40
 messages a second". dump1090 is used when it is installed (the installer adds it): it hears far more planes than
 `rtl_adsb`, and mends a message with one damaged bit instead of dropping it. `rtl_adsb` is used without it, or when
 the bias tee is on (dump1090 cannot switch it), or when picked under **Decoder for aircraft** on the
@@ -108,7 +130,7 @@ messages.
 ### Plane colours
 
 Each plane is drawn in the colour of what it is, as the plane itself says (its emitter category) or the aircraft list
-knows it. The line above the map is the key.
+knows it. The buttons above the list are the key.
 
 | Colour | What it is |
 | --- | --- |
@@ -122,13 +144,13 @@ knows it. The line above the map is the key.
 | Red | Emergency squawk (7500, 7600, 7700) |
 
 The Wardrive map uses the same colours. To colour planes by how high they fly instead, turn on **Colour planes by
-altitude** on the [Stick](RTL-SDR.md#aircraft-settings) tab: military stays green and emergencies red.
+altitude** with the list's **⋯** button or on the [Stick](RTL-SDR.md#aircraft-settings) tab: military stays green and emergencies red.
 
 ### Military aircraft
 
 Military and other state aircraft are drawn in green with a **★** star, on this map and on the
-Wardrive map, and their row starts with ★. The count at the top says how many are around, and the box at the top right
-shows **All aircraft**, **Military only** or **Civil only**. A plane counts as military when:
+Wardrive map, and their row starts with ★. The **Military** card says how many are around, and the **Military** and
+**Civil** buttons above the list show only those. A plane counts as military when:
 
 - its **callsign** is one only state aircraft use: RCH (Reach), CNV (Convoy), PAT, SAM, SPAR, PEDRO, EVAC, TEAL,
   RRR (Royal Air Force), GAF, CTM, CFC and other air forces' designators, always followed by a flight number;

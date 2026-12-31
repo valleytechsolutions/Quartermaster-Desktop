@@ -388,7 +388,7 @@ def test_failed_query_does_not_leave_searching_or_ready_status(app, tmp_path):
 
 
 @pytest.mark.parametrize("size,shape", [((480, 800), "narrow"), ((404, 698), "narrow"),
-                                       ((800, 480), "short"), ((742, 378), "short")])
+                                       ((800, 480), "short"), ((742, 378), "short"), ((668, 378), "short")])
 def test_search_identity_and_selected_encounter_controls_fit_compact_screens(app, tmp_path, size, shape):
     fonts = Path(__file__).resolve().parents[1] / "engine" / "quartermaster" / "assets" / "fonts"
     font_ids = [QFontDatabase.addApplicationFont(str(path)) for path in fonts.glob("Inter-*.otf")] \

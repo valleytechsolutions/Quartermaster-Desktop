@@ -387,7 +387,7 @@ class DeviceHistoryPage(Page):
         self.filter_grid.setColumnStretch(1, 2)
         layout.addLayout(self.filter_grid)
         self.type_filters = QWidget()
-        type_row = QHBoxLayout(self.type_filters)
+        type_row = self.type_row = QHBoxLayout(self.type_filters)
         type_row.setContentsMargins(0, 0, 0, 0)
         self.type_label = plain("Likely device", role=None)
         self.type_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
@@ -970,7 +970,8 @@ class DeviceHistoryPage(Page):
         self.type_label.setToolTip(help_text)
         self.type_note.setText("Wi-Fi types not inferred." if wifi else "Bluetooth name estimates · not verified hardware")
         self.type_note.setToolTip(help_text)
-        self.type_note.setVisible(wifi or (self.height() >= 610 and not self.narrow))
+        self.type_note.setVisible(getattr(self, "_filter_layout", "") != "compact" and
+                                  (wifi or (self.height() >= 610 and not self.narrow)))
 
     def _protocol_changed(self, *_):
         self._update_type_filter()
@@ -1702,8 +1703,10 @@ class DeviceHistoryPage(Page):
 
     def _fit_height(self):
         compact = self.height() < 610
+        self._arrange_filters()
         self.intro.setVisible(not compact and not self.narrow)
-        self.type_note.setVisible((not compact and not self.narrow) or self.protocol.currentData() == "WIFI")
+        self.type_note.setVisible(self._filter_layout != "compact" and
+                                  ((not compact and not self.narrow) or self.protocol.currentData() == "WIFI"))
         self._set_type_detail(self._type_detail)
         self.map.setMinimumHeight(80 if compact else 140)
         self.records.setMinimumHeight(80 if compact else 100)
@@ -1726,24 +1729,42 @@ class DeviceHistoryPage(Page):
         self.body.setVisible(not filters_only)
         self.b_filters.setText("Show results" if filters_only else "Time and place")
 
-    def set_shape(self, shape):
-        super().set_shape(shape)
+    def _arrange_filters(self):
+        mode = "narrow" if self.narrow else "compact" if self.width() < 780 else "wide"
+        if getattr(self, "_filter_layout", None) == mode:
+            return
+        self._filter_layout = mode
         for field in (self.search_box, self.source_box, self.protocol, self.b_filters):
             self.filter_grid.removeWidget(field)
+        for field in (self.protocol, self.b_filters):
+            self.type_row.removeWidget(field)
         for column in range(4):
             self.filter_grid.setColumnStretch(column, 0)
-        if self.narrow:
+        if mode == "narrow":
             self.filter_grid.addWidget(self.search_box, 0, 0, 1, 2)
             self.filter_grid.addWidget(self.source_box, 1, 0, 1, 2)
             self.filter_grid.addWidget(self.protocol, 2, 0)
             self.filter_grid.addWidget(self.b_filters, 2, 1)
             self.filter_grid.setColumnStretch(0, 1)
             self.filter_grid.setColumnStretch(1, 1)
+        elif mode == "compact":
+            # The short-window navigation rail can leave only 668px for this
+            # page. Reuse the type row instead of adding vertical controls.
+            self.filter_grid.addWidget(self.search_box, 0, 0)
+            self.filter_grid.addWidget(self.source_box, 0, 1)
+            self.type_row.addWidget(self.protocol)
+            self.type_row.addWidget(self.b_filters)
+            self.filter_grid.setColumnStretch(0, 3)
+            self.filter_grid.setColumnStretch(1, 2)
         else:
             for index, field in enumerate((self.search_box, self.source_box, self.protocol, self.b_filters)):
                 self.filter_grid.addWidget(field, 0, index)
             self.filter_grid.setColumnStretch(0, 3)
             self.filter_grid.setColumnStretch(1, 2)
+
+    def set_shape(self, shape):
+        super().set_shape(shape)
+        self._arrange_filters()
         self.b_cancel.setText("Cancel" if self.narrow else "Cancel indexing")
         grid = self.advanced_grid
         while grid.count():

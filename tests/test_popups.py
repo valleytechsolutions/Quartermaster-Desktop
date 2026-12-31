@@ -132,7 +132,9 @@ def test_a_question_is_a_card_in_the_window_and_answers(app, tmp_path):
         w.close()
 
 
-def test_the_update_question_is_inside_the_window(app, tmp_path):
+def test_the_update_question_is_inside_the_window(app, tmp_path, monkeypatch):
+    from qmdesk import winupdate
+    monkeypatch.setattr(winupdate, "supported", lambda: True)       # the packaged app, on Windows
     w = window_for(tmp_path)
     try:
         seen = {}

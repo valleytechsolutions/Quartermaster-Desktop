@@ -205,3 +205,12 @@ def test_reopening_waits_for_an_open_card(app, window, tmp_path, monkeypatch):
     assert not window._closed
     cards.clear()
     until(app, lambda: window._closed)
+
+
+def test_an_app_run_from_source_opens_the_releases_page(window, monkeypatch):
+    from qmdesk import updater, window as module
+    opened = []
+    monkeypatch.setattr(winupdate, "supported", lambda: False)
+    monkeypatch.setattr(module.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
+    window._offer_update("0.3.0")
+    assert opened == [updater.RELEASES] and not window.installer.running and not window._closed

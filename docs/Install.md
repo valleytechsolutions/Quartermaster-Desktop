@@ -202,7 +202,9 @@ for your password, and opens the app again. When no update is waiting, pressing 
 **On Windows** the app does it all itself, with no terminal window and no administrator prompt. It downloads the
 release while you keep using the app, checks it against the SHA-256 on GitHub, unpacks it into
 `%LOCALAPPDATA%\Programs\Quartermaster Desktop\<version>`, makes sure it starts, and then closes and reopens in it.
-Shortcuts on your desktop, in the Start menu and on the taskbar that opened the old version open the new one. If any
+Shortcuts on your desktop, in the Start menu and on the taskbar that opened the version you were using, or another
+version in that folder, open the new one. To keep a shortcut on an older version, put that version's number in its
+name. If any
 step fails, nothing changes and the app says why. The version you updated from stays on the disk; the update after
 that removes it if an update installed it. Folders you unpacked yourself are never removed. This works from the first
 version that has it, so 0.2.70 and earlier need one last update by hand: extract the new ZIP to a separate folder and

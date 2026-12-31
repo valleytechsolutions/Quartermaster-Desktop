@@ -175,11 +175,13 @@ def _rename(source, target, tries=20):
 
 
 # Every shortcut a user may start the app from: the desktop, the Start menu and what is pinned to the taskbar. Only
-# those that open the copy now running change; one made for an older version keeps opening that version. The paths
+# those that open the copy now running, or another version in the folder updates install to, change. One with that
+# version's number in its own name was made to go back to it, so it stays. The paths
 # come through the environment, so no name in them is ever read as PowerShell.
 SHORTCUTS = r"""
 $ErrorActionPreference = 'Stop'
 $old = $env:QM_UPDATE_OLD; $new = $env:QM_UPDATE_NEW
+$root = Split-Path -Parent (Split-Path -Parent $new)
 $folders = if ($env:QM_UPDATE_FOLDER) { @($env:QM_UPDATE_FOLDER) } else { @(
     [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'),
     [Environment]::GetFolderPath('Startup'),
@@ -195,12 +197,18 @@ $links = $folders | Where-Object { $_ -and (Test-Path -LiteralPath $_) } |
 foreach ($file in $links) {
     try {
         $link = $shell.CreateShortcut($file.FullName)
-        if ($link.TargetPath -ne $old) { continue }
+        $was = $link.TargetPath
+        if (-not $was -or (Split-Path -Leaf $was) -ne (Split-Path -Leaf $new)) { continue }
+        $folder = Split-Path -Parent $was
+        if ($was -ne $old) {
+            if ((Split-Path -Parent $folder) -ne $root) { continue }
+            if ($file.BaseName.Contains((Split-Path -Leaf $folder))) { continue }
+        }
         $link.TargetPath = $new
-        if ($link.WorkingDirectory -eq (Split-Path -Parent $old)) { $link.WorkingDirectory = Split-Path -Parent $new }
+        if ($link.WorkingDirectory -eq $folder) { $link.WorkingDirectory = Split-Path -Parent $new }
         $icon = $link.IconLocation
-        if ($icon.StartsWith($old, [StringComparison]::OrdinalIgnoreCase)) {
-            $link.IconLocation = $new + $icon.Substring($old.Length)
+        if ($icon.StartsWith($was, [StringComparison]::OrdinalIgnoreCase)) {
+            $link.IconLocation = $new + $icon.Substring($was.Length)
         }
         $link.Save()
     } catch { $failed++ }

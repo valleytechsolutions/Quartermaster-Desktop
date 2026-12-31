@@ -65,7 +65,9 @@ adapter in monitor mode. The Hardware page lists every adapter and its bands.
 "AC" adapter such as an AC1200 is 2.4 and 5 GHz only). Linux also keeps 6 GHz off until the computer's Wi-Fi country
 is set: the Hardware page then shows the adapter's bands with *6 GHz off*. The app sets the country from your time
 zone, or from Settings > Country, through the radio helper; without the helper run `sudo iw reg set US` with your
-country's code. `iw reg get` shows the country in force.
+country's code. `iw reg get` shows the country in force. If it still says *6 GHz off* with a country chosen, the
+driver or the adapter's own region keeps the channels off. *6 GHz not reported* on a tri-band adapter means its driver
+lists no 6 GHz channels, which usually needs a newer kernel or firmware.
 
 **"Busy" next to an adapter.** NetworkManager was sweeping the same adapter. The app reads that sweep instead of
 starting its own, so nothing is missed; the word only shows while it waits.

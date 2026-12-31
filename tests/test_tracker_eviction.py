@@ -4,7 +4,7 @@ import weakref
 
 import pytest
 
-from quartermaster.tracker import Tracker, WIFI
+from quartermaster.tracker import Tracker, WIFI, _PartSlots
 from quartermaster import engine
 
 
@@ -54,21 +54,25 @@ def test_forgotten_device_reappears_with_original_part_extremes_and_counts():
 
 
 def test_eviction_indexes_survive_reappearance_and_rotation_without_scanning_the_part():
-    class Unwalked(list):
+    class Unwalked(_PartSlots):
+        walking = False
+
         def __iter__(self):
-            raise AssertionError("evicting records must not walk the whole journal's device list")
+            if not self.walking:
+                raise AssertionError("evicting records must not walk the whole journal's device list")
+            return super().__iter__()
 
     tracker = Tracker(extremes=True, accuracy=lambda fix: fix["accuracy"])
+    tracker._parted = Unwalked()
     held = []
     for cycle in range(10):
-        tracker._parted = Unwalked(tracker._parted)
         for index in range(3):
             device, _, _ = tracker.observe(WIFI, "02:00:00:00:00:%02X" % index, -60, NOW + cycle, FIX)
             held.append(device)
         tracker.take_extremes()
         assert len(tracker.forget(0, NOW + cycle + 1)) == 3
         assert tracker.kept == 3
-        tracker._parted = tracker._parted[:]
+    tracker._parted.walking = True
     assert tracker.reset_part() == 3
     assert all(device.part is None and device.part_index is None for device in held)
     # The first index is reused by a new journal, never by an older live record.

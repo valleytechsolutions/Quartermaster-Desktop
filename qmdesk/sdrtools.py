@@ -17,7 +17,7 @@ from collections import namedtuple
 import shutil
 import subprocess
 
-from . import hackrf_aircraft, sdrcheck, sdrset, spectrum
+from . import hackrf_aircraft, listen, sdrcheck, sdrset, spectrum
 
 AIRCRAFT, RADIO, SPECTRUM, SENSORS, CHECK, DRIVE = "Aircraft", "Radio", "Spectrum", "Sensors", "Stick", "Wardrive"
 GIVE_WAY = (CHECK, SPECTRUM, RADIO, SENSORS, AIRCRAFT)      # who lets go first
@@ -102,7 +102,7 @@ def holders(ctl, count=None):
         by_drive = bool(ctl.sensor_by_drive) and ctl.wardriving
         found.append(Holder(DRIVE if by_drive else SENSORS, at(ctl.sensor_listener.index), by_drive,
                             ctl.stop_sensors, "the wardrive, listening for sensors" if by_drive else "Sensors"))
-    if ctl.listening():
+    if ctl.listening() and getattr(ctl.listener, "uses_stick", True):
         found.append(Holder(RADIO, at(ctl.listener.index), False, lambda: stop_radio(ctl), "Radio"))
     if ctl.scanning_spectrum():
         found.append(Holder(SPECTRUM, at(ctl.spectrum.index), False, lambda: stop_spectrum(ctl), "Spectrum"))
@@ -128,6 +128,41 @@ def _kept_by_drive(held, count, tool, want=None):
                "stick to use %s while you drive." % (what, tool)
     return "The wardrive is using every RTL-SDR stick, for %s, and keeps them until it ends. Plug in another stick " \
            "to use %s while you drive." % (what, tool)
+
+
+def stick_model(ctl, index):
+    """Which RTL-SDR Blog stick this is ("v3", "v4", "v4l"), or "" for any other."""
+    try:
+        sticks = ctl.sensor_dongles()
+    except OSError:
+        return ""
+    return listen.model_of(sticks[index].get("label")) if 0 <= index < len(sticks) else ""
+
+
+def stick_for(ctl, freqs):
+    """The stick Radio must have for these frequencies: (None, "") when any will do, (its number, "") for the one
+    that hears below 24 MHz, or (None, why not)."""
+    try:
+        if not listen.below_hf(freqs):
+            return None, ""
+    except ValueError as exc:
+        return None, str(exc)
+    fit = [index for index in range(stick_count(ctl)) if stick_model(ctl, index)]
+    if not fit:
+        return None, listen.NO_HF if stick_count(ctl) else NO_STICK
+    taken = {h.index for h in holders(ctl) if h.name != RADIO}
+    return next((index for index in reversed(fit) if index not in taken), fit[-1]), ""
+
+
+def hackrf_for_aircraft(ctl):
+    """Aircraft are about to be heard with a HackRF: Radio lets go of it first."""
+    if hackrf_aircraft.source(getattr(ctl, "prefs", {})) != "hackrf" or not ctl.listening() or \
+            getattr(ctl.listener, "uses_stick", True):
+        return False
+    stop_radio(ctl)
+    ctl.listen_note = "Radio stopped: aircraft are heard with the HackRF."
+    note(ctl, ctl.listen_note)
+    return True
 
 
 def ready(tool, found):
@@ -202,7 +237,9 @@ def first_stick_free(ctl):
     if ctl.demo:
         return True             # the demo's sky is made up: it needs no stick
     if hackrf_aircraft.enabled(getattr(ctl, "prefs", {})):
-        return hackrf_aircraft.available(ctl.prefs)
+        return hackrf_aircraft.available(ctl.prefs) and not (
+            hackrf_aircraft.source(ctl.prefs) == "hackrf" and ctl.listening() and
+            not getattr(ctl.listener, "uses_stick", True))
     return stick_count(ctl) > 0 and not any(h.index == 0 for h in holders(ctl) if h.name != AIRCRAFT)
 
 
@@ -210,6 +247,7 @@ def free_for_aircraft(ctl):
     """Before the Aircraft tab's Listen: "" when it may go ahead, or why not. Aircraft are only ever heard with
     the first stick, so what has that one stops for it. Along with a wardrive it needs no stick of its own."""
     if hackrf_aircraft.enabled(getattr(ctl, "prefs", {})):
+        hackrf_for_aircraft(ctl)
         return ""
     if ctl.demo or ctl.wardriving or stick_count(ctl) <= 0:
         return ""
@@ -225,7 +263,7 @@ def clear_first_stick(ctl):
     scan, a stick check and sensors started by hand let go of it, here and now. (The Aircraft tab's own listening
     is ended by the Controller: it comes back on the drive's receiver.) Returns whether anything stopped."""
     if hackrf_aircraft.enabled(getattr(ctl, "prefs", {})):
-        return False
+        return hackrf_for_aircraft(ctl)
     stopped = False
     for h in holders(ctl):
         if h.index != 0 or h.fixed or h.name not in (RADIO, SPECTRUM, CHECK, SENSORS):
@@ -361,7 +399,8 @@ def watch(ctl):
 def _by_hand(ctl):
     """Whether a tool the user started has a stick (the Aircraft tab aside, which a wardrive carries along)."""
     job = ctl.stick_job
-    return ctl.listening() or ctl.scanning_spectrum() or job is not None and job.state == "running" or \
+    radio = ctl.listening() and getattr(ctl.listener, "uses_stick", True)
+    return radio or ctl.scanning_spectrum() or job is not None and job.state == "running" or \
         ctl.sensors_running() and not ctl.sensor_by_drive
 
 

@@ -1011,14 +1011,41 @@ class Controller:
         sdrset.load(self.prefs)
         notes = len(self.stick_notes)
         kwargs = sdrtools.hooks(self, demo_launcher=listen.demo_launcher())
-        index, why = sdrtools.claim(self, sdrtools.RADIO, ready=sdrtools.ready(listen, kwargs))
+        if not self.demo and self.prefs.get("listen_receiver", "auto") != "auto":
+            return self._listen_hackrf(freqs, mode, gain, volume, kwargs)
+        want, why = sdrtools.stick_for(self, freqs)
+        index = None
+        if not why:
+            index, why = sdrtools.claim(self, sdrtools.RADIO, want=want, ready=sdrtools.ready(listen, kwargs))
         if index is None:
             self.listen_note = why
             return why
         # What stopped for it is said under the frequency too, not only in the toast.
         self.listen_note = self.stick_notes[-1] if len(self.stick_notes) > notes else ""
         listener = listen.Listener(index, freqs, mode, squelch, gain, volume, ppm=sdrset.ppm(),
-                                   bias=sdrtools.bias_on(self, listen.BINARY), **kwargs)
+                                   bias=sdrtools.bias_on(self, listen.BINARY),
+                                   model=sdrtools.stick_model(self, index), **kwargs)
+        if not listener.start():
+            self.listen_note = listener.error
+            return listener.error
+        self.listener = listener
+        return ""
+
+    def _listen_hackrf(self, freqs, mode, gain, volume, kwargs):
+        """Radio with the HackRF chosen on its page. It needs no RTL-SDR stick, so nothing gives way for it but
+        the Aircraft tab, when that listens with a HackRF of its own."""
+        from . import hackrf_listen
+        serial = hackrf_listen.chosen(self.prefs)
+        device = hackrf_listen.find(serial) if serial else None
+        if device is None:
+            self.listen_note = hackrf_listen.GONE
+            return self.listen_note
+        self.listen_note = ""
+        if self.sky is not None and not self.wardriving and getattr(self.sky, "source", "") == "hackrf":
+            sdrtools.stop_viewer(self)
+            sdrtools.note(self, "Aircraft stopped: Radio has the HackRF now.")
+        listener = hackrf_listen.Listener(serial, freqs, mode, gain, volume, country=self.cfg.get("country", ""),
+                                          pro=hackrf_listen.is_pro(device), prefix=adsb.calm(None), **kwargs)
         if not listener.start():
             self.listen_note = listener.error
             return listener.error

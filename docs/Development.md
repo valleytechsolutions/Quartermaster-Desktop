@@ -110,6 +110,8 @@ anything itself. Initialize the wiki Home page in GitHub before its first clone 
 Recording, Bluetooth, upload receipts and worker lifetimes include selective 1.5.15 ports.
 Desktop 0.2.67 adds selected 1.5.16 receiver and stability changes;
 see [the integration inventory](Local-Preview.md) for its scope and validation limits.
+Desktop 0.2.69 adds selected changes from the unreleased 1.5.17 candidate; see
+[candidate provenance](../engine/CANDIDATE_1517_UPSTREAM.md).
 Read [the Desktop integration inventory](../engine/PARITY.md) for owning modules, regression coverage and
 platform boundaries. Managed scanning also includes the earlier 1.5.14 integration. Read
 [the scanning provenance and integration notes](../engine/SCANNING_UPSTREAM.md) before

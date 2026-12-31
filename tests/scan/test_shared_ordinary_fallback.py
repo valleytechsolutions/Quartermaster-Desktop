@@ -196,7 +196,9 @@ def test_old_plan_cannot_use_fallback_on_replaced_incarnation_or_new_owner(make,
         with pytest.raises(shared_scan._Transition):
             source["scan_plan"].prepare(candidate, test.halt)
     if replacement == "replug":
-        assert "scan_plan" not in fresh
+        assert fresh["scan_plan"] is not source["scan_plan"]
+        assert test.subject.status["independent_participant_count"] == 0
+        assert not test.subject.members[fresh["radio_id"]].ready
     else:
         assert fresh["scan_plan"] is not source["scan_plan"]
         assert test.subject.status["independent_participant_count"] == 0

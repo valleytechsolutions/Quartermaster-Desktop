@@ -208,6 +208,7 @@ def _read(path):
 def parse_phy(text):
     """{"monitor": bool, "freqs": {MHz: {"dbm": float or None, "no_ir": bool}}} of the enabled channels."""
     freqs, modes, section = {}, set(), None
+    reported, disabled_six = False, False
     for line in text.splitlines():
         stripped = line.strip()
         if stripped.startswith("Supported interface modes:"):
@@ -221,12 +222,19 @@ def parse_phy(text):
         match = re.match(r"\* (\d+)(?:\.\d+)? MHz \[\d+\](.*)", stripped)
         if match:
             rest = match.group(2)
+            frequency = int(match.group(1))
+            if 2412 <= frequency <= 2484 or 4900 <= frequency <= 7125:
+                reported = True
             if "disabled" in rest:
+                disabled_six = disabled_six or 5925 <= frequency <= 7125
                 continue
             power = re.search(r"\(([0-9.]+) dBm\)", rest)
             freqs[int(match.group(1))] = {"dbm": float(power.group(1)) if power else None,
                                           "no_ir": "no IR" in rest or "passive scanning" in rest}
-    return {"monitor": "monitor" in modes, "freqs": freqs}
+    six = ("enabled" if any(5925 <= f <= 7125 for f in freqs) else
+           "disabled" if disabled_six else "unreported" if reported else "unknown")
+    return {"monitor": "monitor" in modes, "freqs": freqs,
+            "phy_probe": "ok" if reported else "unknown", "six_ghz": six}
 
 
 def parse_dev(text):
@@ -667,7 +675,7 @@ class System:
 
     def phy_info(self, phy):
         code, out, _ = self.run("iw", "phy", phy, "info")
-        return parse_phy(out) if code == 0 else {"monitor": False, "freqs": {}}
+        return parse_phy(out) if code == 0 else dict(parse_phy(""), phy_probe="failed")
 
     def dev_info(self, iface):
         code, out, _ = self.run("iw", "dev", iface, "info")
@@ -917,7 +925,9 @@ class Session:
                           "ifindex": self.system.ifindex(iface),
                           "usb": self.system.usb(iface), "connected": self.system.connected(iface),
                           "default_route": self.system.default_route(iface), "monitor": info["monitor"],
-                          "freqs": sorted(info["freqs"])})
+                          "freqs": sorted(info["freqs"]),
+                          "phy_probe": info.get("phy_probe", "unknown"),
+                          "six_ghz": info.get("six_ghz", "unknown")})
         return {"adapters": found}
 
     def do_monitor_status(self):

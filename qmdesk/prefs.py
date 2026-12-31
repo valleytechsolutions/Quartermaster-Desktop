@@ -43,6 +43,7 @@ DEFAULTS = {"plan": "", "show_plan": False, "map_source": "auto",
             # Listen (rtl_fm): what was tuned last
             "listen_preset": "air_guard", "listen_freq": "", "listen_mode": "am", "listen_squelch": 0,
             "listen_gain": "auto", "listen_volume": 70,
+            "listen_receiver": "auto",  # "auto": an RTL-SDR stick; or "hackrf:" and a serial (hackrf_listen.py)
             "wars_layer": False,
             # Plan (plans.py): how a drive over every street ends, how wide a sweep between two pins is, the
             # directions spoken aloud, and the plan being driven, so its directions come back after a restart.

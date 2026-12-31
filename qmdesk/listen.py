@@ -7,6 +7,7 @@ Nothing is ever sent: an RTL-SDR stick cannot transmit, and rtl_fm only receives
 
 import math
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -61,13 +62,30 @@ PRESETS = {
               "The amateur radio 2 metre simplex calling channel."),
     "fm_radio": ("FM radio", "FM radio", ["101.1"], "wbfm", 0,
                  "Broadcast FM: type the station, such as 101.1."),
+    "am_radio": ("AM broadcast", "AM radio", ["1.0"], "am", 0,
+                 "Broadcast AM: type the station in MHz, such as 1.01 for 1010 AM. It needs an RTL-SDR Blog V3, V4 "
+                 "or V4 Lite, or a HackRF, and a long wire antenna."),
     "custom": ("Any frequency", "Custom", ["446.0"], "fm", 0,
-               "Any frequency from 24 to 1766 MHz, in the mode you pick."),
+               "Any frequency from 24 to 1766 MHz, in the mode you pick. A receiver that hears shortwave goes lower."),
 }
 PRESET_ORDER = ("air_guard", "airband", "air_custom", "noaa", "marine16", "marine", "frs", "ham2m", "fm_radio",
-                "custom")
+                "am_radio", "custom")
 GAINS = ("auto", "0", "10", "20", "30", "40", "49.6")
 LOW_MHZ, HIGH_MHZ = 24.0, 1766.0
+HF_LOW_MHZ = 0.5            # what an RTL-SDR Blog V3 (direct sampling), V4 or V4 Lite (upconverter) reaches
+LOW_HZ = int(LOW_MHZ * 1e6)
+
+NO_HF = "Below 24 MHz needs an RTL-SDR Blog V3, V4 or V4 Lite, or a HackRF"
+MIXED_HF = "Listen below 24 MHz on its own, not in one scan with higher frequencies"
+NO_DIRECT = "This rtl_fm cannot hear below 24 MHz with a Blog V3. Update the RTL-SDR tools"
+NO_TUNE = "The receiver could not tune to this frequency"
+NO_RATE = "The receiver could not set the sample rate this mode needs"
+DRIVER_NOT_SEEN = {"v4": "Blog V4 driver not confirmed, so only static would play. Update the RTL-SDR tools for this "
+                         "model, then check it on the Stick tab",
+                   "v4l": "Blog V4 Lite driver not confirmed, so only static would play. Update the RTL-SDR tools for "
+                          "this model, then check it on the Stick tab"}
+DRIVER_SEEN = {"v4": "RTL-SDR Blog V4 Detected", "v4l": "RTL-SDR Blog V4 Lite Detected"}
+DRIVER_WAIT = 8.0           # how long a V4's driver has to say its name before its sound is called static
 
 # The TV driver of the system is asked about first: librtlsdr says that it holds the stick and then, as with a
 # stick another program has, that it could not claim it.
@@ -77,7 +95,40 @@ GONE_WORDS = ("no supported devices", "device not found", "failed to open")
 DENIED_WORDS = ("usb_open error -3", "access denied", "insufficient permissions")
 
 
-def parse_freqs(text):
+def model_of(label):
+    """"v3", "v4", "v4l" or "": which RTL-SDR Blog stick this is, from the name it gives itself on USB."""
+    label = str(label or "").lower()
+    if "blog" not in label:
+        return ""
+    if "v4l" in label or "v4 lite" in label:
+        return "v4l"
+    return "v4" if re.search(r"\bv4\b", label) else "v3" if re.search(r"\bv3\b", label) else ""
+
+
+def below_hf(freqs):
+    """Whether these rtl_fm frequencies are below what an ordinary stick tunes. ValueError when only some are."""
+    low = [int(part) < LOW_HZ for freq in freqs for part in str(freq).split(":")[:2]]
+    if any(low) and not all(low):
+        raise ValueError(MIXED_HF)
+    return bool(low) and all(low)
+
+
+def setup_error(line):
+    """A setting the receiver refused, in words, or "": rtl_fm goes on sending sound after it, and it is static."""
+    low = str(line).lower()
+    if "failed to set center freq" in low:
+        return NO_TUNE
+    return NO_RATE if "failed to set sample rate" in low else ""
+
+
+def has_direct2(binary, runner=subprocess.run):
+    """Whether this rtl_fm can sample the Q branch, where a Blog V3 has its shortwave input. An older one would
+    read "direct" as the other branch and hear nothing."""
+    from . import sdrcheck
+    return re.search(r"\bdirect2\b", sdrcheck.usage(binary, runner)) is not None
+
+
+def parse_freqs(text, low=HF_LOW_MHZ, high=HIGH_MHZ, receiver="An RTL-SDR stick"):
     """"121.5", "162.4, 162.55" or "118-137:25k" (MHz) as rtl_fm -f values in Hz, or raises ValueError with words
     the user can act on."""
     out = []
@@ -87,28 +138,28 @@ def parse_freqs(text):
             continue
         if "-" in part:
             span, _, step = part.partition(":")
-            low, _, high = span.partition("-")
+            first, _, last = span.partition("-")
             step_hz = _step(step or "25k")
-            low_hz, high_hz = _hz(low), _hz(high)
+            low_hz, high_hz = _hz(first, low, high, receiver), _hz(last, low, high, receiver)
             if high_hz <= low_hz:
                 raise ValueError("A range goes from low to high, such as 118-137")
             if (high_hz - low_hz) / step_hz > 2000:
                 raise ValueError("That range has too many channels to scan: use a bigger step, such as 118-137:25k")
             out.append("%d:%d:%d" % (low_hz, high_hz, step_hz))
         else:
-            out.append(str(_hz(part)))
+            out.append(str(_hz(part, low, high, receiver)))
     if not out:
         raise ValueError("Type a frequency in MHz, such as 121.5")
     return out
 
 
-def _hz(text):
+def _hz(text, low, high, receiver):
     try:
         mhz = float(text)
     except ValueError:
         raise ValueError("%r is not a frequency. Type it in MHz, such as 121.5" % text.strip()) from None
-    if not LOW_MHZ <= mhz <= HIGH_MHZ:
-        raise ValueError("An RTL-SDR stick hears %d to %d MHz" % (LOW_MHZ, HIGH_MHZ))
+    if not low <= mhz <= high:
+        raise ValueError("%s hears %g to %g MHz" % (receiver, low, high))
     return int(round(mhz * 1e6))
 
 
@@ -140,9 +191,10 @@ def scanning(freqs):
     return len(freqs) > 1 or any(":" in f for f in freqs)
 
 
-def command(index, freqs, mode="am", squelch=0, gain="auto", binary=BINARY, ppm=0, bias=False):
+def command(index, freqs, mode="am", squelch=0, gain="auto", binary=BINARY, ppm=0, bias=False, direct=False):
     """The rtl_fm command line. A scan needs a squelch, or it would never leave the first channel.
-    ppm: the stick's frequency error; bias: switch the bias tee on (only for an rtl_fm that has the option)."""
+    ppm: the stick's frequency error; bias: switch the bias tee on (only for an rtl_fm that has the option);
+    direct: sample the Q branch, which is how a Blog V3 hears below 24 MHz."""
     words, demod, rate, extra = MODES.get(mode, MODES["am"])
     args = [binary, "-d", str(index), "-M", demod]
     for freq in freqs:
@@ -160,6 +212,8 @@ def command(index, freqs, mode="am", squelch=0, gain="auto", binary=BINARY, ppm=
         args += ["-p", str(int(ppm))]
     if bias:
         args += ["-T"]
+    if direct:
+        args += ["-E", "direct2"]
     args += list(extra) + ["-"]
     return args
 
@@ -238,11 +292,20 @@ def recording_name(folder, freqs, mode, now=None):
 class Listener:
     """One rtl_fm, its sound pumped to a player. state: idle, running, stopped, failed or missing."""
 
+    uses_stick = True           # it holds an RTL-SDR stick, so the other stick tools must reckon with it
+    receiver = "Stick"
+
     def __init__(self, index, freqs, mode="am", squelch=0, gain="auto", volume=70, launcher=subprocess.Popen,
-                 which=shutil.which, ppm=0, bias=False):
+                 which=shutil.which, ppm=0, bias=False, model="", runner=subprocess.run):
         self.index, self.freqs, self.mode, self.squelch, self.gain, self.ppm = index, list(freqs), mode, squelch, \
             gain, ppm
         self.bias = bias
+        self.model = model          # model_of() the stick: a V4 plays only once its own driver has said its name
+        self.runner = runner
+        self.rate = rate_of(mode)
+        self._driver_seen = threading.Event()
+        if model not in DRIVER_SEEN:
+            self._driver_seen.set()
         self.launcher, self.which = launcher, which
         self.volume = volume
         self.muted = False
@@ -269,16 +332,23 @@ class Listener:
             self.state, self.error = "missing", why
             return False
         binary, player = self.which(BINARY), find_player(self.which)
-        rate = rate_of(self.mode)
+        try:
+            direct = self.model == "v3" and below_hf(self.freqs)
+        except ValueError as exc:
+            self.state, self.error = "failed", str(exc)
+            return False
+        if direct and not has_direct2(binary, self.runner):
+            self.state, self.error = "failed", NO_DIRECT
+            return False
         try:
             self._radio = self.launcher(command(self.index, self.freqs, self.mode, self.squelch, self.gain, binary,
-                                                self.ppm, self.bias),
+                                                self.ppm, self.bias, direct),
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
         except OSError as exc:
             self.state, self.error = "failed", "Could not start rtl_fm: %s" % (exc.strerror or exc)
             return False
         try:
-            self._player = self.launcher(player(rate), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            self._player = self.launcher(player(self.rate), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                          stderr=subprocess.DEVNULL)
         except OSError as exc:
             self._player = None
@@ -305,7 +375,7 @@ class Listener:
         out = wave.open(str(path), "wb")
         out.setnchannels(1)
         out.setsampwidth(2)
-        out.setframerate(rate_of(self.mode))
+        out.setframerate(self.rate)
         with self._lock:
             self._close_wav()
             self._wav, self.recording = out, path
@@ -338,6 +408,11 @@ class Listener:
                 chunk, left = left + chunk, b""
                 if len(chunk) % 2:
                     chunk, left = chunk[:-1], chunk[-1:]
+                if not self._driver_seen.is_set():
+                    # A V4 with the wrong driver sends sound too, and it is static: it is neither played nor kept.
+                    if self.started is not None and time.monotonic() - self.started > DRIVER_WAIT:
+                        self._reject(DRIVER_NOT_SEEN[self.model])
+                    continue
                 samples = np.frombuffer(chunk, dtype="<i2")
                 self.bytes += len(chunk)
                 level = level_of(samples)
@@ -375,8 +450,28 @@ class Listener:
                 if line:
                     self._tail.append(line)
                     del self._tail[:-12]
+                    self._heed(line)
         except (OSError, ValueError):
             pass
+
+    def _heed(self, line):
+        """What rtl_fm says while it runs that decides whether its sound is worth hearing."""
+        if DRIVER_SEEN.get(self.model, "\0") in line:
+            self._driver_seen.set()
+        why = setup_error(line)
+        # A scan passes over a channel it could not tune to; one frequency that was refused is no reception.
+        if why and not (why == NO_TUNE and scanning(self.freqs)):
+            self._reject(why)
+
+    def _reject(self, words):
+        """End it from the inside: what comes out is not reception."""
+        if self._stop.is_set():
+            return
+        self.state, self.error = "failed", words
+        self._stop.set()
+        self.level = 0.0
+        self.stop_recording()
+        self._end_processes()
 
     def _explain(self):
         text = " ".join(self._tail).lower()
@@ -394,6 +489,8 @@ class Listener:
         now = time.monotonic()
         return {"state": self.state, "error": self.error, "label": self.label, "level": self.level,
                 "open": self.heard_at is not None and now - self.heard_at < 1.0, "index": self.index,
+                "receiver": self.receiver if not self.uses_stick else "Stick %d" % (self.index + 1),
+                "checking": not self._driver_seen.is_set(),
                 "recording": str(self.recording) if self.recording else "", "scanning": scanning(self.freqs),
                 "seconds": now - self.started if self.started else 0, "muted": self.muted}
 
@@ -402,6 +499,12 @@ class Listener:
         if self.state == "running":
             self.state = "stopped"
         self.stop_recording()
+        self._end_processes()
+        for thread in self._threads:
+            if thread is not threading.current_thread():
+                thread.join(timeout=0.5)
+
+    def _end_processes(self):
         for proc in (self._radio, self._player):
             if proc is None:
                 continue
@@ -418,8 +521,6 @@ class Listener:
                     proc.kill()
                 except OSError:
                     pass
-        for thread in self._threads:
-            thread.join(timeout=0.5)
 
 
 def demo_launcher(seconds=None):

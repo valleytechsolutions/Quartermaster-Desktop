@@ -39,10 +39,19 @@ def pick_adapter(adapters):
 
 def why_none(adapters):
     """Why pick_adapter found none, in the words the screen shows."""
-    six = [a for a in adapters if a.get("usb") and any(f in SIX_GHZ for f in a.get("freqs", ()))]
-    if not [a for a in adapters if a.get("usb")]:
+    usb = [a for a in adapters if a.get("usb")]
+    six = [a for a in usb if any(f in SIX_GHZ for f in a.get("freqs", ()))]
+    if not usb:
         return "Plug in a 6 GHz USB adapter, such as an ALFA AWUS036AXM."
     if not six:
+        # These bounded helper facts explain a refusal; frequencies remain the
+        # sole band-eligibility input. Older helpers keep their existing reason.
+        if any(a.get("phy_probe") in ("failed", "unknown") or a.get("six_ghz") == "unknown" for a in usb):
+            return "USB Wi-Fi capability check unavailable. Open Wi-Fi availability and retry."
+        if any(a.get("six_ghz") == "disabled" for a in usb):
+            return "Linux has disabled 6 GHz on the USB adapter. Check OS Wi-Fi country, driver and firmware."
+        if any(a.get("six_ghz") == "unreported" for a in usb):
+            return "USB driver reports no 6 GHz channels. Check the exact adapter model, driver and firmware."
         return ("No 6 GHz channels on the USB adapter. It needs a Wi-Fi 6E chip (MT7921AU or MT7925U) and a country "
                 "that allows 6 GHz.")
     six = [a for a in six if a.get("driver") in DRIVERS]

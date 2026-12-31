@@ -108,6 +108,14 @@ def _incarnation(fingerprint):
     return fingerprint[:4] + fingerprint[6:9]
 
 
+def _attachment(fingerprint):
+    """Only a confirmed kernel attachment can renew ordinary sharing admission."""
+    phy, index = fingerprint[2:4]
+    if isinstance(phy, str) and managed_scan.PHY.fullmatch(phy) and type(index) is int and index > 0:
+        return phy, index
+    return None
+
+
 def _ordinary(adapter):
     out = dict(adapter)
     for key in ("scan_plan", "scan_observer", "shared_scan", "shared_generation", "shared_revision",
@@ -313,6 +321,7 @@ class Shared:
         self.independent_count_known = True
         self.internal_inventory = ()
         self.retiring, self.quarantined, self.physical_failures = {}, {}, {}
+        self.failure_attachments = {}
         self.stalls = {}
         self.inventory, self.fallback_inventory = {}, {}
         self.suspended_nodes = set()
@@ -603,6 +612,7 @@ class Shared:
                 self._retire_locked("Too many changed radio identities; restoring ordinary scans")
                 return
             self.physical_failures[member.identity] = self.physical_failures.get(member.identity, 0) + 1
+            self.failure_attachments[member.identity] = _attachment(member.fingerprint)
             self.quarantined[incarnation] = self.clock() + RETRY_SECONDS * self.physical_failures[member.identity]
         self._remove_locked(member)
         self._request_topology_locked()
@@ -704,6 +714,7 @@ class Shared:
         if record.state == "verifying":
             record.state = "verified"
             self.physical_failures.pop(member.identity, None)
+            self.failure_attachments.pop(member.identity, None)
         elif record.state not in ("unsupported", "failed", "exhausted"):
             record.state = "verified" if record.attempts else "clear"
 
@@ -756,6 +767,17 @@ class Shared:
                 self._remove_locked(member)
                 changed = True
         for identity, (fp, adapter) in sorted(self.inventory.items()):
+            previous_attachment = self.failure_attachments.get(identity)
+            attachment = _attachment(fp)
+            if previous_attachment is not None and attachment is not None and attachment != previous_attachment:
+                # A removed USB attachment may finish its old request with an
+                # abort before inventory catches up. That must not permanently
+                # exclude its replacement after several unplug/replug cycles.
+                # Only admission failures are renewed: physical link-reset
+                # budgets stay in self.stalls, and the cleanup barrier and new
+                # full-sweep receipt still gate the replacement's ownership.
+                self.physical_failures.pop(identity, None)
+                self.failure_attachments.pop(identity, None)
             incarnation = _incarnation(fp)
             pending_recovery = self._stall_pending_locked(identity, fp)
             if identity in self.members or self.clock() < self.quarantined.get(incarnation, 0.) or \

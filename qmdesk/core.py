@@ -385,7 +385,7 @@ class Controller:
     def change(self, key, value):
         self.cfg[key] = value
         if key == "country":
-            self.cfg["country_set"] = True
+            self.cfg["country_set"] = self.cfg["country_picked"] = True
             if self.nodes is not None:
                 self.nodes.set_country(value)
             if not self.demo and not WINDOWS:

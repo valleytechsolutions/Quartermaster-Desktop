@@ -748,6 +748,10 @@ def test_wifi_country_from_the_time_zone(tmp_path, monkeypatch):
     assert country.apply({"country": "US", "country_set": False}, connect=lambda: (Client(), "ready", "")) is None
     answer = country.apply({"country": "us", "country_set": True}, connect=lambda: (Client(), "ready", ""))
     assert answer["changed"] and Client.sent == [("set_country", {"country": "US", "timeout": 10})]
+    Client.sent.clear()
+    country.apply({"country": "US", "country_set": True, "country_picked": True},
+                  connect=lambda: (Client(), "ready", ""))
+    assert Client.sent == [("set_country", {"country": "US", "replace": True, "timeout": 10})]
 
 
 def test_helper_sets_a_country_only_when_none_is_set():
@@ -776,6 +780,10 @@ def test_helper_sets_a_country_only_when_none_is_set():
     assert session.do_set_country("US") == {"regdom": "US", "changed": True}
     session.system = System("GB")
     assert session.do_set_country("US") == {"regdom": "GB", "changed": False} and session.system.ran == []
+    assert session.do_set_country("US", replace=True) == {"regdom": "US", "changed": True}
+    assert session.do_set_country("US", replace=True)["changed"] is False
+    with pytest.raises(radiod.Refused):
+        session.do_set_country("GB", replace="yes")
     with pytest.raises(radiod.Refused):
         session.do_set_country("../x")
 

@@ -25,12 +25,11 @@ COUNTRIES = [("US", "United States"), ("CA", "Canada"), ("GB", "United Kingdom")
 SECTIONS = [
     ("SCANNING", [
         ("adaptive_wardriving", "Adaptive wardriving", [(False, "Off"), (True, "On")],
-         "Linux USB scans learn popular channels from recent local drives. With Deep scan and Direct scans off, "
-         "each adapter revisits popular channels inside its own assigned share while retaining full coverage. "
-         "Requires the updated radio helper. Windows manages its own Wi-Fi channels."),
+         "For Linux USB adapters with Direct scans off: popular channels learned from recent local drives are "
+         "visited more often. With Direct scans on, that is learned during the drive itself and this has no effect."),
         ("wifi_adapters", "Wi-Fi adapters", [("all", "All"), ("external", "USB only"), ("internal", "Built-in only")],
-         "Which radios scan. Managed Linux USB adapters share enabled channels automatically with Deep scan and "
-         "Direct scans off. Built-in Wi-Fi scans independently and keeps its internet connection."),
+         "Which radios scan. On Linux they share every channel: no two are on the same one. Built-in Wi-Fi "
+         "takes a share too and keeps its internet connection."),
         ("wifi_bands", "Wi-Fi bands kept", [("all", "All"), ("2.4", "2.4 GHz"), ("5", "5 GHz"), ("6", "6 GHz"),
                                             ("5+6", "5 + 6 GHz")], "Networks on other bands are left out."),
         ("wifi_pause", "Pause between sweeps", [(0.0, "None"), (1.0, "1 s"), (3.0, "3 s"), (10.0, "10 s")],
@@ -63,12 +62,13 @@ SECTIONS = [
         ("deep_scan_plan", "Listen pattern", [("balanced", "Balanced"), ("flock", "Flock first")],
          "Balanced also covers busy 5 GHz channels. Flock first stays on 1, 6 and 11."),
         ("deep_scan_all", "All adapters listen", [("auto", "Auto"), (False, "Off")],
-         "With 2 or more USB adapters that can listen, every spare one listens on its own channels. One adapter "
-         "per band keeps normal scans."),
+         "With 3 or more adapters, one in three listens on its own channels and the others scan. With fewer, all "
+         "of them scan: a scanning adapter finds more."),
         ("deep_scan_adapter", "Monitor adapter", [("auto", "Auto")],
          "Auto picks a spare adapter and never the only 6 GHz one."),
         ("direct_scan", "Direct scans", [(False, "Off"), (True, "On")],
-         "USB adapters scan through Quartermaster's radio helper instead of NetworkManager: fresher results."),
+         "Adapters share the channels a slice at a time through Quartermaster's radio helper: every channel comes "
+         "round sooner and no two adapters are on one channel. Off leaves the channels to NetworkManager."),
         ("radio_tuning", "Radio tuning", [(False, "Off"), (True, "During a wardrive")],
          "Power save off and full legal transmit power on USB adapters, put back after. The country is never "
          "changed."),

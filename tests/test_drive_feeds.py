@@ -347,6 +347,7 @@ def test_upgrade_puts_back_continuous_scanning_and_the_axon_siren():
     five = upgrade(cfg, 4)
     assert "flock" in five["drive_alert_types"] and "flock" in five["recon_categories"] and five["deep_scan"] is True
     assert five["drive_alert_sounds"] == {"flock": "crow", "axon": "siren"}
+    cfg["direct_scan"] = True           # version 8 switches it on; tests/scan/test_desktop_scan_ui.py has that one
     # Version 7 keeps ADULT DEVICE off and gives it the Oo la la.
     assert set(upgrade(cfg, 5)) == {"drive_alert_types", "recon_categories"}       # version 7: ADULT DEVICE off
     assert upgrade(dict(cfg, drive_alert_sounds={"adult": "scream"}), 6)["drive_alert_sounds"] == {"adult": "oolala"}

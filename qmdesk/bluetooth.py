@@ -1,7 +1,8 @@
 """Passive Bluetooth discovery on every adapter, with independent recovery.
 
 The first adapter stays on Low Energy; extra adapters also listen for classic
-Bluetooth. Each private connection owns one discovery lease. A shared inventory
+Bluetooth. An adapter alone listens for classic Bluetooth ten seconds in every
+minute: looking for both all the time would halve what it hears of Low Energy. Each private connection owns one discovery lease. A shared inventory
 read avoids fetching the full BlueZ device cache once for every adapter.
 """
 
@@ -14,6 +15,7 @@ from quartermaster.bluetooth_health import DiscoveryHealth
 from quartermaster.wifi import ScanUnavailable
 
 CHECK_SECONDS = 5.0
+CLASSIC_EVERY, CLASSIC_SECONDS = 60.0, 10.0      # one adapter alone: its turns at classic Bluetooth
 HEALTH_HISTORY_LIMIT = 64
 
 
@@ -31,6 +33,7 @@ class AllBle:
         self._sessions = {}
         self._health = {}
         self._checked = -1e9
+        self._opened = clock()
         self._generation = 0
         self._lock = RLock()
 
@@ -45,6 +48,12 @@ class AllBle:
 
     def set_active(self, active):
         self._active = active
+
+    def _classic(self, place, count, now):
+        """Whether the adapter at this place in the list also listens for classic Bluetooth now."""
+        if count > 1:
+            return place > 0
+        return (now - self._opened) % CLASSIC_EVERY >= CLASSIC_EVERY - CLASSIC_SECONDS
 
     def _guard(self, generation):
         if generation != self._generation or not self._active():
@@ -110,8 +119,8 @@ class AllBle:
                     retired.append(self._sessions.pop(path))
                     self.adapters.pop(path, None)
                     self.errors.pop(path, None)
-            for path in order:
-                classic = len(order) > 1 and path != order[0]
+            for place, path in enumerate(order):
+                classic = self._classic(place, len(order), now)
                 session = self._sessions.get(path)
                 if session is not None and session.classic != classic:
                     # Reconfigure its owned lease while preserving its budget.
@@ -133,7 +142,7 @@ class AllBle:
                     self._sessions[path] = session
                     self.adapters[path] = {"name": path.rsplit("/", 1)[-1], "classic": classic,
                                            "discovering": False, "restarts": 0, "error": ""}
-                self.adapters[path]["classic"] = classic
+                self.adapters[path].update(classic=classic, turns=len(order) == 1)
         for session in retired:
             # Closing our private client releases its old lease. Do not send
             # StopDiscovery to an object now occupied by another radio.
@@ -141,6 +150,7 @@ class AllBle:
             session._observations.clear()
         for session in reconfigured:
             session._close_discovery()
+            session.turning = True          # a planned change, not a fault to count
             self._guard(generation)
 
     def _result(self, path, session, error, generation):
@@ -178,7 +188,8 @@ class AllBle:
                 self._guard(generation)
                 self._result(path, session, "", generation)
                 if session.started and (old_generation != session._generation or not was_started):
-                    self.adapters[path]["restarts"] += 1
+                    self.adapters[path]["restarts"] += not getattr(session, "turning", False)
+                    session.turning = False
                 available = available or session.started
                 for record in records:
                     held = best.get(record["address"])

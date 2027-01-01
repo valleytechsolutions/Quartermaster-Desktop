@@ -176,7 +176,7 @@ one is raised once, then stays quiet for at least half an hour. They are on from
 on without changing the kinds you chose.
 
 The [Hardware](Hardware-and-nodes.md) page shows which adapter can listen. [Settings](Settings.md#scan-profile) turns
-Deep scan on, and **Maximum coverage** uses every spare adapter for it.
+Deep scan on, and **Maximum coverage** has one adapter in three listen for it once there are three.
 
 It only listens. It never connects to the devices and networks it hears and sends them no commands: it scans the
 way a phone does when it lists what is nearby.

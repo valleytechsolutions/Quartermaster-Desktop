@@ -103,11 +103,21 @@ This guarantee has specific boundaries:
   internet connection. They are not included in the disjoint USB ownership claim.
 - Windows WLAN controls its scan channels; Desktop reports that backend as
   independent and cannot promise the Linux frequency partition on Windows.
-- Deep scan and Direct scans retain their existing separate paths. Enable the
-  **Shared USB coverage** profile on Linux for the managed USB partition.
+- Deep scan and Direct scans retain their existing separate paths. The
+  **Shared USB coverage** profile on Linux used the managed USB partition; it has
+  since become the shared pool below.
 - Generic ESP nodes are still independent in this Desktop integration. Their
   presence does not silently remove channels from managed USB coverage.
 
 Simulated allocation and helper tests establish scheduling behavior, not physical
 RF coverage. Physical Linux multi-adapter hotplug and sustained reception still
 need hardware acceptance.
+
+## Shared pool (0.2.78)
+
+With Direct scans on, `bursts.py` and `radio/channel_conductor.py` replace fixed shares on Linux. They are Desktop
+additions, not taken from upstream. The helper gained a `burst` command (feature `burst_v1`) that starts one
+nl80211 scan of up to 64 listed frequencies; results, events and channel lists are read without privileges by
+`radio/nl80211.py`. The fixed-share path reviewed above remains for when Direct scans and Deep scan are off. The ideas
+of weighting channels by what they yield and of visiting 6 GHz from what other bands advertise are common practice;
+no code from other scanners was used.

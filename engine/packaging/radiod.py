@@ -49,6 +49,7 @@ SCAN_THREADS = 2 * MAX_SCANS
 MAX_ID = 2 ** 31 - 1
 MAX_PLAN = 64
 MAX_SCAN_FREQS = 256
+MAX_BURST = 64          # what a MediaTek radio takes in one request
 MIN_DWELL, MAX_DWELL, IW_DWELL = 60, 1000, 250
 IDLE_EXIT = 60.0
 SCAN_TIMEOUT = 20
@@ -68,7 +69,8 @@ COMMANDS = {"hello": (), "adapters": (), "monitor_status": (), "scan": ("iface",
             "exclusive_recover": ("iface",),
             "monitor_start": ("iface",), "hop_plan": ("vif", "plan"), "capture": ("vif", "mgmt_only"),
             "monitor_stop": ("vif",), "usb_reset": ("port",), "biscuit_node": ("vif", "device", "tag"),
-            "jcmk_node": ("vif", "core"), "jcmk_pair": ("vif", "core"), "set_country": ("country",)}
+            "jcmk_node": ("vif", "core"), "jcmk_pair": ("vif", "core"), "set_country": ("country",),
+            "burst": ("iface", "freqs", "passive", "take")}
 REQUIRED = {"scan": ("iface",), "tune": ("iface",), "untune": ("iface",), "monitor_start": ("iface",),
             "exclusive_start": ("iface", "expected_phy", "expected_ifindex"),
             "exclusive_scan": ("iface", "freqs"), "exclusive_release": ("iface",),
@@ -76,7 +78,7 @@ REQUIRED = {"scan": ("iface",), "tune": ("iface",), "untune": ("iface",), "monit
             "exclusive_recover": ("iface",),
             "hop_plan": ("vif", "plan"), "capture": ("vif",), "monitor_stop": ("vif",), "usb_reset": ("port",),
             "biscuit_node": ("vif", "device"), "jcmk_node": ("vif",), "jcmk_pair": ("vif", "core"),
-            "set_country": ("country",)}
+            "set_country": ("country",), "burst": ("iface", "freqs")}
 TOOLS = {"iw": ("/usr/sbin/iw", "/sbin/iw", "/usr/bin/iw"), "ip": ("/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")}
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}")
 _VIF = re.compile(r"qmmon[0-9]")
@@ -96,6 +98,8 @@ NL80211_CMD_SET_WIPHY = 2
 NL80211_ATTR_IFINDEX, NL80211_ATTR_WIPHY_FREQ = 3, 38
 NL80211_ATTR_CHANNEL_WIDTH, NL80211_ATTR_CENTER_FREQ1 = 159, 160
 NL80211_CHAN_WIDTH_20_NOHT = 0
+NL80211_CMD_TRIGGER_SCAN, NL80211_CMD_ABORT_SCAN = 33, 114
+NL80211_ATTR_SCAN_FREQUENCIES, NL80211_ATTR_SCAN_SSIDS = 44, 45
 NLM_F_REQUEST, NLM_F_ACK, NLMSG_ERROR = 1, 4, 2
 SO_ATTACH_FILTER, SO_LOCK_FILTER, SO_RCVBUFFORCE = 26, 44, 33
 SOL_PACKET, PACKET_STATISTICS, ETH_P_ALL = 263, 6, 3
@@ -308,6 +312,9 @@ class Nl80211:
             self._attr(NL80211_ATTR_IFINDEX, u32(ifindex)), self._attr(NL80211_ATTR_WIPHY_FREQ, u32(freq)),
             self._attr(NL80211_ATTR_CHANNEL_WIDTH, u32(NL80211_CHAN_WIDTH_20_NOHT)),
             self._attr(NL80211_ATTR_CENTER_FREQ1, u32(freq))])
+        self._answer(seq)
+
+    def _answer(self, seq):
         while True:
             data = self.sock.recv(65536)
             _, kind, _, got, _ = struct.unpack_from("IHHII", data, 0)
@@ -316,6 +323,19 @@ class Nl80211:
                 if code:
                     raise OSError(-code, os.strerror(-code))
                 return
+
+    def trigger(self, ifindex, freqs, passive):
+        """Start a scan of some channels. Linux itself leaves out those the country forbids."""
+        attrs = [self._attr(NL80211_ATTR_IFINDEX, struct.pack("I", ifindex)),
+                 self._attr(NL80211_ATTR_SCAN_FREQUENCIES,
+                            b"".join(self._attr(i, struct.pack("I", f)) for i, f in enumerate(freqs)))]
+        if not passive:
+            attrs.append(self._attr(NL80211_ATTR_SCAN_SSIDS, self._attr(0, b"")))
+        self._answer(self._send(self.family, NL80211_CMD_TRIGGER_SCAN, attrs))
+
+    def abort(self, ifindex):
+        self._answer(self._send(self.family, NL80211_CMD_ABORT_SCAN,
+                                [self._attr(NL80211_ATTR_IFINDEX, struct.pack("I", ifindex))]))
 
     def close(self):
         self.sock.close()
@@ -506,6 +526,7 @@ class System:
         self.ipv6_route = ipv6_route
         self._nl = None
         self._nl_lock = threading.Lock()
+        self._scan_nl, self._scan_lock = None, threading.Lock()
 
     def run(self, tool, *words, timeout=10):
         args = [_tool(tool)] + [str(word) for word in words]
@@ -714,6 +735,30 @@ class System:
                 raise Refused("channel change failed: %s" % err[:60])
             return False
 
+    def trigger(self, ifindex, freqs, passive, take=False):
+        """Start a scan. 0, or the error number Linux gave. take: end another program's scan that is in the way."""
+        with self._scan_lock:
+            for attempt in range(2):
+                try:
+                    if self._scan_nl is None:
+                        self._scan_nl = Nl80211()
+                    self._scan_nl.trigger(ifindex, freqs, passive)
+                    return 0
+                except socket.timeout:
+                    self._scan_nl.close()
+                    self._scan_nl = None
+                    return errno.ETIMEDOUT
+                except OSError as exc:
+                    code = exc.errno or errno.EIO
+                if code != errno.EBUSY or not take or attempt:
+                    return code
+                try:
+                    self._scan_nl.abort(ifindex)
+                except OSError:
+                    return code
+                time.sleep(0.03)
+        return errno.EBUSY
+
     def capture(self, vif, mgmt_only):
         return Capture(vif, bpf_program(mgmt_only=mgmt_only))
 
@@ -892,7 +937,7 @@ class Session:
     def command(self, request):
         cmd = request["cmd"]
         args = {k: v for k, v in request.items() if k not in ("cmd", "id")}
-        if cmd in ("scan", "exclusive_scan"):
+        if cmd in ("scan", "exclusive_scan", "burst"):
             return getattr(self, "do_" + cmd)(**args)
         if cmd == "exclusive_recover":
             if not self.busy.acquire(blocking=False):
@@ -911,7 +956,7 @@ class Session:
     def do_hello(self):
         return {"version": VERSION, "caps": sorted(COMMANDS),
                 "features": ["scan_freqs", "exclusive_scan_v1", "selected_scan_v1", "exclusive_tuning_v1",
-                             "exclusive_recovery_v1"],
+                             "exclusive_recovery_v1", "burst_v1"],
                 "regdom": self.system.regdom()}
 
     def do_adapters(self):
@@ -953,6 +998,35 @@ class Session:
     def do_scan(self, iface, freqs=None):
         iface = self._external(iface)
         return self._scan(iface, freqs)
+
+    def do_burst(self, iface, freqs, passive=False, take=False):
+        """Starts a scan of a few channels and answers at once: {"errno": 0} or why Linux would not. The app hears
+        from Linux when the scan is over and reads what it found; neither needs the helper. Works on the built-in
+        radio too: it is the scan any desktop's network menu asks for. take: a scan of another program on a USB
+        adapter that is on no network is ended first."""
+        iface = check_name(iface)
+        if _VIF.fullmatch(iface) or _ANSWERER.fullmatch(iface) or iface not in self.system.wireless():
+            raise Refused("not a Wi-Fi adapter")
+        if not isinstance(freqs, list) or not 0 < len(freqs) <= MAX_BURST or len(set(map(_int, freqs))) != len(freqs) or \
+                any(not 2400 <= f <= 7125 for f in freqs):
+            raise Refused("bad frequency list")
+        if type(passive) is not bool or type(take) is not bool:
+            raise Refused("bad scan")
+        phy, index = self.system.phy(iface), self.system.ifindex(iface)
+        with self.helper.lock:
+            if self.closed or self.stopping.is_set():
+                raise Refused("the helper is stopping")
+            if not phy or index is None:
+                raise Refused("not a Wi-Fi adapter")
+            if (phy in self.helper.exclusive or phy in self.helper.scan_recovery or phy in self.helper.scanning or
+                    any(e["phy"] == phy for s in self.helper.sessions for e in s.monitors.values())):
+                return {"errno": errno.EBUSY}
+        usb = self.system.usb(iface)
+        code = self.system.trigger(index, freqs, passive, take and usb)
+        if code == errno.ENETDOWN and usb:
+            self.system.run("ip", "link", "set", iface, "up")
+            code = self.system.trigger(index, freqs, passive, take)
+        return {"errno": code}
 
     def _scan_result_owner(self, iface, entry):
         """Fence read-only scan results against shutdown and interface reuse."""
@@ -1063,7 +1137,7 @@ class Session:
         if not isinstance(country, str) or not re.fullmatch(r"[A-Z]{2}", country) or country == "00":
             raise Refused("bad country")
         current = self.system.regdom()
-        if current not in ("", "00"):
+        if current not in ("", "00", "99"):      # 99: a driver's own world rules
             return {"regdom": current, "changed": False}
         code, _, err = self.system.run("iw", "reg", "set", country)
         if code:

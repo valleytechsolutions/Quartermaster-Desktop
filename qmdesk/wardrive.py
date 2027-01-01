@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QHe
 from quartermaster.tracker import BLE, BT, WIFI
 
 from . import drivefeeds, pins, theme, units, wars
+from .bandlanes import BandLanes
 from .core import distance_m
 from .drivefeeds import MESH, SKY, FeedBar, FeedRow, WardriveMap
 from .navview import NavBanner
@@ -315,6 +316,7 @@ DRIVE_SKY_WORDS = {"busy": "The stick is in use by another program", "no_tools":
                    "The TV driver holds the stick: restart once", "starting": "Starting"}
 
 NOFIX_WARN = 45.0           # seconds a running drive may go without a GPS fix before the page says it logs nothing
+LANES_FROM = 460            # a page lower than this leaves the channel lanes to the full-screen map
 STALL_SECONDS = 25          # a Wi-Fi adapter with no sweep finished this long is said to be stuck
 SHORT_MAP = 330             # below this height the map hides its readout at the bottom
 FOLLOW_AGAIN = 15           # seconds after the map was last dragged or pinched before it follows you again
@@ -414,6 +416,15 @@ class MapSplit(QSplitter):
             self._settled.start()
 
 
+def stalled(counts, name, count, now, limit):
+    """True once a radio's count of sweeps has stood still for longer than limit seconds. counts remembers."""
+    before, since = counts.get(name, (None, now))
+    if before != count:
+        counts[name] = (count, now)
+        return False
+    return now - since > limit
+
+
 def map_share(prefs):
     """The map's part of the split as last left: a share, or the pixel sizes older versions kept."""
     share = prefs.get("wardrive_map_share")
@@ -471,6 +482,10 @@ class WardrivePage(Page):
         for s in (self.s_ble, self.s_rate, self.s_open, self.s_alerts, self.s_time):
             self.stats_box.add(s)
         root.addWidget(self.stats_box)
+        # Every channel of every band, lit as the radios visit it. Only while driving: there is nothing to show before.
+        self.lanes = BandLanes(ctl.channel_activity)
+        self.lanes.hide()
+        root.addWidget(self.lanes)
 
         self.split = MapSplit(map_share(ctl.prefs))
         self.split.share_changed.connect(lambda share: self.ctl.prefs.set("wardrive_map_share", round(share, 4)))
@@ -922,9 +937,15 @@ class WardrivePage(Page):
         if on:
             self.root.removeWidget(self.stats_box)
             self.map_tools.insertWidget(0, self.stats_box)
+            self.root.removeWidget(self.lanes)
+            self.map_tools.insertWidget(1, self.lanes)
         else:
             self.map_tools.removeWidget(self.stats_box)
             self.root.insertWidget(0, self.stats_box)
+            self.map_tools.removeWidget(self.lanes)
+            self.root.insertWidget(1, self.lanes)
+        self.lanes.set_glass(on)
+        self._show_lanes(self.ctl.wardriving)
         self.stats_box.show()           # a widget that moves to a new parent is hidden until shown again
         for card in self.stats_box.widgets():
             card.setProperty("overlay", on)
@@ -938,6 +959,10 @@ class WardrivePage(Page):
             if hasattr(win, "toast"):
                 win.toast("Full-screen map. Esc or Exit to come back", theme.GOLD, 2.5)
         self.split.apply()
+
+    def _show_lanes(self, running):
+        # On a screen as low as 480 pixels the map needs the height more; its full screen still has them.
+        self.lanes.setVisible(running and (self.full or self.height() >= LANES_FROM))
 
     def hideEvent(self, event):
         super().hideEvent(event)
@@ -1029,6 +1054,9 @@ class WardrivePage(Page):
         known = {a["interface"]: a for a in self.ctl.hw.adapters}
         lines, trouble, scanning, sweeps = [], False, 0, []
         now = time.monotonic()
+        sharing = st.get("channel_sharing") or {}
+        sharing_state = sharing.get("state")
+        pooled = sharing_state == "pooled"
         for radio in st.get("adapters") or ():
             if "interface" not in radio or "sweeps" not in radio:
                 continue
@@ -1042,6 +1070,15 @@ class WardrivePage(Page):
             elif radio.get("active_policy") in ("shared-idle", "shared-waiting"):
                 state = "idle · channels covered by another adapter" if radio["active_policy"] == "shared-idle" else "waiting for channel handoff"
                 self._sweeps.pop(name, None)
+            elif radio["sweeps"] and pooled:
+                # A turn lasts under a second: how soon every channel comes round again is the number that matters.
+                scanning += 1
+                mine = (sharing.get("radios") or {}).get(name) or {}
+                state = "scanning · %d channels" % mine["channels"] if mine.get("channels") else "scanning"
+                if stalled(self._sweeps, name, radio["sweeps"], now, STALL_SECONDS):
+                    trouble = True
+                    state = "nothing has come from it for %d s: unplug it and plug it in again" % (
+                        now - self._sweeps[name][1])
             elif radio["sweeps"]:
                 scanning += 1
                 seconds = radio.get("sweep_seconds")
@@ -1049,12 +1086,10 @@ class WardrivePage(Page):
                     sweeps.append(seconds)
                 state = "scanning · sweep %d%s" % (radio["sweeps"], " · %.1f s each" % seconds if seconds else "")
                 # A sweep that never ends is a gap in what is heard: said, so it is never silent.
-                count, since = self._sweeps.get(name, (None, now))
-                if count != radio["sweeps"]:
-                    self._sweeps[name] = (radio["sweeps"], now)
-                elif now - since > max(STALL_SECONDS, 4 * (seconds or 0)):
+                if stalled(self._sweeps, name, radio["sweeps"], now, max(STALL_SECONDS, 4 * (seconds or 0))):
                     trouble = True
-                    state = "no sweep has finished for %d s: unplug it and plug it in again" % (now - since)
+                    state = "no sweep has finished for %d s: unplug it and plug it in again" % (
+                        now - self._sweeps[name][1])
             else:
                 state = "starting"
             display = "%s  %s GHz" % (label, bands) if bands else label
@@ -1065,7 +1100,7 @@ class WardrivePage(Page):
                 if radio.get("assigned_bands"):
                     state += " (%s GHz)" % "/".join(radio["assigned_bands"])
             lines.append("%s  ·  %s" % (display, state))
-            if adapter.get("six_off"):
+            if adapter.get("six_off") and not (pooled and "6" in (sharing.get("bands") or {})):
                 trouble = True
                 lines.append("%s  6 GHz is off: %s" % (name, "Linux keeps it off for this adapter. See Hardware"
                                                       if self.ctl.cfg.get("country_set") else
@@ -1085,8 +1120,8 @@ class WardrivePage(Page):
             trouble = True
             lines.append("Bluetooth  ·  %s" % st["ble_error"])
         elif bt_on:
-            lines.append("Bluetooth  ·  %s" % ", ".join("%s %s" % (a["name"], "LE + classic" if a.get("classic")
-                                                                     else "LE") for a in adapters))
+            lines.append("Bluetooth  ·  %s" % ", ".join(
+                "%s %s" % (a["name"], "LE + classic" if a.get("classic") or a.get("turns") else "LE") for a in adapters))
         if st.get("log_without_fix", "off") != "off":
             lines.append("Local recording enabled · %s" % ("summary + %s local rows" % format(st.get("local_rows", 0), ",")
                          if st["log_without_fix"] == "rows" else "summary only"))
@@ -1098,9 +1133,13 @@ class WardrivePage(Page):
             # First, and never folded into the short line: a drive that writes nothing must say so.
             lines.insert(0, nofix)
             trouble = True
-        sharing = st.get("channel_sharing") or {}
-        sharing_state = sharing.get("state")
-        if sharing_state == "active":
+        if pooled:
+            for band, row in (sharing.get("bands") or {}).items():
+                lines.append("%s GHz  ·  %d channels%s" % (band, row["channels"], "" if row.get("every") is None else
+                                                          ", each visited about every %.1f s" % row["every"]))
+            if len(sharing.get("radios") or ()) > 1:
+                lines.append("The adapters share every channel: no two are ever on the same one")
+        elif sharing_state == "active":
             lines.append("USB channel sharing active · %d controlled adapters" % sharing.get("usb_participant_count", 0))
             if sharing.get("internal_background_uncontrolled"):
                 lines.append("Built-in Wi-Fi scans independently and can overlap USB channels")
@@ -1130,6 +1169,10 @@ class WardrivePage(Page):
                 text = "●  Radios starting"
             if sharing_state == "active":
                 text += "  ·  USB channels shared"
+            elif pooled and sharing.get("channels"):
+                text += "  ·  %d channels" % len(sharing["channels"])
+                if 1 < scanning == len(sharing.get("radios") or ()):
+                    text += ", no overlap"
             elif sharing_state == "incompatible":
                 text += "  ·  USB sharing off"
         self.radio_line.setText(text)
@@ -1314,7 +1357,7 @@ class WardrivePage(Page):
         """The part of the map between the controls on top and the readout at the bottom, where planes beyond the
         map are marked at its edge."""
         top = 0
-        for w in (self.b_follow, self.b_focus, self.feeds, self.stats_box):
+        for w in (self.b_follow, self.b_focus, self.feeds, self.stats_box, self.lanes):
             if w.isVisible() and w.parentWidget() is not None and self.map.isAncestorOf(w):
                 top = max(top, w.mapTo(self.map, w.rect().bottomLeft()).y())
         bottom = self.map.height()
@@ -1833,6 +1876,7 @@ class WardrivePage(Page):
         else:
             self.gps_chip.set("No GPS", "bad" if running else "")
             self.gps_chip.show()
+        self._show_lanes(running)
         self._radio_line(st, running)
         self._feeds(st, running, miles)
         self._follow_pill()

@@ -411,6 +411,7 @@ class DeepScan:
         self.steps = {}
         self.all_mode = False
         self.cap = START_CAP
+        self.sharing = False      # every adapter scans its own share of the channels (bursts.py)
         self.ceiling = LISTEN_CAP
         self._calm, self._calm_need = 0, CALM
         self.paused = set()
@@ -475,8 +476,11 @@ class DeepScan:
         self.node_bands = _node_bands(nodes)
         self._last_adapters = list(adapters)
         self.all_mode = all_listen(self.cfg, adapters, helper)
-        if self.all_mode:
-            self.roles = assign_all(adapters, helper, self.cap)
+        if self._listen_cap(len(adapters)) < 1 and self.cfg.get("deep_scan_adapter", "auto") in (None, "", "auto"):
+            self.roles = {"monitor": None, "monitors": [], "roles": {a["interface"]: "managed" for a in adapters},
+                          "reasons": {}, "unavailable": "All adapters scan; with a third one, one listens"}
+        elif self.all_mode:
+            self.roles = assign_all(adapters, helper, self._listen_cap(len(adapters)))
         else:
             self.roles = assign(adapters, nodes, helper, self.cfg.get("deep_scan_adapter", "auto"))
             self.roles["monitors"] = [self.roles["monitor"]] if self.roles["monitor"] is not None else []
@@ -484,6 +488,11 @@ class DeepScan:
             self.roles.update(monitor=None, monitors=[])
             return list(adapters)
         return [a for a in adapters if not any(a is m for m in self.roles["monitors"])]
+
+    def _listen_cap(self, count):
+        """How many of `count` radios may listen. With the channels shared every radio that scans makes each channel
+        come round sooner, which finds more than one more listener does: at most one radio in three listens."""
+        return min(self.cap, count // 3) if self.sharing else self.cap
 
     def managed(self, adapters):
         """The adapters that scan normally now: not listening, not about to listen and not paused."""
@@ -901,7 +910,7 @@ class DeepScan:
         listening = {e["original"]: vif for vif, e in self.listeners.items()}
         pool = managed + [e["adapter"] for e in self.listeners.values()]
         self._learn(pool)
-        roles = assign_all(pool, self.helper_adapters, self.cap, held | self.paused, set(listening),
+        roles = assign_all(pool, self.helper_adapters, self._listen_cap(len(pool)), held | self.paused, set(listening),
                            set(self.refused))
         want = {a["interface"] for a in roles["monitors"]}
         handed = False

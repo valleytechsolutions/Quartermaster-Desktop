@@ -127,3 +127,53 @@ def test_every_windows_adapter_scans_and_one_can_join_or_leave(monkeypatch):
         assert "adapters" not in scan_coordinator.status(fleet, {})["reason"]
     finally:
         fleet.stop()
+
+
+class Watch:
+    """A Windows sweep that hears one more network every second and takes `length` seconds."""
+
+    def __init__(self, length, now):
+        self.length, self.now, self.starts, self.closed = length, now, [], False
+        self.failed, self.over = False, self
+        self.nets = []
+
+    def start(self):
+        self.starts.append(self.now[0])
+
+    def wait(self, seconds):
+        left = self.starts[-1] + self.length - self.now[0]
+        self.now[0] += min(seconds, max(0.0, left))
+        self.nets.append((winwifi.filetime() + len(self.nets), {"bssid": str(len(self.nets)), "frequency": 2412}))
+        return left <= seconds
+
+    def read(self, since):
+        return [(stamp, dict(net)) for stamp, net in self.nets if stamp >= since]
+
+    def close(self):
+        self.closed = True
+
+
+def test_a_long_windows_sweep_is_read_as_it_goes_and_never_cut_short():
+    now = [0.0]
+    watch = Watch(7.5, now)
+    scanner = winwifi.WindowsScanner({"interface": "x"}, watch=lambda _: watch, clock=lambda: now[0])
+    got = []
+    for _ in range(8):
+        got.append([n["bssid"] for n in scanner.scan()])
+    assert watch.starts == [0.0] and scanner.sweeps == 1 and not scanner.sweeping
+    assert scanner.last_sweep_seconds == 7.5
+    assert got == [[str(n)] for n in range(8)]          # each network once, within a second of being heard
+    scanner.scan()
+    assert watch.starts == [0.0, 7.5]                   # the next one begins where the last one ended
+    scanner.close()
+    assert watch.closed
+
+
+def test_a_failed_windows_sweep_starts_afresh():
+    now = [0.0]
+    watch = Watch(.5, now)
+    watch.failed = True
+    scanner = winwifi.WindowsScanner({"interface": "x"}, watch=lambda _: watch, clock=lambda: now[0])
+    with pytest.raises(winwifi.ScanUnavailable):
+        scanner.scan()
+    assert watch.closed and not scanner.sweeping

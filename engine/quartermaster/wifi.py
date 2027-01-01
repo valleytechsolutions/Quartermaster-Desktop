@@ -403,6 +403,7 @@ class WifiFleet:
         self.stopped = threading.Event()
         self.lock = threading.Lock()
         self.running = {}      # interface -> (scanner, stop event, thread)
+        self.pool = None       # with bursts: the channels all radios draw from (bursts.Pool)
         self.turns = None      # Windows only: spreads the starts of sweeps whose channels cannot be chosen
 
     @property
@@ -431,7 +432,12 @@ class WifiFleet:
                     from .winwifi import Turns, WindowsScanner
                     scanner_class = WindowsScanner
                     self.turns = self.turns or Turns(self.clock)
-                scanner, gone = scanner_class(adapter), threading.Event()
+                if scanner_class is AdapterScanner and self._bursts(adapter):
+                    from .bursts import BurstScanner
+                    scanner = BurstScanner(adapter, self.pool)
+                else:
+                    scanner = scanner_class(adapter)
+                gone = getattr(scanner, "gone", None) or threading.Event()
                 if isinstance(scanner, AdapterScanner):
                     scanner.adaptive = self.adaptive
                     if self.adaptive is not None and adapter.get("helper") is None:
@@ -441,6 +447,9 @@ class WifiFleet:
                 self.running[name] = (scanner, gone, thread)
                 thread.start()
             self._began = True
+
+    def _bursts(self, adapter):
+        return self.pool is not None and (adapter.get("external") or not self.pool.start.external_only)
 
     def _delay(self, adapter):
         """How long a new adapter waits before its first sweep. Call this with the lock held."""
@@ -458,12 +467,19 @@ class WifiFleet:
         self.spacing[interface] = seconds
 
     def _loop(self, scanner, gone, delay=0.0):
+        try:
+            self._scan_until(scanner, gone, delay)
+        finally:
+            if hasattr(scanner, "close"):
+                scanner.close()
+
+    def _scan_until(self, scanner, gone, delay):
         failures = 0
         if delay and gone.wait(delay):
             return
         while not self.stopped.is_set() and not gone.is_set():
             try:
-                if self.turns is not None:
+                if self.turns is not None and not getattr(scanner, "sweeping", False):
                     wait = self.turns.wait(scanner.interface, self.interfaces, scanner.last_sweep_seconds)
                     if wait and gone.wait(wait):
                         return

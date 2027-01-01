@@ -7,7 +7,7 @@
   - [Handheld edition](Handheld.md)
 - [Getting started](Getting-started.md)
 - [Wardrive](Wardrive.md)
-  - [Shared USB scanning](Shared-USB-scanning.md)
+  - [Shared Wi-Fi channels](Shared-USB-scanning.md)
   - [GPS](GPS.md)
   - [LG290P and RTK](LG290P-RTK.md)
 - [Recon and Foxhunt](Recon-and-Foxhunt.md)

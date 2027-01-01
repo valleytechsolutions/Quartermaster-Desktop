@@ -90,7 +90,7 @@ MAXIMUM = {"wifi_adapters": "all", "wifi_bands": "all", "wifi_pause": 0.0, "min_
            "log_hidden": True, "power_guard": True}
 DEFAULTS = {key: config.DEFAULTS[key] for key in MAXIMUM if key in config.DEFAULTS}
 SHARED_USB = {"wifi_adapters": "all", "wifi_bands": "all", "wifi_pause": 0.0,
-              "deep_scan": False, "direct_scan": False}
+              "deep_scan": False, "direct_scan": True}      # every adapter scans, none of them only listens
 if WINDOWS:
     for profile in (MAXIMUM, DEFAULTS):
         profile.update(deep_scan=False, direct_scan=False, radio_tuning=False, power_guard=False)
@@ -151,7 +151,15 @@ def upgrade(cfg, applied):
         changes.update(flock_everywhere(dict(cfg, **changes)))
     if applied < 7:
         changes.update(adult_off(dict(cfg, **changes)))
+    if applied < 8:
+        changes.update(shared_channels(dict(cfg, **changes)))
     return changes
+
+
+def shared_channels(cfg):
+    """Version 8: channels are shared out a slice at a time through the radio helper, which Direct scans turns on.
+    The Shared USB coverage of before kept it off. Windows picks its own channels."""
+    return {} if WINDOWS or cfg.get("direct_scan") else {"direct_scan": True}
 
 
 def adult_off(cfg):
@@ -394,9 +402,9 @@ class SettingsPage(Page):
         pl.addWidget(label("SCAN PROFILE", "section", 9.5), 0, 0, 1, 3)
         pl.addWidget(label("Maximum coverage", None, 10.5, QFont.Weight.DemiBold), 1, 0)
         coverage = ("Scan on every Windows Wi-Fi adapter, keep weaker signals, and listen for Bluetooth LE."
-                    if WINDOWS else "Every adapter on every band with no pause, the weakest signals kept, Bluetooth "
-                    "checked twice a second, and Deep scan listening with every spare USB adapter that can, with "
-                    "direct scans and radio tuning through the radio helper. Nothing is filtered out.")
+                    if WINDOWS else "Every adapter on every band with no pause and no channel visited twice at once, the "
+                    "weakest signals kept, Bluetooth checked twice a second, and Deep scan listening with one of "
+                    "every three USB adapters. Nothing is filtered out.")
         pl.addWidget(label(coverage, "help", 9, wrap=True), 1, 1)
         self.b_max = button("Use Maximum coverage", "primary", lambda: self._profile(MAXIMUM))
         pl.addWidget(self.b_max, 1, 2)
@@ -418,11 +426,11 @@ class SettingsPage(Page):
         pl.addWidget(self.b_all, 3, 2)
         self.b_shared = None
         if not WINDOWS:
-            pl.addWidget(label("Shared USB coverage", None, 10.5, QFont.Weight.DemiBold), 12, 0)
-            pl.addWidget(label("Divide enabled channels between managed USB adapters. Turns off Deep scan and "
-                               "Direct scans. Built-in Wi-Fi stays independent. Adaptive wardriving uses each "
-                               "adapter's share. Requires the updated radio helper.", "help", 9, wrap=True), 12, 1)
-            self.b_shared = button("Use shared coverage", "primary", lambda: self._profile(SHARED_USB))
+            pl.addWidget(label("Every adapter scans", None, 10.5, QFont.Weight.DemiBold), 12, 0)
+            pl.addWidget(label("The most networks: as above, but no adapter is set aside to listen. Turns Deep scan "
+                               "off, and with it deauth flood and evil twin alerts. Requires the updated radio "
+                               "helper.", "help", 9, wrap=True), 12, 1)
+            self.b_shared = button("Scan with all", "primary", lambda: self._profile(SHARED_USB))
             pl.addWidget(self.b_shared, 12, 2)
         # Which of the ways to hear a Flock camera can run here: each one that cannot is covered by the others.
         self.flock_ways = label("", "help", 9, wrap=True)
@@ -791,7 +799,7 @@ class SettingsPage(Page):
             self.ctl.change(key, value)
         self._helper_at = 0.0
         self.refresh()
-        self.window().toast("Shared USB coverage is on" if values is SHARED_USB else
+        self.window().toast("Every adapter scans now" if values is SHARED_USB else
                             "Maximum coverage is on" if values is MAXIMUM else "Quartermaster defaults are back")
 
     def _show_flock_ways(self):
@@ -925,7 +933,7 @@ class SettingsPage(Page):
             self.b_max.setText("Maximum coverage is on" if maxed else "Use Maximum coverage")
             if self.b_shared is not None:
                 shared = all(cfg.get(k) == v for k, v in SHARED_USB.items())
-                self.b_shared.setText("Shared coverage is on" if shared else "Use shared coverage")
+                self.b_shared.setText("Scanning with all" if shared else "Scan with all")
             self.b_all.setText("Watching for everything" if watching_everything(cfg) else "Watch for everything")
             self._show_flock_ways()
             if not WINDOWS and radio_helper.wanted(cfg):

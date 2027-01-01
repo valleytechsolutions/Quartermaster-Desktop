@@ -197,40 +197,69 @@ class Wlan:
         # USB first and widest first, the order every other platform uses.
         return sorted(adapters, key=lambda a: (not a["external"], -len(a["bands"]), a["interface"]))
 
-    def scan(self, interface):
-        guid = GUID.from_buffer_copy(uuid.UUID(interface).bytes_le)
-        ready = threading.Event()
-        failed = False
+    def watch(self, interface):
+        return Watch(self, interface)
 
-        @self.callback_type
-        def notification(data, _):
-            nonlocal failed
-            event = data.contents
-            if event.source == ACM and event.code in (SCAN_COMPLETE, SCAN_FAILED) and bytes(event.guid) == bytes(guid):
-                failed = event.code == SCAN_FAILED
-                ready.set()
 
-        with self.handle() as handle:
-            check(self.api.WlanRegisterNotification(handle, ACM, False, notification, None, None, None))
-            started = time.time_ns() // 100 + FILETIME_EPOCH
-            check(self.api.WlanScan(handle, c.byref(guid), None, None, None))
-            ready.wait(4)
-            if failed:
-                raise ScanUnavailable("Windows Wi-Fi scan failed. Retrying.")
-            with self.buffer(self.api.WlanGetNetworkBssList, handle, c.byref(guid), None, 3, False, None) as base:
-                size, count = (DWORD * 2).from_address(base)
-                end = 8 + count * c.sizeof(Bss)
-                if end > size:
-                    raise ScanUnavailable("Windows Wi-Fi returned an incomplete scan")
-                found = []
-                for offset in range(8, end, c.sizeof(Bss)):
-                    entry = Bss.from_address(base + offset)
-                    if entry.host_timestamp and entry.host_timestamp < started:
-                        continue
-                    ie = offset + entry.ie_offset
-                    data = c.string_at(base + ie, entry.ie_size) if end <= ie <= size - entry.ie_size else b""
-                    found.append(record(entry, data))
-                return found
+class Watch:
+    """One adapter's scans on one open handle: start one, hear when it is over, read what was received so far."""
+
+    def __init__(self, wlan, interface):
+        self.wlan, self.api = wlan, wlan.api
+        self.guid = GUID.from_buffer_copy(uuid.UUID(interface).bytes_le)
+        self.over, self.failed = threading.Event(), False
+        self.handle, version = PTR(), DWORD()
+        self._callback = wlan.callback_type(self._notified)       # kept: Windows calls it for as long as the handle is open
+        check(self.api.WlanOpenHandle(2, None, c.byref(version), c.byref(self.handle)))
+        try:
+            check(self.api.WlanRegisterNotification(self.handle, ACM, False, self._callback, None, None, None))
+        except BaseException:
+            self.close()
+            raise
+
+    def _notified(self, data, _):
+        event = data.contents
+        if event.source == ACM and event.code in (SCAN_COMPLETE, SCAN_FAILED) and \
+                bytes(event.guid) == bytes(self.guid):
+            self.failed = event.code == SCAN_FAILED
+            self.over.set()
+
+    def start(self):
+        self.failed = False
+        self.over.clear()
+        check(self.api.WlanScan(self.handle, c.byref(self.guid), None, None, None))
+
+    def read(self, since):
+        """Networks received since a FILETIME, each with how many seconds ago. The list also holds older ones."""
+        now = filetime()
+        with self.wlan.buffer(self.api.WlanGetNetworkBssList, self.handle, c.byref(self.guid), None, 3, False,
+                              None) as base:
+            size, count = (DWORD * 2).from_address(base)
+            end = 8 + count * c.sizeof(Bss)
+            if end > size:
+                raise ScanUnavailable("Windows Wi-Fi returned an incomplete scan")
+            found = []
+            for offset in range(8, end, c.sizeof(Bss)):
+                entry = Bss.from_address(base + offset)
+                if entry.host_timestamp and entry.host_timestamp < since:
+                    continue
+                ie = offset + entry.ie_offset
+                data = c.string_at(base + ie, entry.ie_size) if end <= ie <= size - entry.ie_size else b""
+                network = record(entry, data)
+                age = (now - entry.host_timestamp) / 1e7
+                if entry.host_timestamp and 0 <= age < 60:
+                    network["lag"] = age
+                found.append((entry.host_timestamp, network))
+            return found
+
+    def close(self):
+        handle, self.handle = self.handle, None
+        if handle:
+            self.api.WlanCloseHandle(handle, None)
+
+
+def filetime():
+    return time.time_ns() // 100 + FILETIME_EPOCH
 
 
 CIPHERS = {2: "TKIP", 4: "CCMP", 8: "GCMP", 9: "GCMP-256", 10: "CCMP-256"}
@@ -287,15 +316,63 @@ def record(entry, data):
 
 
 class WindowsScanner:
-    def __init__(self, adapter):
+    """One adapter. scan() returns what came in during the last LOOK seconds at most, while the sweep goes on.
+
+    A sweep of three bands can take longer than the four seconds older Windows promised. It is never cut short by
+    asking for the next one: 6 GHz comes last, and would not be reached. The next one starts the moment it ends."""
+
+    LOOK, LONGEST = 1.0, 20.0
+
+    def __init__(self, adapter, watch=None, clock=time.monotonic):
         self.adapter, self.interface = adapter, adapter["interface"]
         self.method = "Windows WLAN"
         self.last_error = ""
         self.sweeps, self.last_sweep_seconds = 0, 0.0
+        self.clock = clock
+        self._make = watch or (lambda interface: Wlan().watch(interface))
+        self._watch, self._began, self._since, self._heard = None, None, None, {}
+
+    @property
+    def sweeping(self):
+        return self._began is not None
 
     def scan(self):
-        started = time.monotonic()
-        networks = Wlan().scan(self.interface)
-        self.sweeps += 1
-        self.last_sweep_seconds = time.monotonic() - started
+        try:
+            return self._scan()
+        except BaseException:
+            self.close()
+            raise
+
+    def _scan(self):
+        if self._watch is None:
+            self._watch = self._make(self.interface)
+        if self._began is None:
+            self._since = self._since or filetime()
+            self._watch.start()
+            self._began = self.clock()
+        over = self._watch.over.wait(self.LOOK)
+        now = self.clock()
+        if over and self._watch.failed:
+            raise ScanUnavailable("Windows Wi-Fi scan failed. Retrying.")
+        read_at = filetime()
+        rows = self._watch.read(self._since)
+        if over or now - self._began > self.LONGEST:
+            self.last_sweep_seconds = now - self._began
+            self._began = None
+            self.sweeps += 1
+        # Looked at again a second later, a network counts again only when it was received again.
+        networks, heard = [], {}
+        for stamp, network in rows:
+            key = network["bssid"], network["frequency"]
+            heard[key] = stamp
+            if stamp and self._heard.get(key) == stamp or not stamp and self._began is not None:
+                continue
+            networks.append(network)
+        self._heard = heard
+        self._since = read_at - 20000000          # two seconds over: what came in while the list was being read
         return networks
+
+    def close(self):
+        watch, self._watch, self._began = self._watch, None, None
+        if watch is not None:
+            watch.close()

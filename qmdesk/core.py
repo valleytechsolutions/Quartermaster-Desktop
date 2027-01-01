@@ -317,7 +317,9 @@ class Controller:
         except Exception:
             self.wifi_country = {"error": "could not reach the radio helper"}
         if self.wifi_country and self.wifi_country.get("changed"):
-            self.hw.refresh()   # the adapters' bands, with 6 GHz now on
+            from quartermaster import hardware
+            hardware._phy_info.clear()      # read with the old country
+            self.hw.refresh()               # the adapters' bands, with 6 GHz now on
 
     def later(self, call):
         """Run call on the window's thread, at the next tick."""
@@ -552,6 +554,11 @@ class Controller:
             return self.drive.status(wait=False)
         return {"state": "idle", "gps": self.gps_fix(), "wifi": 0, "ble": 0, "total": 0, "bands": {},
                 "security": {}, "sightings": 0, "rows": 0, "elapsed": 0}
+
+    def channel_activity(self):
+        """Every Wi-Fi channel's last visit and how many networks are near, while a wardrive runs; else None."""
+        query = getattr(self.drive, "channel_activity", None)
+        return query() if query is not None and self.wardriving else None
 
     def tick(self):
         """Grow the route, the heat map and the device locations. Called by the window's timer, once a second."""
@@ -1495,6 +1502,33 @@ class DemoWorld:
             fleet.stop()
 
 
+class DemoPool:
+    """The channels of the demo's radios, shared out as in a real drive by radios that only take their time."""
+
+    def __init__(self, adapters):
+        from quartermaster.radio.channel_conductor import Conductor, band
+        self.conductor, self.slices = Conductor(), {adapter["interface"]: None for adapter in adapters}
+        channels = (*range(2412, 2463, 5), *range(5180, 5321, 20), *range(5500, 5721, 20), *range(5745, 5826, 20),
+                    *range(5955, 7116, 20))
+        for adapter in adapters:
+            self.conductor.set_radio(adapter["interface"], {
+                f: {"passive": 5250 < f < 5730 or f > 5925} for f in channels
+                if band(f) in adapter.get("bands", ())}, now=time.monotonic())
+
+    def step(self):
+        now = time.monotonic()
+        for name, piece in self.slices.items():
+            if piece is not None:
+                took = 0.08 + len(piece.freqs) * (0.125 if piece.passive else 0.065)
+                if now - piece.began < took:
+                    continue
+                self.conductor.done(piece, now, took)
+            self.slices[name] = self.conductor.next(name, now)
+
+    def status(self):
+        return self.conductor.status(time.monotonic())
+
+
 class DemoFleet:
     def __init__(self, world, adapters, sink, interval):
         from quartermaster.wifi import band_of, channel_of
@@ -1504,13 +1538,19 @@ class DemoFleet:
         self._stop = threading.Event()
         self._thread = None
         self.sweeps = 0
+        self.pool = DemoPool(adapters)
 
     def start(self):
         self._thread = threading.Thread(target=self._run, daemon=True, name="demo-wifi")
         self._thread.start()
 
     def _run(self):
-        while not self._stop.wait(self.interval):
+        due = time.monotonic() + self.interval
+        while not self._stop.wait(0.1):
+            self.pool.step()
+            if time.monotonic() < due:
+                continue
+            due = time.monotonic() + self.interval
             nets = []
             for ap, rssi in self.world.heard(self.world.aps, 320):
                 nets.append({"bssid": ap["bssid"], "ssid": ap["ssid"], "rssi": rssi, "frequency": ap["frequency"],

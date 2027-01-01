@@ -394,6 +394,8 @@ class SkyTilt(SkyScope):
         color = self.sky.color_of(plane)
         if not spot[6]:
             color.setAlpha(150)         # out of range: at the rim, on the side it is
+        elif self.sky.estimated(plane[0]):
+            color.setAlpha(140)
         p.setPen(QPen(QColor(0, 0, 0, 220), 1.2))
         p.setBrush(color)
         p.drawPath(self._shape(v, spot, spot[5]))

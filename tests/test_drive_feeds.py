@@ -68,8 +68,105 @@ def test_planes_are_carried_along_their_heading_between_positions():
     plane = {"lat": 40.0, "lon": -83.0, "at": 100.0, "gs": 400.0, "heading": 90.0}
     lat, lon = drivefeeds.ahead(plane, 110.0)
     assert lat == pytest.approx(40.0, abs=1e-6) and lon > -83.0
-    far = drivefeeds.ahead(plane, 1000.0)                # never further than a few seconds
-    assert far[1] == pytest.approx(drivefeeds.ahead(plane, 100.0 + drivefeeds.PREDICT_SECONDS)[1])
+    far = drivefeeds.ahead(plane, 1000.0)                # never for longer than a position is good for
+    assert far[1] == pytest.approx(drivefeeds.ahead(plane, 100.0 + drivefeeds.PLACED_SECONDS)[1])
+
+
+class SparseSky:
+    """A stick that hears a plane all along, but its position only now and then."""
+
+    def __init__(self, seen, points):
+        self.seen, self.points, self.now = seen, points, 0.0
+
+    def mono(self):
+        return self.now
+
+    def planes(self, _order, _here):
+        return [(self.seen, None, None)]
+
+    def track(self, _code):
+        return list(self.points)
+
+
+def sparse_flight(gaps, says_speed=True, turn_at=None):
+    """Every frame of a plane at 364 kt whose positions are heard only after each gap: [(time, drawn place, where it
+    really is, its row)]."""
+    from types import SimpleNamespace
+    seen = SimpleNamespace(hex="a1b2c3", flight="N172QM", category="A1", squawk="", lat=None, lon=None, pos_time=None,
+                           last=0.0, first=0.0, heading=90.0 if says_speed else None, altitude=9000,
+                           gs=364.0 if says_speed else None)
+    sky, glide = SparseSky(seen, []), drivefeeds.Glide()
+    heard = [sum(gaps[:i]) for i in range(len(gaps) + 1)]
+    lat, lon, heading, frames, row = 40.0, -83.0, 90.0, [], None
+    for tick in range(int(heard[-1] * 10) + 1):
+        now = sky.now = tick / 10
+        if turn_at is not None and now >= turn_at:
+            heading = seen.heading = 0.0
+        if tick:
+            metres = 364.0 * drivefeeds.KNOT / 10
+            lat += metres * math.cos(math.radians(heading)) / 111320.0
+            lon += metres * math.sin(math.radians(heading)) / (111320.0 * math.cos(math.radians(lat)))
+        if heard and now >= heard[0]:
+            heard.pop(0)
+            seen.lat, seen.lon, seen.pos_time = lat, lon, now
+            sky.points.append((now, lat, lon, 9000))
+        seen.last = now
+        if tick % 10 == 0:
+            row = drivefeeds.sky_planes(sky, None, now, lookup=lambda _code: {})[0]
+        frames.append((now, glide.spot(row, now), (lat, lon), row))
+    return frames
+
+
+def off_by(a, b):
+    return drivefeeds.metres_off(a[0] - b[0], a[1] - b[1], 40.0)
+
+
+def test_a_plane_whose_positions_come_far_apart_keeps_flying():
+    """On a small antenna positions came 18 to 70 seconds apart: the plane stood still, then hopped 4 miles."""
+    frames = sparse_flight([2, 24, 36, 70, 5])
+    assert all(spot is not None for _t, spot, _true, _row in frames)
+    steps = [off_by(a[1], b[1]) for a, b in zip(frames, frames[1:])]
+    assert min(steps) > 15 and max(steps) < 25              # 18.7 m in each tenth of a second, all along
+    assert max(off_by(spot, true) for _t, spot, true, _row in frames) < 50
+    assert not drivefeeds.estimated(frames[20][3], 2.0) and drivefeeds.estimated(frames[500][3], 50.0)
+
+
+def test_a_plane_turns_where_it_is_when_only_its_heading_is_heard():
+    frames = sparse_flight([60, 2], turn_at=40.0)
+    steps = [off_by(a[1], b[1]) for a, b in zip(frames, frames[1:])]
+    assert max(steps) < 60                                  # it turns; it does not swing round from its last position
+    assert off_by(frames[590][1], frames[590][2]) < 300
+
+
+def test_a_plane_that_never_says_its_speed_flies_as_its_positions_say():
+    frames = sparse_flight([5, 5, 40, 2], says_speed=False)
+    row = frames[200][3]
+    assert row["gs"] is None and row["fly"][0] == pytest.approx(364, rel=0.01)
+    later = [off_by(a[1], b[1]) for a, b in zip(frames[120:], frames[121:])]
+    assert min(later) > 10 and max(later) < 30
+
+
+def test_a_plane_far_off_slides_there_and_one_on_the_ground_stays():
+    glide = drivefeeds.Glide()
+    plane = {"code": "a1b2c3", "lat": 40.0, "lon": -83.0, "at": 0.0, "gs": 0.0, "heading": 0.0, "feet": 9000}
+    glide.spot(plane, 0.0)
+    moved = dict(plane, lat=40.06, at=1.0)                  # 6.7 km, as the one that hopped
+    places = [glide.spot(moved, 1.0 + i / 10)[0] for i in range(41)]
+    steps = [b - a for a, b in zip(places, places[1:])]
+    assert places[0] == pytest.approx(40.0) and places[-1] == pytest.approx(40.06)
+    assert min(steps) >= 0 and max(steps) < 0.06 / 10 and not glide.easing(5.0)
+    # One that never said how fast or which way it flies is not left standing in the air for as long.
+    from types import SimpleNamespace
+    seen = SimpleNamespace(hex="a1b2c3", flight="", category="", squawk="", lat=40.0, lon=-83.0, pos_time=0.0,
+                           last=70.0, first=0.0, heading=None, altitude=9000, gs=None)
+    sky = SparseSky(seen, [(0.0, 40.0, -83.0, 9000)])
+    assert drivefeeds.sky_planes(sky, None, 50.0, lookup=lambda _code: {})[0]["lat"] == 40.0
+    assert drivefeeds.sky_planes(sky, None, 70.0, lookup=lambda _code: {})[0]["lat"] is None
+    seen.gs, seen.heading = 364.0, 90.0
+    row = drivefeeds.sky_planes(sky, (40.0, -84.0), 70.0, lookup=lambda _code: {})[0]
+    assert row["lat"] == 40.0 and 95 < row["km"] < 101      # 85 km, and the 13 km flown since
+    taxiing = dict(plane, gs=20.0, feet="ground")
+    assert drivefeeds.ahead(taxiing, 100.0) == drivefeeds.ahead(taxiing, drivefeeds.GROUND_SECONDS)
 
 
 def test_the_bar_says_an_emergency_first():

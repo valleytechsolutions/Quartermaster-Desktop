@@ -14,20 +14,27 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
+from quartermaster.skyview import bearing, kilometres
+
 from . import fastpath, planeid, theme, units
 from .lorapage import NETWORK_COLORS, RELAYS, display_name, place_of, shape, signal_color
 from .skypage import plane_color, plane_path
 from .tilemap import TILE, TileMap, mercator
 
 NOW_SECONDS = 60.0           # an aircraft heard in the last minute is around now
-PLACED_SECONDS = 60.0        # a position older than this is not drawn
-PREDICT_SECONDS = 15.0       # how far ahead a plane is carried along its heading between positions
+# A small antenna can go a minute without a position while the plane is heard all along. It is carried along its
+# heading at its speed for all that time: one that stood still and then hopped kilometres looked broken.
+PLACED_SECONDS = 120.0       # a position older than this is not drawn, nor a plane carried for longer
+FRESH_SECONDS = 15.0         # after this long without one it is drawn fainter: where it is now is an estimate
+STILL_SECONDS = 60.0         # the same for one on the ground, or whose speed or heading is not known
+GROUND_SECONDS = 15.0        # a plane taxiing is carried no longer than this, as it soon turns
 TRAIL_SECONDS = 300.0        # the trail drawn behind each plane
 MESH_NOW = 600.0             # a LoRa node heard in the last ten minutes is around now
 MESH_FLASH = 4.0             # a node rings for this long after each packet
 EDGE_PLANES = 5              # planes off the map shown at its edge, nearest first
 EDGE_ROOM = 110              # the least height between the controls for those edge marks
 FRAME_MS = 100               # planes glide at ten frames a second while any is on the map
+FAINT = 0.55                 # how a plane at an estimated place is drawn
 KNOT = 0.514444              # metres per second
 
 # What a bar's tap menu calls each layer.
@@ -62,14 +69,18 @@ def sky_planes(sky, here, now=None, lookup=None):
         info = planeid.describe(seen.hex, getattr(seen, "flight", "") or "", getattr(seen, "category", "") or "",
                                 getattr(seen, "squawk", "") or "", record)
         placed = seen.lat is not None and seen.lon is not None and at is not None and now - at <= PLACED_SECONDS
-        trail, heights = [], []
+        trail, heights, fly = [], [], None
         if placed:
             try:
                 points = [pt for pt in sky.track(seen.hex) if now - pt[0] <= TRAIL_SECONDS]
                 trail = [(pt[1], pt[2]) for pt in points]
                 heights = [pt[3] if len(pt) > 3 else None for pt in points]
+                fly = flown(points)
             except Exception:
-                trail, heights = [], []
+                trail, heights, fly = [], [], None
+        knots, course = velocity({"gs": getattr(seen, "gs", None), "heading": seen.heading, "fly": fly})
+        if placed and now - at > STILL_SECONDS and (seen.altitude == "ground" or not knots or course is None):
+            placed, trail, heights = False, [], []
         # On the ground (skyfit.py), what it said in the air is not what it does now.
         flying = seen.altitude != "ground"
 
@@ -84,7 +95,11 @@ def sky_planes(sky, here, now=None, lookup=None):
                     "tas": air("tas"), "geo_feet": air("alt_geom"),
                     "track": getattr(seen, "track", None), "mag_heading": air("mag_heading"),
                     "baro_rate": air("baro_rate"), "geom_rate": air("geom_rate"),
-                    "baro_feet": getattr(seen, "alt_baro", None), "bearing": angle, "placed": placed})
+                    "baro_feet": getattr(seen, "alt_baro", None), "bearing": angle, "placed": placed, "fly": fly})
+        if placed and km is None and here is not None:
+            # The engine gives no distance from a position this old: it is from where the plane is by now.
+            spot = ahead(out[-1], now)
+            out[-1]["km"], out[-1]["bearing"] = kilometres(here, *spot), bearing(here, *spot)
     return out
 
 
@@ -107,63 +122,118 @@ def mesh_nodes(hub, now=None):
     return out
 
 
-def ahead(plane, now):
-    """Where a plane is now: its last position carried along its heading at its speed, for a few seconds."""
-    lat, lon, at = plane["lat"], plane["lon"], plane["at"]
-    gs, heading = plane["gs"], plane["heading"]
-    if lat is None or at is None or not gs or heading is None:
+def velocity(plane):
+    """(knots, heading) it flies with, or (None, None): what it says, else what its last positions say."""
+    gs, heading = plane.get("gs"), plane.get("heading")
+    if gs is not None and heading is not None:
+        return gs, heading
+    return plane.get("fly") or (None, None)
+
+
+def flown(points):
+    """(knots, heading) from the last two positions far enough apart to tell, or None."""
+    if len(points) < 2:
+        return None
+    last = points[-1]
+    for before in reversed(points[:-1]):
+        seconds = last[0] - before[0]
+        if seconds > PLACED_SECONDS:
+            return None
+        if seconds >= 3.0:
+            north = (last[1] - before[1]) * 111320.0
+            east = (last[2] - before[2]) * 111320.0 * math.cos(math.radians(last[1]))
+            knots = math.hypot(north, east) / seconds / KNOT
+            return (knots, math.degrees(math.atan2(east, north)) % 360) if 30 <= knots <= 750 else None
+    return None
+
+
+def carried_for(plane):
+    """How many seconds after its last position a plane is still carried along. One on the ground soon turns."""
+    return GROUND_SECONDS if plane.get("feet") == "ground" else PLACED_SECONDS
+
+
+def estimated(plane, now):
+    """Whether where it is drawn is worked out from a position that is no longer fresh."""
+    at = plane.get("at")
+    return plane.get("lat") is not None and at is not None and now - at > FRESH_SECONDS
+
+
+def _onward(lat, lon, plane, seconds):
+    gs, heading = velocity(plane)
+    if not gs or heading is None or seconds <= 0:
         return lat, lon
-    metres = gs * KNOT * max(0.0, min(PREDICT_SECONDS, now - at))
+    metres = gs * KNOT * seconds
     rad = math.radians(heading)
-    lat2 = lat + metres * math.cos(rad) / 111320.0
-    lon2 = lon + metres * math.sin(rad) / (111320.0 * max(0.05, math.cos(math.radians(lat))))
-    return lat2, lon2
+    return (lat + metres * math.cos(rad) / 111320.0,
+            lon + metres * math.sin(rad) / (111320.0 * max(0.05, math.cos(math.radians(lat)))))
+
+
+def ahead(plane, now):
+    """Where a plane is now: its last position carried along its heading at its speed since."""
+    lat, lon, at = plane["lat"], plane["lon"], plane["at"]
+    if lat is None or at is None:
+        return lat, lon
+    return _onward(lat, lon, plane, min(carried_for(plane), now - at))
 
 
 EASE_SECONDS = 1.2           # a plane a new position puts elsewhere than carried slides there in this long
-SNAP_METRES = 3000.0         # ... unless it is this far off: then it is simply drawn there
+FAR_EASE_SECONDS = 3.0       # ... and in this long when it is kilometres off
+EASE_METRES = 1000.0         # the slide takes longer from this far on
+SNAP_METRES = 40000.0        # ... unless it is this far off: then it is simply drawn there
 STALE_DRAWN = 3.0            # ... or it was last drawn longer ago than this
 
 
 class Glide:
     """Where each plane is drawn, so that it moves like a plane and never hops. Between positions it is carried
-    along its track at its speed (ahead()). When the next position says it is somewhere a little else, it slides
-    there over EASE_SECONDS from where it was drawn, instead of jumping."""
+    along its track at its speed, from where it has got to: when it says it turned, it turns there. When the next
+    position says it is somewhere else, it slides there from where it was drawn, instead of jumping."""
 
     def __init__(self):
-        self.state = {}          # code -> (position time, drawn lat, drawn lon, off lat, off lon, eased from, drawn at)
+        # code -> (position time, drawn lat, drawn lon, off lat, off lon, eased from, drawn at, carried lat, lon)
+        self.state = {}
 
     def spot(self, plane, now):
         if plane.get("lat") is None:
             return None
-        lat, lon = ahead(plane, now)
         code, at = plane["code"], plane.get("at")
         was = self.state.get(code)
         off_lat = off_lon = 0.0
         since = now
-        if was is not None:
-            if was[0] != at:
-                # A new position: start from where the plane was drawn last, if that was a moment ago (a map just
-                # shown again draws each plane where it is).
-                off_lat, off_lon = was[1] - lat, was[2] - lon
-                if now - was[6] > STALE_DRAWN or metres_off(off_lat, off_lon, lat) > SNAP_METRES:
+        if was is None or was[0] != at or at is None or now - was[6] > STALE_DRAWN:
+            lat, lon = ahead(plane, now)
+            # Start from where the plane would be drawn without it, if that was a moment ago (a map just shown again draws each
+            # plane where it is).
+            if was is not None and now - was[6] <= STALE_DRAWN:
+                moved = _onward(was[1], was[2], plane, now - was[6])
+                off_lat, off_lon = moved[0] - lat, moved[1] - lon
+                if metres_off(off_lat, off_lon, lat) > SNAP_METRES:
                     off_lat = off_lon = 0.0
-            else:
-                off_lat, off_lon, since = was[3], was[4], was[5]
-        k = max(0.0, 1.0 - (now - since) / EASE_SECONDS) if (off_lat or off_lon) else 0.0
+        else:
+            end = at + carried_for(plane)
+            lat, lon = _onward(was[7], was[8], plane, min(now, end) - min(was[6], end))
+            off_lat, off_lon, since = was[3], was[4], was[5]
+        k = max(0.0, 1.0 - (now - since) / ease_for(off_lat, off_lon, lat)) if (off_lat or off_lon) else 0.0
+        on = k > 0
         k = k * k * (3 - 2 * k)  # smoothstep: no lurch at either end
         drawn = (lat + off_lat * k, lon + off_lon * k)
-        self.state[code] = (at, drawn[0], drawn[1], off_lat if k else 0.0, off_lon if k else 0.0, since, now)
+        self.state[code] = (at, drawn[0], drawn[1], off_lat if on else 0.0, off_lon if on else 0.0, since, now,
+                            lat, lon)
         return drawn
 
     def easing(self, now):
         """Whether a plane is still sliding to its new position, which needs frames even when none moves."""
-        return any((st[3] or st[4]) and now - st[5] < EASE_SECONDS for st in self.state.values())
+        return any((st[3] or st[4]) and now - st[5] < ease_for(st[3], st[4], st[1]) for st in self.state.values())
 
     def keep(self, codes):
         """Forget the planes no longer drawn."""
         for code in [c for c in self.state if c not in codes]:
             del self.state[code]
+
+
+def ease_for(off_lat, off_lon, lat):
+    """Seconds for a slide: a second or so, longer over kilometres so the eye can follow it."""
+    far = metres_off(off_lat, off_lon, lat) / EASE_METRES
+    return min(FAR_EASE_SECONDS, EASE_SECONDS * max(1.0, math.sqrt(far)))
 
 
 def metres_off(dlat, dlon, lat):
@@ -505,7 +575,7 @@ class WardriveMap(TileMap):
         """Frames for the planes only while one of them moves and the map is on screen: on any other page the timer
         would wake the app ten times a second to draw nothing."""
         moving = self.isVisible() and self.show_planes and \
-            any(p["lat"] is not None and p["gs"] for p in self.planes)
+            any(p["lat"] is not None and velocity(p)[0] for p in self.planes)
         if moving and not self._flying.isActive():
             self._flying.start()
         elif not moving:
@@ -703,6 +773,8 @@ class WardriveMap(TileMap):
             p.save()
             p.translate(pt)
             p.rotate(plane["heading"] or 0)
+            if estimated(plane, now):
+                p.setOpacity(FAINT)
             p.setPen(QPen(QColor(0, 0, 0, 230), 1.4))
             p.setBrush(color)
             p.drawPath(self.icon)

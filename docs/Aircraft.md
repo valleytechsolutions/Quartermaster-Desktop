@@ -90,8 +90,9 @@ The buttons over the map choose what you see:
 The thin rings are the distance from you, in miles or kilometres as set in Settings.
 
 Planes glide along their track at their speed between positions, ten times a second, so they move like planes
-instead of jumping once a second. When a new position puts a plane a little elsewhere, it slides there in about a
-second. The same happens on the Wardrive map.
+instead of jumping. With a small antenna a plane can be heard for a minute or more without a position: it flies on at
+the speed and heading it last gave, for up to two minutes, and is drawn fainter after 15 seconds because its place is
+then an estimate. When a new position puts it elsewhere, it slides there. The same happens on the Wardrive map.
 
 The blue outline is **how far the stick hears**: the furthest plane in each direction since you started listening. It
 appears once planes were heard on enough sides of you, and the **Furthest** card gives the distance. A dent in it shows the antenna's blind side or a hill in

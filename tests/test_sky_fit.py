@@ -320,13 +320,13 @@ def test_the_aircraft_page_draws_what_the_real_viewer_decodes(app, tmp_path):
         said = where(rows["a00003"], clock[0])
         assert said["Position"].startswith("not known yet. Many military") and "Position heard" not in said
         # One that was on the map and went quiet about its place: said as that, beside how long ago it was.
-        clock[0] += 70
+        clock[0] += 130
         hear(velocity(PLANE, 200, 200))                             # still heard, with no word of where
         row = next(r for r in sky_planes(sky, HERE, clock[0]) if r["code"] == "a00001")
         assert row["lat"] is None and row["at"] is not None
         said = where(row, clock[0])
         assert said["Position"] == "not known now: its last one is too old to show"
-        assert said["Position heard"].startswith("1 min")
+        assert said["Position heard"].startswith("2 min")
     finally:
         ctl.sky = None
         w.close()

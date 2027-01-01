@@ -66,6 +66,7 @@ PACKET_LIMIT = 2000           # packets kept in memory for the page
 HEARD_LIMIT = 240             # places each node was heard from
 HEARD_STEP_M = 40.0           # a new place once you have moved this far
 SEGMENT_LINES = 400000        # more packets than this in one segment start a new one
+ROLL_SECONDS = 3600.0         # without a wardrive, what was heard becomes a file to upload every hour
 GONE_AFTER = 3600.0
 
 # Makers of the USB parts LoRa boards use: Adafruit/nRF52 bootloaders (RAK4631, T-Echo, many DIY), Seeed (T1000-E,
@@ -1914,6 +1915,7 @@ class Segment:
         self.pcap = self.logs / ("%s%s.pcap.part" % (PART_PREFIX, self.stem))
         self.lines = 0
         self.frames = 0
+        self.opened = time.monotonic()
         self._out = None
         self._pcap = None
         self._journaled = time.monotonic()
@@ -2098,6 +2100,7 @@ class Hub:
         self.gps = gps or (lambda: {"valid": False})
         self.active_log = active_log or (lambda: None)
         self.on_change = on_change or (lambda kind, name: None)
+        self.on_saved = None          # called when a file of mesh nodes is ready to upload
         self.factory = serial_factory
         self.sys_tty, self.dev, self.by_id = sys_tty, Path(dev), by_id
         self.gps_source = gps_source or (lambda: "auto")
@@ -2113,6 +2116,7 @@ class Hub:
         self.mqtt = 0
         self.segment = None
         self.written = []             # files finished this run
+        self.saved_at = None          # when the last file of mesh nodes was finished
         self.error = ""
         self._seen = {}               # real path: first seen
         self._tries = {}              # real path: (count, next try)
@@ -2222,6 +2226,8 @@ class Hub:
                     self.segment.checkpoint(self.clock())
                 except OSError:
                     faults.note("Saving the LoRa journal")
+                if self._drive is None and time.monotonic() - self.segment.opened >= ROLL_SECONDS:
+                    self.close_segment()
         self.save_messages()
 
     # Finding radios
@@ -2858,7 +2864,20 @@ class Hub:
                 faults.note("Writing the LoRa log")
                 return []
             self.written += done
-            return done
+        if any(path.name.endswith(".mesh.json.gz") for path in done):
+            self.saved_at = self.clock()
+            if self.on_saved is not None:
+                try:
+                    self.on_saved()
+                except Exception:
+                    faults.note("Uploading the LoRa log")
+        return done
+
+    def save_now(self):
+        """Finish the file of what was heard so far, and begin a new one with the next packet. During a wardrive the
+        nodes belong to the drive's own file, which its end finishes. Returns the files written."""
+        self._follow_drive()
+        return self.close_segment() if self._drive is None else []
 
     def _follow_drive(self):
         """A wardrive's start or stop ends the segment, so that each drive has its own LoRa logs with its name."""
@@ -2886,6 +2905,8 @@ class Hub:
                     "placed": placed, "packets": self.total, "mqtt": self.mqtt, "error": self.error,
                     "logging": segment.final_stem() if segment is not None else "",
                     "lines": segment.lines if segment is not None else 0,
+                    "keeping": len(segment.mesh) if segment is not None else 0, "saved_at": self.saved_at,
+                    "driving": self._drive is not None,
                     "unread": self.unread_count(), "messages": len(self.messages),
                     "sticks": [dict(s) for s in self.sticks], "daemon": dict(self.daemon),
                     "hosts": list(self.hosts), "host_errors": dict(self.host_errors),

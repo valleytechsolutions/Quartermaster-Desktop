@@ -264,4 +264,8 @@ Each stretch of listening is written to the logs folder:
   Open it in Wireshark. Deleting the packet log on the **Logs** page deletes it too.
 
 During a wardrive the LoRa logs take the wardrive's name, so a drive's Wi-Fi, mesh and packet logs sit together.
+Without a wardrive a new set of files starts every hour, so nodes are uploaded while you keep listening. **Save now**
+under the lists does it at once. The line beside it says how many nodes the current file holds.
+WDGWars puts a node on its map where the node says it is, so it gets only nodes that sent their position. Wardrift gets
+every node.
 Nothing is written until a packet is heard. If the power goes, the next start finishes the logs.

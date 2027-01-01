@@ -377,6 +377,19 @@ class LoraPage(Page):
         self.detail.setTextFormat(Qt.TextFormat.RichText)
         self.detail.linkActivated.connect(self._detail_link)
         sl.addWidget(self.detail)
+        saving = QHBoxLayout()
+        saving.setContentsMargins(0, 0, 0, 0)
+        self.saving = ElideLabel("")
+        self.saving.setObjectName("muted")
+        self.saving.setFont(theme.ui_font(8.5))
+        self.saving.setToolTip("Mesh nodes heard here are saved in the logs folder every hour, when you stop listening "
+                               "and when a wardrive starts. Uploads sends them to WDGWars and Wardrift. WDGWars takes "
+                               "only nodes that sent their own position. WiGLE takes none.")
+        saving.addWidget(self.saving, 1)
+        self.b_save = button("Save now", on_click=lambda: self.save_now())
+        self.b_save.setToolTip("Save what was heard so far, so that it can be uploaded now")
+        saving.addWidget(self.b_save)
+        sl.addLayout(saving)
         side.setMinimumWidth(300)
         self.split.addWidget(side)
         self.split.splitterMoved.connect(self._dragged)
@@ -520,6 +533,12 @@ class LoraPage(Page):
     def refresh(self):
         self._fill()
 
+    def save_now(self):
+        hub = self.ctl.lora
+        if hub is not None:
+            hub.save_now()
+            self._fill()
+
     def _fill(self, force=False):
         ctl, hub = self.ctl, self.ctl.lora
         if hasattr(self, "b_listen"):
@@ -539,6 +558,7 @@ class LoraPage(Page):
             return
         st = hub.status()
         self._state(st)
+        self._saving(st)
         rows = hub.rows()
         self.map.rows = [r for r in rows if r["live"] or self.scope.currentIndex() == 1]
         self.map.update()
@@ -614,6 +634,25 @@ class LoraPage(Page):
         self.counts.setText("%d heard  ·  %d on the map  ·  %d packets%s%s" % (
             st["live"], st["placed"], st["packets"], "  ·  logging" if st["lines"] else "",
             "  ·  %d new message%s" % (st["unread"], "" if st["unread"] == 1 else "s") if st["unread"] else ""))
+
+    def _saving(self, st):
+        """Where the nodes heard go, as the RTL-SDR tab says it of aircraft."""
+        keeping = "%d mesh node%s" % (st["keeping"], "" if st["keeping"] == 1 else "s")
+        if st["driving"]:
+            words = "Logged with the wardrive, for WDGWars and Wardrift"
+        elif st["keeping"]:
+            words = "Saving %s for WDGWars and Wardrift" % keeping
+        elif st["saved_at"]:
+            words = "Saved for WDGWars and Wardrift"
+        elif st["enabled"] and st["radios"]:
+            words = "Every mesh node heard is saved for WDGWars and Wardrift"
+        else:
+            words = ""
+        if st["saved_at"] and words and not st["driving"]:
+            words += "  ·  last file " + time.strftime("%H:%M", time.localtime(st["saved_at"]))
+        self.saving.setText(words)
+        self.saving.setVisible(bool(words))
+        self.b_save.setVisible(bool(st["keeping"]) and not st["driving"])
 
     def _fill_nodes(self, rows, here, now, units):
         def away(row):

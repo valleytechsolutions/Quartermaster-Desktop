@@ -222,6 +222,7 @@ class Controller:
                                  messages_path=None if demo else PREFS_PATH.with_name("lora-messages.json"),
                                  hosts=self.prefs.get("lora_hosts", []), capture=self._lora_capture(),
                                  keys=self.prefs.get("lora_keys", []))
+            self.lora.on_saved = self.uploader.kick
             if demo:
                 self.lora.scanning = False
                 self.demo_lora = lora.DemoLora(self.lora, self.gps)

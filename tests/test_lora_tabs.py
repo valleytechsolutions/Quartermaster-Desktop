@@ -291,6 +291,17 @@ def test_the_capture_tab_sets_where_to_listen_keys_and_exports(page, app, tmp_pa
     assert "Exported" in cap.files_text.text()
 
 
+def test_the_page_says_what_is_saved_and_saves_now(page):
+    hub = page.ctl.lora
+    page.refresh()
+    assert "for WDGWars and Wardrift" in page.saving.text() and page.b_save.isVisible()
+    before = hub.status()["keeping"]
+    assert before
+    page.b_save.click()
+    assert hub.status()["keeping"] == 0 and "last file" in page.saving.text() and not page.b_save.isVisible()
+    assert list(hub.logs.glob("*.mesh.json.gz"))
+
+
 @pytest.mark.linux_fonts
 def test_every_lora_tab_fits_every_shape(app, tmp_path):
     from test_rotation import SIZES, overflow, window_with

@@ -367,6 +367,35 @@ def test_each_wardrive_gets_its_own_lora_logs_beside_its_wigle_log(hub, tmp_path
     assert (logs / "quartermaster_20261129-120000.mesh.csv").exists()
 
 
+def test_listening_without_a_wardrive_is_saved_every_hour_and_on_request(hub, tmp_path, monkeypatch):
+    logs, told, drive = tmp_path / "logs", [], [None]
+    hub.on_saved = lambda: told.append(1)
+    hub.active_log = lambda: drive[0]
+    port = FakePort(meshtastic_device)
+    radio = plug(hub, port)
+
+    def hear():
+        port.feed(from_radio(packet(3, position(*HOME))))
+        radio.step()
+    hear()
+    hub.tick()
+    assert hub.status()["keeping"] == 1 and not told and not list(logs.glob("*.mesh.json.gz"))
+    hub.segment.opened -= lora.ROLL_SECONDS
+    hub.tick()
+    assert len(list(logs.glob("*.mesh.json.gz"))) == 1 and len(told) == 1
+    assert hub.status()["keeping"] == 0 and hub.status()["saved_at"]
+    assert hub.save_now() == [] and len(told) == 1              # nothing new to save
+    hear()
+    assert any(path.name.endswith(".mesh.json.gz") for path in hub.save_now()) and len(told) == 2
+    # A wardrive keeps its nodes in one file, however long it takes.
+    drive[0] = logs / "quartermaster_20261129-120000.wigle.csv"
+    hub.tick()
+    hear()
+    hub.segment.opened -= lora.ROLL_SECONDS
+    hub.tick()
+    assert hub.save_now() == [] and len(told) == 2 and hub.status()["driving"]
+
+
 def test_a_crash_loses_no_lora_log(tmp_path):
     logs = tmp_path / "logs"
     hub = lora.Hub(logs, gps=fix, threads=False)

@@ -84,7 +84,7 @@ def test_nothing_is_asked_while_hidden(app):
 
 
 @pytest.mark.parametrize("size,shown", (((1280, 800), True), ((960, 600), True), ((600, 960), True), ((720, 720), True),
-                                        ((800, 480), False)))
+                                        ((800, 480), False), ((480, 800), False)))
 def test_on_the_wardrive_page(app, tmp_path, size, shown):
     from quartermaster import config
     from qmdesk.core import Controller

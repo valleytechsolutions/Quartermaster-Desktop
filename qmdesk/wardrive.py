@@ -316,7 +316,7 @@ DRIVE_SKY_WORDS = {"busy": "The stick is in use by another program", "no_tools":
                    "The TV driver holds the stick: restart once", "starting": "Starting"}
 
 NOFIX_WARN = 45.0           # seconds a running drive may go without a GPS fix before the page says it logs nothing
-LANES_FROM = 460            # a page lower than this leaves the channel lanes to the full-screen map
+LANES_FROM = (450, 400)     # a page smaller than this beside its numbers leaves the channel lanes to the full-screen map
 STALL_SECONDS = 25          # a Wi-Fi adapter with no sweep finished this long is said to be stuck
 SHORT_MAP = 330             # below this height the map hides its readout at the bottom
 FOLLOW_AGAIN = 15           # seconds after the map was last dragged or pinched before it follows you again
@@ -961,8 +961,9 @@ class WardrivePage(Page):
         self.split.apply()
 
     def _show_lanes(self, running):
-        # On a screen as low as 480 pixels the map needs the height more; its full screen still has them.
-        self.lanes.setVisible(running and (self.full or self.height() >= LANES_FROM))
+        # On a screen as low or as narrow as 480 pixels the map needs the height more; its full screen still has them.
+        room = self.width() >= LANES_FROM[0] and self.height() - self.stats_box.height() >= LANES_FROM[1]
+        self.lanes.setVisible(running and (self.full or room))
 
     def hideEvent(self, event):
         super().hideEvent(event)
@@ -1172,7 +1173,7 @@ class WardrivePage(Page):
             elif pooled and sharing.get("channels"):
                 text += "  ·  %d channels" % len(sharing["channels"])
                 if 1 < scanning == len(sharing.get("radios") or ()):
-                    text += ", no overlap"
+                    text += " shared"
             elif sharing_state == "incompatible":
                 text += "  ·  USB sharing off"
         self.radio_line.setText(text)
@@ -1182,7 +1183,6 @@ class WardrivePage(Page):
         if look != self._radio_look:    # a style sheet pass only when the look changes, not every second
             self._radio_look = look
             self.radio_line.setStyleSheet(look)
-        self.radio_line.adjustSize()
         self.radio_line.show()
 
     def _recording_state(self, st, running):

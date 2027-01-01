@@ -59,7 +59,7 @@ def test_shared_channels_are_said_in_one_calm_line():
               "channel_sharing": {"state": "pooled", "reason": "", "bands": bands, "channels": [{}] * 3,
                                   "radios": {"wlan1": {"channels": 3}, "wlan2": {"channels": 2}}}}
     WardrivePage._radio_line(page, report, True)
-    assert shown["text"] == "●  2 Wi-Fi radios  ·  3 channels, no overlap"
+    assert shown["text"] == "●  2 Wi-Fi radios  ·  3 channels shared"
     assert "2.4 GHz  ·  2 channels, each visited about every 1.5 s" in shown["tip"]
     assert "6 GHz is off" not in shown["tip"]           # an old reading of the hardware: the pool has 6 GHz channels
     # Nothing new from an adapter for a while is still said.

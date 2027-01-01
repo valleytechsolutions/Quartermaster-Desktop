@@ -36,8 +36,8 @@ Under the numbers, while a drive runs, each band has a lane in its own colour wi
 
 Beside the name is how many networks are near and how soon each channel comes round. Hover over a bar for its channel
 number, frequency and last visit. A band none of your adapters can use says so. Windows picks the channels itself, so
-there a bar lights up when something was heard on it. On screens as low as 480 pixels the lanes are on the
-full-screen map only.
+there a bar lights up when something was heard on it. On a screen or window 480 pixels low or wide the
+lanes are on the full-screen map only.
 
 ## On a small screen
 

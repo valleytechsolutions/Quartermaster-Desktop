@@ -21,6 +21,8 @@ from .radio.channel_conductor import Conductor, band
 
 REREAD = 20.0              # seconds: the channels Linux allows are looked up again this often
 ONLINE_DUTY = 0.6          # the share of the time a radio that carries the network connection scans
+SPARED_DUTY = 0.3          # ... and while another radio is free to do the work
+RECONNECT = 20.0           # seconds a radio that lost its connection is left alone to find it again
 GRACE = 0.15               # seconds: results are read from a little before the burst began
 FOREIGN_WAIT = 6.0         # seconds: another program's scan is waited for this long
 MAX_SEEN = 400000
@@ -63,10 +65,12 @@ class HelperStart:
 
     def country(self, code):
         from .radio_helper import HelperError
-        try:
-            return self.client.request("set_country", country=code, timeout=8.0).get("changed", False)
-        except HelperError:
-            return False
+        for more in ({"replace": True}, {}):        # a helper from before `replace` only fills in a missing country
+            try:
+                return self.client.request("set_country", country=code, timeout=8.0, **more).get("changed", False)
+            except HelperError:
+                continue
+        return False
 
 
 class RootStart:
@@ -126,16 +130,19 @@ def pool(client, cfg):
         return None
     bands = str(cfg.get("wifi_bands") or "all")
     bands = None if bands == "all" else tuple(bands.split("+"))
-    return Pool(start, str(cfg.get("country") or "") if cfg.get("country_set") else "", bands)
+    return Pool(start, str(cfg.get("country") or "") if cfg.get("country_set") else "", bands,
+                picked=bool(cfg.get("country_picked")))
 
 
 class Pool:
     """What the radios of one wardrive share: the conductor, the networks met so far and the country."""
 
-    def __init__(self, start, country="", bands=None, clock=time.monotonic):
+    def __init__(self, start, country="", bands=None, clock=time.monotonic, picked=False):
         self.start, self.bands, self.clock = start, bands, clock
         self.conductor = Conductor()
-        self.country = country if len(country) == 2 and country.isalpha() else ""
+        self.country = country.upper() if len(country) == 2 and country.isalpha() else ""
+        self.held = picked             # whether this drive runs with that country, and gets it back when Linux drops it
+        self.online = set()            # the radios that carry a network connection
         self.seen = set()
         self.lock = threading.Lock()
         self.free = threading.Condition()
@@ -161,15 +168,23 @@ class Pool:
         with self.free:
             self.free.notify_all()
 
-    def world_country(self, link):
-        """With no country set Linux keeps 6 GHz and more switched off: tell it the one from Settings."""
+    def keep_country(self, link):
+        """With no country Linux keeps 6 GHz and more switched off: tell it the one from Settings. It also goes back to
+        what the computer started with, sometimes a country without 6 GHz, when the network that announced yours is
+        out of reach: then the drive gets it back. A system that had another country from the start keeps it, unless
+        yours was picked by hand."""
         now = self.clock()
-        if not self.country or now - self._asked < 15.0:
+        if not self.country:
             return False
-        if nl80211.country(link) not in WORLD:
+        code = nl80211.country(link)
+        if code == self.country:
+            self.held = True
+            return False
+        if code not in WORLD and not self.held or now - self._asked < 15.0:
             return False
         self._asked = now
-        return bool(self.start.country(self.country.upper()))
+        self.held = bool(self.start.country(self.country)) or self.held
+        return True
 
     def status(self):
         return self.conductor.status(self.clock())
@@ -192,6 +207,7 @@ class BurstScanner:
         self.wiphy = None
         self._read_at, self._channels_at, self._trouble = None, -1e9, 0
         self._heard = {}
+        self._carried, self._left_alone = False, None    # had a connection at the last look, and until when to wait
         self.fallback = None           # an old-style scanner once bursts have proved impossible on this radio
 
     def _sys(self, *names):
@@ -227,7 +243,7 @@ class BurstScanner:
             wiphy = int(self._sys("phy80211", "index"))
         except ValueError:
             raise wifi.ScanUnavailable("%s is gone" % self.interface) from None
-        if self.pool.world_country(self.link):
+        if self.pool.keep_country(self.link):
             time.sleep(0.3)
         found = nl80211.channels(self.link, wiphy).get(wiphy) or {}
         usable = {f: {"passive": c["passive"]} for f, c in found.items()
@@ -237,7 +253,22 @@ class BurstScanner:
         if not usable:
             raise wifi.ScanUnavailable("%s: Linux allows no channel" % self.interface)
         self.adapter = dict(self.adapter, bands=[b for b in ("2.4", "5", "6") if any(band(f) == b for f in usable)])
-        self.pool.conductor.set_radio(self.interface, usable, ONLINE_DUTY if self._online() else 1.0, now)
+        self.pool.conductor.set_radio(self.interface, usable, self._duty(), now)
+
+    def _duty(self):
+        if self.interface not in self.pool.online:
+            return 1.0
+        return SPARED_DUTY if set(self.pool.conductor.radios) - self.pool.online else ONLINE_DUTY
+
+    def _reconnecting(self, now):
+        """Whether the system needs this radio for itself: it has just lost its connection and looks for it. Once that
+        took too long, as on a drive away from home, the radio scans like any other."""
+        online = self._online()
+        if online != self._carried:
+            self._carried, self._channels_at = online, -1e9
+            self._left_alone = None if online else now + RECONNECT
+        (self.pool.online.add if online else self.pool.online.discard)(self.interface)
+        return self._left_alone is not None and now < self._left_alone
 
     def scan(self):
         if self.fallback is not None:
@@ -261,6 +292,9 @@ class BurstScanner:
         for command, _ in self._drain():
             if command in (nl80211.REG_CHANGE, nl80211.WIPHY_REG_CHANGE, None):
                 self._channels_at = -1e9
+        if self._reconnecting(now):
+            self.gone.wait(0.25)
+            return []
         self._channels(now)
         piece = self.pool.conductor.next(self.interface, now)
         if piece is None:
@@ -364,6 +398,7 @@ class BurstScanner:
         self._release()
 
     def _release(self):
+        self.pool.online.discard(self.interface)
         self.pool.conductor.remove_radio(self.interface, self.clock())
         for link in (self.link, self.events):
             if link is not None:

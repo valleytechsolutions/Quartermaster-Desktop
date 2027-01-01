@@ -151,6 +151,25 @@ def test_a_country_somebody_chose_is_left_alone(air):
     assert air.code == "DE"
 
 
+def test_the_country_of_the_drive_comes_back_when_linux_drops_it(air):
+    """Losing the network that announced your country puts back the adapter maker's, which may have no 6 GHz."""
+    one = radio(air)
+    one.scan()
+    air.code = "GB"
+    air.now += 20
+    one.scan()
+    assert air.code == "US"
+    air.code = "GB"                        # a system that insists is asked again every 15 s, not at every scan
+    one.scan()
+    assert air.code == "GB"
+
+
+def test_a_country_picked_in_settings_wins_over_the_systems(air):
+    air.code = "DE"
+    radio(air, pool=bursts.Pool(Start(air), "US", clock=lambda: air.now, picked=True)).scan()
+    assert air.code == "US"
+
+
 def test_a_country_change_is_noticed_at_once(air):
     air.six = False
     one = radio(air)
@@ -201,6 +220,36 @@ def test_the_connected_radio_rests_between_bursts_and_is_never_taken_over(air):
     assert one.pool.conductor.radios["wlan0"].duty == bursts.ONLINE_DUTY
     assert one.pool.start.asked[0][3] is False
     assert radio(air, "wlan1").scan() is not None
+
+
+def test_the_connected_radio_does_less_while_another_can_work(air):
+    (air.sys / "wlan0" / "operstate").write_text("up")
+    pool = bursts.Pool(Start(air), "US", clock=lambda: air.now)
+    one, two = radio(air, "wlan0", pool), radio(air, "wlan1", pool)
+    one.scan()
+    two.scan()
+    air.now += 60
+    one.scan()
+    assert pool.conductor.radios["wlan0"].duty == bursts.SPARED_DUTY
+    assert pool.conductor.radios["wlan1"].duty == 1.0
+    two.close()
+    air.now += 60
+    one.scan()
+    assert pool.conductor.radios["wlan0"].duty == bursts.ONLINE_DUTY
+
+
+def test_a_radio_that_lost_its_connection_gets_time_to_find_it(air):
+    state = air.sys / "wlan0" / "operstate"
+    state.write_text("up")
+    one = radio(air)
+    one.scan()
+    before = len(one.pool.start.asked)
+    state.write_text("down")
+    assert one.scan() == [] and len(one.pool.start.asked) == before
+    air.now += bursts.RECONNECT + 1
+    one.scan()
+    assert len(one.pool.start.asked) == before + 1
+    assert one.pool.conductor.radios["wlan0"].duty == 1.0
 
 
 def test_a_beacon_that_names_a_6_ghz_twin_sends_a_radio_there(air):
@@ -389,6 +438,18 @@ def test_with_bursts_one_radio_in_three_listens():
         deep.sharing = True
         managed = deep.plan_roles(adapters)
         assert len(deep.roles["monitors"]) == listeners and len(managed) == count - listeners
+
+
+@pytest.mark.parametrize("choice", ("auto", "wlan1"))
+def test_the_only_6_ghz_adapter_never_only_listens(choice):
+    def usb(name, bands):
+        return {"interface": name, "external": True, "monitor": True, "driver": "mt7921u", "bands": bands}
+    deep = deepscan.DeepScan({"deep_scan": True, "direct_scan": True, "deep_scan_adapter": choice})
+    deep.client = SimpleNamespace(request=lambda cmd, **_: {"adapters": []})
+    deep.sharing = True
+    adapters = [{"interface": "wlan0", "bands": ["2.4", "5"]}, usb("wlan1", ["2.4", "5", "6"]),
+                usb("wlan2", ["2.4", "5"])]
+    assert adapters[1] in deep.plan_roles(adapters)
 
 
 def test_neighbour_report_names_6_ghz_channels():

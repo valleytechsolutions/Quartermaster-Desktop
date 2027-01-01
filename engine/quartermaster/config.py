@@ -267,7 +267,7 @@ def node_entries(items):
 
 
 def load(path=PATH):
-    cfg = dict(DEFAULTS, country_set=False, adsb_set=False, drive_alert_sounds=default_sounds())
+    cfg = dict(DEFAULTS, country_set=False, country_picked=False, adsb_set=False, drive_alert_sounds=default_sounds())
     cfg.update(default_lists())
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -326,6 +326,7 @@ def load(path=PATH):
                     sounds.setdefault(key, sounds[old])
         cfg["drive_alert_sounds"].update((k, v) for k, v in sounds.items() if k in TYPES and valid_selection(v))
     cfg["country_set"] = data.get("country_set") is True and "country" in data
+    cfg["country_picked"] = cfg["country_set"] and data.get("country_picked") is True     # by hand, not by time zone
     cfg["adsb_set"] = data.get("adsb_set") is True
     if cfg["adsb"] is False and not cfg["adsb_set"]:
         cfg["adsb"] = "auto"
@@ -344,7 +345,7 @@ def save(cfg, path=PATH):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     tmp = path.with_name("." + path.name)
-    keys = list(DEFAULTS) + list(LISTS) + ["drive_alert_sounds", "cluster_key", "country_set", "adsb_set",
+    keys = list(DEFAULTS) + list(LISTS) + ["drive_alert_sounds", "cluster_key", "country_set", "country_picked", "adsb_set",
                                            "wardrift_reporter", "wardrift_sequence"]
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as out:

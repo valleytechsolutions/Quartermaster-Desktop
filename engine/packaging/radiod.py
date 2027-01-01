@@ -69,7 +69,7 @@ COMMANDS = {"hello": (), "adapters": (), "monitor_status": (), "scan": ("iface",
             "exclusive_recover": ("iface",),
             "monitor_start": ("iface",), "hop_plan": ("vif", "plan"), "capture": ("vif", "mgmt_only"),
             "monitor_stop": ("vif",), "usb_reset": ("port",), "biscuit_node": ("vif", "device", "tag"),
-            "jcmk_node": ("vif", "core"), "jcmk_pair": ("vif", "core"), "set_country": ("country",),
+            "jcmk_node": ("vif", "core"), "jcmk_pair": ("vif", "core"), "set_country": ("country", "replace"),
             "burst": ("iface", "freqs", "passive", "take")}
 REQUIRED = {"scan": ("iface",), "tune": ("iface",), "untune": ("iface",), "monitor_start": ("iface",),
             "exclusive_start": ("iface", "expected_phy", "expected_ifindex"),
@@ -956,7 +956,7 @@ class Session:
     def do_hello(self):
         return {"version": VERSION, "caps": sorted(COMMANDS),
                 "features": ["scan_freqs", "exclusive_scan_v1", "selected_scan_v1", "exclusive_tuning_v1",
-                             "exclusive_recovery_v1", "burst_v1"],
+                             "exclusive_recovery_v1", "burst_v1", "country_v2"],
                 "regdom": self.system.regdom()}
 
     def do_adapters(self):
@@ -1132,12 +1132,15 @@ class Session:
             raise Refused(err.splitlines()[-1][:100] if err else "scan failed")
         return {"text": out}
 
-    def do_set_country(self, country):
-        """Preserve Desktop's initialization of an unset country and existing system choices."""
+    def do_set_country(self, country, replace=False):
+        """Sets the country when Linux has none. replace: also when it has another one, which the app asks for only
+        with the country picked in its Settings, or to put back the one a drive ran with when Linux dropped it."""
+        if type(replace) is not bool:
+            raise Refused("bad country")
         if not isinstance(country, str) or not re.fullmatch(r"[A-Z]{2}", country) or country == "00":
             raise Refused("bad country")
         current = self.system.regdom()
-        if current not in ("", "00", "99"):      # 99: a driver's own world rules
+        if current == country or current not in ("", "00", "99") and not replace:     # 99: a driver's own world rules
             return {"regdom": current, "changed": False}
         code, _, err = self.system.run("iw", "reg", "set", country)
         if code:

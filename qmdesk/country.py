@@ -2,8 +2,8 @@
 
 Many Linux installs leave it at "00", the world rules, which turn 6 GHz off and keep several 5 GHz channels quiet, so
 a tri-band adapter hears 2.4 and 5 GHz only. When Settings has no country yet, the computer's time zone names it
-(America/New_York is US), and the radio helper tells the kernel, but only while no country is set. A country set by
-the system or the user is never changed."""
+(America/New_York is US), and the radio helper tells the kernel, but only while no country is set. A country the system
+has stays, unless you picked another one in Settings yourself."""
 
 import os
 from pathlib import Path
@@ -63,6 +63,11 @@ def apply(cfg, connect=None):
     if client is None:
         return None
     try:
+        if cfg.get("country_picked"):
+            try:
+                return client.request("set_country", country=country.upper(), replace=True, timeout=10)
+            except radio_helper.HelperError:
+                pass                    # a helper from before this: it only fills in a missing country
         return client.request("set_country", country=country.upper(), timeout=10)
     except radio_helper.HelperError as exc:
         return {"error": str(exc)[:80]}

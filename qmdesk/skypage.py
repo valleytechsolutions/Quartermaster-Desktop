@@ -258,7 +258,8 @@ class SkyMap(TileMap):
         self._fly_or_rest()
 
     def _fly_or_rest(self):
-        moving = self.isVisible() and any(r.get("gs") for r in self.motion.values())
+        from .drivefeeds import velocity
+        moving = self.isVisible() and any(velocity(r)[0] for r in self.motion.values())
         if moving and not self._flying.isActive():
             self._flying.start()
         elif not moving:
@@ -389,6 +390,12 @@ class SkyMap(TileMap):
         if row is None:
             return lat, lon
         return self.flights.spot(row, self.clock() if now is None else now) or (lat, lon)
+
+    def estimated(self, code):
+        """Whether a plane is drawn where it must be by now, not where it just said it is."""
+        from .drivefeeds import estimated
+        row = self.motion.get(code)
+        return row is not None and estimated(row, self.clock())
 
     def user_moved(self):
         """Moved by hand: the map stops fitting itself, and fits every plane again FIT_AGAIN seconds after the last
@@ -583,8 +590,10 @@ class SkyMap(TileMap):
     def draw_icon(self, p, plane, pt, small=False):
         """A plane where it is, turned the way it flies: ringed when it is the one followed, with a star when it is
         military."""
-        from .drivefeeds import draw_military_mark
+        from .drivefeeds import FAINT, draw_military_mark
         p.save()
+        if self.estimated(plane[0]):
+            p.setOpacity(FAINT)
         p.translate(pt)
         p.rotate(plane[3] or 0)
         p.setPen(QPen(QColor(0, 0, 0, 220), 1.4))
@@ -883,6 +892,7 @@ def plane_facts(r, miles, now=None, online=None):
     """Everything known of one aircraft, in groups: [(title, [(name, value, colour or None)])], empty ones left out.
     online: (route, aircraft, photo) looked up for it (airinfo.py), or None."""
     route, aircraft, _photo = online or (None, None, None)
+    from .drivefeeds import estimated
     info = with_online(r["info"], aircraft)
     kind = info["kind"]
     if r.get("category"):
@@ -929,7 +939,8 @@ def plane_facts(r, miles, now=None, online=None):
     if up is not None:
         where.append(("Elevation", "%.1f° above the horizon" % up if up >= 0 else "below the horizon", None))
     if now is not None and r.get("at") is not None:
-        where.append(("Position heard", _ago(now - r["at"]), None))
+        where.append(("Position heard", _ago(now - r["at"]) + (", carried on from there" if estimated(r, now) else ""),
+                      None))
     heard = []
     if r.get("rssi") is not None:
         heard.append(("Signal", "%.1f dBFS" % r["rssi"], None))
@@ -1739,7 +1750,8 @@ class AircraftPage(Page):
             self.map.let_fit_go()
         elif self.map.following and not self.map.near:
             # Never closer than a town: one plane alone would otherwise fill the map with nothing around it.
-            self.map.show_all([(p[1], p[2]) for p in planes], max_zoom=10 if here is None else 11, here=here)
+            self.map.show_all([self.map.spot(p[0], p[1], p[2], mono_now) for p in planes],
+                              max_zoom=10 if here is None else 11, here=here)
         self._show_mode()
         self.radar.update()
         self.tilted.update()

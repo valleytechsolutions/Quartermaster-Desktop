@@ -95,7 +95,7 @@ Ordinary GNSS positioning does **not** require a correction subscription. RTK re
 
 ### Multiple adapters and adaptive scanning
 
-On Linux, **Shared USB coverage** divides managed scan channels between participating USB adapters. **Adaptive wardriving** revisits popular channels learned from recent completed drives while retaining full sweeps. The computer's independent NetworkManager scans, external nodes and assignment handoffs can still overlap. Windows delegates channel selection to WLAN AutoConfig. [Setup and limits →](docs/Shared-USB-scanning.md)
+On Linux every adapter draws from one pool of 2.4, 5 and 6 GHz channels: each takes the channels that have waited longest and that no other adapter is on, busy channels come round more often, and what is busy is learned during the drive. The Wardrive page shows it live, a bar for every channel. Scans by other programs and external nodes can still overlap. Windows picks the channels itself. [Setup and limits →](docs/Shared-USB-scanning.md)
 
 ### Recording and upload reliability
 
@@ -123,7 +123,7 @@ Desktop preserves its existing [handheld compatibility](docs/Handheld.md). Engin
 | Bluetooth LE observations | Windows Bluetooth LE | BlueZ and supported adapters |
 | Serial NMEA / LG290P GPS | COM ports | Serial devices / gpsd |
 | Optional LG290P NTRIP corrections | Supported client | Supported client |
-| Shared USB channel allocation and adaptive scanning | Unavailable through native WLAN API | Supported managed USB path |
+| Shared Wi-Fi channels between adapters | Unavailable through native WLAN API | Built-in and USB adapters, through the radio helper |
 | RTL-SDR reception, Waterfall, Spectrum, Radio, Sensors and Aircraft | Compatible USB driver and separate Windows receive tools | Compatible hardware, tools and permissions |
 | Meshtastic / MeshCore serial companions and TCP hosts | COM ports or explicit host connection | Serial devices or explicit host connection |
 | USB-to-SPI MeshStick | Separate Linux host, including WSL 2 | Separate compatible host service |

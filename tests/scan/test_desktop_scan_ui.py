@@ -37,10 +37,40 @@ def test_profile_preserves_monitor_selection_and_adaptive_preference():
     ctl = SimpleNamespace(wardriving=False, recon_running=False, change=lambda key, value: cfg.update({key: value}))
     page = SimpleNamespace(ctl=ctl, window=lambda: SimpleNamespace(toast=lambda *a: messages.append(a)), refresh=lambda: None)
     SettingsPage._profile(page, SHARED_USB)
-    assert not cfg["deep_scan"] and not cfg["direct_scan"]
+    assert not cfg["deep_scan"] and cfg["direct_scan"]
     assert cfg["deep_scan_adapter"] == "wlan3" and cfg["adaptive_wardriving"]
-    assert messages[-1][0] == "Shared USB coverage is on"
+    assert messages[-1][0] == "Every adapter scans now"
     ctl.recon_running = True
     before = dict(cfg)
     SettingsPage._profile(page, {"deep_scan": True})
     assert cfg == before and messages[-1][0] == "Stop scanning first"
+
+
+def test_shared_channels_are_said_in_one_calm_line():
+    shown = {}
+    line = SimpleNamespace(**{k: (lambda *a: None) for k in ("hide", "adjustSize", "show", "setStyleSheet")},
+                           setText=lambda words: shown.update(text=words), setToolTip=lambda words: shown.update(tip=words))
+    ctl = SimpleNamespace(hw=SimpleNamespace(adapters=[{"interface": "wlan1", "six_off": True}]), drive=None,
+                          cfg={"country_set": True})
+    page = SimpleNamespace(ctl=ctl, radio_line=line, _sweeps={}, _clock=time.monotonic, _nofix_words=lambda _: "",
+                           _radio_look=None)
+    bands = {"2.4": {"channels": 2, "every": 1.5}, "6": {"channels": 1, "every": None}}
+    report = {"adapters": [{"interface": n, "sweeps": 400, "sweep_seconds": .7, "bands": []} for n in ("wlan1", "wlan2")],
+              "channel_sharing": {"state": "pooled", "reason": "", "bands": bands, "channels": [{}] * 3,
+                                  "radios": {"wlan1": {"channels": 3}, "wlan2": {"channels": 2}}}}
+    WardrivePage._radio_line(page, report, True)
+    assert shown["text"] == "●  2 Wi-Fi radios  ·  3 channels, no overlap"
+    assert "2.4 GHz  ·  2 channels, each visited about every 1.5 s" in shown["tip"]
+    assert "6 GHz is off" not in shown["tip"]           # an old reading of the hardware: the pool has 6 GHz channels
+    # Nothing new from an adapter for a while is still said.
+    page._sweeps["wlan2"] = (400, time.monotonic() - 60)
+    WardrivePage._radio_line(page, report, True)
+    assert "nothing has come from it for 60 s" in shown["text"]
+
+
+def test_old_shared_coverage_moves_to_shared_channels():
+    from qmdesk import WINDOWS
+    from qmdesk.settingspage import upgrade
+    old = {"deep_scan": False, "direct_scan": False}
+    assert upgrade(old, 7) == ({} if WINDOWS else {"direct_scan": True})
+    assert upgrade(dict(old, direct_scan=True), 7) == {} and upgrade(old, 8) == {}

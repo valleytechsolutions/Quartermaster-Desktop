@@ -1,16 +1,17 @@
 # Settings
 
-**Adaptive wardriving** in Scanning is off by default. On Linux, enable it to revisit popular Wi-Fi channels
-learned from recent completed Quartermaster drives. It uses the radio helper for USB adapters and takes effect
-on the next drive. Install or update the app with `install.sh` if the helper is missing.
+**Direct scans** (on in Maximum coverage) lets all Linux adapters [share the channels](Shared-USB-scanning.md) and
+learns during the drive which ones are busy. **Adaptive wardriving** is for when that is off: it revisits popular
+Wi-Fi channels learned from recent completed Quartermaster drives. It uses the radio helper for USB adapters and takes
+effect on the next drive. Install or update the app with `install.sh` if the helper is missing.
 
-With **Shared USB coverage**, learning samples up to eight completed logs from the last seven days in a
+With Direct scans and Deep scan both off, learning samples up to eight completed logs from the last seven days in a
 cancellable background task. Reading is bounded to 16 MiB, 80,000 rows and 16,000 distinct frequency/device
 pairs. Only frequency scores remain in the profile. Popular visits stay inside each adapter's assigned
 channels. Full-share sweeps remain due after at most two popular visits or 15 seconds since the previous
 full sweep completed. A slow driver can take longer to finish a request.
 
-With Deep scan or Direct scans enabled, the older independent adaptive path remains in use. It reuses a
+With only Deep scan enabled, the older independent adaptive path remains in use. It reuses a
 local cache from up to 12 logs modified in the last 30 days, sampled to 4 MiB and 20,000 devices per log.
 The first and every fourth sweep cover all channels. Other sweeps revisit up to six popular frequencies.
 That path can overlap channels between adapters. The cache stores totals and file signatures without
@@ -39,15 +40,14 @@ depends on channel timing, signal strength and the environment:
 - every adapter, on every band, with no pause between scans;
 - the weakest signals kept (down to −100 dBm) and hidden networks logged;
 - Bluetooth checked twice a second, random addresses included;
-- Deep scan on, using every spare USB adapter that can listen, with direct scans and radio tuning through the radio
-  helper;
+- all adapters sharing the channels, none on the same one as another (Linux, with the radio helper);
+- Deep scan on, listening with one adapter in three when there are three or more, and radio tuning;
 - ADS-B on auto and the power guard on.
 
 **Use defaults** puts back the settings Quartermaster ships with, which are lighter on battery.
 
-**Use shared coverage** on Linux divides enabled managed scan channels between USB adapters. It turns
-off Deep scan and Direct scans while preserving the saved monitor adapter choice and Adaptive wardriving
-preference. See [Shared USB scanning](Shared-USB-scanning.md) for setup, status, handoffs and Windows limits.
+**Scan with all** on Linux sets no adapter aside to listen: all of them scan. It turns Deep scan off, and with it
+deauth flood and evil twin alerts. See [How the Wi-Fi channels are shared](Shared-USB-scanning.md).
 
 **Meshtastic GPS** is an explicit choice under GPS for each detected serial port. It reads the connected node's
 own GPS over USB. Enable the node's GPS and set its update interval to 5 seconds. A fix older than 10 seconds is

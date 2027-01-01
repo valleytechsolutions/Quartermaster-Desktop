@@ -117,6 +117,9 @@ def status(fleet, cfg):
     query = getattr(fleet, "coordination_status", None)
     if query is not None:
         return query()
+    pool = getattr(fleet, "pool", None)
+    if pool is not None:
+        return dict(pool.status(), state="pooled", reason="")
     if os.name == "nt":
         count = len(getattr(fleet, "interfaces", ()))
         return {"state": "independent", "reason": "Windows picks the channels" + (

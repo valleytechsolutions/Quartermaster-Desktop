@@ -11,7 +11,7 @@ planning, reports and troubleshooting. Pages here are maintained in the reposito
 2. [Getting started](Getting-started.md): what hardware you need and your first drive.
 3. [GPS](GPS.md): source selection, fix status and recording during interruptions.
 4. [LG290P and RTK](LG290P-RTK.md): ordinary GNSS, optional corrections and receiver diagnostics.
-5. [Shared USB scanning](Shared-USB-scanning.md): adapter allocation, adaptive wardriving and overlap limits.
+5. [How the Wi-Fi channels are shared](Shared-USB-scanning.md): several adapters, 6 GHz, measurements and limits.
 
 **Installing hardware?** Start with the [dependency matrix](Install.md#what-you-need-to-install).
 The Windows ZIP bundles the app runtime; [RTL-SDR drivers and tools](Windows-SDR.md)

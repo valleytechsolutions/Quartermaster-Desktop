@@ -136,7 +136,9 @@ class Interface:
 
 
 @pytest.fixture(params=[ble.BleScanner, AllBle], ids=["single", "multiple"])
-def radio(request):
+def radio(request, monkeypatch):
+    # These follow recovery alone; a lone adapter's turns at classic Bluetooth have their own test below.
+    monkeypatch.setattr("qmdesk.bluetooth.CLASSIC_SECONDS", 0.0)
     service, now, active = BlueZ(), [0.0], [True]
     scanner = request.param(dbus_module=service.module, clock=lambda: now[0], active=lambda: active[0])
 
@@ -387,6 +389,24 @@ def test_multiple_controllers_keep_independent_health_and_share_one_snapshot_per
         assert len(service.events("start", OTHER)) == 2
     finally:
         scanner.close()
+
+
+def test_a_lone_adapter_takes_short_turns_at_classic_bluetooth():
+    service, now = BlueZ(), [0.0]
+    scanner = AllBle(dbus_module=service.module, clock=lambda: now[0])
+    service.device()
+    modes = []
+    try:
+        while now[0] < 180:
+            assert len(scanner.scan()) == 1
+            modes.append(service.events("filter", ADAPTER)[-1][-1])
+            now[0] += 1
+        status = scanner.status()[0]
+    finally:
+        scanner.close()
+    assert 0.1 < modes.count("auto") / len(modes) < 0.2
+    assert modes[:45] == ["le"] * 45
+    assert status["restarts"] == 0 and status["turns"]
 
 
 def test_hotplug_replacement_and_first_adapter_removal_keep_correct_modes():

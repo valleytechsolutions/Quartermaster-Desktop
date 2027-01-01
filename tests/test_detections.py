@@ -169,6 +169,7 @@ def test_18_plus_survives_the_settings_file_and_an_update(tmp_path):
     # ADULT DEVICE is off by default: an install that had the 18+ kind switched on by version 6 has it taken off
     # once, gets the Oo la la in place of the scream, and nothing else changes.
     old = config.load(os.devnull)
+    old["direct_scan"] = True                              # as every install has it since version 8
     old.update(drive_alert_types=["flock", "mine", "adult"], recon_categories=["flock", "ring", "adult"],
                drive_alert_sounds={"flock": "crow", "adult": "scream"})
     changes = upgrade(old, 6)

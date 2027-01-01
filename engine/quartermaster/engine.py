@@ -16,7 +16,7 @@ from .ble import fresh_observation, poll_delay, scanner as bluetooth_scanner
 from .drive_watch import DriveWatch
 from .tracker import BLE, BT, WIFI, Tracker
 from .summary_rows import RowOwners
-from .wifi import ScanUnavailable, WifiFleet
+from .wifi import ScanUnavailable, WifiFleet, band_of
 
 MIN_FREE_BYTES = 32 * 1024 * 1024
 # Every upload site takes a file this size: Wardrift stops at 10 MiB, WDGWars at 15 MB.
@@ -39,6 +39,7 @@ MEMORY_BATCH = 256
 STORAGE_RETRY_SECONDS = 4.0
 DEFAULT_ROOT = Path(os.environ.get("QUARTERMASTER_HOME", str(Path.home() / "quartermaster")))
 BANDS = {"2.4": {"2.4"}, "5": {"5"}, "6": {"6"}, "5+6": {"5", "6"}}
+NEAR_SECONDS, NEAR_LIMIT = 30.0, 20000
 SUMMARY_COLUMNS = ("MAC", "Type", "Name", "Security", "Channel", "FrequencyMHz", "Band", "FirstSeen", "LastSeen",
                    "Sightings", "LogRows", "StrongestRSSI", "StrongestLatitude", "StrongestLongitude",
                    "StrongestTime", "WeakestRSSI", "WeakestLatitude", "WeakestLongitude", "WeakestTime",
@@ -217,6 +218,7 @@ class Wardrive:
         self._staged = threading.Lock()
         self._sky_waiting = False
         self.deep_class, self.deep = deep, None
+        self._near, self._near_lock = {}, threading.Lock()
         self.alerts, self.player = alerts, player
         self.watch = None
         self.sdr = sdr
@@ -361,7 +363,9 @@ class Wardrive:
         self.fleet = scan_coordinator.create(self.fleet_class, chosen, self._wifi_sink,
             self.cfg.get("wifi_pause", 0.0), cfg=self.cfg, logs=self.logs,
             active=lambda path: path in self.log_paths or path == self.active_log())
-        if self.cfg.get("adaptive_wardriving") and os.name != "nt" and not hasattr(self.fleet, "coordinator"):
+        if self.pool is not None and hasattr(self.fleet, "pool"):
+            self.fleet.pool = self.pool
+        elif self.cfg.get("adaptive_wardriving") and os.name != "nt" and not hasattr(self.fleet, "coordinator"):
             from .adaptive import History
             self.fleet.adaptive = History(self.logs)
             self.fleet.adaptive.start()
@@ -489,8 +493,11 @@ class Wardrive:
     def _deep_scan(self, chosen):
         """With Deep scan, Direct scans or Radio tuning on: the radio helper session. Returns the adapters that scan
         as before, which never lose a band. Any failure leaves every adapter scanning as before."""
-        self.deep = None
-        from . import scan_coordinator
+        self.deep = self.pool = None
+        from . import bursts, scan_coordinator
+        pooled = bursts.wanted(self.fleet_class, self.cfg)
+        if pooled:
+            self.pool = bursts.pool(None, self.cfg)          # running as root; the helper's replaces it below
         if scan_coordinator.enabled(self.fleet_class, self.cfg):
             return chosen  # The shared lease owns tuning and helper scans together.
         if self.deep_class is None or not deepscan.wanted(self.cfg):
@@ -499,6 +506,9 @@ class Wardrive:
             deep = self.deep = self.deep_class(self.cfg)
             if not deep.open():
                 return chosen
+            if pooled:
+                self.pool = bursts.pool(getattr(deep, "client", None), self.cfg) or self.pool
+                deep.sharing = self.pool is not None and not self.pool.start.external_only
             deep.plan_roles(chosen, self._node_bands())
             deep.start(self._wifi_sink, self._deep_frames, self._deep_flood, self._deep_clash)
             managed = deep.managed(chosen)
@@ -1294,7 +1304,36 @@ class Wardrive:
             found = dict(found, accuracy=round(accuracy + spread, 1))
         return when, found
 
+    def channel_activity(self):
+        """What each Wi-Fi channel is doing now, for a live picture of the bands: {"pooled": whether the visits
+        themselves are known, "bands": {band: {"every": seconds}}, "rows": [{"freq", "band", "age" (seconds since it was
+        visited, or since something was heard on it), "near" (networks heard on it in the last half minute),
+        "radio" (who is on it now)}]}."""
+        now, near, last = time.monotonic(), {}, {}
+        with self._near_lock:
+            for (bssid, freq), at in list(self._near.items()):
+                if now - at > NEAR_SECONDS:
+                    del self._near[bssid, freq]
+                    continue
+                near[freq] = near.get(freq, 0) + 1
+                last[freq] = max(last.get(freq, 0.0), at)
+        query = getattr(getattr(self.fleet, "pool", None), "status", None)
+        status = query() if query is not None else {"channels": [], "bands": {}}
+        rows = [{"freq": r["freq"], "band": r["band"], "age": r["age"], "near": near.pop(r["freq"], 0),
+                 "radio": r["radio"]} for r in status["channels"]]
+        rows += [{"freq": f, "band": band_of(f), "age": now - last[f], "near": count, "radio": None}
+                 for f, count in near.items()]
+        return {"pooled": query is not None, "bands": status["bands"], "rows": sorted(rows, key=lambda r: r["freq"])}
+
+    def _note_near(self, networks):
+        now = time.monotonic()
+        with self._near_lock:
+            for net in networks:
+                if net.get("frequency") and len(self._near) < NEAR_LIMIT:
+                    self._near[net.get("bssid"), net["frequency"]] = now - (net.get("lag") or 0.0)
+
     def _wifi_sink(self, networks, adapter):
+        self._note_near(networks)
         watch = self.watch
         if watch is not None:
             watch.offer_wifi(networks)

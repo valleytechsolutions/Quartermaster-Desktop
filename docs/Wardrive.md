@@ -22,6 +22,25 @@ uploaded. Earlier logs are never touched.
 - **Drive**: time on the drive, distance and your speed. Miles or kilometres follow the Wi-Fi country, or
   Settings > Distance units.
 
+## The channel lanes
+
+![Channel lanes with synthetic demo data](screenshots/band-lanes.png)
+
+Under the numbers, while a drive runs, each band has a lane in its own colour with a bar for every channel:
+
+- a bar lights up when an adapter visits its channel and fades until the next visit, so a channel being missed goes
+  dark;
+- the taller the bar, the more networks were heard there in the last half minute;
+- a bright foot marks the channels an adapter is on right now, and the light beside the name burns while one is on
+  that band.
+
+Beside the name is how many networks are near and how soon each channel comes round. Hover over a bar for its channel
+number, frequency and last visit. A band none of your adapters can use says so. Windows picks the channels itself, so
+there a bar lights up when something was heard on it. On screens as low as 480 pixels the lanes are on the
+full-screen map only.
+
+## On a small screen
+
 On a small screen the names end in … and the numbers shrink a little rather than being cut off.
 
 If storage cannot save older observations, a **Recording paused** notice explains the problem. Restore free
@@ -59,8 +78,8 @@ split.
 
 Bottom left, the map shows how many networks each band has, Bluetooth, and your speed, heading and position (on a short
 map, such as an 8" laptop's, this readout steps aside so the road stays clear: the same numbers are on the cards
-above). Top left, a green line says how many Wi-Fi radios are scanning, how long each sweep takes, and that Bluetooth
-is on. If a radio cannot scan, it turns amber and names each adapter with the fix. A Wi-Fi adapter whose sweep has not
+above). Top left, a green line says how many Wi-Fi radios are scanning, how many channels they share (on Windows, how
+long each sweep takes), and that Bluetooth is on. If a radio cannot scan, it turns amber and names each adapter with the fix. A Wi-Fi adapter whose sweep has not
 finished for 25 seconds, or a Bluetooth adapter that stopped discovering, is said there too, so a gap never goes
 unnoticed.
 

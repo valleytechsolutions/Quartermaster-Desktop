@@ -107,9 +107,11 @@ class Recon:
             self._stop.clear()
             self.started = time.monotonic()
             self.state = "running"
-            from . import scan_coordinator
+            from . import bursts, scan_coordinator
             self.fleet = scan_coordinator.create(self.fleet_class, self._deep_scan(self._usable()),
                 self._wifi_sink, 0.0, cfg=self.cfg, logs=self.root / "logs")
+            if bursts.wanted(self.fleet_class, self.cfg):
+                self.fleet.pool = bursts.pool(getattr(self.deep, "client", None), self.cfg)
             self.fleet.start()
             if self.nodes is not None:
                 self.nodes.attach(self, self._wifi_sink, self._node_ble)

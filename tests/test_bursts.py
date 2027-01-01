@@ -261,12 +261,12 @@ def test_a_beacon_that_names_a_6_ghz_twin_sends_a_radio_there(air):
         one.pool.conductor.channels[f].last = air.now
     for f in SIX:
         one.pool.conductor.channels[f].last = air.now - 11
-    _, _, near = one.pool.fresh([network("02:00:00:00:00:09", 2437, near={6135})])
-    assert near == {6135}
+    _, _, near = one.pool.fresh([network("02:00:00:00:00:09", 2437, near={(6135, "02:00:00:00:00:10")})])
+    assert near == {6135: 1}
     one.pool.conductor.hint(near, air.now)
     one.scan()
     assert 6135 in one.pool.start.asked[-1][1]
-    assert one.pool.fresh([network("02:00:00:00:00:09", 2437, near={6135})])[2] == set()
+    assert one.pool.fresh([network("02:00:00:00:00:09", 2437, near={(6135, "")})])[2] == {}
 
 
 def test_bands_left_out_in_settings_are_not_visited(air):
@@ -452,9 +452,32 @@ def test_the_only_6_ghz_adapter_never_only_listens(choice):
     assert adapters[1] in deep.plan_roles(adapters)
 
 
+def test_only_access_points_nobody_has_heard_count_as_named(air):
+    pool = bursts.Pool(Start(air), "US", clock=lambda: air.now)
+    both = {(6135, "02:00:00:00:00:10"), (6055, "02:00:00:00:00:11"), (5975, "")}
+    _, _, near = pool.fresh([network("02:00:00:00:00:10", 6135), network("02:00:00:00:00:09", 2437, near=both)])
+    assert near == {6055: 1, 5975: 1}
+    _, _, near = pool.fresh([network("02:00:00:00:00:09", 2437, near=both)])
+    assert near == {6055: 1}, "one still to be found is looked for again, one without an address only once"
+
+
+def test_the_speed_sets_the_pace(air):
+    speeds = [None, 30.0, 0.0]
+    pool = bursts.Pool(Start(air), "US", clock=lambda: air.now, speed=lambda: speeds.pop(0))
+    usual = pool.conductor.stay
+    for stay, moving in ((usual, False), (3.0, True), (90.0, False)):
+        pool.pace()
+        pool.pace()                        # looked at every two seconds, not with every scan
+        assert (pool.conductor.stay, pool.moving) == (stay, moving)
+        air.now += bursts.PACE_EVERY
+
+
 def test_neighbour_report_names_6_ghz_channels():
     body = struct.pack("<HBB", 13 << 8, 131, 37) + b"\xff" + b"\0" * 12
-    assert nl80211.neighbours(body) == {6135}
+    assert nl80211.neighbours(body) == {(6135, "")}
+    two = struct.pack("<HBB", 1 << 4 | 13 << 8, 131, 37) + b"".join(
+        b"\0" + bytes((2, 0, 0, 0, 0, n)) + b"\1\2\3\4\0\0" for n in (1, 2))
+    assert nl80211.neighbours(two) == {(6135, "02:00:00:00:00:01"), (6135, "02:00:00:00:00:02")}
     assert nl80211.neighbours(body[:3]) == set()
     assert nl80211.neighbours(struct.pack("<HBB", 0, 81, 6)) == set()
 

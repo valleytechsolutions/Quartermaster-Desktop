@@ -112,6 +112,8 @@ class Recon:
                 self._wifi_sink, 0.0, cfg=self.cfg, logs=self.root / "logs")
             if bursts.wanted(self.fleet_class, self.cfg):
                 self.fleet.pool = bursts.pool(getattr(self.deep, "client", None), self.cfg)
+                if self.fleet.pool is not None and self.gps is not None:
+                    self.fleet.pool.speed = lambda: self.gps.snapshot().get("speed")
             self.fleet.start()
             if self.nodes is not None:
                 self.nodes.attach(self, self._wifi_sink, self._node_ble)

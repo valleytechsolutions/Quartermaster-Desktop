@@ -21,7 +21,11 @@ from .radio.channel_conductor import Conductor, band
 
 REREAD = 20.0              # seconds: the channels Linux allows are looked up again this often
 ONLINE_DUTY = 0.6          # the share of the time a radio that carries the network connection scans
-SPARED_DUTY = 0.3          # ... and while another radio is free to do the work
+SPARED_DUTY = 0.3          # ... and while standing still with another radio free to do the work
+MOVING = 3.0               # metres a second: from here on a link that is slow for a moment matters less than the street
+EARSHOT = 90.0             # metres of road along which a usual access point is heard
+PACE_EVERY = 2.0           # seconds between looks at the speed
+LONGEST_WAIT = 15.0        # seconds for a scan to end
 RECONNECT = 20.0           # seconds a radio that lost its connection is left alone to find it again
 GRACE = 0.15               # seconds: results are read from a little before the burst began
 FOREIGN_WAIT = 6.0         # seconds: another program's scan is waited for this long
@@ -137,20 +141,22 @@ def pool(client, cfg):
 class Pool:
     """What the radios of one wardrive share: the conductor, the networks met so far and the country."""
 
-    def __init__(self, start, country="", bands=None, clock=time.monotonic, picked=False):
+    def __init__(self, start, country="", bands=None, clock=time.monotonic, picked=False, speed=None):
         self.start, self.bands, self.clock = start, bands, clock
         self.conductor = Conductor()
         self.country = country.upper() if len(country) == 2 and country.isalpha() else ""
         self.held = picked             # whether this drive runs with that country, and gets it back when Linux drops it
         self.online = set()            # the radios that carry a network connection
+        self.speed = speed             # what says how fast this drive goes, in metres a second
+        self.moving, self._paced = False, -1e9
         self.seen = set()
         self.lock = threading.Lock()
         self.free = threading.Condition()
         self._asked = -1e9
 
     def fresh(self, networks):
-        """({MHz: heard}, {MHz: not met before}, 6 GHz channels that access points not met before name)."""
-        heard, new, near = {}, {}, set()
+        """({MHz: heard}, {MHz: not met before}, {6 GHz MHz: access points that others name there and nobody has heard})."""
+        heard, new, near, named = {}, {}, {}, set()
         with self.lock:
             if len(self.seen) > MAX_SEEN:
                 self.seen.clear()
@@ -160,9 +166,24 @@ class Pool:
                 if net["bssid"] not in self.seen:
                     self.seen.add(net["bssid"])
                     new[freq] = new.get(freq, 0) + 1
-                    near |= net.get("near") or set()
-                net.pop("near", None)
+                    for at in {at for at, bssid in net.get("near") or () if not bssid}:
+                        near[at] = near.get(at, 0) + 1         # the report leaves out which: counted once
+                named |= {(at, bssid) for at, bssid in net.pop("near", None) or () if bssid}
+            for at, bssid in named:
+                if bssid not in self.seen:
+                    near[at] = near.get(at, 0) + 1
         return heard, new, near
+
+    def pace(self):
+        """Tell the conductor how soon access points are out of earshot again. Without a fix the last word stands."""
+        now = self.clock()
+        if self.speed is None or now - self._paced < PACE_EVERY:
+            return
+        self._paced = now
+        speed = self.speed()
+        if isinstance(speed, (int, float)) and 0 <= speed < 150:
+            self.moving = speed >= MOVING
+            self.conductor.pace(EARSHOT / max(speed, 0.5))
 
     def released(self):
         with self.free:
@@ -258,7 +279,8 @@ class BurstScanner:
     def _duty(self):
         if self.interface not in self.pool.online:
             return 1.0
-        return SPARED_DUTY if set(self.pool.conductor.radios) - self.pool.online else ONLINE_DUTY
+        free = set(self.pool.conductor.radios) - self.pool.online
+        return SPARED_DUTY if free and not self.pool.moving else ONLINE_DUTY
 
     def _reconnecting(self, now):
         """Whether the system needs this radio for itself: it has just lost its connection and looks for it. Once that
@@ -295,6 +317,7 @@ class BurstScanner:
         if self._reconnecting(now):
             self.gone.wait(0.25)
             return []
+        self.pool.pace()
         self._channels(now)
         piece = self.pool.conductor.next(self.interface, now)
         if piece is None:
@@ -320,7 +343,7 @@ class BurstScanner:
                 if code != errno.EINVAL:
                     raise wifi.ScanUnavailable("%s %s" % (self.interface, WORDS.get(code, os.strerror(code))))
             else:
-                ended = nl80211.RESULTS if code is None else self._wait(index, 4.0 + 0.5 * len(piece.freqs))
+                ended = nl80211.RESULTS if code is None else self._wait(index, min(LONGEST_WAIT, 4.0 + 0.5 * len(piece.freqs)))
                 if ended is None:
                     blame = False
                     self._trouble += 1

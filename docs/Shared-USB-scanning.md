@@ -1,8 +1,8 @@
 # How the Wi-Fi channels are shared
 
 On Linux every Wi-Fi adapter in a wardrive draws from one pool of channels. When an adapter is free it takes a
-slice, a few channels and under a second of scanning, made of the channels that have waited longest and that no
-other adapter is on. So no two adapters that share the pool visit the same channel at once, and plugging an adapter
+slice: the channels where a second of scanning should find the most new networks right now, and that no other adapter
+is on. So no two adapters that share the pool visit the same channel at once, and plugging an adapter
 in or out changes only how soon every channel comes round again.
 
 Turn on **Direct scans** in Settings (on in **Maximum coverage**, and switched on for installs that used the older
@@ -13,18 +13,26 @@ place. An older helper still works for USB adapters, but leaves a built-in one o
 
 - **Busy channels come round more often.** How often follows from how long a visit takes and how many new networks
   turn up there. It starts from where access points usually are and is learned during the drive.
-- **No channel is forgotten.** Every channel your adapters may use is visited at least about every 45 seconds,
-  however quiet it is.
-- **6 GHz on tri-band adapters.** 6 GHz channels are in the same pool. When a 2.4 or 5 GHz access point names its
-  6 GHz channel, that channel is moved forward.
+- **The adapter's own pace.** The app measures how long each adapter takes to start a scan and how long it stays on a
+  channel. One that starts at once gets a channel or a few at a time. One that needs longer gets more in one go, so
+  less of its time is spent starting.
+- **How fast you drive.** On a fast road an access point is out of range in seconds, so the channels where most of
+  them are come round sooner. On foot there is time for the quiet ones. Without a GPS fix the last speed counts.
+- **No channel is forgotten.** Every channel your adapters may use is visited at least about every 75 seconds,
+  however quiet it is, and most of them far more often.
+- **6 GHz on tri-band adapters.** 6 GHz channels are in the same pool. When a 2.4 or 5 GHz access point names one on
+  6 GHz that nobody has heard yet, its channel is moved forward.
 - **A channel that cannot be used stands alone.** If the driver refuses a slice, it is halved until the one refused
   channel is found. The others carry on, and that one is tried again from time to time.
 - **The country.** With no country set, Linux switches 6 GHz and other channels off. The app hands your country from
-  Settings to Linux when it finds it in that state, also after an adapter is plugged in again. Channels your country
-  does not allow are left out of the count.
+  Settings to Linux when it finds it in that state, also after an adapter is plugged in again. Linux can also
+  drop your country during a drive, once the network that announced it is out of range; the app then puts it back.
+  A country you picked in Settings yourself goes before one the system has. Channels your country does not allow are
+  left out of the count.
 
-The built-in adapter takes part as well and keeps its internet connection: while connected it scans a little less, so
-the connection keeps working.
+The built-in adapter takes part as well and keeps its internet connection: while connected it scans less, so
+the connection keeps working, and least while you stand still and another adapter is free. An adapter that loses its
+connection gets 20 seconds to find it again.
 
 **Deep scan** listens with one adapter in three when there are three or more. With one or two, all of them scan,
 which finds more networks. **Every adapter scans** in Settings turns listening off altogether.
@@ -38,20 +46,32 @@ how soon each band's channels come round.
 ## Measured
 
 These numbers come from simulated radios, not from a drive. A real Linux kernel with simulated tri-band adapters was
-driven past 603 access points for 40 seconds, each in range for about 12 seconds. The share of them that was heard:
+driven past 603 access points for 40 seconds with 0.2.78, each in range for about 12 seconds. The share of them that
+was heard:
 
 | | 2.4 GHz | 5 GHz | 6 GHz | All |
 | --- | --- | --- | --- | --- |
 | 1 adapter, 0.2.77 | 38% | 27% | 14% | 30% |
 | 1 adapter, hopping five channels a second | 49% | 34% | 24% | 38% |
-| 1 adapter, now | 94% | 80% | 54% | 82% |
+| 1 adapter, 0.2.78 | 94% | 80% | 54% | 82% |
 | 2 adapters, 0.2.77 | 41% | 34% | 15% | 34% |
 | 2 adapters, hopping five channels a second | 75% | 66% | 47% | 67% |
-| 2 adapters, now | 96% | 87% | 64% | 87% |
+| 2 adapters, 0.2.78 | 96% | 87% | 64% | 87% |
 
 Hopping in monitor mode through every channel, 0.2 seconds each, is how passive wardriving tools usually work. Real
 adapters, antennas, traffic and speed will give other numbers. `python tools/drive-sim.py` compares more mixes of
 adapters with a simpler model.
+
+That model uses the times of a real tri-band USB adapter with the MT7921AU chip: 0.12 seconds to start a scan, then 0.06
+seconds a channel. At 30 mph, the share of the access points passed that was heard:
+
+| | 2.4 GHz | 5 GHz | 6 GHz | All |
+| --- | --- | --- | --- | --- |
+| Desktop, 1 tri-band adapter | 99% | 88% | 63% | 88% |
+| CardputerZero, 1 tri-band adapter | 98% | 91% | 34% | 85% |
+| CardputerZero, built-in 2.4 GHz and 1 tri-band | 100% | 91% | 34% | 86% |
+| Desktop, built-in 2.4/5 GHz and 1 tri-band | 100% | 97% | 79% | 95% |
+| Hopping five channels a second, 1 adapter | 45% | 31% | 21% | 35% |
 
 ## Limits
 

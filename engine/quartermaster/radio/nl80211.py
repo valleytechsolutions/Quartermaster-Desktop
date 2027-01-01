@@ -257,16 +257,20 @@ def _security(body, oui):
 
 
 def neighbours(body):
-    """6 GHz frequencies an access point names in its Reduced Neighbor Report."""
+    """The 6 GHz access points a Reduced Neighbor Report names: (MHz, BSSID), the BSSID "" where it is left out."""
     found, at = set(), 0
     while at + 4 <= len(body):
         header, operating, channel = struct.unpack_from("<HBB", body, at)
-        size = ((header >> 4 & 15) + 1) * (header >> 8)
-        if 131 <= operating <= 137:
-            freq = 5935 if operating == 136 and channel == 2 else 5950 + 5 * channel
-            if 5935 <= freq <= 7115:
-                found.add(freq)
-        at += 4 + size
+        count, size = (header >> 4 & 15) + 1, header >> 8
+        at += 4
+        freq = 5935 if operating == 136 and channel == 2 else 5950 + 5 * channel
+        if 131 <= operating <= 137 and 5935 <= freq <= 7115:
+            for start in range(at, min(at + count * size, len(body)), size or 1):
+                own = body[start + 1:start + 7] if size >= 7 else b""
+                found.add((freq, own.hex(":").upper() if any(own) and not own[0] & 1 else ""))
+            if not size:
+                found.add((freq, ""))
+        at += count * size
     return found
 
 
@@ -303,7 +307,7 @@ def _u(data, a, b):
 
 
 def heard(link, ifindex, since, now=None):
-    """Every network the radio heard since the boot time `since` (seconds), and the 6 GHz channels they name.
+    """Every network the radio heard since the boot time `since` (seconds), and the 6 GHz access points they name.
 
     The kernel keeps what it heard for half a minute and sends all of it. Old entries are skipped by their time
     before anything else is read, so a crowded street costs little."""

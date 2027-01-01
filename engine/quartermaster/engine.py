@@ -365,6 +365,7 @@ class Wardrive:
             active=lambda path: path in self.log_paths or path == self.active_log())
         if self.pool is not None and hasattr(self.fleet, "pool"):
             self.fleet.pool = self.pool
+            self.pool.speed = lambda: self.gps.snapshot().get("speed")
         elif self.cfg.get("adaptive_wardriving") and os.name != "nt" and not hasattr(self.fleet, "coordinator"):
             from .adaptive import History
             self.fleet.adaptive = History(self.logs)

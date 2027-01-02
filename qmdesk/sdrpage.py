@@ -7,9 +7,7 @@ The tabs are the pages that used to be side bar items of their own (AircraftPage
 new ones; each keeps its own buttons in the header, shown only while its tab is open.
 """
 
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter
-from PySide6.QtWidgets import QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout
+from PySide6.QtWidgets import QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QStackedWidget, QVBoxLayout
 
 from . import sdrtools, theme
 from .listenpage import ListenPage
@@ -19,7 +17,7 @@ from .sensorspage import SensorsPage
 from .skypage import AircraftPage
 from .spectrumpage import SpectrumPage
 from .stickpage import StickPage
-from .widgets import SHORT, ElideLabel, Page
+from .widgets import SHORT, ElideLabel, Page, TabButton
 
 NAME = "RTL-SDR"            # the side bar item
 ALIASES = ("ADS-B",)        # what the side bar item was called before: --page and old code still find it
@@ -32,39 +30,6 @@ def tab_name(name):
     """The tab a name means, or None: "Listen" is Radio."""
     name = BEFORE.get(name, name)
     return name if any(name == tab for tab, _cls in TABS) else None
-
-
-class TabButton(QPushButton):
-    """A tab: as wide as its share of the row, so a finger finds it, with a green dot while its tool runs."""
-
-    def __init__(self, text):
-        super().__init__(text)
-        self.setObjectName("tab")
-        self.setCheckable(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFont(theme.ui_font(10, QFont.Weight.DemiBold))
-        self.setMinimumHeight(38)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.running = False
-
-    def set_running(self, on):
-        if on != self.running:
-            self.running = on
-            self.setToolTip("Running now" if on else "")
-            self.update()
-
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        if not self.running:
-            return
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(theme.GREEN))
-        text = self.fontMetrics().horizontalAdvance(self.text())
-        x = min(self.width() - 5.0, (self.width() + text) / 2.0 + 7.0)
-        p.drawEllipse(QPointF(x, self.height() / 2.0 - 7.0), 3.0, 3.0)
-        p.end()
 
 
 class SdrPage(Page):

@@ -10,6 +10,7 @@ The Wi-Fi and Bluetooth reading is analysis.analyze(), the same as the Analyze p
 No Qt in here, so a book can be built in a worker thread and tested on its own.
 """
 
+import calendar
 from collections import Counter
 import csv
 import gzip
@@ -84,6 +85,41 @@ def summary_files(path):
     if kind == MESH_LOG:
         return [mesh.summary_path(Path(path))]
     return []
+
+
+def held(path):
+    """What an aircraft or mesh file holds, from the small table beside it: {"count", "placed", "packets", "seconds"}.
+    None when there is no table to read, as with a packet log."""
+    kind = file_kind(path)
+    if kind not in (AIRCRAFT_LOG, MESH_LOG):
+        return None
+    place = "ClosestLatitude" if kind == AIRCRAFT_LOG else "OwnLatitude"
+    out, first, last = {"count": 0, "placed": 0, "packets": 0, "seconds": 0}, "", ""
+    try:
+        with open(summary_files(path)[0], encoding="utf-8", errors="replace", newline="") as f:
+            for row in csv.DictReader(f):
+                out["count"] += 1
+                out["placed"] += bool(row.get(place))
+                if (row.get("Heard") or "").isdigit():
+                    out["packets"] += int(row["Heard"])
+                if row.get("FirstSeen"):
+                    first = min(first or row["FirstSeen"], row["FirstSeen"])
+                last = max(last, row.get("LastSeen") or "")
+    except (OSError, csv.Error):
+        return None
+    if first and last:
+        start, end = _utc(first), _utc(last)
+        if start is not None and end is not None:
+            out["seconds"] = max(0, int(end - start))
+    return out
+
+
+def started(name):
+    """When the log of this name was begun, from its UTC stamp, or None."""
+    try:
+        return calendar.timegm(time.strptime(str(name)[14:29], "%Y%m%d-%H%M%S"))
+    except ValueError:
+        return None
 
 
 # Columns: (key, title, type, priority). Lower priority numbers stay on screen longest when space runs out.

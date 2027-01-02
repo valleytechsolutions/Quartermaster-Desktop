@@ -22,7 +22,7 @@ CHOICES = (("auto", "Automatic"), ("on", "On"), ("off", "Off"))
 TUNING = (
     ("qmdesk.tilemap", "FRAME_MS", 33, 50),             # map follows a moving position: 30 -> 20 frames a second
     ("qmdesk.reconpage", "SWEEP_FRAME_MS", 33, 50),     # the radar sweep: 30 -> 20 frames a second
-    ("qmdesk.bandlanes", "FRAME_MS", 100, 200),         # the Wardrive page's channel bars: 10 -> 5 frames a second
+    ("qmdesk.bandlanes", "FRAME_MS", 50, 125),          # the Wardrive page's channel analyzer: 20 -> 8 frames a second
     ("qmdesk.reconpage", "BAR_FRAME_MS", 40, 66),       # Recon's signal bars: 25 -> 15 steps a second
     ("qmdesk.touch", "FRAME_RATE", "Fps60", "Fps30"),   # a flicked list's glide
     ("qmdesk.boot", "FRAME_MS", 16, 33),                # the boot animation: 60 -> 30 frames a second

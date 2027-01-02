@@ -232,6 +232,16 @@ def device_color(kind, band=""):
     return BT_COLOR if kind == "BT" else BLE_COLOR
 
 
+def lit_cards(t):
+    """The counters of a running drive, lit="total" and so on: an edge and a little light from above in their colour."""
+    out = []
+    for name, token in (("total", "TOTAL"), ("ble", "VIOLET"), ("green", "GREEN"), ("amber", "AMBER")):
+        ink = rgb(t[token])
+        out.append('#card[lit="%s"] { border: 1px solid rgba(%s,120); background: qlineargradient(x1:0, y1:0, x2:0, '
+                   'y2:1, stop:0 rgba(%s,38), stop:0.9 %s); }\n' % (name, ink, ink, t["PANEL"]))
+    return "".join(out)
+
+
 def qcolor(hex_color, alpha=255):
     c = QColor(hex_color)
     c.setAlpha(alpha)
@@ -321,7 +331,7 @@ QPushButton#update[available="true"]:hover { background: %(ACCENT_HOVER)s; }
            color: %(RED)s; }
 
 #card { background: %(PANEL)s; border: 1px solid %(LINE)s; border-radius: 12px; }
-#card[overlay="true"] { background: rgba(%(PANEL_RGB)s,228); }
+%(LIT)s#card[overlay="true"] { background: rgba(%(PANEL_RGB)s,228); }
 #statValue { font-weight: 700; }
 #statLabel { color: %(MUTED)s; font-weight: 600; letter-spacing: 1px; }
 #statSub { color: %(FAINT)s; }
@@ -428,7 +438,8 @@ QMenu::separator { height: 1px; background: %(LINE)s; margin: 4px 6px; }
 
 def style(t):
     """The Qt style sheet for a theme's values."""
-    return STYLE_TEMPLATE % {k: v for k, v in t.items() if isinstance(v, str)}
+    words = {k: v for k, v in t.items() if isinstance(v, str)}
+    return STYLE_TEMPLATE % dict(words, LIT=lit_cards(t))
 
 
 def qt_palette(t=None):

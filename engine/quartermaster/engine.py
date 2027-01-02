@@ -1309,7 +1309,7 @@ class Wardrive:
         """What each Wi-Fi channel is doing now, for a live picture of the bands: {"pooled": whether the visits
         themselves are known, "bands": {band: {"every": seconds}}, "rows": [{"freq", "band", "age" (seconds since it was
         visited, or since something was heard on it), "near" (networks heard on it in the last half minute),
-        "radio" (who is on it now)}]}."""
+        "radio" (who is on it now)}], "turns": {radio: [(MHz, seconds from now until it gets there)]}}."""
         now, near, last = time.monotonic(), {}, {}
         with self._near_lock:
             for (bssid, freq), at in list(self._near.items()):
@@ -1324,7 +1324,9 @@ class Wardrive:
                  "radio": r["radio"]} for r in status["channels"]]
         rows += [{"freq": f, "band": band_of(f), "age": now - last[f], "near": count, "radio": None}
                  for f, count in near.items()]
-        return {"pooled": query is not None, "bands": status["bands"], "rows": sorted(rows, key=lambda r: r["freq"])}
+        turns = {name: radio["turn"] for name, radio in (status.get("radios") or {}).items() if radio.get("turn")}
+        return {"pooled": query is not None, "bands": status["bands"], "rows": sorted(rows, key=lambda r: r["freq"]),
+                "turns": turns}
 
     def _note_near(self, networks):
         now = time.monotonic()

@@ -11,7 +11,7 @@ anything away from it:
 - **Wi-Fi**: a camera's own setup network and Flock's own address block, in every scan of every adapter.
 - **Bluetooth**: Flock's batteries, by name, by serial and by the Flock service, on every Bluetooth adapter.
 - **Deep scan**: the probe requests Flock cameras send, heard on channels 1, 6 and 11 by a spare USB adapter in
-  monitor mode. It needs an adapter you can spare; the ones that keep a band (6 GHz) for the wardrive are never taken.
+  monitor mode. Auto takes an adapter you can spare; with **Monitor adapter** in Settings you pick one yourself.
 - **A Dragon Detector on USB**, when one is plugged in: it hears the same probes on a radio of its own, during a
   wardrive, so no spare adapter is needed.
 
@@ -177,7 +177,8 @@ one is raised once, then stays quiet for at least half an hour. They are on from
 on without changing the kinds you chose.
 
 The [Hardware](Hardware-and-nodes.md) page shows which adapter can listen. [Settings](Settings.md#scan-profile) turns
-Deep scan on, and **Maximum coverage** has one adapter in three listen for it once there are three.
+Deep scan on, and **Maximum coverage** has one adapter in three listen for it once there are three, or one of two USB
+adapters with 6 GHz.
 
 It only listens. It never connects to the devices and networks it hears and sends them no commands: it scans the
 way a phone does when it lists what is nearby.

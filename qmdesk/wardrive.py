@@ -1053,7 +1053,7 @@ class WardrivePage(Page):
             self._sweeps.clear()
             return
         known = {a["interface"]: a for a in self.ctl.hw.adapters}
-        lines, trouble, scanning, sweeps = [], False, 0, []
+        lines, trouble, scanning, listening, sweeps = [], False, 0, 0, []
         now = time.monotonic()
         sharing = st.get("channel_sharing") or {}
         sharing_state = sharing.get("state")
@@ -1068,6 +1068,10 @@ class WardrivePage(Page):
             if radio.get("error"):
                 trouble = True
                 state = scan_fix(radio["error"])
+            elif radio.get("method") == "monitor":
+                listening += 1
+                name = label = radio.get("original") or name
+                state = "monitor mode · listening on %d channels" % radio.get("channels", 0)
             elif radio.get("active_policy") in ("shared-idle", "shared-waiting"):
                 state = "idle · channels covered by another adapter" if radio["active_policy"] == "shared-idle" else "waiting for channel handoff"
                 self._sweeps.pop(name, None)
@@ -1167,7 +1171,9 @@ class WardrivePage(Page):
             if bt_on:
                 text += ("  ·  Bluetooth ×%d" % bt_on) if bt_on > 1 else "  ·  Bluetooth"
             if not scanning:
-                text = "●  Radios starting"
+                text = "●  Monitor mode" if listening else "●  Radios starting"
+            elif listening:
+                text += "  ·  %d listening" % listening
             if sharing_state == "active":
                 text += "  ·  USB channels shared"
             elif pooled and sharing.get("channels"):

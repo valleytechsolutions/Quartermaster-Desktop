@@ -34,8 +34,21 @@ The built-in adapter takes part as well and keeps its internet connection: while
 the connection keeps working, and least while you stand still and another adapter is free. An adapter that loses its
 connection gets 20 seconds to find it again.
 
-**Deep scan** listens with one adapter in three when there are three or more. With one or two, all of them scan,
-which finds more networks. **Every adapter scans** in Settings turns listening off altogether.
+## Monitor mode
+
+**Deep scan** puts an adapter in monitor mode: it stops scanning and listens to everything on its channels, which is
+how deauth floods and the probes of Flock cameras are heard. It goes through every channel the adapter may use, 2.4,
+5 and 6 GHz, with extra time on 1, 6 and 11.
+
+**Monitor adapter** in Settings decides which one:
+
+- **Auto** takes one adapter in three. With two USB adapters that both have 6 GHz, one of them listens and the other
+  scans. When two or more have 6 GHz, Auto takes one of those. Otherwise all adapters scan, which finds more networks.
+- **An adapter you pick** always goes in monitor mode during a drive, even when it is your only one with 6 GHz or
+  your only adapter. It still finds networks, but a listening adapter hears fewer than one that scans. It must be a
+  USB adapter that supports monitor mode and is not connected to a network.
+
+**Every adapter scans** in Settings turns listening off altogether.
 
 ## What you see
 

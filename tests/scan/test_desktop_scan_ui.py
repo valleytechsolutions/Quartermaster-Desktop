@@ -74,3 +74,29 @@ def test_old_shared_coverage_moves_to_shared_channels():
     old = {"deep_scan": False, "direct_scan": False}
     assert upgrade(old, 7) == ({} if WINDOWS else {"direct_scan": True})
     assert upgrade(dict(old, direct_scan=True), 7) == {} and upgrade(old, 8) == {}
+
+
+def test_the_monitor_adapter_list_names_every_usb_adapter_and_keeps_the_saved_one(monkeypatch):
+    from qmdesk import settingspage
+    rows = [{"interface": "wlan0", "external": False, "label": "Built-in", "bands": ["2.4"]},
+            {"interface": "wlan1", "external": True, "label": "MT7921AU", "bands": ["2.4", "5", "6"]},
+            {"interface": "qmmon0", "external": True, "label": "MT7921AU", "bands": ["2.4"], "type": "803"}]
+    monkeypatch.setattr(settingspage.hardware, "wifi_adapters", lambda: rows)
+    auto = [("auto", "Auto")]
+    found = settingspage.choices_for("deep_scan_adapter", auto, source="wlan3")
+    assert [v for v, _ in found] == ["auto", "wlan1", "wlan3"]
+    assert found[1][1] == "wlan1 (MT7921AU, 2.4/5/6 GHz)" and "unplugged" in found[2][1]
+    assert [v for v, _ in settingspage.choices_for("deep_scan_adapter", auto)] == ["auto", "wlan1"]
+    assert settingspage.choices_for("deep_scan_adapter", auto, adapters=[]) == auto
+
+
+def test_an_adapter_in_monitor_mode_is_said_to_listen(app):
+    line = QLabel()
+    ctl = SimpleNamespace(hw=SimpleNamespace(adapters=[]), drive=SimpleNamespace(ble=None))
+    page = SimpleNamespace(ctl=ctl, radio_line=line, _sweeps={}, _clock=time.monotonic, _nofix_words=lambda _: "",
+                           _radio_look=None)
+    WardrivePage._radio_line(page, {"adapters": [{"interface": "qmmon0", "original": "wlan1", "method": "monitor",
+                                                  "sweeps": 0, "bands": [], "error": "", "channels": 27}]}, True)
+    assert "wlan1  ·  monitor mode · listening on 27 channels" in line.toolTip()
+    assert line.text().startswith("●  Monitor mode")
+    assert "starting" not in line.toolTip() and "No Wi-Fi adapter is scanning" not in line.toolTip()

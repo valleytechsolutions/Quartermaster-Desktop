@@ -427,29 +427,131 @@ def test_fleet_gives_every_radio_its_own_channels(air, monkeypatch):
     assert not pool.conductor.radios, "a stopped radio leaves the pool"
 
 
-def test_with_bursts_one_radio_in_three_listens():
-    def usb(name):
-        return {"interface": name, "external": True, "monitor": True, "driver": "mt7921u", "bands": ["2.4", "5", "6"]}
-    cfg = {"deep_scan": True, "direct_scan": True}
-    for count, listeners in ((1, 0), (2, 0), (3, 1), (6, 2)):
-        deep = deepscan.DeepScan(cfg)
-        adapters = [usb("wlan%d" % n) for n in range(count)]
-        deep.client = SimpleNamespace(request=lambda cmd, **_: {"adapters": []})
-        deep.sharing = True
-        managed = deep.plan_roles(adapters)
-        assert len(deep.roles["monitors"]) == listeners and len(managed) == count - listeners
+def usb(name, bands=("2.4", "5", "6"), **more):
+    return dict({"interface": name, "external": True, "monitor": True, "driver": "mt7921u",
+                 "bands": list(bands)}, **more)
 
 
-@pytest.mark.parametrize("choice", ("auto", "wlan1"))
-def test_the_only_6_ghz_adapter_never_only_listens(choice):
-    def usb(name, bands):
-        return {"interface": name, "external": True, "monitor": True, "driver": "mt7921u", "bands": bands}
-    deep = deepscan.DeepScan({"deep_scan": True, "direct_scan": True, "deep_scan_adapter": choice})
-    deep.client = SimpleNamespace(request=lambda cmd, **_: {"adapters": []})
-    deep.sharing = True
-    adapters = [{"interface": "wlan0", "bands": ["2.4", "5"]}, usb("wlan1", ["2.4", "5", "6"]),
-                usb("wlan2", ["2.4", "5"])]
-    assert adapters[1] in deep.plan_roles(adapters)
+INSIDE = {"interface": "wlan0", "bands": ["2.4", "5"]}
+
+
+class Helper:
+    """The radio helper's side of monitor mode: who listens, and the channels each was given."""
+    closed = None
+
+    def __init__(self, freqs=(*G2, *G5, *SIX), **states):
+        self.freqs, self.states, self.plans, self.monitors = list(freqs), states, {}, {}
+
+    def request(self, command, iface=None, vif=None, plan=None, **_):
+        if command == "adapters":
+            return {"adapters": [dict({"interface": name, "freqs": self.freqs}, **state)
+                                 for name, state in self.states.items()]}
+        if command == "monitor_start":
+            vif = "qmmon%d" % len(self.monitors)
+            self.monitors[vif] = iface
+            return {"vif": vif}
+        if command == "monitor_stop":
+            self.monitors.pop(vif, None)
+        if command == "hop_plan":
+            self.plans.setdefault(vif, []).append([step[0] for step in plan])
+        return {}
+
+    def close(self):
+        pass
+
+
+def deep(choice="auto", helper=None, **more):
+    pipes = SimpleNamespace(send_bytes=lambda _: None), SimpleNamespace(poll=lambda s: time.sleep(.01)), None
+    made = deepscan.DeepScan(dict({"deep_scan": True, "direct_scan": True, "deep_scan_adapter": choice,
+                                   "country": "US"}, **more), process=lambda *_: pipes)
+    made.client, made.sharing, made.timers = helper or Helper(), True, False
+    return made
+
+
+@pytest.mark.parametrize("adapters, listens", [
+    ([usb("wlan1")], []),
+    ([INSIDE, usb("wlan1")], []),
+    ([usb("wlan1"), usb("wlan2", ("2.4", "5"))], []),
+    ([usb("wlan1"), usb("wlan2")], ["wlan1"]),
+    ([INSIDE, usb("wlan1"), usb("wlan2", ("2.4", "5"))], ["wlan2"]),
+    ([usb("wlan1", ("2.4", "5")), usb("wlan2"), usb("wlan3")], ["6"]),
+    ([usb("wlan%d" % n) for n in range(6)], ["6", "6"])])
+def test_auto_takes_a_spare_adapter_and_one_with_6_ghz_when_there_are_two(adapters, listens):
+    made = deep()
+    managed = made.plan_roles(adapters)
+    monitors = made.roles["monitors"]
+    assert len(monitors) == len(listens) and len(managed) == len(adapters) - len(listens)
+    if listens and listens[0] == "6":
+        assert all("6" in a["bands"] for a in monitors)
+    elif len(adapters) == 3:
+        assert [a["interface"] for a in monitors] == listens
+    assert not any("6" in a["bands"] for a in adapters) or any("6" in a["bands"] for a in managed)
+    assert deepscan.preview({"direct_scan": True}, adapters)["monitors"] == monitors
+
+
+@pytest.mark.parametrize("adapters", [[INSIDE, usb("wlan1")], [usb("wlan1")], [usb("wlan1"), usb("wlan2")],
+                                      [INSIDE, usb("wlan1"), usb("wlan2", ("2.4", "5"))]])
+def test_the_adapter_picked_in_settings_always_listens(adapters):
+    made = deep("wlan1")
+    assert [a["interface"] for a in made.plan_roles(adapters)] == \
+        [a["interface"] for a in adapters if a["interface"] != "wlan1"]
+    assert [a["interface"] for a in made.roles["monitors"]] == ["wlan1"] and "wlan1" not in made.roles["reasons"]
+
+
+@pytest.mark.parametrize("adapter, state, why", [
+    (usb("wlan1", monitor=False), {}, "No monitor mode"), (usb("wlan1", external=False), {}, "Built-in"),
+    (usb("wlan1"), {"connected": True}, "Connected"), (usb("wlan9"), {}, "Not plugged in")])
+def test_a_picked_adapter_that_cannot_listen_says_why_and_scans(adapter, state, why):
+    made = deep("wlan1", Helper(wlan1=state))
+    assert made.plan_roles([adapter]) == [adapter]
+    assert why in made.roles["unavailable"] and made.roles["monitor"] is None
+
+
+def test_a_picked_adapter_listens_again_when_it_comes_back():
+    helper = Helper(wlan1={})
+    made, mine, now = deep("wlan1", helper), usb("wlan1"), [0.0]
+    made.clock = lambda: now[0]
+    made.plan_roles([INSIDE, mine])
+    assert made.start(lambda *_: None)
+    try:
+        listening = {"interface": "qmmon0", "type": "803"}
+        assert made.follow([INSIDE], [INSIDE, listening]) == [INSIDE] and helper.monitors == {"qmmon0": "wlan1"}
+        made.follow([INSIDE], [INSIDE])                         # pulled out
+        assert not made.listeners
+        for _ in range(3):
+            now[0] += deepscan.STAGGER
+            seen = [INSIDE, *(dict(listening, interface=vif) for vif in helper.monitors)] if helper.monitors else \
+                [INSIDE, mine]
+            scanning = made.follow([a for a in seen if a.get("type") != "803"], seen)
+        assert list(helper.monitors.values()) == ["wlan1"] and scanning == [INSIDE]
+        made.cap = 0                                           # the CPU cannot keep up: it scans like the others
+        made.release("Busy CPU")
+        assert [a["interface"] for a in made.follow([INSIDE, mine], [INSIDE, mine])] == ["wlan0", "wlan1"]
+    finally:
+        made.stop()
+
+
+def test_a_monitor_goes_through_every_channel():
+    every = [2407 + 5 * c for c in range(1, 12)] + [5000 + 5 * c for c in deepscan.planner.GHZ5 if c <= 165] + \
+        [5950 + 5 * c for c in range(1, 234, 4)]
+    plan = deepscan.HopPlan("US", "balanced", every)
+    plan.rates5 = {36: 50.0, 40: 50.0, 44: 50.0, 48: 50.0, 149: 50.0, 153: 50.0, 157: 50.0}       # busy ones do not
+    visits, seconds = set(), 0.0                                                                  # crowd out the rest
+    while not set(every) <= visits and seconds < 200:
+        steps = plan.build()
+        assert {2412, 2437, 2462} <= {f for f, _ in steps} and plan.cycle_seconds(steps) < 7
+        visits |= {f for f, _ in steps}
+        seconds += plan.cycle_seconds(steps)
+    assert set(every) == visits and seconds < 90
+    bands = ("2.4", "5", "6")
+    both = deepscan.SplitPlan("US", "balanced", [("a", bands, every), ("b", bands, every)], True)
+    visits = set()
+    for _ in range(8):
+        built = both.build_all()
+        a, b = ({f for f, _ in steps} for steps in built.values())
+        assert not a & b
+        visits |= a | b
+    assert visits == set(every)
 
 
 def test_only_access_points_nobody_has_heard_count_as_named(air):

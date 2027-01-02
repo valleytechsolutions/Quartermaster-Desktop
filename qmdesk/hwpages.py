@@ -152,8 +152,8 @@ class HardwarePage(Page):
         fit_columns(self.wifi, (0, 6, 2, 1, 5, 3, 4))
         wl.addWidget(self.wifi)
         help_text = ("Windows location access may be required to scan Wi-Fi. Deep scan is available on Linux."
-                     if WINDOWS else "Deep scan needs an adapter that can listen (monitor mode) and is not your only "
-                     "one: it hears deauth floods, evil twins and Flock probes.")
+                     if WINDOWS else "Deep scan needs a USB adapter that can listen (monitor mode). Pick it in "
+                     "Settings, or let Auto take a spare one: it hears deauth floods, evil twins and Flock probes.")
         wl.addWidget(label(help_text, "help", 9, wrap=True))
         lay.addWidget(wifi)
 

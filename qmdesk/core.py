@@ -1190,8 +1190,7 @@ class Controller:
                                              "an ordinary scan cannot hear. Newer cameras send little else"))
         else:
             try:
-                roles = deepscan.assign([a for a in adapters if isinstance(a, dict) and a.get("interface")],
-                                        choice=cfg.get("deep_scan_adapter", "auto"))
+                roles = deepscan.preview(cfg, [a for a in adapters if isinstance(a, dict) and a.get("interface")])
             except Exception:
                 roles = {"monitor": None, "unavailable": "Could not check the adapters"}
             spare = roles.get("monitor")

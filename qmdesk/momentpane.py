@@ -252,7 +252,8 @@ class MomentPane(QWidget):
         self._hint = HINT
         self.hint = EmptyHint(self.devices, lambda: self._hint)
         right.addWidget(self.devices, 1)
-        foot = QHBoxLayout()
+        foot, self.count_line = QHBoxLayout(), QHBoxLayout()
+        self.foot = foot
         self.b_nearest = button("", "primary", self.use_nearest)
         self.b_nearest.hide()
         self.b_previous = button("Previous", None, lambda: self._turn(-1))
@@ -268,6 +269,7 @@ class MomentPane(QWidget):
         foot.addWidget(self.b_nearest)
         foot.addWidget(self.b_log)
         foot.addWidget(self.b_full)
+        right.addLayout(self.count_line)
         right.addLayout(foot)
         self.body.addWidget(self.right, 6)
         layout.addLayout(self.body, 1)
@@ -333,6 +335,13 @@ class MomentPane(QWidget):
         self.body.setDirection(QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight)
         self.body.setStretch(0, 4 if narrow else 5)
         self.body.setStretch(1, 6)
+        # The count names a log here, which is one long word: a narrow list gives it a line of its own.
+        above = width < 430
+        if (self.count_line.indexOf(self.count) >= 0) != above:
+            old, new = (self.foot, self.count_line) if above else (self.count_line, self.foot)
+            old.removeWidget(self.count)
+            new.insertWidget(0 if above else new.indexOf(self.b_nearest), self.count, 1)
+            self.foot.setAlignment(Qt.AlignmentFlag.AlignRight if above else Qt.AlignmentFlag(0))
         self._tall = tall
         self._show_stays(self.stay_model.rows)
         self._fit_columns()

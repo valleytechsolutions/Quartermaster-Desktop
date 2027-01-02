@@ -1272,7 +1272,7 @@ class DeviceHistory:
           SELECT g.visit,MIN(g.epoch) AS first,MAX(COALESCE(g.end_epoch,g.epoch)) AS last,
             COUNT(DISTINCT CASE WHEN g.record_type='observation' THEN g.id END) AS observations,
             COUNT(DISTINCT CASE WHEN g.record_type='summary' THEN g.id END) AS summaries,
-            MAX(g.rssi) AS rssi,COUNT(DISTINCT r.source_id) AS sources,MAX(CASE WHEN g.lat IS NOT NULL THEN g.id END) AS point_id
+            MAX(g.rssi) AS rssi,COUNT(DISTINCT r.source_id) AS sources,MIN(r.source_id) AS source_id,MAX(CASE WHEN g.lat IS NOT NULL THEN g.id END) AS point_id
           FROM grouped g JOIN refs r ON r.observation_id=g.id GROUP BY g.visit
         )
         """ % (where, VISIT_GAP)
@@ -1323,8 +1323,9 @@ class DeviceHistory:
             cte = self._visit_cte(where)
             result["visits_total"] = con.execute(cte + "SELECT COUNT(*) FROM summaries", values).fetchone()[0]
             result["visits"] = [dict(row) for row in con.execute(cte +
-                "SELECT s.first,s.last,s.observations,s.summaries,s.sources,s.rssi,o.lat,o.lon FROM summaries s "
-                "LEFT JOIN observations o ON o.id=s.point_id ORDER BY s.first DESC LIMIT ?", (*values, VISIT_LIMIT))]
+                "SELECT s.first,s.last,s.observations,s.summaries,s.sources,s.rssi,o.lat,o.lon,p.path AS source FROM summaries s "
+                "LEFT JOIN observations o ON o.id=s.point_id LEFT JOIN sources p ON p.id=s.source_id "
+                "ORDER BY s.first DESC LIMIT ?", (*values, VISIT_LIMIT))]
             return result
 
     def glances(self, keys, cancel=None):

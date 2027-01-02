@@ -398,6 +398,55 @@ def test_every_page_fits_every_shape(app, tmp_path):
         app.setStyleSheet("")
 
 
+def test_time_and_place_fits_every_shape(app, tmp_path):
+    """The second tab of Device History, with devices found and a place picked."""
+    from qmdesk import theme
+    app.setStyleSheet(theme.STYLE)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "quartermaster_20261201-120000.wigle.csv").write_text(
+        "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,Type\n" + "".join(
+            "40:11:22:33:44:%02X,A rather long recorded name %d,[X],2026-12-01 12:00:%02d,0,2402,-60,40.0,-83.0,BLE\n"
+            % (n, n, n) for n in range(30)))
+    w = window_with(tmp_path, app)
+
+    def settle(check, seconds=8):
+        end = time.time() + seconds
+        while time.time() < end and not check():
+            app.processEvents()
+            time.sleep(0.01)
+        assert check()
+
+    try:
+        w.open_page("Device History")
+        page = w.pages["Device History"]
+        settle(lambda: page._started and not page._syncing)
+        page.show_moment(None, 40.0, -83.0)
+        pane = page.moment
+        settle(lambda: pane._answer and pane.stay_model.rows)
+        pane.devices.selectRow(0)
+        for size in SIZES:
+            w.resize(*size)
+            for _ in range(5):
+                app.processEvents()
+                time.sleep(0.01)
+            for empty in (False, True):
+                if empty:
+                    pane.clear()
+                else:
+                    page.show_moment(None, 40.0, -83.0)
+                    settle(lambda: pane._answer and pane.stay_model.rows)
+                    pane.devices.selectRow(0)
+                for _ in range(3):
+                    app.processEvents()
+                assert page.minimumSizeHint().width() <= page.width(), (size, empty)
+                assert not overflow(page), (size, empty, overflow(page)[:5])
+                assert pane.devices.height() >= 90, (size, empty)
+    finally:
+        w.close()
+        app.setStyleSheet("")
+
+
 def test_portrait_stacks_side_by_side_parts(app, tmp_path):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QBoxLayout

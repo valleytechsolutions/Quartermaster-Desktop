@@ -1,6 +1,7 @@
 """Time and place: every device recorded at a moment and a spot, the log each came from, and the way back to it."""
 from datetime import datetime, timezone
 import os
+import sqlite3
 import time
 from types import SimpleNamespace
 
@@ -205,6 +206,38 @@ def test_choosing_a_time_counts_and_an_empty_one_offers_the_closest(app, page):
     assert {r["address"] for r in pane.model.rows} == {PODS, PHONE}
     pane.b_reset.click()
     assert pane.span() == (None, None) and pane.place is None and not pane.model.rows
+
+
+def test_a_long_visit_is_shown_whole_also_past_midnight(app, page):
+    pane = page.moment
+    pane.choose_place(*HOME)
+    assert until(app, lambda: pane._answer and pane.stay_model.rows)
+    first, last = at("2026-12-01T12:00"), at("2026-12-05T18:01")
+    windows = pane.window_box.count()
+    pane.stay_model.replace([{"first": first, "last": last, "devices": 3, "records": 5, "log": ""}])
+    pane.choose_occasion(0)
+    assert pane.span() == (first, last) and pane.window_box.currentText() == "That whole visit"
+    assert until(app, lambda: pane._answer)
+    assert {r["address"] for r in pane.model.rows} == {PODS, PHONE, NET}
+    assert " to " in pane.detail.text()
+    # Another time is another question, and then there is no such visit to offer.
+    pane.at.setDateTime(QDateTime.fromSecsSinceEpoch(int(at("2026-12-05T18:00"))))
+    assert pane.window_box.currentData() == 900 and pane.window_box.count() == windows
+    assert until(app, lambda: {r["address"] for r in pane.model.rows} == {PODS, PHONE})
+
+
+def test_a_failed_search_does_not_keep_the_count_of_the_one_before(app, page, monkeypatch):
+    pane = page.moment
+    pane.choose_place(*HOME)
+    assert until(app, lambda: pane._answer)
+    assert pane.title.text() == "3 devices"
+
+    def broken(*_args, **_options):
+        raise sqlite3.OperationalError("disk I/O error")
+    monkeypatch.setattr(moments, "around", broken)
+    pane.ask()
+    assert until(app, lambda: "disk I/O error" in pane.hint.text())
+    assert pane.title.text() == "Who was here?" and not pane.detail.text() and not pane.count.text()
 
 
 def test_a_typed_place_and_a_wrong_one(app, page):

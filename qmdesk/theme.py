@@ -372,12 +372,12 @@ QPushButton#mapTool:checked { background: rgba(%(ACCENT_TINT_RGB)s,225); color: 
 #keyCap { background: %(RAISED)s; border: 1px solid %(LINE)s; border-bottom: 2px solid %(FAINT)s;
           border-radius: 5px; padding: 2px 8px; color: %(GOLD)s; }
 
-QLineEdit, QComboBox, QSpinBox {
+QLineEdit, QComboBox, QSpinBox, QDateTimeEdit {
     background: %(RAISED)s; border: 1px solid %(LINE)s; border-radius: 8px; padding: 6px 9px;
     selection-background-color: %(GOLD_DIM)s;
 }
-QLineEdit:focus, QComboBox:focus { border-color: %(GOLD_DIM)s; }
-QComboBox::drop-down { border: none; width: 22px; }
+QLineEdit:focus, QComboBox:focus, QDateTimeEdit:focus { border-color: %(GOLD_DIM)s; }
+QComboBox::drop-down, QDateTimeEdit::drop-down { border: none; width: 22px; }
 QComboBox QAbstractItemView { background: %(RAISED)s; border: 1px solid %(LINE)s;
                               selection-background-color: %(ACCENT_TINT)s; selection-color: %(GOLD)s; }
 

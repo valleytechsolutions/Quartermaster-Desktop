@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QChe
                                QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit,
                                QPlainTextEdit, QProgressBar, QSizePolicy, QSpinBox, QSplitter, QTableView, QVBoxLayout, QWidget)
 from . import theme
+from .moments import log_name
 from .tilemap import TileMap
 from .widgets import Page, WorkerInbox, button, label
 
@@ -219,8 +220,10 @@ VISIT_COLUMNS = (
     ("For", lasted),
     ("Where you were", place),
     ("Best", lambda r: "%d dBm" % r["rssi"] if r.get("rssi") is not None else "—"),
-    ("Records", lambda r: format(r.get("observations") or 0, ",") + (" (summary)" if r.get("record_type") == "summary" else "")))
-VISIT_WIDTHS = (124, 108, 84, 150, 76, 100)
+    ("Records", lambda r: format(r.get("observations") or 0, ",") + (" (summary)" if r.get("record_type") == "summary" else "")),
+    ("From log", lambda r: log_name(r["source"]) + (" + %d more" % (r["sources"] - 1) if (r.get("sources") or 1) > 1 else "")
+     if r.get("source") else "—"))
+VISIT_WIDTHS = (124, 108, 84, 150, 76, 84, 200)
 
 
 def visit_rows(result):
@@ -417,8 +420,30 @@ class DeviceHistoryPage(Page):
         self._build()
 
     def _build(self):
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 4, 16, 12)
+        outer.setSpacing(8)
+        # Two ways in: a device whose places you want, or a time and place whose devices you want.
+        self.tab_row = QFrame()
+        self.tab_row.setObjectName("tabRow")
+        tabs = QHBoxLayout(self.tab_row)
+        tabs.setContentsMargins(0, 0, 0, 0)
+        tabs.setSpacing(20)
+        self.b_find = button("Find a device", "tab", lambda: self.show_moment_tab(False), checkable=True)
+        self.b_find.setToolTip("Look up a name or address, and see every time and place it was recorded")
+        self.b_moment = button("Time and place", "tab", lambda: self.show_moment_tab(True), checkable=True)
+        self.b_moment.setToolTip("Pick a time, a place or both, and see every device recorded then and there")
+        self.b_find.setChecked(True)
+        tabs.addWidget(self.b_find)
+        tabs.addWidget(self.b_moment)
+        tabs.addStretch(1)
+        self.tabs_line = tabs
+        outer.addWidget(self.tab_row)
+        self.find_panel = QWidget()
+        outer.addWidget(self.find_panel, 1)
+        self.moment = None                  # momentpane.MomentPane, built the first time it is asked for
+        layout = QVBoxLayout(self.find_panel)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
         self.intro = plain("Search Bluetooth or Wi-Fi across your saved and imported logs. Choose a log and a point on its trail to find signals recorded there, then explore their earlier sightings.")
         layout.addWidget(self.intro)
@@ -464,7 +489,7 @@ class DeviceHistoryPage(Page):
             self.protocol.addItem(text, kind)
         self.protocol.setCurrentIndex(self.protocol.findData("bluetooth"))
         self.protocol.setToolTip("Bluetooth includes LE and classic. Choose Wi-Fi or All signals to search those records.")
-        self.b_filters = button("Time and place", None, self._toggle_filters, checkable=True)
+        self.b_filters = button("More filters", None, self._toggle_filters, checkable=True)
         self.source_box = QWidget()
         source_row = QHBoxLayout(self.source_box)
         source_row.setContentsMargins(0, 0, 0, 0)
@@ -509,6 +534,7 @@ class DeviceHistoryPage(Page):
         status_row.addWidget(self.status, 1)
         self.b_import = button("Import logs…", None, self.import_logs)
         status_row.addWidget(self.b_import)
+        self.find_lines = layout
         layout.addWidget(self.index_status)
         self.progress = QProgressBar()
         self.progress.setMaximumHeight(5)
@@ -746,10 +772,16 @@ class DeviceHistoryPage(Page):
             self.record_navigation.addWidget(control)
         footer.addLayout(self.record_navigation)
         footer.addStretch(1)
+        self.b_others = button("Who else was here?", None, self._others_here)
+        self.b_others.setToolTip("Every device your logs recorded within 5 minutes of this, at this place")
+        self.b_others.setEnabled(False)
+        footer.addWidget(self.b_others)
         footer.addWidget(self.b_details)
         footer.addWidget(self.b_source)
         records.addLayout(footer)
-        records.addWidget(self.record_count)
+        self.record_footer, self.count_line = footer, QHBoxLayout()
+        self.count_line.addWidget(self.record_count, 1)
+        records.addLayout(self.count_line)
         self.show_visits(None)
         self.views.addWidget(records_panel)
         self.views.setStretchFactor(0, 3)
@@ -802,10 +834,61 @@ class DeviceHistoryPage(Page):
         self.trail_panel.hide()
         layout.addWidget(self.trail_panel)
 
+    # Time and place
+    def show_moment_tab(self, on):
+        """The other question: who was around at a time and place."""
+        if on and self.moment is None:
+            from .momentpane import MomentPane
+            self.moment = MomentPane(self.ctl, self.store, self)
+            self.moment.full_history.connect(self._moment_history)
+            self.moment.open_record.connect(self._moment_source)
+            self.moment.message.connect(self._moment_message)
+            self.layout().addWidget(self.moment, 1)
+        self.b_find.setChecked(not on)
+        self.b_moment.setChecked(on)
+        self.find_panel.setVisible(not on)
+        if self.moment is not None:
+            self.moment.setVisible(on)
+        self._layout_detail()
+        if on:
+            self._fit_moment()
+            if self._started and not self._syncing:
+                self.moment.begin()
+
+    def show_moment(self, when=None, lat=None, lon=None):
+        """Who else was around at this time and place."""
+        self.show_moment_tab(True)
+        self.moment.show_moment(when, lat, lon)
+
+    def _fit_moment(self):
+        if self.moment is not None:
+            self.moment.arrange(self.shape, self.width() - 32, self.height() - self.tab_row.sizeHint().height() - 24)
+
+    def _moment_history(self, kind, address):
+        self.show_moment_tab(False)
+        self.open_context((), kind, address)
+
+    def _moment_source(self, row):
+        if hasattr(self.window(), "open_history_source"):
+            self.window().open_history_source(row)
+
+    def _moment_message(self, text):
+        if hasattr(self.window(), "toast"):
+            self.window().toast(text, theme.AMBER, 6)
+
+    def _others_here(self):
+        row = self._record
+        if row and (row.get("epoch") is not None or row.get("lat") is not None):
+            self.show_moment(row.get("epoch"), row.get("lat"), row.get("lon"))
+
     def actions(self):
         return [self.b_index, self.b_cancel]
 
     def focus_search(self):
+        if self.moment is not None and self.moment.isVisible():
+            self.moment.search.setFocus(Qt.FocusReason.ShortcutFocusReason)
+            self.moment.search.selectAll()
+            return
         self._reveal_results()
         self.search.setFocus(Qt.FocusReason.ShortcutFocusReason)
         self.search.selectAll()
@@ -1162,6 +1245,12 @@ class DeviceHistoryPage(Page):
                 self._pending_context_paths.clear()
                 self.update_index(verify=False)
                 return
+            if self.moment is not None:
+                if self.moment.isHidden():
+                    self.moment.updated()
+                else:
+                    self.moment.begin()
+                    self.moment.updated()
             self._queue("sources", self.store.sources)
             self._query_devices()
             if self.b_trail.isChecked():
@@ -1283,6 +1372,7 @@ class DeviceHistoryPage(Page):
         self.b_source.setEnabled(False)
         self.b_source.setToolTip("")
         self.b_details.setEnabled(False)
+        self.b_others.setEnabled(False)
         self.b_details.setToolTip("")
         self.encounter.setText("Select an encounter for its recorded time, receiver location and source.")
         self.encounter.setToolTip("")
@@ -1485,6 +1575,7 @@ class DeviceHistoryPage(Page):
             self._pending["verify"] = self._verify_target = None
         self._record = row
         self.b_details.setEnabled(bool(row))
+        self.b_others.setEnabled(bool(row) and (row.get("epoch") is not None or row.get("lat") is not None))
         self.b_source.setEnabled(bool(row.get("source")) and row.get("source_present") is not False
                                  and row.get("source_status") != "error")
         self.b_source.setToolTip("%s · record %s" % (row.get("source", ""), row.get("line", "?")))
@@ -1740,6 +1831,7 @@ class DeviceHistoryPage(Page):
     def open_context(self, paths=(), kind=None, address=None):
         self._observe_drive()
         paths = [os.path.normcase(str(Path(p).absolute())) for p in paths]
+        self.show_moment_tab(False)
         self.clear_filters()
         self._invalidate("devices")
         self._search_timer.stop()
@@ -1862,6 +1954,8 @@ class DeviceHistoryPage(Page):
             self._sequence[name] += 1
             self._cancel[name].set()
             self._pending[name] = None
+        if self.moment is not None:
+            self.moment.release()
         self.device_model.replace([])
         offset = self._record_offset
         self._reset_detail(loading=bool(self._selected))
@@ -1884,6 +1978,8 @@ class DeviceHistoryPage(Page):
         for event in self._cancel.values():
             event.set()
         self._inbox.close()
+        if self.moment is not None:
+            self.moment.close_lanes()
 
     def back_to_devices(self):
         self._showing_devices = True
@@ -1896,6 +1992,8 @@ class DeviceHistoryPage(Page):
         for widget in (self.source_box, self.protocol, self.b_filters, self.type_filters):
             widget.setVisible(not detail_only)
         self.index_status.setVisible(not detail_only or self._syncing)
+        # The lowest windows need the height for the signal. Its way back to the list is there.
+        self.tab_row.setVisible(not (detail_only and self.height() < 450 and not self.b_moment.isChecked()))
         self.b_detail_map.setVisible(compact and bool(self._selected))
         self.b_detail_map.setText("Encounters" if self.b_detail_map.isChecked() else "Map")
         self.map_panel.setVisible(not compact or self.b_detail_map.isChecked())
@@ -1915,11 +2013,29 @@ class DeviceHistoryPage(Page):
             self.b_trail.setChecked(False)
             self.trail_panel.hide()
         self._fit_height()
+        self._fit_moment()
+
+    def _fit_rows(self):
+        """A low window has the index line beside the tabs. A narrow one has no room for a third button in the footer."""
+        beside = self.height() < 450 and self.width() >= 600
+        if (self.tabs_line.indexOf(self.index_status) >= 0) != beside:
+            if beside:
+                self.find_lines.removeWidget(self.index_status)
+                self.tabs_line.addWidget(self.index_status, 3)
+            else:
+                self.tabs_line.removeWidget(self.index_status)
+                self.find_lines.insertWidget(self.find_lines.indexOf(self.progress), self.index_status)
+        under = self.narrow
+        if (self.count_line.indexOf(self.b_others) >= 0) != under:
+            old, new = (self.record_footer, self.count_line) if under else (self.count_line, self.record_footer)
+            old.removeWidget(self.b_others)
+            new.insertWidget(1 if under else new.indexOf(self.b_details), self.b_others)
 
     def _fit_height(self):
         compact = self.height() < 610
+        self._fit_rows()
         self._arrange_filters()
-        self.intro.setVisible(not compact and not self.narrow)
+        self.intro.setVisible(self.height() >= 780 and not self.narrow)
         self.type_note.setVisible(self._filter_layout != "compact" and
                                   ((not compact and not self.narrow) or self.protocol.currentData() == "WIFI"))
         self._set_type_detail(self._type_detail)
@@ -1933,6 +2049,7 @@ class DeviceHistoryPage(Page):
         self.device_empty.setVisible(not browsing and not self.device_model.rows)
         self.device_paging.setVisible(not browsing)
         self.b_source.setText("Source" if self.narrow else "Open source log")
+        self.b_others.setText("Who else?" if not self.narrow and self.width() < 900 else "Who else was here?")
         if self.identity.toolTip():
             self.identity.setText("An address match does not prove one physical device or its owner." if compact else self.identity.toolTip())
         self.timeline.setVisible(not compact and not self.narrow)
@@ -1942,7 +2059,7 @@ class DeviceHistoryPage(Page):
         self._show_encounter()
         filters_only = self.b_filters.isChecked() and self.height() < 760
         self.body.setVisible(not filters_only)
-        self.b_filters.setText("Show results" if filters_only else "Time and place")
+        self.b_filters.setText("Show results" if filters_only else "More filters")
 
     def _arrange_filters(self):
         mode = "narrow" if self.narrow else "compact" if self.width() < 780 else "wide"
@@ -1999,3 +2116,4 @@ class DeviceHistoryPage(Page):
             grid.addWidget(field, row, col)
         self._layout_detail()
         self._fit_height()
+        self._fit_moment()

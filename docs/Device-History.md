@@ -10,6 +10,34 @@ discovery results and complete encounter navigation more prominent.
 *Synthetic sample data. [Whole archive view](screenshots/device-history-wide.png)
 and [selected-log view](screenshots/device-history-source.png).*
 
+The page has two tabs. **Find a device** starts from a name or an address and shows every time and place it was
+recorded. **Time and place** starts from a moment or a spot and lists every device recorded there, with the log each
+one came from.
+
+## Pick a time and place
+
+![Every device recorded at one time and place, and the other times you were there](screenshots/time-and-place.png)
+
+*Made-up sample data. [On a narrow screen](screenshots/time-and-place-narrow.png).*
+
+1. Open **Time and place**. Set **When** to a date and time, and how many minutes either side count.
+2. Set **Where**: tap the map, type or paste a latitude and longitude, or press **Here** for your GPS position. Choose
+   how far around it counts. Leave out the time to ask about a place, or the place to ask about a time.
+   **Last drive** jumps to the end of your latest drive and **Clear** starts again.
+3. The list shows each device recorded then and there: when it was heard, its best signal, how many of your logs have
+   it at all, and **From log**, the log that holds it. Narrow it by name or address, by Wi-Fi or Bluetooth, or by log.
+4. Select a device. **Open log** opens that log at the device. **Full history** shows every other time and place it was
+   recorded.
+
+**Times you were here** lists each time your logs put you at the chosen place. Click one to set the time.
+When nothing was recorded then and there, a **Go to** button jumps to the closest record in time.
+
+It also works the other way round. Find a device, select one of its visits and press **Who else was here?** to list
+everything recorded within 5 minutes of it at that place.
+
+Only single records with a time count here, not summary ranges. The place is where you were when you heard the device,
+not where the device was. The map shows your offline map first and loads online tiles only if your map settings allow it.
+
 ## Start with a log
 
 1. Open **Logs**, use its search field to find a recording by date, filename or
@@ -64,7 +92,7 @@ aircraft, cellular and LoRa identifiers use their existing pages.
 ## Read when it was heard
 
 A selected signal opens on **Visits**: one row for each time it was around, with the day, the local time, how long,
-where you were, the best signal and the number of records. Records at most 10 minutes apart make one visit. Click a
+where you were, the best signal and the number of records. **From log** names the log. Records at most 10 minutes apart make one visit. Click a
 visit, a point on the map or a mark on the timeline to select it. **Every record** shows the full table of single
 records with its page controls.
 
@@ -101,7 +129,7 @@ Existing archives prepare this derived lookup in the background. An explicit
 preparation message distinguishes an unfinished lookup from a completed search
 with no matches. Original recordings and observation identities are preserved.
 
-## Find observations by time and place
+## Search and filter the device list
 
 Device History starts with **Bluetooth** signals. Switch to **Wi-Fi** or
 **All signals** when needed. The labeled **Search** field searches
@@ -144,7 +172,7 @@ the chosen constraints remain active until cleared. **Results ready** describes
 the completed query, not a fresh verification of every file on disk.
 
 The source selector, address/name search and protocol selector filter the **device
-list**. Open **Time and place** to add a date range, latitude/longitude and radius,
+list**. Open **More filters** to add a date range, latitude/longitude and radius,
 or the visible map area. Date controls and displayed times use this computer's
 **local timezone**; timestamps are compared as absolute instants in the index.
 Records without a timestamp cannot match an explicit time range. Records without

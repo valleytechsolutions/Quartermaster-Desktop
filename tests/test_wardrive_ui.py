@@ -477,6 +477,13 @@ def test_the_map_follows_you_smoothly_and_comes_back(app, tmp_path):
     from PySide6.QtTest import QTest
     from qmdesk.tilemap import TileMap
 
+    def wait_for(happened):
+        for _ in range(500):
+            if happened():
+                return
+            QTest.qWait(10)
+        raise AssertionError("the map did not get there in five seconds")
+
     m = TileMap()
     m.resize(600, 400)
     m.show()
@@ -489,12 +496,12 @@ def test_the_map_follows_you_smoothly_and_comes_back(app, tmp_path):
     here = m.to_screen(40.0, -100.0)
     assert abs(here.x() - 300) < 1 and abs(here.y() - (200 + 0.2 * 400)) < 1
     # The next fix, 55 m on: the arrow glides there, and the map with it.
-    QTest.qWait(300)
+    # Fixes a second apart make the glide a second long, so a busy computer still draws some of it.
+    QTest.qWait(1000)
     m.set_position(40.0005, -100.0, 0.0)
-    QTest.qWait(80)
+    wait_for(lambda: m.shown[0] > 40.0)
     assert m.shown != m.position and 40.0 < m.shown[0] < 40.0005
-    QTest.qWait(500)
-    assert m.shown == m.position
+    wait_for(lambda: m.shown == m.position)
     here = m.to_screen(40.0005, -100.0)
     assert abs(here.x() - 300) < 1 and abs(here.y() - 280) < 1
     # A fix far away (a GPS that came back after a tunnel) jumps there.

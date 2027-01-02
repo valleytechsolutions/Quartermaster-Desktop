@@ -4,7 +4,7 @@ import time
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from quartermaster import accounts
 
@@ -135,3 +135,28 @@ def test_tabs_fit_every_screen(app, page, size):
         assert page.minimumSizeHint().width() <= page.width()
         assert page.table.horizontalScrollBar().maximum() == 0
         assert all(b.fontMetrics().horizontalAdvance(b.text()) <= b.width() for b in page.tab_buttons.values())
+
+
+def test_tabs_take_two_rows_where_their_names_do_not_fit(app):
+    """Windows draws wider letters, and the four names then don't fit side by side on a narrow screen."""
+    from qmdesk.widgets import TabButton, TabRow
+    window = QWidget()
+    window.resize(1600, 200)
+    row = TabRow(window)
+    tabs = [TabButton(name) for name in ("All logs  11", "Wardrives  1", "Aircraft  3", "LoRa  4")]
+    for b in tabs:
+        row.add(b)
+    window.show()
+    fits = sum(b.sizeHint().width() for b in tabs) + 3 * row.GAP
+    for width, rows in ((fits + 200, 1), (fits, 1), (fits - 1, 2), (row.minimumSizeHint().width(), 2), (fits, 1)):
+        row.resize(width, row.height())
+        app.processEvents()
+        assert row.width() == width
+        assert len({b.y() for b in tabs}) == rows
+        assert all(b.width() >= b.sizeHint().width() and row.rect().contains(b.geometry()) for b in tabs)
+        assert not any(a.geometry().intersects(b.geometry()) for a in tabs for b in tabs if a is not b)
+    # A count that grows needs more room.
+    tabs[0].setText("All logs  12,345")
+    app.processEvents()
+    assert len({b.y() for b in tabs}) == 2
+    window.close()

@@ -45,7 +45,7 @@ on a live camera yet; tell us what yours hears.
 ## Alert sounds
 
 A **Flock camera caws like a crow**, an **Axon body camera sounds a siren** and an **ADULT DEVICE gets the Oo la la**,
-while you wardrive and in Recon. Every one of these sounds is made by the app itself (no recording is shipped). Pick
+while you wardrive and in Recon. These three sounds are made by the app itself, not recorded. Pick
 another tone for any kind in **Settings > Drive Alerts**; Recon uses the same choice for these three kinds. A kind
 whose tone is turned off there (unticked, set to Silent, or all alert tones off) makes no sound in a wardrive, and
 in Recon gets the ordinary beep every other kind gets.
@@ -56,7 +56,7 @@ and one siren 20 seconds. Most other kinds wait out the first minute of a drive 
 street of trackers stays quiet.
 
 The tones to pick from, each with a ▶ button beside it to hear it: Siren, Yelp, Chirp, Shutter, Ping, Blip and Beep from
-Quartermaster, the **Crow caw**, and thirteen more made for the desktop app:
+Quartermaster, the **Crow caw**, and fourteen more in the desktop app:
 
 | Tone | What you hear |
 | --- | --- |
@@ -73,6 +73,7 @@ Quartermaster, the **Crow caw**, and thirteen more made for the desktop app:
 | **High score** | Loud. An 80s arcade cabinet flashing a new high score: a square-wave run up two octaves, three hammered top notes over a snare, a held wobbling chord |
 | **Warp alarm** | Loud. An 80s space shooter's "fleet incoming" warning: four diving square-wave whoops, each answered by a rising blip, over a throbbing bass |
 | **Oo la la** | A sung, teasing "Ooh la la": a swooping "ooh", then "la" and a higher held "LAA". ADULT DEVICE's own sound |
+| **Rangers** | Six quick, high communicator beeps. About a second and a half. A short recording, not made by the app |
 
 The 8-bit jingles and the two 80s arcade sounds are written for this app in the style of an old games console's and
 arcade cabinet's sound chips (pulse, triangle and noise voices). They are original tunes, not copies of any game's

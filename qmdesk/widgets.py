@@ -3,7 +3,7 @@
 import contextlib
 from queue import Empty, SimpleQueue
 
-from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
@@ -656,6 +656,61 @@ class TabButton(QPushButton):
         x = min(self.width() - 5.0, (self.width() + text) / 2.0 + 7.0)
         p.drawEllipse(QPointF(x, self.height() / 2.0 - 7.0), 3.0, 3.0)
         p.end()
+
+
+class TabRow(QFrame):
+    """A row of TabButtons that becomes two columns where their names don't fit side by side."""
+
+    GAP = 4
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("tabRow")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.buttons = []
+
+    def add(self, tab):
+        tab.setParent(self)
+        self.buttons.append(tab)
+        self._place()
+
+    def minimumSizeHint(self):
+        widest = max((b.sizeHint().width() for b in self.buttons), default=0)
+        return QSize(2 * widest + self.GAP, self.height())
+
+    def sizeHint(self):
+        return QSize(sum(b.sizeHint().width() + self.GAP for b in self.buttons), self.height())
+
+    def _place(self):
+        if not self.buttons:
+            return
+        wants = [b.sizeHint().width() for b in self.buttons]
+        n = len(wants)
+        spare = self.width() - sum(wants) - self.GAP * (n - 1)
+        high = max(b.minimumHeight() for b in self.buttons)
+        if spare >= 0:
+            rows, x = 1, 0
+            for i, (b, want) in enumerate(zip(self.buttons, wants)):
+                wide = want + spare * (i + 1) // n - spare * i // n
+                b.setGeometry(x, 0, wide, high)
+                x += wide + self.GAP
+        else:
+            rows, wide = (n + 1) // 2, (self.width() - self.GAP) // 2
+            for i, b in enumerate(self.buttons):
+                b.setGeometry((i % 2) * (wide + self.GAP), (i // 2) * (high + self.GAP), wide, high)
+        # One more pixel for the line under the tabs.
+        self.setFixedHeight(rows * high + (rows - 1) * self.GAP + 1)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place()
+
+    def event(self, event):
+        # A tab's count changed, or the look did, so the names may need more or less room.
+        if event.type() == QEvent.Type.LayoutRequest:
+            self._place()
+            self.updateGeometry()
+        return super().event(event)
 
 
 class Page(QWidget):

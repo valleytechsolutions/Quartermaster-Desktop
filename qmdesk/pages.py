@@ -17,7 +17,8 @@ from quartermaster import accounts
 from . import __version__, importlogs, logbook, sendlogs, sightings, theme, tilecache
 from .logview import LogAnalyzer
 from . import widgets
-from .widgets import BackgroundRead, Chip, ElideLabel, EmptyHint, FitLabel, Page, TabButton, button, card, fmt_size, label
+from .widgets import (BackgroundRead, Chip, ElideLabel, EmptyHint, FitLabel, Page, TabButton, TabRow, button, card,
+                      fmt_size, label)
 
 
 # Also used by the pages that still have small item-based tables.
@@ -425,18 +426,14 @@ class LogsPage(Page):
         lay = page_layout(lst)
         self.tab = "all"
         self.tab_buttons = {}
-        tab_row = QFrame()
-        tab_row.setObjectName("tabRow")
-        tab_lay = QHBoxLayout(tab_row)
-        tab_lay.setContentsMargins(0, 0, 0, 0)
-        tab_lay.setSpacing(4)
+        tab_row = TabRow()
         group = QButtonGroup(self)
         group.setExclusive(True)
         for key, name, _kinds, _section, _words in LOG_TABS:
             b = TabButton(name)
             b.clicked.connect(lambda _=False, key=key: self.open_tab(key))
             group.addButton(b)
-            tab_lay.addWidget(b)
+            tab_row.add(b)
             self.tab_buttons[key] = b
         self.tab_buttons["all"].setChecked(True)
         lay.addWidget(tab_row)

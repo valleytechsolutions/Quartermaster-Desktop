@@ -470,7 +470,7 @@ def test_the_crow_is_a_real_sound_of_three_calls():
 
 def test_more_tones_each_its_own_sound():
     """AAAAAAAA, sonar, klaxon, radar lock, laser, owl, arcade, the three 8-bit jingles (quest chime, pixel hop,
-    robo charge), the two 80s arcade ones (high score, warp alarm) and the Oo la la: all made by the app, all different, none clipped,
+    robo charge), the two 80s arcade ones (high score, warp alarm), the Oo la la and Rangers: all different, none clipped,
     listed after the engine's tones with Silent last, and a changed list gets a new folder for its sound files."""
     import numpy as np
     from quartermaster import tones
@@ -478,8 +478,8 @@ def test_more_tones_each_its_own_sound():
     sounds.register()
     sounds.register()                                   # twice is the same as once
     new = ("scream", "sonar", "klaxon", "radar", "laser", "owl", "arcade", "quest", "hop", "robo", "hiscore", "warp",
-           "oolala")
-    assert sounds.NEW == new and len(set(new)) == 13
+           "oolala", "rangers")
+    assert sounds.NEW == new and len(set(new)) == 14
     assert tones.ORDER == ("crow", "siren", "yelp", "chirp", "shutter", "ping", "blip") + new + ("silent",)
     assert tones.name("scream") == "AAAAAAAA" and tones.name("radar") == "Radar lock"
     assert (tones.name("quest"), tones.name("hop"), tones.name("robo")) == ("Quest chime", "Pixel hop", "Robo charge")
@@ -497,7 +497,7 @@ def test_more_tones_each_its_own_sound():
         spectrum = np.abs(np.fft.rfft(samples.astype(float)))
         heard[tone] = (round(seconds, 2), int(np.argmax(spectrum) * tones.RATE / len(samples)))
         assert tones.wav_bytes(tone)[:4] == b"RIFF"
-    assert len(set(heard.values())) == 13, heard                    # thirteen different sounds
+    assert len(set(heard.values())) == 14, heard                    # fourteen different sounds
     # The scream is one long held "ah": sound from start to end with no gap, strongest where a shouted "ah" is.
     scream = tones.render("scream", "high").astype(float)
     window = tones.RATE // 20
@@ -513,6 +513,25 @@ def test_more_tones_each_its_own_sound():
         assert deskwatch.tone_folder() != before
     finally:
         tones.TONES["owl"] = (label, shape)
+
+
+def test_rangers_is_six_beeps_from_the_file_that_ships():
+    """Rangers plays the recording in assets/: six beeps in a second and a half, found wherever the app is installed."""
+    import numpy as np
+    from quartermaster import tones
+    from qmdesk import sounds
+    sounds.register()
+    assert sounds.RANGERS_FILE.is_file() and tones.name("rangers") == "Rangers"
+    raw = sounds.samples("rangers")
+    assert 1.4 < len(raw) / tones.RATE < 1.7 and abs(float(np.mean(raw))) < 0.02
+    step = tones.RATE // 50
+    notes = []
+    for i in range(0, len(raw) - step * 2, step):
+        part = raw[i:i + step * 2]
+        if np.sqrt(np.mean(part ** 2)) > 0.2:
+            notes.append(int(np.argmax(np.abs(np.fft.rfft(part * np.hanning(len(part))))) * tones.RATE / len(part)))
+    assert 3900 < min(notes) < 4200 and 5200 < max(notes) < 5500      # three pitches, the highest near the end
+    assert len(sounds.rangers_samples(48000)) == int(len(raw) * 48000 / tones.RATE)
 
 
 def test_the_8bit_jingles_sound_like_an_old_sound_chip():

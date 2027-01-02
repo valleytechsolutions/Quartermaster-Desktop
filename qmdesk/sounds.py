@@ -1,6 +1,6 @@
 """Alert sounds the engine's tone list cannot make from plain sweeps.
 
-Every sound here is synthesized, sample by sample, so nothing recorded or licensed ships with the app:
+Every sound here but one is synthesized, sample by sample. The exception is rangers, a short recording in assets/:
 
 - crow: a crow's caw for a Flock camera. A harsh, buzzy pulse train at a crow's pitch, with the rough period-doubling
   that makes a caw sound hoarse, shaped by the formants of a crow's open beak. Three calls, the last one longest.
@@ -10,11 +10,13 @@ Every sound here is synthesized, sample by sample, so nothing recorded or licens
   (pulse, triangle and noise voices). Original tunes: none of them copies a melody or effect from any game.
 - hiscore, warp: two louder ones in the style of an 80s arcade cabinet, written for this app the same way.
 - oolala: a sung, teasing "Ooh la la", ADULT DEVICE's own sound.
+- rangers: six quick communicator beeps, read from assets/rangers.wav.
 
 register() adds them to the engine's tones, so any of them can be picked for any alert kind. No Qt here.
 """
 
 import math
+from pathlib import Path
 
 from quartermaster import tones
 
@@ -492,6 +494,16 @@ def oolala_samples(rate=tones.RATE):
     return _unit(np, (_unit(np, voice) * 0.9 + breath) * loud)
 
 
+def rangers_samples(rate=tones.RATE):
+    """Six communicator beeps: the recording in assets/, at the rate asked for."""
+    np = _np()
+    sound = tones.read_wav(RANGERS_FILE)
+    if rate != tones.RATE:
+        count = int(len(sound) * rate / tones.RATE)
+        sound = np.interp(np.arange(count) * tones.RATE / rate, np.arange(len(sound)), sound)
+    return sound
+
+
 def _crow_array(rate=tones.RATE):
     return _np().asarray(crow_samples(rate), dtype=float)
 
@@ -500,6 +512,8 @@ def _crow_array(rate=tones.RATE):
 # the tone list, so an old copy of the sound is never played.
 SCREAM = "scream"
 OOLALA = "oolala"
+RANGERS = "rangers"
+RANGERS_FILE = Path(__file__).resolve().parent / "assets" / "rangers.wav"
 SYNTHS = {
     CROW: ("Crow caw", CROW_VERSION, _crow_array),
     SCREAM: ("AAAAAAAA", 1, scream_samples),
@@ -515,9 +529,10 @@ SYNTHS = {
     "hiscore": ("High score", 1, hiscore_samples),
     "warp": ("Warp alarm", 1, warp_samples),
     OOLALA: ("Oo la la", 1, oolala_samples),
+    RANGERS: ("Rangers", 1, rangers_samples),
 }
 NEW = (SCREAM, "sonar", "klaxon", "radar", "laser", "owl", "arcade", "quest", "hop", "robo", "hiscore", "warp",
-       OOLALA)      # shown after the engine's own tones
+       OOLALA, RANGERS)      # shown after the engine's own tones
 
 _engine_render = tones.render
 _made = {}
@@ -547,7 +562,7 @@ def register():
     # tone list hashes to a new folder when a sound changes, and so that a tone has a length to be read.
     lengths = {CROW: 1180, SCREAM: 2500, "sonar": 1900, "klaxon": 1350, "radar": 1600, "laser": 680, "owl": 1800,
                "arcade": 760, "quest": 1450, "hop": 1050, "robo": 1250, "hiscore": 1500, "warp": 1600,
-               OOLALA: 1750}
+               OOLALA: 1750, RANGERS: 1550}
     for key, (label, version, _make) in SYNTHS.items():
         tones.TONES[key] = (label, [(0, 0, lengths[key], key, version, "lin")])
     order = [t for t in tones.ORDER if t not in SYNTHS]

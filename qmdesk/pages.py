@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import (QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, QObject,
                             Qt, QTimer, QUrl)
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QGuiApplication, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
+from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QMenu, QMessageBox, QProgressBar, QStackedWidget, QTableView, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -17,7 +17,7 @@ from quartermaster import accounts
 from . import __version__, importlogs, logbook, sendlogs, sightings, theme, tilecache
 from .logview import LogAnalyzer
 from . import widgets
-from .widgets import BackgroundRead, Chip, ElideLabel, EmptyHint, FitLabel, Page, button, card, fmt_size, label
+from .widgets import BackgroundRead, Chip, ElideLabel, EmptyHint, FitLabel, Page, TabButton, button, card, fmt_size, label
 
 
 # Also used by the pages that still have small item-based tables.
@@ -129,6 +129,21 @@ def page_layout(page):
 
 KIND_COLORS = {"Wi-Fi + BT": theme.WIFI_COLOR, "Aircraft": theme.CYAN, "Mesh": theme.GREEN, "LoRa packets": theme.GREEN}
 SITE_COLUMNS = ((4, "wigle"), (5, "wdgwars"), (6, "wardrift"))
+# The Logs page's tabs: (key, name, the kinds of file in it, where the analyzer opens, how the tab introduces itself).
+LOG_TABS = (
+    ("all", "All logs", None, None, ""),
+    ("drives", "Wardrives", ("Wi-Fi + BT", "Local Wi-Fi + BT"), None,
+     "The Wi-Fi and Bluetooth log of every wardrive, and the logs you imported. Open one to see everything in it."),
+    ("aircraft", "Aircraft", ("Aircraft",), "aircraft",
+     "Every log of aircraft. Listening on the RTL-SDR tab saves one when you stop and every hour; a wardrive saves its "
+     "own. They upload to WDGWars and Wardrift."),
+    ("lora", "LoRa", ("Mesh", "LoRa packets"), "lora",
+     "Every log of LoRa nodes. Listening saves one every hour, when it ends and with Save now on the LoRa page; a "
+     "wardrive saves its own. The nodes upload to WDGWars, which needs their own position, and to Wardrift. Packets "
+     "stay on this computer."))
+TAB_EMPTY = {"drives": "No wardrive logs yet. Start one on the Wardrive page.",
+             "aircraft": "No aircraft logs yet. Listen on the RTL-SDR tab and the aircraft heard are saved here.",
+             "lora": "No LoRa logs yet. Plug in a LoRa radio and the nodes it hears are saved here."}
 # A site's cell on the Logs page: (what it says, its colour).
 CELL_LOOK = {sendlogs.SENT: ("✓ sent", "GREEN"), sendlogs.REFUSED: ("refused", "RED"),
              sendlogs.WAITING: ("waiting", "MUTED"), sendlogs.NO_KEY: ("no key", "FAINT"),
@@ -261,9 +276,12 @@ class LogRows(QAbstractTableModel):
     """Hold the directory snapshot once. Format only the cells Qt requests."""
 
     columns = ("Log", "Kind", "Size", "Saved", "WiGLE", "WDGWars", "Wardrift")
+    listen_columns = ("Started", "Heard", "Size", "From", "WiGLE", "WDGWars", "Wardrift")
 
     def __init__(self, parent):
         super().__init__(parent)
+        self.listens = False        # the Aircraft and LoRa tabs say what was heard, and when
+        self._held = {}
         self.files, self.cells, self.sendable = [], {}, set()
 
     def rowCount(self, parent=QModelIndex()):
@@ -274,7 +292,39 @@ class LogRows(QAbstractTableModel):
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
-            return self.columns[section]
+            return (self.listen_columns if self.listens else self.columns)[section]
+
+    def _heard(self, f):
+        """(what was heard, where from) for an aircraft or LoRa log. Its table is read once, when its row shows."""
+        found = self._held.get(f["name"])
+        if found is None or found[0] != f["stamp"]:
+            if len(self._held) >= sendlogs.DISPLAY_LIMIT:
+                self._held.clear()
+            found = self._held[f["name"]] = f["stamp"], logbook.held(f["path"])
+        held = found[1]
+        source = "Wardrive" if f.get("drive") else "Listening"
+        if f["kind"] == "LoRa packets":
+            return "packets only", source
+        if held is None:
+            return f["kind"], source
+        what = "aircraft" if f["kind"] == "Aircraft" else "node" if held["count"] == 1 else "nodes"
+        words = "{:,} {}".format(held["count"], what)
+        if held["placed"]:
+            words += " · {:,} mapped".format(held["placed"])
+        minutes = round(held["seconds"] / 60)
+        if minutes:
+            source += " · " + ("%d min" % minutes if minutes < 60 else "%d h %02d min" % divmod(minutes, 60))
+        return words, source
+
+    def _listen_tip(self, f):
+        lines = [f["name"]] + [other["name"] for other in f.get("with", ())]
+        held = self._held.get(f["name"], (None, None))[1]
+        if held and held["placed"]:
+            lines.append("%d of them gave their position" % held["placed"] if f["kind"] == "Mesh" else
+                         "%d of them have a position" % held["placed"])
+        if held and held["packets"]:
+            lines.append("{:,} packets from these nodes".format(held["packets"]))
+        return "\n".join(lines)
 
     def replace(self, files, cells, sendable, changed=None):
         if changed is None:
@@ -291,7 +341,7 @@ class LogRows(QAbstractTableModel):
         col = index.column()
         f = self.files[index.row()]
         imported = f.get("imported") is not None
-        if role == Qt.ItemDataRole.FontRole and col == 0:
+        if role == Qt.ItemDataRole.FontRole and col == 0 and not self.listens:
             return theme.mono_font(9.5)
         if role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ForegroundRole, Qt.ItemDataRole.ToolTipRole):
             return None
@@ -301,6 +351,17 @@ class LogRows(QAbstractTableModel):
             if role == Qt.ItemDataRole.ToolTipRole:
                 return tip
             return text if role == Qt.ItemDataRole.DisplayRole else QColor(color)
+        if self.listens:
+            if role == Qt.ItemDataRole.ToolTipRole:
+                return self._listen_tip(f)
+            if role == Qt.ItemDataRole.ForegroundRole:
+                return QColor(theme.GOLD if col == 0 and f["active"] else KIND_COLORS[f["kind"]]) if col < 2 and (
+                    col or f["active"]) else None
+            if col == 0:
+                begun = logbook.started(f["name"]) or f["mtime"]
+                return time.strftime("%a %Y-%m-%d %H:%M", time.localtime(begun)) + (
+                    "  (recording)" if f["active"] else "")
+            return fmt_size(f["size"]) if col == 2 else self._heard(f)[0 if col == 1 else 1]
         if role == Qt.ItemDataRole.ToolTipRole:
             return imported_tip(f) if imported and col < 2 else None
         if role == Qt.ItemDataRole.ForegroundRole:
@@ -362,11 +423,29 @@ class LogsPage(Page):
 
         lst = QWidget()
         lay = page_layout(lst)
+        self.tab = "all"
+        self.tab_buttons = {}
+        tab_row = QFrame()
+        tab_row.setObjectName("tabRow")
+        tab_lay = QHBoxLayout(tab_row)
+        tab_lay.setContentsMargins(0, 0, 0, 0)
+        tab_lay.setSpacing(4)
+        group = QButtonGroup(self)
+        group.setExclusive(True)
+        for key, name, _kinds, _section, _words in LOG_TABS:
+            b = TabButton(name)
+            b.clicked.connect(lambda _=False, key=key: self.open_tab(key))
+            group.addButton(b)
+            tab_lay.addWidget(b)
+            self.tab_buttons[key] = b
+        self.tab_buttons["all"].setChecked(True)
+        lay.addWidget(tab_row)
         self.intro = label("Open a log to see everything in it: Wi-Fi, Bluetooth, cell towers, LoRa, aircraft and "
                             "every alert, each with its own list, filters and map. Pick several to merge them. "
                             "WiGLE logs upload to WiGLE, WDGWars and Wardrift; aircraft and mesh logs to WDGWars "
                             "and Wardrift. Import brings in logs from your other devices and other wardrivers.",
                             "help", 9.5, wrap=True)
+        self.intro_all = self.intro.text()
         lay.addWidget(self.intro)
         self.bar = UploadBar(self)
         lay.addWidget(self.bar)
@@ -458,6 +537,7 @@ class LogsPage(Page):
                           "and press Upload, to send them now. Ctrl or Shift + click picks several. Export saves "
                           "Wi-Fi logs for Google Earth (KML), GPS tools (GPX) or web maps (GeoJSON).", "muted", 8.5,
                           wrap=True)
+        self.hint_all = self.hint.text()
         lay.addWidget(self.hint)
         self.stack.addWidget(lst)
 
@@ -486,6 +566,8 @@ class LogsPage(Page):
         self.log_search.textChanged.connect(lambda _: self._search_timer.start())
         self.log_search.returnPressed.connect(self._select_search_result)
         self._catalog_result = None
+        self._tab_names = set()
+        self._tab_section = None    # the analyzer section a tab asked for last
         self._sig = None
         self._paths = []
         self._sendable = set()
@@ -509,6 +591,57 @@ class LogsPage(Page):
             target.installEventFilter(self)
         self._drop_look()
 
+    # The tabs: every log, the wardrives, and what was heard of aircraft and of LoRa
+    def open_tab(self, key):
+        if key == self.tab or key not in self.tab_buttons:
+            return
+        self.tab = key
+        self.tab_buttons[key].setChecked(True)
+        self.intro.setText(next(tab[4] for tab in LOG_TABS if tab[0] == key) or self.intro_all)
+        self.hint.setText("Double-click a log to open it. Tap its WDGWars or Wardrift cell, or pick logs and press "
+                          "Upload, to send them now." if key in ("aircraft", "lora") else self.hint_all)
+        self.table.clearSelection()
+        self.rows.replace([], {}, set())
+        self._paths, self._sig = [], None
+        self.rows.listens = listens = key in ("aircraft", "lora")
+        fitter = self.table._fitter
+        # WiGLE takes neither kind. There, what was heard matters more than where it has gone.
+        fitter.order = [0, 1, 5, 6, 3, 2, 4] if listens else [0, 4, 5, 6, 3, 1, 2]
+        fitter.widths = {0: 170} if listens else {0: 230}
+        fitter.user_hidden = {4} if listens else set()
+        fitter.heads.clear()
+        self._fit_tools()
+        if self._catalog_result is not None:
+            self._display(self._catalog_result)
+        else:
+            self.refresh()
+        fitter.fit()
+        self.table.scrollToTop()
+
+    @staticmethod
+    def _in_tab(files, key):
+        """The files of one tab. LoRa nodes and the packets of the same listen are one row there."""
+        kinds = next(tab[2] for tab in LOG_TABS if tab[0] == key)
+        if kinds is None:
+            return files
+        drives = {logbook.drive_of(f["name"]) for f in files if f["kind"] == "Wi-Fi + BT"}
+        found = [f for f in files if f["kind"] in kinds]
+        if key == "drives":
+            return found
+        found = [dict(f, drive=logbook.drive_of(f["name"]).split("-part")[0] in drives) for f in found]
+        if key == "lora":
+            nodes = {logbook.drive_of(f["name"]): f for f in found if f["kind"] == "Mesh"}
+            alone = []
+            for f in found:
+                main = nodes.get(logbook.drive_of(f["name"]))
+                if main is None or main is f:
+                    alone.append(f)
+                else:
+                    main["with"] = [f]
+                    main["active"] = main["active"] or f["active"]
+            found = alone
+        return sorted(found, key=lambda f: (f["active"], f["name"]), reverse=True)
+
     def _selected(self):
         rows = sorted({i.row() for i in self.table.selectionModel().selectedRows()})
         return [self._paths[r] for r in rows if r < len(self._paths)]
@@ -524,13 +657,17 @@ class LogsPage(Page):
         self.b_report.setEnabled(len(picked) <= 1 and any(f["kind"] == "Wi-Fi + BT"
                                                           for f in (picked or self._paths)))
         self.b_export.setEnabled(any(f["kind"] == "Wi-Fi + BT" for f in (picked or self._paths)))
-        self.b_history.setEnabled(len(picked) <= 1 and bool(picked or self._paths))
+        self.b_history.setEnabled(len(picked) <= 1 and bool(picked or self._paths) and not self.rows.listens)
 
     # Opening
     def open_logs(self, files=None):
         files = files or self._selected() or self._paths[:1]
         if not files:
             return
+        section = next(tab[3] for tab in LOG_TABS if tab[0] == self.tab)
+        if section or self._tab_section:
+            self.analyzer.current = section or "overview"
+        self._tab_section = section
         self.open_paths([f["path"] for f in files])
 
     def open_paths(self, paths, identity=None):
@@ -633,13 +770,15 @@ class LogsPage(Page):
         return ticket
 
     def upload_all(self, *, service=None):
-        """Every log that a site with a key still lacks, refused ones given another try."""
+        """Every log of this tab that a site with a key still lacks, refused ones given another try."""
         pending = self.ctl.uploader.pending(service=service)
+        if self.tab != "all":
+            pending = [name for name in pending if name in self._tab_names]
         if not pending:
             self.window().toast("No pending uploads for this destination" if service else
                                 "Every log is already uploaded", theme.GREEN)
             return None
-        ticket = self.ctl.upload_now(service=service)
+        ticket = self.ctl.upload_now(pending if self.tab != "all" else None, service=service)
         what = "%d log%s" % (len(pending), "" if len(pending) == 1 else "s")
         self._asks.append((ticket, pending, what, service))
         self.window().toast("Uploading %s%s…" % (what, " to " + accounts.SERVICE_NAMES[service] if service else ""))
@@ -745,11 +884,15 @@ class LogsPage(Page):
                    self.b_import, self.b_more]
         reduced_need = sum(w.sizeHint().width() for w in reduced) + 8 * (len(reduced) - 1) + 56
         compact = self.shape in ("narrow", "short") or reduced_need > self.width()
-        self.show_pick.setVisible(roomy)
-        self.b_history.show()
+        # Aircraft and LoRa logs have no drive report, map export or device history, and none are imported.
+        listens = self.rows.listens
+        self.show_pick.setVisible(roomy and not listens)
+        self.b_history.setVisible(not listens)
+        self.drop_hint.setVisible(not listens)
+        self.b_import.setVisible(not narrow and not listens)
         self.b_folder.setVisible(roomy)
-        self.b_report.setVisible(not compact)
-        self.b_export.setVisible(not compact)
+        self.b_report.setVisible(not compact and not listens)
+        self.b_export.setVisible(not compact and not listens)
         self.b_more.setVisible(not roomy)
         self.intro.setVisible(not narrow and self.height() >= 560)
         self.hint.setVisible(not narrow and self.height() >= 460)
@@ -769,6 +912,10 @@ class LogsPage(Page):
 
     def _more(self):
         m = QMenu(self)
+        if self.rows.listens:
+            m.addAction("Open the logs folder", self.open_folder)
+            m.exec(self.b_more.mapToGlobal(self.b_more.rect().bottomLeft()))
+            return
         m.addAction("Device history", self.device_history).setEnabled(self.b_history.isEnabled())
         if self.b_report.isHidden():
             m.addAction("Drive report", self.analyze).setEnabled(self.b_report.isEnabled())
@@ -845,6 +992,7 @@ class LogsPage(Page):
         files = [f for f in (files or self._selected()) if not f["active"]]
         if not files:
             return []
+        packets = [other for f in files for other in f.get("with", ())]
         if confirm:
             box = QMessageBox(self)
             box.setIcon(QMessageBox.Icon.Warning)
@@ -858,6 +1006,8 @@ class LogsPage(Page):
             if pending:
                 more = ("%d of them %s not uploaded everywhere yet. " % (len(pending), "is" if len(pending) == 1
                                                                           else "are")) + more
+            if packets:
+                more = "The packets heard with %s go too. " % ("it" if len(files) == 1 else "them") + more
             box.setInformativeText(more)
             if len(names) > 1:
                 box.setDetailedText("\n".join(names))
@@ -868,6 +1018,7 @@ class LogsPage(Page):
             popups.run(box)
             if box.clickedButton() is not yes:
                 return []
+        picked, files = len(files), files + packets
         try:
             # Their alerts stay on the Sightings map: what each log gave goes into the history first.
             active = self.ctl.active_log()
@@ -886,7 +1037,7 @@ class LogsPage(Page):
         if failed:
             self.window().toast("Could not delete %s: %s" % (failed[0][0].name, failed[0][1]), theme.RED, 6)
         else:
-            n = len(files)
+            n = picked
             self.window().toast("Deleted %d log%s" % (n, "" if n == 1 else "s"), theme.GREEN)
         return deleted
 
@@ -899,7 +1050,8 @@ class LogsPage(Page):
         picked = self._selected()
         m = QMenu(self)
         m.addAction("Open merged" if len(picked) > 1 else "Open", self.open_logs)
-        m.addAction("Device history", self.device_history).setEnabled(len(picked) == 1)
+        if not self.rows.listens:
+            m.addAction("Device history", self.device_history).setEnabled(len(picked) == 1)
         up = m.addMenu("Upload %d logs to" % len(picked) if len(picked) > 1 else "Upload to")
         self._fill_upload_menu(up, picked)
         up.setEnabled(any(f["name"] in self._sendable for f in picked))
@@ -976,10 +1128,11 @@ class LogsPage(Page):
         return super().eventFilter(watched, event)
 
     def _listed(self, files):
+        """What the search and Show leave of a tab's files."""
         query = self.log_search.text().strip()
         if query:
             files = [f for f in files if matches_log_search(f, query)]
-        show = self.show_pick.currentData()
+        show = "all" if self.rows.listens else self.show_pick.currentData()
         if show == "own":
             return [f for f in files if f.get("imported") is None]
         if show == "imported":
@@ -987,8 +1140,8 @@ class LogsPage(Page):
         # Everything, newest drive first: imported drives take their place among this computer's own.
         own = [f for f in files if f.get("imported") is None]
         imported = [f for f in files if f.get("imported") is not None]
-        if not imported:
-            return own
+        if not imported or self.rows.listens:
+            return files
         return sorted(own + imported, key=lambda f: (f["active"], f["mtime"]), reverse=True)
 
     def _show_changed(self, _index=None):
@@ -1185,13 +1338,22 @@ class LogsPage(Page):
         self.recovery_notice.setVisible(recovery_files)
         self.b_recovery.setVisible(recovery_files)
         self._large_library = len(files) >= 256
+        for key, name, kinds, _section, _words in LOG_TABS:
+            n = len(self._in_tab(files, key)) if kinds else len(files)
+            self.tab_buttons[key].setText("%s  %s" % (name, format(n, ",")) if n else name)
+        files = self._in_tab(files, self.tab)
+        self._tab_names = {f["name"] for f in files}
+        if self.tab != "all":
+            pending = [name for name in pending if name in self._tab_names]
         self.bar.show_state(*self._bar_state(self.indicator, pending))
         total = len(files)
         files = self._listed(files)
-        filtered = bool(self.log_search.text().strip()) or self.show_pick.currentData() != "all"
+        filtered = bool(self.log_search.text().strip()) or (
+            self.show_pick.currentData() != "all" and not self.rows.listens)
         self.log_count.setText("{:,} / {:,}".format(len(files), total) if filtered else "{:,} logs".format(total))
         self.log_count.setToolTip("{:,} matching logs of {:,} saved logs".format(len(files), total))
         self.table_hint.source = ("No logs match. Clear the search or choose All logs." if filtered else
+                                  TAB_EMPTY.get(self.tab) or
                                   "No logs yet. Import a backup or finish a recording to add it to this library.")
         sig = [(f["path"], f["size"], f["mtime"], f["active"], f.get("imported"),
                 f["name"] in self._sendable, cells[f["name"]]) for f in files]

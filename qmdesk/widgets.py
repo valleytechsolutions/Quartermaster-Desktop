@@ -3,9 +3,9 @@
 import contextlib
 from queue import Empty, SimpleQueue
 
-from PySide6.QtCore import QEvent, QObject, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from . import theme
 
@@ -623,6 +623,39 @@ class BackgroundRead(QObject):
         self.busy = False
         if not self.discard and result is not None:
             self.ready.emit(result)
+
+
+class TabButton(QPushButton):
+    """A tab: as wide as its share of the row, so a finger finds it, with a green dot while its tool runs."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.setObjectName("tab")
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFont(theme.ui_font(10, QFont.Weight.DemiBold))
+        self.setMinimumHeight(38)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.running = False
+
+    def set_running(self, on):
+        if on != self.running:
+            self.running = on
+            self.setToolTip("Running now" if on else "")
+            self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.running:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(theme.GREEN))
+        text = self.fontMetrics().horizontalAdvance(self.text())
+        x = min(self.width() - 5.0, (self.width() + text) / 2.0 + 7.0)
+        p.drawEllipse(QPointF(x, self.height() / 2.0 - 7.0), 3.0, 3.0)
+        p.end()
 
 
 class Page(QWidget):

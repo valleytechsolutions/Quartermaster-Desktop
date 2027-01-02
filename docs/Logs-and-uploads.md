@@ -16,6 +16,20 @@ Everything a wardrive records goes to `~/quartermaster/logs`, one set of files p
 The Logs page lists them with their kind, size, when they were saved, and whether WiGLE, WDGWars and Wardrift have
 each taken them.
 
+### Aircraft and LoRa have their own tabs
+
+The tabs at the top split the library: **All logs**, **Wardrives**, **Aircraft** and **LoRa**, each with its number of
+logs.
+
+Listening saves logs too, without a wardrive. The RTL-SDR tab saves the aircraft it hears when you stop and every hour.
+LoRa saves its nodes every hour, when it ends and with **Save now** on the LoRa page. Each listen is its own log and
+uploads to WDGWars and Wardrift like any other.
+
+In **Aircraft** and **LoRa** each row says when the log was started, how many aircraft or nodes it holds and how many of
+those can be put on a map, whether it comes from listening or from a wardrive, for how long it ran, and where it was
+uploaded. The nodes and the packets of one listen are one row, so deleting it removes both. **Upload all** sends only the
+logs of the tab you are on. Opening a log goes straight to its aircraft or its nodes.
+
 ### Find a saved recording
 
 Use **Find a log by date, filename or device…** to search the library. It matches

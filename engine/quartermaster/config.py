@@ -78,8 +78,10 @@ SECTIONS = [
          "name or update them here."),
         ("flash_node", "Flash a node", None, "Put the node firmware on an ESP32-C5, C3, C6 or S3 board, or update a "
          "node."),
-        ("biscuit_node", "Biscuit node", None, "Be a Pager 6 GHz node for a Biscuit or Biscuit Pro, with a 6 GHz "
-         "USB adapter. Add it from a node search on the Biscuit."),
+        ("biscuit_node", "Biscuit node", None, "Be a Pager 6 GHz node for a Biscuit, Biscuit Pro or Biscuit Ultra, "
+         "with a 6 GHz USB adapter. Add it from a node search on the Biscuit."),
+        ("jcmk_node", "JCMK node", None, "Be an external 6 GHz node for JustCallMeKoko's Dual Band Wardriver, with a "
+         "6 GHz USB adapter."),
     ]),
     ("LOGGING", [
         ("log_without_fix", "Record without GPS", [("off", "Off"), ("summary", "Summary only"),
@@ -156,7 +158,8 @@ SECTIONS = [
 SETTINGS = [item for _, items in SECTIONS for item in items]
 DEFAULTS = {key: choices[0][0] for key, _, choices, _ in SETTINGS if choices}
 DEFAULTS.update(min_rssi=-100, rssi_step=4, relog_meters=25, relog_seconds=30, ble_interval=1.0,
-                drive_alert_volume="medium")
+                drive_alert_volume="medium", biscuit_name="pager", jcmk_core="")
+BISCUIT_NAMES = ("pager", "quartermaster")       # what a Biscuit node reports as; Pager is the tested name
 LISTS = ("ignore", "recon_categories", "nodes", "drive_alert_types", "drive_alert_mute", "drive_watch",
          "drive_alert_skip")
 MAX_IGNORED = 64
@@ -331,6 +334,10 @@ def load(path=PATH):
     if cfg["adsb"] is False and not cfg["adsb_set"]:
         cfg["adsb"] = "auto"
     cfg["nodes"] = node_entries(data.get("nodes"))
+    from .jcmk import core_address
+    cfg["jcmk_core"] = core_address(data.get("jcmk_core"))
+    if data.get("biscuit_name") in BISCUIT_NAMES:
+        cfg["biscuit_name"] = data["biscuit_name"]
     if isinstance(data.get("wardrift_reporter"), str) and _UUID.fullmatch(data["wardrift_reporter"]):
         cfg["wardrift_reporter"] = data["wardrift_reporter"]
     sequence = data.get("wardrift_sequence")

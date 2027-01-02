@@ -1,8 +1,8 @@
 """Hardware: everything plugged in, found by itself, and what to do about a dongle that cannot start.
 Nodes: ESP32 boards scanning beside your adapters, on USB or wireless through a hub, and flashing the node firmware
-onto a board from here."""
+onto a board from here. Also the two modes in which this computer is itself a 6 GHz node (nodemodecard.py)."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox,
                                QProgressBar, QScrollArea, QVBoxLayout, QWidget)
@@ -14,6 +14,7 @@ import os
 
 from .devices import (BOOT_HELP, CHIP_LABELS, FLASH_BOARDS, board_choices_for, board_name, bundled_firmware,
                       default_name, foreign, lights_of, node_state, old_firmware)
+from .nodemodecard import NodeModeSection
 from .pages import cell, filling, fit_columns, table
 from .widgets import EmptyHint, Page, Reflow, StatCard, button, card, label, stack
 
@@ -317,6 +318,7 @@ class NodesPage(Page):
     def __init__(self, ctl, parent=None):
         super().__init__(ctl, parent)
         lay = scroll_body(self)
+        self.scroll_area = self.findChild(QScrollArea)
         lay.addWidget(label("ESP32-C5, C3, C6 and S3 boards scan beside your adapters and share the channels with "
                             "them. Up to %d on USB, and up to %d wireless through one hub node, %d in all."
                             % (config.MAX_NODES, config.MAX_WIRELESS, config.MAX_TOTAL), "help", 9.5, wrap=True))
@@ -375,6 +377,9 @@ class NodesPage(Page):
         dl.setRowStretch(9, 1)
         top.addWidget(detail, 2)
         lay.addLayout(top)
+
+        self.node_modes = NodeModeSection(self)
+        lay.addWidget(self.node_modes)
 
         pairing, pl = card()
         head = QHBoxLayout()
@@ -446,6 +451,7 @@ class NodesPage(Page):
         super().set_shape(shape)
         narrow = shape == "narrow"
         stack(self.top_row, narrow)
+        self.node_modes.set_narrow(narrow)
         self.detail.setMinimumWidth(0 if narrow else 340)
 
     def confirm(self, title, text, yes):
@@ -456,6 +462,11 @@ class NodesPage(Page):
         from . import popups
         popups.run(box)
         return box.clickedButton() is ok
+
+    def show_node_modes(self):
+        """Scroll to the two 6 GHz node modes, once the page has its height."""
+        for ms in (0, 120):
+            QTimer.singleShot(ms, self, lambda: self.scroll_area.ensureWidgetVisible(self.node_modes, 0, 0))
 
     def _toast(self, text, color=theme.GOLD):
         window = self.window()
@@ -840,4 +851,5 @@ class NodesPage(Page):
         self._pairing()
         self._fill_targets()
         self._flash_state()
+        self.node_modes.refresh()
 

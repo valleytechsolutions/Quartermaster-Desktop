@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from quartermaster import biscuit
+from quartermaster import biscuit, jcmk, radio_helper
 
 ADAPTER = {"interface": "wlan1", "usb": True, "monitor": True, "connected": False,
            "default_route": False, "driver": "mt7921u", "freqs": [2437, 5180, 5955, 5975]}
@@ -49,7 +49,7 @@ class Client:
         self.closed.set()
 
 
-@pytest.fixture(params=["biscuit"])
+@pytest.fixture(params=["biscuit", "jcmk"])
 def mode(request):
     return request.param
 
@@ -61,6 +61,8 @@ def profile(request):
 
 
 def link_for(mode, profile, connect):
+    if mode == "jcmk":
+        return jcmk.JcmkLink(diy=profile[1], connect=connect)
     return biscuit.BiscuitLink(device="pi" if profile[1] else "cardputer", diy=profile[1], connect=connect)
 
 
@@ -166,3 +168,38 @@ def test_ack_support_is_optional_persists_across_status_and_resets_on_restart(mo
 def test_capability_and_internet_protection_gates_remain_required(changes):
     assert biscuit.pick_adapter([dict(ADAPTER, **changes)]) is None
     assert biscuit.pick_adapter([dict(ADAPTER)])["interface"] == "wlan1"
+
+
+def test_late_pairing_failure_belongs_only_to_the_original_jcmk_run(profile):
+    class Pairing(Client):
+        def __init__(self):
+            super().__init__("jcmk", "jcmk_pair")
+            self.returned = threading.Event()
+
+        def request(self, cmd, **args):
+            result = super().request(cmd, **args)
+            if cmd == "jcmk_pair":
+                self.returned.set()
+                raise radio_helper.HelperError("old pairing request failed")
+            return result
+
+    old, current = Pairing(), Client("jcmk")
+    clients = iter((old, current))
+    link = link_for("jcmk", profile, lambda: (next(clients), "ready", ""))
+    try:
+        assert link.start()
+        wait_for(lambda: link._vif is not None)
+        assert link.pair("30:ed:a0:5c:41:0b")
+        assert old.entered.wait(3)
+        link.stop(wait=True)
+        assert link.start()
+        wait_for(lambda: link._vif is not None)
+        old.release.set()
+        assert old.returned.wait(3)
+        wait_for(lambda: not any(t.name == "jcmk-pair" for t in threading.enumerate()))
+        assert link.state == jcmk.SEARCHING and not link.error
+        assert not current.closed.is_set()
+        assert link.core == "30:ed:a0:5c:41:0b"
+    finally:
+        old.release.set()
+        link.stop(wait=True)

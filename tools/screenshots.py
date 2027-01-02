@@ -292,6 +292,11 @@ def main():
         logs.show_list()
     for name in ("Hardware", "Nodes", "Settings", "About"):
         shot(name)
+    ctl.node_modes.start("biscuit")
+    run(4)
+    w.pages["Nodes"].show_node_modes()
+    shot("Nodes", "node-mode")
+    ctl.node_modes.stop(wait=True)
     ctl.stats = demo_stats(work)
     ctl.stats.refresh(wait=True)
     shot("Stats")

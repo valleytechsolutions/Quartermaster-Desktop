@@ -1006,6 +1006,9 @@ class MainWindow(QMainWindow):
         tilemap.MILES = units.imperial(ctl.cfg, ctl.prefs)      # every map's scale bar, in the units of the road
         for words in ctl.take_stick_notes():
             self.toast(words, theme.AMBER, 6)       # an RTL-SDR stick changed hands: what stopped, and for what
+        stopped = ctl.node_modes.news()
+        if stopped:
+            self.toast(stopped, theme.RED, 8)
         changes = ctl.hw.take_changes()
         added = [name for kind, name in changes if kind == "added"]
         gone = [name for kind, name in changes if kind == "removed"]
@@ -1273,10 +1276,11 @@ class MainWindow(QMainWindow):
             self._closing_for_update = False
 
     def closeEvent(self, event):
-        if (self.ctl.wardriving or self.ctl.recon_running) and not self._closing_for_update:
+        node = self.ctl.node_modes.running
+        if (self.ctl.wardriving or self.ctl.recon_running or node) and not self._closing_for_update:
             from . import popups
             answer = popups.ask(self, "Quit Quartermaster Desktop?",
-                                          "The scan stops and its log is saved.",
+                                          "The 6 GHz node stops." if node else "The scan stops and its log is saved.",
                                           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()

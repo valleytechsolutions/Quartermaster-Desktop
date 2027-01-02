@@ -903,7 +903,9 @@ class SettingsPage(Page):
         elif key == "check_updates":
             self.window().update_app()
         else:
-            self.window().open_page("Nodes" if key in ("nodes", "flash_node", "biscuit_node") else "Settings")
+            self.window().open_page("Nodes" if key in ("nodes", "flash_node", "biscuit_node", "jcmk_node") else "Settings")
+            if key in ("biscuit_node", "jcmk_node"):
+                self.window().pages["Nodes"].show_node_modes()
         self.refresh()
 
     def show_keys(self):

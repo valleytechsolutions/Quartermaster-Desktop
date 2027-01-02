@@ -201,3 +201,57 @@ class DemoFlasher:
             if progress:
                 progress(done, total)
             time.sleep(0.12)
+
+
+class DemoCountry:
+    def start(self):
+        pass
+
+    def hold(self):
+        return False
+
+
+class DemoHelper:
+    """A radio helper for --demo: one 6 GHz adapter, a Biscuit that adds the node, and two JCMK cores."""
+
+    CORES = [["30:ED:A0:5C:41:0B", -48], ["30:ED:A0:61:7F:22", -77]]
+
+    def __init__(self):
+        self.closed, self.biscuit, self.core = threading.Event(), None, None
+
+    def request(self, cmd, **args):
+        if cmd == "adapters":
+            return {"adapters": [{"interface": "wlan1", "usb": True, "monitor": True, "connected": False,
+                                  "default_route": False, "driver": "mt7921u", "freqs": [2437, 5955]}]}
+        if cmd == "monitor_start":
+            return {"vif": "qmmon0"}
+        if cmd == "jcmk_pair":
+            self.core = args["core"]
+        if cmd in ("biscuit_node", "jcmk_node"):
+            self.core = args.get("core")
+            threading.Thread(target=self._run, args=(cmd == "jcmk_node", bool(args.get("tag"))), daemon=True,
+                             name="demo-node").start()
+            return {"channels": 59, "answers": True}
+        return {}
+
+    def _run(self, jcmk, tag):
+        ticks = heard = 0
+        while not self.closed.wait(0.5):
+            sink = self.biscuit
+            if sink is None:
+                return
+            if jcmk and self.core is None:
+                sink({"kind": "status", "state": "pairing", "cores": self.CORES})
+                continue
+            ticks += 1
+            state = "scanning" if ticks > 4 else "joined" if ticks > 2 and not jcmk else "searching"
+            heard += 3 if state == "scanning" else 0
+            sent = max(0, heard - 4)
+            sink(dict({"kind": "status", "state": state, "heard": heard, "sent": sent, "updates": sent * 3,
+                       "queued": heard - sent, "last_contact_age": 0.4, "last_ack_age": 0.4,
+                       "channel": 5 + 16 * (ticks % 14) if state == "scanning" else None},
+                      **({} if jcmk else {"name": "Biscuit Pro 4C1E" if ticks > 2 else "",
+                                          "firmware": "Pager:v1.1.0" + (" QUARTERMASTER" if tag else "")})))
+
+    def close(self):
+        self.closed.set()

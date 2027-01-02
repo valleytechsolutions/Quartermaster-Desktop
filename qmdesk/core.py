@@ -210,6 +210,13 @@ class Controller:
         else:
             self.flasher_class = flasher.Flasher
             self.hw = HardwareWatch()
+        from .nodemode import NodeModes
+        if demo:
+            from .demohw import DemoCountry, DemoHelper
+            self.node_modes = NodeModes(self.cfg, self._scan_now, connect=lambda: (DemoHelper(), "ready", ""),
+                                        country=DemoCountry(), windows=False)
+        else:
+            self.node_modes = NodeModes(self.cfg, self._scan_now)
         from .sendlogs import Uploader
         self.uploader = Uploader(self.root, self.cfg, active=self.active_log)
         self.lora = None
@@ -339,6 +346,7 @@ class Controller:
         # A wardrive that took the RTL-SDR tab's stick gives it back when it stops (_resume_sky): not while the app
         # closes, which would start a new rtl_adsb after the aircraft viewer was stopped, and leave it running.
         self._sky_resume = False
+        self.node_modes.stop()
         self.stop_listen()
         sdrtools.close(self)
         self.stop_sensors()
@@ -356,6 +364,7 @@ class Controller:
             self.lora.stop()
         self.uploader.stop()
         self.hw.stop()
+        self.node_modes.stop(wait=True)     # the helper puts the adapter back before the app is gone
         if self.nodes is not None:
             self.nodes.stop()
         if self.world is not None:
@@ -364,6 +373,15 @@ class Controller:
     @property
     def wardriving(self):
         return self.drive is not None and self.drive.state == "running"
+
+    def _scan_now(self):
+        return "the wardrive" if self.wardriving else "Recon" if self.recon_running else ""
+
+    def _scan_can_start(self):
+        """A node mode has the 6 GHz adapter and scans nothing else: a scan does not start beside it."""
+        why = self.node_modes.blocks()
+        if why:
+            raise RuntimeError(why)
 
     @property
     def recon_running(self):
@@ -440,6 +458,7 @@ class Controller:
     def start_wardrive(self):
         if self.wardriving:
             return
+        self._scan_can_start()
         if self.recon_running:
             self.stop_recon()
         if self.cfg.get("adsb", "auto") is not False:
@@ -533,6 +552,7 @@ class Controller:
     def start_recon(self):
         if self.recon_running:
             return
+        self._scan_can_start()
         if self.wardriving:
             self.stop_wardrive()
         self.recon.cfg = dict(self.cfg)

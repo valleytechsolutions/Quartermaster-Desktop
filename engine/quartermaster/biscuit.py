@@ -1,4 +1,4 @@
-"""Biscuit node mode: a spare USB adapter with 6 GHz scans 6 GHz for a Biscuit or Biscuit Pro,
+"""Biscuit node mode: a spare USB adapter with 6 GHz scans 6 GHz for a Biscuit, Biscuit Pro or Biscuit Ultra,
 which logs it all with its own GPS.
 
 The radio helper runs the node on a monitor interface it owns. It reports to the Biscuit as a Biscuit Pager node
@@ -18,6 +18,8 @@ from . import faults
 OFF, STARTING, SEARCHING, JOINED, SCANNING, SECURE, OLD, STOPPING, FAILED = (
     "off", "starting", "searching", "joined", "scanning", "secure", "old", "stopping", "failed")
 FIRMWARE = "Pager:v1.1.0"
+TAG = " QUARTERMASTER"
+OLD_HELPER = "The radio helper is still the last version. Try again in a minute."
 GONE = "The 6 GHz adapter went away. Plug it back in and start again."
 SIX_GHZ = range(5955, 7116)
 HOME = 2437
@@ -230,10 +232,21 @@ class BiscuitLink(NodeLink):
     def __init__(self, device="cardputer", connect=helper_client.connect, diy=False):
         super().__init__(connect=connect, diy=diy)
         self.device = device
+        self.tag = False
 
     @property
     def name(self):
         return self.live.get("name") or ""
 
+    @property
+    def firmware(self):
+        """What the node tells the Biscuit it is: what the helper says it sends, or what it will be asked to send."""
+        return self.live.get("firmware") or FIRMWARE + (TAG if self.tag else "")
+
     def _begin(self, client, vif):
-        return client.request("biscuit_node", vif=vif, device=self.device)
+        try:
+            return client.request("biscuit_node", vif=vif, device=self.device, **({"tag": True} if self.tag else {}))
+        except helper_client.HelperError as exc:
+            if self.tag and "unexpected argument" in str(exc):
+                raise helper_client.HelperError(OLD_HELPER)
+            raise

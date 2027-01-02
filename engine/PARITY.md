@@ -41,7 +41,7 @@ Sightings maps retain accumulated history and their existing filters.
 | Quiet recovery | A 60-second quiet threshold, 300-second cooldown and at most three renewals per controller session; budgets survive reconnects. | Fake clocks, controller replacement and recovery budget exhaustion. |
 | Multiple Bluetooth controllers | Independent reception health and strongest-result deduplication; one failed receiver does not suppress healthy receivers. | Shared inventory snapshots, hci1/hci10 separation and stale RSSI with changed metadata. |
 | Idle memory | Wardrive/Recon release batches, final records and exception tracebacks before idle waits. | Weak-reference and retry-wait checks. |
-| Biscuit backend startup and shutdown | The bundled source has run/client identity guards, early status preservation, cancellation between requests, late callback detachment and bounded adapter-enumeration waits. Desktop does not yet expose this node mode. | Fake helper replies, startup/stop races and reconnects. |
+| Biscuit backend startup and shutdown | The bundled source has run/client identity guards, early status preservation, cancellation between requests, late callback detachment and bounded adapter-enumeration waits. The Nodes page runs it (`qmdesk/nodemode.py`), and the JCMK node beside it. | Fake helper replies, startup/stop races and reconnects. |
 | Helper requests | Cancellation checks every 0.1 seconds within the original deadline, with each command sent once. | Closed connections, encoding/send races, invalid timeouts and cancelled waits. |
 
 Desktop's bundled `SixGhzNode`, `BiscuitNode`, `JcmkNode`, `read_enow` and

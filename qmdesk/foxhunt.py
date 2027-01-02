@@ -198,7 +198,10 @@ class FoxhuntPage(Page):
         if self.ctl.recon_running:
             self.ctl.stop_recon()
         elif not self.ctl.wardriving:
-            self.ctl.start_recon()
+            try:
+                self.ctl.start_recon()
+            except Exception as exc:
+                self.window().toast(str(exc), theme.RED)
         self.refresh()
 
     def _sound(self, on):

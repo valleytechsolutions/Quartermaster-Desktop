@@ -110,3 +110,54 @@ comes back as a node.
   - XIAO: hold BOOT while you plug it in.
   - Stamp-C5: hold G28 to GND while you plug it in.
   - DevKit: hold BOOT and press RESET.
+
+## Be a 6 GHz node for a Biscuit or a Dual Band Wardriver
+
+![The two 6 GHz node modes on the Nodes page](screenshots/node-mode.png)
+
+Most other wardrivers cannot hear 6 GHz. On Linux this computer can scan it for them: the other device runs the
+wardrive and logs everything with its own GPS, and Quartermaster sends it the 6 GHz networks. Both modes do what the
+[Biscuit node](https://github.com/valleytechsolutions/Quartermaster/blob/main/docs/guide/biscuit.md) and the
+[JCMK node](https://github.com/valleytechsolutions/Quartermaster/blob/main/docs/guide/jcmk.md) of Quartermaster on the
+CardputerZero and the Raspberry Pi do, through the same radio helper.
+
+You need a USB Wi-Fi adapter with an **MT7921AU or MT7925U** chip, such as the ALFA AWUS036AXM, that is not connected to
+a network, and a Wi-Fi country that allows 6 GHz. Windows cannot run these modes.
+
+**Biscuit, Biscuit Pro or Biscuit Ultra** (firmware v1.7.0 or newer):
+
+1. Set the Biscuit to **Extended** node mode. Secure mode takes no Pager nodes.
+2. Open **Nodes** and press **Start node** under **Biscuit node**. It says **Waiting**.
+3. Search for nodes in the Biscuit manager app and add this one. It shows as a Pager. The card says **Joined**.
+4. Start a wardrive on the Biscuit. The card says **Scanning** and counts what was heard and sent.
+
+The Biscuit knows the node as `Pager:v1.1.0`, the tested name. **Add QUARTERMASTER to its name** puts that word after it;
+take it off again if your Biscuit does not find the node.
+
+**JustCallMeKoko's ESP32 Dual Band Wardriver** (firmware v2.4.1 or newer):
+
+1. Set it to **Core** mode with **ESP-NOW encryption off**.
+2. Press **Start node** under **JCMK node**. The cores that answer are listed with their signal.
+3. Pick yours and press **Pair**. The app keeps it, and every later start joins it. **Pick another core** forgets it.
+4. The core lists this computer as **6G EXT**. Start the wardrive on it.
+
+One node mode runs at a time. A wardrive and Recon wait while one runs, since it uses the adapter for 6 GHz only. It goes
+on while you look at other pages, and **Stop node** gives the adapter back.
+
+| The card says | What to do |
+| --- | --- |
+| Waiting | The Biscuit has not added this node yet, or the core does not answer. Check its mode and keep it near. |
+| Secure mode | Set the Biscuit to Extended node mode. |
+| Old firmware | Update the Biscuit to v1.7.0 or newer. |
+| Encryption on | Turn ESP-NOW encryption off on the core. |
+| Not confirmed | The core confirms nothing it gets. Turn its encryption off, or update it to v2.4.1 or newer. |
+| Adapter ACK unavailable | The driver cannot acknowledge radio frames. The node goes on without it. |
+| No recent core reply | Nothing came back for ten seconds. Move closer. |
+| Linux has disabled 6 GHz on the USB adapter | Pick your country under **Settings**. |
+
+Linux can change the Wi-Fi country when the network that announced it is out of reach. The app puts back the one the node
+started with, so 6 GHz stays on for the whole run.
+
+The Biscuit mode follows the Pager node by GSHD and [CodeHedge](https://github.com/CodeHedge), and the JCMK mode follows
+[justcallmekoko](https://github.com/justcallmekoko)'s own Pager node. The logos belong to
+[BiscuitShop](https://biscuitshop.us) and justcallmekoko.

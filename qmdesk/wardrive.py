@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QHe
 from quartermaster.tracker import BLE, BT, WIFI
 
 from . import drivefeeds, pins, theme, units, wars
+from . import bandlanes
 from .bandlanes import BandLanes
 from .core import distance_m
 from .drivefeeds import MESH, SKY, FeedBar, FeedRow, WardriveMap
@@ -445,6 +446,7 @@ class WardrivePage(Page):
     title = "Wardrive"
     _radio_look = None
     _nofix_since, _nofix_told = None, False
+    _lit = False                # the counters glow: a drive runs
     _clock = staticmethod(time.monotonic)
 
     def __init__(self, ctl, parent=None):
@@ -485,6 +487,7 @@ class WardrivePage(Page):
         # Every channel of every band, lit as the radios visit it. Only while driving: there is nothing to show before.
         self.lanes = BandLanes(ctl.channel_activity)
         self.lanes.hide()
+        self.lanes.clicked.connect(self._resize_lanes)
         root.addWidget(self.lanes)
 
         self.split = MapSplit(map_share(ctl.prefs))
@@ -963,7 +966,42 @@ class WardrivePage(Page):
     def _show_lanes(self, running):
         # On a screen as low or as narrow as 480 pixels the map needs the height more; its full screen still has them.
         room = self.width() >= LANES_FROM[0] and self.height() - self.stats_box.height() >= LANES_FROM[1]
+        if running:
+            self.lanes.setFixedHeight(self._lanes_height())
         self.lanes.setVisible(running and (self.full or room))
+        if running != self._lit:
+            # While a drive runs each counter glows in its own colour. A style sheet pass, so only on the change.
+            self._lit = running
+            for card, color in ((self.s_wifi, "total"), (self.s_ble, "ble"), (self.s_rate, "green"),
+                                (self.s_open, "amber")):
+                card.setProperty("lit", color if running else "")
+                card.style().unpolish(card)
+                card.style().polish(card)
+
+    def _lanes_height(self):
+        choice = self.ctl.prefs.get("channel_view", "auto")
+        if self.full:
+            return bandlanes.PANEL if choice != "strip" and self.height() >= 560 else bandlanes.STRIP
+        return bandlanes.height_for(self.height() - self.stats_box.height(), choice)
+
+    def _resize_lanes(self):
+        """A click on the channel analyzer: a strip when it is big, as big as the page allows when it is a strip."""
+        self.ctl.prefs.set("channel_view", "big" if self.lanes.height() <= bandlanes.STRIP else "strip")
+        self._show_lanes(self.ctl.wardriving)
+
+    def _lanes_radios(self, st):
+        """The chips of the channel analyzer: every Wi-Fi radio of the drive, and Bluetooth."""
+        known = {a["interface"]: a for a in self.ctl.hw.adapters}
+        radios = []
+        for radio in st.get("adapters") or ():
+            if "interface" not in radio or "sweeps" not in radio:
+                continue
+            name = radio["interface"]
+            adapter = known.get(name, {})
+            radios.append({"name": name, "label": adapter.get("label", name) if adapter.get("windows") else name,
+                           "bands": radio.get("bands"), "sweeps": radio["sweeps"], "error": radio.get("error")})
+        blue = {"found": st.get("ble", 0), "error": st.get("ble_error")} if self.ctl.cfg.get("ble", True) else None
+        self.lanes.set_radios(radios, blue)
 
     def hideEvent(self, event):
         super().hideEvent(event)
@@ -1882,6 +1920,8 @@ class WardrivePage(Page):
         else:
             self.gps_chip.set("No GPS", "bad" if running else "")
             self.gps_chip.show()
+        if running:
+            self._lanes_radios(st)
         self._show_lanes(running)
         self._radio_line(st, running)
         self._feeds(st, running, miles)

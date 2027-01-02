@@ -53,7 +53,7 @@ how deauth floods and the probes of Flock cameras are heard. It goes through eve
 ## What you see
 
 While a drive runs, the Wardrive page shows a lane for each band with a bar for every channel. See
-[the channel lanes](Wardrive.md#the-channel-lanes). Hover over the radio line on the map for each adapter's share and
+[the channel analyzer](Wardrive.md#the-channel-analyzer). Hover over the radio line on the map for each adapter's share and
 how soon each band's channels come round.
 
 ## Measured

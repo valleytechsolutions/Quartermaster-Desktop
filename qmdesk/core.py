@@ -1450,6 +1450,11 @@ class DemoGps:
                 "utc": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())}
 
 
+DEMO_CHANNELS = (tuple(range(2412, 2463, 5)),
+                 (5180, 5200, 5240, 5260, 5300, 5320, 5500, 5540, 5580, 5620, 5660, 5745, 5765, 5785, 5805, 5825),
+                 tuple(range(5975, 7116, 80)))
+
+
 class DemoWorld:
     """Access points and Bluetooth devices placed along the streets. What is near the car is heard."""
 
@@ -1463,6 +1468,9 @@ class DemoWorld:
             lat = rnd.uniform(min(lats) - 0.0006, max(lats) + 0.0006)
             lon = rnd.uniform(min(lons) - 0.0006, max(lons) + 0.0006)
             freq = rnd.choice([2412, 2437, 2462, 5180, 5745, 5500, 5220, 5955, 6135, 2437])
+            if i % 3 == 0:          # most access points sit on a few channels, the rest anywhere in the band
+                others = DEMO_CHANNELS[2 if freq > 5925 else 1 if freq > 3000 else 0]
+                freq = others[i // 3 % len(others)]
             security, caps = rnd.choice(DEMO_SECURITY)
             name = DEMO_NAMES[i % len(DEMO_NAMES)]
             if name.startswith("Flock") and i % 7:

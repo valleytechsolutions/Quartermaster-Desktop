@@ -22,22 +22,29 @@ uploaded. Earlier logs are never touched.
 - **Drive**: time on the drive, distance and your speed. Miles or kilometres follow the Wi-Fi country, or
   Settings > Distance units.
 
-## The channel lanes
+## The channel analyzer
 
-![Channel lanes with synthetic demo data](screenshots/band-lanes.png)
+![Channel analyzer with synthetic demo data](screenshots/band-lanes.png)
 
-Under the numbers, while a drive runs, each band has a lane in its own colour with a bar for every channel:
+Under the numbers, while a drive runs, every Wi-Fi channel is a bar, with 2.4, 5 and 6 GHz side by side in their own
+colours:
 
-- a bar lights up when an adapter visits its channel and fades until the next visit, so a channel being missed goes
-  dark;
-- the taller the bar, the more networks were heard there in the last half minute;
-- a bright foot marks the channels an adapter is on right now, and the light beside the name burns while one is on
-  that band.
+- **The light** behind the bars is where each adapter listens now, with the adapter's name under it. It moves from
+  channel to channel and takes the colour of the band it is on. Small white feet mark all the channels of its turn.
+  Inside a turn its place is worked out from the adapter's usual pace.
+- **A bar lights up** when its channel is visited and fades until the next visit, so a channel being missed goes dark.
+- **The taller the bar**, the more networks were heard there in the last half minute. A thin line shows where it
+  stood before it fell.
+- **Beside each band** is how many networks are near, how many channels it has and how soon each one comes round.
+- **The chips** underneath say what every adapter and Bluetooth are doing.
 
-Beside the name is how many networks are near and how soon each channel comes round. Hover over a bar for its channel
-number, frequency and last visit. A band none of your adapters can use says so. Windows picks the channels itself, so
-there a bar lights up when something was heard on it. On a screen or window 480 pixels low or wide the
-lanes are on the full-screen map only.
+Click it to make it a thin strip, and click again to bring it back. Small screens start with a smaller one, so the map
+keeps its room. Hover over a bar for its channel number, frequency and last visit. A band none of your adapters can use
+says so.
+
+Windows picks the channels itself and does not say where it is. There the bars light up when something was heard on
+them, and no light moves behind them. On a screen or window 480 pixels low or wide the analyzer is on the full-screen
+map only.
 
 ## On a small screen
 

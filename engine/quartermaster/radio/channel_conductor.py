@@ -350,6 +350,17 @@ class Conductor:
                 return part
         return parts[-1]
 
+    def _turn(self, radio, now):
+        """[(MHz, seconds from now until the radio reaches it)] of the slice under way, by the radio's usual pace:
+        below zero for the channels it has reached. For a live picture only, nothing is scheduled by it."""
+        if radio.current is None:
+            return []
+        at, out = radio.current.began + radio.cost.start - now, []
+        for freq in radio.current.freqs:
+            out.append((freq, at))
+            at += radio.cost.each(radio.channels.get(freq, True))
+        return out
+
     def status(self, now):
         """{"bands": {"2.4": {...}}, "channels": [...], "radios": {...}}. Ages are seconds since the last visit."""
         with self.lock:
@@ -373,7 +384,7 @@ class Conductor:
                                "networks": sum(r["total"] for r in mine),
                                "active": sorted({r["radio"] for r in mine if r["radio"]})}
             radios = {r.name: {"channels": len(r.channels), "slices": r.slices, "failures": r.failures,
-                               "freqs": where[r.name],
+                               "freqs": where[r.name], "turn": self._turn(r, now),
                                "last": (self._parts(r.last) or [[]])[-1],      # where it was before it took a rest
                                "waiting": sorted(f for f, (at, _) in r.retry.items() if at > now),
                                "start_ms": round(r.cost.start * 1000),

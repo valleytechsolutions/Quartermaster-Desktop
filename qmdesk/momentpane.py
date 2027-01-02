@@ -13,7 +13,7 @@ from .historyindex import Lane
 from .tilemap import TileMap
 from .widgets import EmptyHint, button
 
-ANY, DAY = None, "day"
+ANY, DAY, VISIT = None, "day", "visit"       # VISIT is offered only after a visit longer than the windows was picked
 WINDOWS = (("Any time", ANY), ("± 2 minutes", 120), ("± 5 minutes", 300), ("± 15 minutes", 900), ("± 30 minutes", 1800),
            ("± 1 hour", 3600), ("± 3 hours", 10800), ("That whole day", DAY))
 RADII = ((50, "150 ft"), (100, "300 ft"), (250, "800 ft"), (500, "0.3 mi"), (1000, "0.6 mi"), (2000, "1.2 mi"),
@@ -126,6 +126,7 @@ class MomentPane(QWidget):
         self._fit_next = self._began = False
         self._layout_mode = None
         self._newest = None
+        self._visit = None              # (first, last) of a picked visit that is longer than the windows
         self.found, self.stays, self.last, self.paths, self.source = (Lane(self) for _ in range(5))
         self.found.ready.connect(self._found)
         self.stays.ready.connect(self._stayed)
@@ -384,6 +385,8 @@ class MomentPane(QWidget):
         window = self.window_box.currentData()
         if window is ANY:
             return None, None
+        if window == VISIT:
+            return self._visit
         at = self.at.dateTime()
         if window == DAY:
             first = QDateTime(at.date(), at.time())
@@ -400,7 +403,17 @@ class MomentPane(QWidget):
 
     def _set_time(self, when, window):
         self._quiet(self.at, "setDateTime", QDateTime.fromSecsSinceEpoch(int(when)))
+        self._set_visit(None)
         self._quiet(self.window_box, "setCurrentIndex", max(0, self.window_box.findData(window)))
+
+    def _set_visit(self, visit):
+        """Offer "That whole visit" for (first, last), or take it away."""
+        self._visit = visit
+        at = self.window_box.findData(VISIT)
+        if visit and at < 0:
+            self._quiet(self.window_box, "addItem", "That whole visit", VISIT)
+        elif not visit and at >= 0:
+            self._quiet(self.window_box, "removeItem", at)
 
     def _set_place(self, place):
         self.place = place
@@ -417,6 +430,7 @@ class MomentPane(QWidget):
         if when is not None:
             self._set_time(when, window)
         else:
+            self._set_visit(None)
             self._quiet(self.window_box, "setCurrentIndex", 0)
         self._quiet(self.radius, "setCurrentIndex", max(0, self.radius.findData(metres)))
         self._set_place((lat, lon) if lat is not None and lon is not None else None)
@@ -432,8 +446,11 @@ class MomentPane(QWidget):
             return
         row = self.stay_model.rows[index]
         middle, half = (row["first"] + row["last"]) / 2, (row["last"] - row["first"]) / 2
-        window = next((value for _text, value in WINDOWS if isinstance(value, int) and value >= half + 60), DAY)
+        window = next((value for _text, value in WINDOWS if isinstance(value, int) and value >= half + 60), VISIT)
         self._set_time(middle, window)
+        if window == VISIT:             # the day around its middle would leave out what is past midnight
+            self._set_visit((row["first"], row["last"]))
+            self._quiet(self.window_box, "setCurrentIndex", self.window_box.findData(VISIT))
         self._quiet(self.stay_box, "setCurrentIndex", index)
         self._quiet(self.log, "setCurrentIndex", 0)
         self.ask(fit=False)
@@ -459,11 +476,12 @@ class MomentPane(QWidget):
         nearest = (self._answer or {}).get("nearest")
         if nearest is not None:
             window = self.window_box.currentData()
-            self._set_time(nearest, window if window is not ANY else 300)
+            self._set_time(nearest, window if window not in (ANY, VISIT) else 300)
             self.ask()
 
     def clear(self):
         self._clear_filters()
+        self._set_visit(None)
         self._quiet(self.window_box, "setCurrentIndex", 0)
         self._set_place(None)
         self.ask()
@@ -474,8 +492,9 @@ class MomentPane(QWidget):
             self._quiet(box, "setCurrentIndex", 0)
 
     def _time_edited(self, *_):
-        if self.window_box.currentData() is ANY:            # a time was chosen: it should count
+        if self.window_box.currentData() in (ANY, VISIT):   # a time was chosen: it should count
             self._quiet(self.window_box, "setCurrentIndex", self.window_box.findData(900))
+        self._set_visit(None)
         self._changed()
 
     def _place_typed(self):
@@ -551,6 +570,9 @@ class MomentPane(QWidget):
             words.append("Any time")
         elif self.window_box.currentData() == DAY:
             words.append(day(start))
+        elif day(start) != day(end):
+            words.append(" to ".join("%s %s" % (day(when), time.strftime("%H:%M", time.localtime(when)))
+                                     for when in (start, end)))
         else:
             words.extend((day(start), hours({"first": start, "last": end})))
         if self.place:
@@ -560,6 +582,9 @@ class MomentPane(QWidget):
     def _found(self, answer, error):
         if error or answer is None:
             self._hint = "Could not read the history: " + (error or "no answer")
+            self.title.setText("Who was here?")         # not the count of the question before
+            self.detail.setText("")
+            self.count.setText("")
             self.hint.check()
             return
         self._answer = answer

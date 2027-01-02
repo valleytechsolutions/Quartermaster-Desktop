@@ -41,7 +41,8 @@ depends on channel timing, signal strength and the environment:
 - the weakest signals kept (down to −100 dBm) and hidden networks logged;
 - Bluetooth checked twice a second, random addresses included;
 - all adapters sharing the channels, none on the same one as another (Linux, with the radio helper);
-- Deep scan on, listening with one adapter in three when there are three or more, and radio tuning;
+- Deep scan on, listening with one adapter in three, or with one of two USB adapters that have 6 GHz, and radio
+  tuning;
 - ADS-B on auto and the power guard on.
 
 **Use defaults** puts back the settings Quartermaster ships with, which are lighter on battery.

@@ -57,15 +57,16 @@ SECTIONS = [
     ]),
     ("DEEP SCAN", [
         ("deep_scan", "Deep scan", [(False, "Off"), (True, "On")],
-         "Listens with a spare USB adapter: Flock probes, deauth floods, evil twins, and every network it hears. "
-         "6 GHz stays covered."),
+         "Puts a USB adapter in monitor mode: it listens on every channel of its bands for Flock probes, deauth "
+         "floods, evil twins and networks, while the others scan."),
         ("deep_scan_plan", "Listen pattern", [("balanced", "Balanced"), ("flock", "Flock first")],
-         "Balanced also covers busy 5 GHz channels. Flock first stays on 1, 6 and 11."),
+         "Balanced covers every channel, 5 and 6 GHz too. Flock first stays on 1, 6 and 11."),
         ("deep_scan_all", "All adapters listen", [("auto", "Auto"), (False, "Off")],
-         "With 3 or more adapters, one in three listens on its own channels and the others scan. With fewer, all "
-         "of them scan: a scanning adapter finds more."),
+         "One adapter in three listens on its own channels and the others scan, and so does one of two USB adapters "
+         "with 6 GHz. Otherwise all of them scan: a scanning adapter finds more."),
         ("deep_scan_adapter", "Monitor adapter", [("auto", "Auto")],
-         "Auto picks a spare adapter and never the only 6 GHz one."),
+         "Auto picks a spare one, and a 6 GHz one when you have two. With Deep scan on, an adapter you pick here "
+         "always goes in monitor mode."),
         ("direct_scan", "Direct scans", [(False, "Off"), (True, "On")],
          "Adapters share the channels a slice at a time through Quartermaster's radio helper: every channel comes "
          "round sooner and no two adapters are on one channel. Off leaves the channels to NetworkManager."),

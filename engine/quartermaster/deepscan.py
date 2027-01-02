@@ -33,7 +33,10 @@ START_CAP = 3
 CAPTURE_BUDGET = 18.0
 OVERHEAD = 1.5
 PSC6 = tuple(range(5, 234, 16))
+OTHER6 = tuple(ch for ch in range(1, 234, 4) if ch not in PSC6)
 LOOK6 = 150
+SLICE6 = (6, 4)            # preferred and other 6 GHz channels in one round of a single monitor
+QUIET5 = 4                 # 5 GHz channels in one round beside the busiest
 STAGGER = 1.5
 CALM = 6
 MOVED_FOR = 30.0
@@ -61,12 +64,24 @@ def _is_alfa(adapter):
     return "alfa" in text or "awus036ax" in text.replace(" ", "")
 
 
+def picked_by_hand(choice):
+    return choice not in (None, "", "auto")
+
+
+def two_with_six(adapters):
+    """Whether two USB adapters have 6 GHz, so one can listen while the other scans it."""
+    return sum(1 for a in adapters if a.get("external") and "6" in (a.get("bands") or ())) > 1
+
+
 def assign(adapters, nodes=(), helper=None, choice="auto"):
     """Roles for the adapters of a wardrive: {"monitor": adapter or None, "roles": {interface: "monitor" | "managed"},
     "reasons": {interface: why it is not the monitor}, "unavailable": why there is no monitor, or ""}.
 
     helper: the radio helper's `adapters` answer, which says which adapter is connected or carries the default route.
-    nodes: the bands ("wifi24", "wifi5") of the nodes in use; they cover 2.4 and 5 GHz but never 6 GHz."""
+    nodes: the bands ("wifi24", "wifi5") of the nodes in use; they cover 2.4 and 5 GHz but never 6 GHz.
+
+    An adapter picked by hand listens whenever it can, also when no other one has its bands: it then hears them by
+    listening. Auto takes a spare one, and one with 6 GHz when two USB adapters have that."""
     live = {a.get("interface"): a for a in helper or ()}
     roles = {a["interface"]: "managed" for a in adapters}
     reasons = {}
@@ -90,14 +105,16 @@ def assign(adapters, nodes=(), helper=None, choice="auto"):
         else:
             candidates.append(a)
     picked = None
-    if choice not in (None, "", "auto"):
-        picked = next((a for a in candidates if a["interface"] == choice), None)
+    if picked_by_hand(choice):
+        picked = next((a for a in adapters if a["interface"] == choice and
+                       reasons.get(choice) in (None, REASONS["only6"], REASONS["band"])), None)
         if picked is None:
             why = reasons.get(choice) or ("Not plugged in" if choice not in roles else REASONS["band"])
             return {"monitor": None, "roles": roles, "reasons": reasons,
                     "unavailable": "%s: %s" % (choice, why)}
     elif candidates:
-        picked = sorted(candidates, key=lambda a: ("6" in a.get("bands", ()), _is_alfa(a),
+        six = two_with_six(adapters)
+        picked = sorted(candidates, key=lambda a: (("6" in a.get("bands", ())) != six, _is_alfa(a),
                                                    adapters.index(a)))[0]
     if picked is None:
         if not any(a.get("external") for a in adapters):
@@ -111,6 +128,7 @@ def assign(adapters, nodes=(), helper=None, choice="auto"):
             why = "No spare adapter can listen without losing a band"
         return {"monitor": None, "roles": roles, "reasons": reasons, "unavailable": why}
     roles[picked["interface"]] = "monitor"
+    reasons.pop(picked["interface"], None)
     for a in candidates:
         if a is not picked:
             reasons[a["interface"]] = REASONS["other"]
@@ -146,7 +164,7 @@ def all_listen(cfg, adapters, helper=None):
     least two USB adapters that can listen."""
     if not cfg.get("deep_scan") or cfg.get("deep_scan_all", "auto") != "auto":
         return False
-    if cfg.get("deep_scan_adapter", "auto") not in (None, "", "auto"):
+    if picked_by_hand(cfg.get("deep_scan_adapter", "auto")):
         return False
     live = {a.get("interface"): a for a in helper or ()}
     return sum(1 for a in adapters if _can_listen(a, live.get(a["interface"], {}))) >= 2
@@ -194,7 +212,8 @@ def assign_all(adapters, helper=None, cap=LISTEN_CAP, held=(), listening=(), sta
         pool.remove(best)
         have.update(best.get("bands") or ())
         reasons[best["interface"]] = REASONS["keeper"]
-    pool.sort(key=lambda a: (a["interface"] not in listening, "6" in (a.get("bands") or ()), _is_alfa(a),
+    six = two_with_six(adapters)
+    pool.sort(key=lambda a: (a["interface"] not in listening, ("6" in (a.get("bands") or ())) != six, _is_alfa(a),
                              adapters.index(a)))
     chosen, over = pool[:max(0, cap)], pool[max(0, cap):]
     for a in over:
@@ -237,7 +256,8 @@ def band_channel(freq):
 
 
 class HopPlan:
-    """The monitor's listen pattern, rebuilt each cycle from how busy each channel was."""
+    """The monitor's listen pattern, rebuilt each cycle from how busy each channel was. Every channel the adapter may
+    use gets its turn within a minute or so: each round has the Flock channels, all of 2.4 GHz and a part of 5 and 6."""
 
     def __init__(self, country="US", mode="balanced", allowed=None):
         self.mode, self.country = mode, country
@@ -246,11 +266,13 @@ class HopPlan:
         ok = lambda band, ch: allowed is None or freq_of(band, ch) in allowed
         self.ghz2 = [ch for band, ch in found if band == "2.4" and ok(band, ch)]
         self.ghz5 = [ch for band, ch in found if band == "5" and ok(band, ch)]
+        self.ghz6 = [[ch for ch in group if freq_of("6", ch) in allowed] if allowed else [] for group in (PSC6, OTHER6)]
+        self.next6 = [0, 0]
         self.flock = [ch for ch in FLOCK_CHANNELS if ch in self.ghz2]
         self.fill = [ch for ch in self.ghz2 if ch not in self.flock]
         self.min_dwell = FILL_DWELL
         self.rates2, self.rates5, self.rates6 = {}, {}, {}
-        self.quiet_next = 0
+        self.turn, self.last5 = 0, {}        # 5 GHz channels by the turn they were last listened to
 
     def slower(self):
         self.min_dwell = max(self.min_dwell, SLOW_DWELL)
@@ -279,19 +301,28 @@ class HopPlan:
     def _slice5(self):
         out, budget = [], SLICE5_MS
         busy = sorted((ch for ch in self.ghz5 if self.rates5.get(ch)), key=lambda ch: -self.rates5[ch])
+        kept = min(QUIET5, len(self.ghz5)) * LOOK5_QUIET
         for ch in busy:
-            if budget < LOOK5_BUSY:
+            if budget - kept < LOOK5_BUSY:
                 break
             out.append((freq_of("5", ch), LOOK5_BUSY))
             budget -= LOOK5_BUSY
-        quiet = [ch for ch in self.ghz5 if not self.rates5.get(ch)]
-        taken = 0
-        while quiet and taken < 2 and budget >= LOOK5_QUIET:
-            ch = quiet[self.quiet_next % len(quiet)]
-            self.quiet_next += 1
-            out.append((freq_of("5", ch), max(LOOK5_QUIET, self.min_dwell)))
-            budget -= LOOK5_QUIET
-            taken += 1
+        # The busiest in every round, and of the others those that have waited longest.
+        now = {band_channel(freq)[1] for freq, _ in out}
+        rest = sorted((ch for ch in self.ghz5 if ch not in now), key=lambda ch: self.last5.get(ch, -1))
+        rest = rest[:min(QUIET5, budget // LOOK5_QUIET)]
+        out += [(freq_of("5", ch), max(LOOK5_QUIET, self.min_dwell)) for ch in rest]
+        self.turn += 1
+        self.last5.update(dict.fromkeys((*now, *rest), self.turn))
+        return out
+
+    def _slice6(self, counts=SLICE6):
+        out = []
+        for group, count in enumerate(counts):
+            channels = self.ghz6[group]
+            for _ in range(min(count, len(channels))):
+                out.append((freq_of("6", channels[self.next6[group] % len(channels)]), max(LOOK6, self.min_dwell)))
+                self.next6[group] += 1
         return out
 
     def build(self):
@@ -299,7 +330,7 @@ class HopPlan:
         flock = [(freq_of("2.4", ch), FLOCK_DWELL) for ch in self.flock]
         if self.mode == "flock":
             return flock * 4 + self._fill(FILL_DWELL)
-        return flock + self._fill() + self._slice5()
+        return flock + self._fill() + self._slice5() + self._slice6()
 
     @staticmethod
     def cycle_seconds(plan):
@@ -310,8 +341,8 @@ class HopPlan:
 class SplitPlan(HopPlan):
     """The listen patterns of several monitor adapters at once: each channel goes to one of them, so together they
     cover every channel they can tune. One adapter takes the Flock channels 11, 6 and 1; the other channels go to the
-    adapter with the least to do, the busiest and slowest first. The 6 GHz preferred scanning channels go to 6 GHz
-    adapters only when `six` says a 6 GHz radio still sweeps normally.
+    adapter with the least to do, the busiest and slowest first. With `six` the 6 GHz adapters take 6 GHz too: the
+    preferred scanning channels in every round, and the others by turns.
 
     radios: [(vif, bands, allowed MHz or None)]."""
 
@@ -325,7 +356,7 @@ class SplitPlan(HopPlan):
         """A split plan that keeps what an earlier plan learned about how busy each channel is."""
         split = cls(plan.country, plan.mode, radios, six)
         split.rates2, split.rates5, split.rates6 = plan.rates2, plan.rates5, plan.rates6
-        split.min_dwell, split.quiet_next = plan.min_dwell, plan.quiet_next
+        split.min_dwell, split.next6 = plan.min_dwell, list(plan.next6)
         return split
 
     @staticmethod
@@ -340,6 +371,10 @@ class SplitPlan(HopPlan):
         if self.six:
             for ch in PSC6:
                 items.append((freq_of("6", ch), LOOK6 if self.rates6.get(ch) else max(LOOK5_QUIET, self.min_dwell)))
+            others = [ch for ch in OTHER6 if any(self._can(radio, "6", ch) for radio in self.radios)]
+            for _ in range(min(2 * SLICE6[1], len(others))):
+                items.append((freq_of("6", others[self.next6[1] % len(others)]), max(LOOK6, self.min_dwell)))
+                self.next6[1] += 1
         return items
 
     def build_all(self):
@@ -378,6 +413,18 @@ def wanted(cfg):
     return radio_helper.wanted(cfg)
 
 
+def preview(cfg, adapters):
+    """The roles a drive started now would give these adapters, without the radio helper."""
+    class Nobody:
+        @staticmethod
+        def request(*_, **__):
+            return {"adapters": []}
+    deep = DeepScan(dict(cfg, deep_scan=True))
+    deep.client, deep.sharing = Nobody, bool(cfg.get("direct_scan"))
+    deep.plan_roles(adapters)
+    return deep.roles
+
+
 def _node_bands(nodes):
     return {{"wifi24": "2.4", "wifi5": "5"}.get(n, n) for n in nodes} & {"2.4", "5"}
 
@@ -409,7 +456,7 @@ class DeepScan:
         self.roles = {"monitor": None, "monitors": [], "roles": {}, "reasons": {}, "unavailable": ""}
         self.listeners = {}
         self.steps = {}
-        self.all_mode = False
+        self.all_mode = self.picked = False     # picked: the monitor adapter was chosen by hand in Settings
         self.cap = START_CAP
         self.sharing = False      # every adapter scans its own share of the channels (bursts.py)
         self.ceiling = LISTEN_CAP
@@ -475,24 +522,42 @@ class DeepScan:
         self.helper_adapters = helper
         self.node_bands = _node_bands(nodes)
         self._last_adapters = list(adapters)
+        self.picked = picked_by_hand(self.cfg.get("deep_scan_adapter", "auto"))
         self.all_mode = all_listen(self.cfg, adapters, helper)
-        if self._listen_cap(len(adapters)) < 1 and self.cfg.get("deep_scan_adapter", "auto") in (None, "", "auto"):
+        if self.picked:
+            self.roles = self._picked_roles(adapters)
+        elif self._listen_cap(adapters) < 1:
             self.roles = {"monitor": None, "monitors": [], "roles": {a["interface"]: "managed" for a in adapters},
-                          "reasons": {}, "unavailable": "All adapters scan; with a third one, one listens"}
+                          "reasons": {}, "unavailable":
+                          "All adapters scan; with a third one, or two USB ones with 6 GHz, one listens"}
         elif self.all_mode:
-            self.roles = assign_all(adapters, helper, self._listen_cap(len(adapters)))
+            self.roles = assign_all(adapters, helper, self._listen_cap(adapters))
         else:
-            self.roles = assign(adapters, nodes, helper, self.cfg.get("deep_scan_adapter", "auto"))
+            self.roles = assign(adapters, nodes, helper)
             self.roles["monitors"] = [self.roles["monitor"]] if self.roles["monitor"] is not None else []
-        if not self.roles["monitors"] or not keeps_six(adapters, self.roles["roles"]):
+        if not self.roles["monitors"] or not self.picked and not keeps_six(adapters, self.roles["roles"]):
             self.roles.update(monitor=None, monitors=[])
             return list(adapters)
         return [a for a in adapters if not any(a is m for m in self.roles["monitors"])]
 
-    def _listen_cap(self, count):
-        """How many of `count` radios may listen. With the channels shared every radio that scans makes each channel
-        come round sooner, which finds more than one more listener does: at most one radio in three listens."""
-        return min(self.cap, count // 3) if self.sharing else self.cap
+    def _picked_roles(self, adapters, held=(), stay=()):
+        """The adapter picked in Settings listens, whatever the others can do, as long as it can at all."""
+        name = self.cfg["deep_scan_adapter"]
+        roles = assign(adapters, (), self.helper_adapters, name)
+        why = REASONS["held"] if name in held else REASONS["refused"] if name in stay else \
+            REASONS["cap"] if self.cap < 1 else ""
+        if why and roles["monitor"] is not None:
+            roles = {"monitor": None, "roles": dict(roles["roles"], **{name: "managed"}),
+                     "reasons": dict(roles["reasons"], **{name: why}), "unavailable": "%s: %s" % (name, why)}
+        return dict(roles, monitors=[roles["monitor"]] if roles["monitor"] is not None else [])
+
+    def _listen_cap(self, adapters):
+        """How many of these radios may listen. With the channels shared every radio that scans makes each channel
+        come round sooner, which finds more than one more listener does: one radio in three listens, or one of two
+        when both are USB adapters with 6 GHz."""
+        if not self.sharing:
+            return self.cap
+        return min(self.cap, max(len(adapters) // 3, int(two_with_six(adapters))))
 
     def managed(self, adapters):
         """The adapters that scan normally now: not listening, not about to listen and not paused."""
@@ -556,12 +621,6 @@ class DeepScan:
         self.listeners[vif] = {"adapter": adapter, "original": adapter["interface"], "freqs": freqs}
         self._make_plan()
 
-    def _six_kept(self):
-        """Whether a 6 GHz radio still sweeps normally, so the monitors may also listen on 6 GHz."""
-        busy = {e["original"] for e in self.listeners.values()} | set(self.joining) | self.paused | self.held
-        managed = [a for a in self._last_adapters if a["interface"] not in busy]
-        return any("6" in (a.get("bands") or ()) for a in managed)
-
     def _make_plan(self):
         """The plan for the monitors there are now, keeping what the last plan learned."""
         old = self.plan
@@ -573,10 +632,11 @@ class DeepScan:
             plan = HopPlan(country, mode, self.listeners[self.vif]["freqs"])
         else:
             radios = [(vif, e["adapter"].get("bands") or (), e["freqs"]) for vif, e in self.listeners.items()]
-            plan = SplitPlan(country, mode, radios, self._six_kept())
+            plan = SplitPlan(country, mode, radios, True)
         if old is not None:
             plan.rates2, plan.rates5, plan.rates6 = old.rates2, old.rates5, old.rates6
-            plan.min_dwell, plan.quiet_next, plan.mode = old.min_dwell, old.quiet_next, old.mode
+            plan.min_dwell, plan.mode = old.min_dwell, old.mode
+            plan.turn, plan.last5, plan.next6 = old.turn, dict(old.last5), list(old.next6)
         self.plan = plan
 
     def _send_plan(self):
@@ -863,7 +923,7 @@ class DeepScan:
             gone = [vif for vif in self.listeners if vif not in names]
             self._moved = {name: at for name, at in self._moved.items()
                            if name not in names and now - at < MOVED_FOR}
-            if not self.all_mode:
+            if not self.all_mode and not self.picked:
                 if self.listeners and (gone or self._helper_gone()):
                     self.release("The monitor adapter went away. Scanning normally.", moved=not gone)
             elif self.listeners and self._helper_gone():
@@ -879,7 +939,7 @@ class DeepScan:
             self.refused = {name: until for name, until in self.refused.items() if name in names and until > now}
             managed = [a for a in adapters if a["interface"] not in self.listeners and a.get("type") != "803"]
             self._last_adapters = managed + [e["adapter"] for e in self.listeners.values()]
-            if not self.all_mode:
+            if not self.all_mode and not self.picked:
                 chosen = self.roles.get("monitor")
                 if self.vif is not None and chosen is not None and \
                         not _covered(chosen, managed + [chosen], self.node_bands):
@@ -910,8 +970,9 @@ class DeepScan:
         listening = {e["original"]: vif for vif, e in self.listeners.items()}
         pool = managed + [e["adapter"] for e in self.listeners.values()]
         self._learn(pool)
-        roles = assign_all(pool, self.helper_adapters, self._listen_cap(len(pool)), held | self.paused, set(listening),
-                           set(self.refused))
+        roles = self._picked_roles(pool, held | self.paused, set(self.refused)) if self.picked else \
+            assign_all(pool, self.helper_adapters, self._listen_cap(pool), held | self.paused, set(listening),
+                       set(self.refused))
         want = {a["interface"] for a in roles["monitors"]}
         handed = False
         for original, vif in listening.items():

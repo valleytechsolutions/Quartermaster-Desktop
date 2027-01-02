@@ -50,7 +50,7 @@ def same(a, b):
 OTHER_PORT = "other-port"     # the GPS choice that asks for a device path
 
 
-def choices_for(key, choices, gps_ports=(), source="auto"):
+def choices_for(key, choices, gps_ports=(), source="auto", adapters=None):
     if key == "gps_source":
         if WINDOWS:
             choices = [(v, n) for v, n in choices if not str(v).startswith("/dev/")]
@@ -77,10 +77,18 @@ def choices_for(key, choices, gps_ports=(), source="auto"):
         return found
     if key == "deep_scan_adapter":
         try:
-            usb = [a for a in hardware.wifi_adapters() if a.get("external")]
+            usb = [a for a in (hardware.wifi_adapters() if adapters is None else adapters) if a.get("external")]
         except OSError:
             usb = []
-        return list(choices) + [(a["interface"], "%s (%s)" % (a["interface"], a.get("label", ""))) for a in usb]
+        found = list(choices)
+        for a in usb:
+            if a.get("type") != "803":          # one that listens now has another name, and is listed as the saved one
+                bands = "/".join(a.get("bands") or ())
+                found.append((a["interface"], "%s (%s%s)" % (a["interface"], a.get("label") or "USB Wi-Fi",
+                                                             ", %s GHz" % bands if bands else "")))
+        if source not in (None, "", "auto") and all(v != source for v, _ in found):
+            found.append((source, "%s (in monitor mode or unplugged)" % source))
+        return found
     return choices
 
 
@@ -522,9 +530,11 @@ class SettingsPage(Page):
                 if choices is not None:
                     combo = QComboBox()
                     combo.setMinimumWidth(190)
-                    found = choices_for(key, choices, ctl.hw.gps_ports, ctl.cfg.get("gps_source", "auto"))
+                    found = choices_for(key, choices, ctl.hw.gps_ports, ctl.cfg.get(key, "auto"))
                     if key == "gps_source":
                         self._gps_choices = choices
+                    elif key == "deep_scan_adapter":
+                        self._monitor_choices = choices
                     for value, text in found:
                         combo.addItem(text)
                     combo.values = [value for value, _ in found]
@@ -956,8 +966,9 @@ class SettingsPage(Page):
             if combo.currentIndex() != index:
                 combo.setCurrentIndex(index)
         for key, combo in self.combos.items():
-            if key == "gps_source":
-                found = choices_for(key, self._gps_choices, self.ctl.hw.gps_ports, cfg.get(key, "auto"))
+            if key in ("gps_source", "deep_scan_adapter"):
+                found = choices_for(key, self._gps_choices if key == "gps_source" else self._monitor_choices,
+                                    self.ctl.hw.gps_ports, cfg.get(key, "auto"), self.ctl.hw.adapters)
                 if found != [(v, combo.itemText(i)) for i, v in enumerate(combo.values)]:
                     combo.clear()
                     combo.addItems([text for _, text in found])
